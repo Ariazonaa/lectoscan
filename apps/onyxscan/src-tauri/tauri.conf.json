@@ -54,8 +54,8 @@
         "recommends": ["tesseract", "tesseract-langpack-deu", "tesseract-osd"]
       }
     },
-    "shortDescription": "Scannen mit dem ScanSnap iX1600 über WLAN",
-    "longDescription": "Eigene Scan-Software für den ScanSnap iX1600 über WLAN: scannen, Seiten ordnen und drehen, als PDF speichern, Scan-Taste am Gerät.",
+    "shortDescription": "Scan with the ScanSnap iX1600 over Wi-Fi",
+    "longDescription": "Independent scanning software for the ScanSnap iX1600 over Wi-Fi: scan, reorder and rotate pages, save as PDF, use the Scan button on the scanner.",
     "category": "Graphics and Design",
     "publisher": "Onyxscan",
     "copyright": "© 2026 Onyxscan",

@@ -102,7 +102,8 @@ fn message(e: &Error) -> String {
 fn updater(app: &AppHandle) -> Result<tauri_plugin_updater::Updater, String> {
     #[allow(unused_mut)]
     let mut b = app.updater_builder().timeout(TIMEOUT);
-    // test builds can point at a local server (http only works in debug builds)
+    // test builds can point at a local server; http needs a debug build or
+    // `plugins.updater.dangerousInsecureTransportProtocol` set through `--config`
     #[cfg(feature = "fake")]
     if let Some(url) = std::env::var("ONYXSCAN_UPDATE_URL")
         .ok()
