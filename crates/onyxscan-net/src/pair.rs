@@ -13,6 +13,7 @@ use onyxscan_proto::control::{
 use onyxscan_proto::users::{OwnUser, build_list, selected_host};
 use serde_json::Value;
 
+use crate::error::Step;
 use crate::session::{CMD_T, QUICK_T, ctl, ctl_within, local_ip, registration_time};
 use crate::{Endpoint, Error, Identity};
 
@@ -48,15 +49,15 @@ fn registration(id: &Identity, host_ip: Ipv4Addr) -> Registration {
 async fn read_list(ep: &Endpoint, mac: [u8; 6]) -> Result<(String, Value), Error> {
     let reply = ctl(ep, mac, CMD_JSON, &json_call(SUB_USERS, None), [0; 4])
         .await?
-        .ok_or(Error::Timeout("Antwort auf die Benutzerliste"))?;
+        .ok_or(Error::Timeout(Step::UserListReply))?;
     if let Some(code) = reply_error(&reply) {
         return Err(Error::Rejected(format!(
-            "Benutzerliste lesen (Code {code:08x})"
+            "reading the user list (code {code:08x})"
         )));
     }
-    let raw = json_reply(&reply).ok_or_else(|| Error::List("Antwort ohne JSON".into()))?;
-    let text = String::from_utf8(raw.to_vec()).map_err(|_| Error::List("kein UTF-8".into()))?;
-    let value = serde_json::from_str(&text).map_err(|e| Error::List(format!("kein JSON: {e}")))?;
+    let raw = json_reply(&reply).ok_or_else(|| Error::List("reply without JSON".into()))?;
+    let text = String::from_utf8(raw.to_vec()).map_err(|_| Error::List("not UTF-8".into()))?;
+    let value = serde_json::from_str(&text).map_err(|e| Error::List(format!("not JSON: {e}")))?;
     Ok((text, value))
 }
 
@@ -122,7 +123,7 @@ pub async fn pair(
         prof_id: &id.prof_id,
         host_ip,
     };
-    build_list(&backup, &me, None).map_err(|e| Error::List(e.to_string()))?;
+    build_list(&backup, &me, None).map_err(Error::UserList)?;
     on_backup(&backup_json)?;
 
     let _ = ctl_within(&ep, mac, CMD_HELLO, &[], HELLO_EXTRA, QUICK_T).await;
@@ -161,10 +162,10 @@ async fn pair_inner(
         [0; 4],
     )
     .await?
-    .ok_or(Error::Timeout("Antwort auf den Kopplungsstart"))?;
+    .ok_or(Error::Timeout(Step::PairingReply))?;
     if !registration_ok(&reply) {
         return Err(Error::Rejected(format!(
-            "Kopplung nicht angenommen (Code {:08x})",
+            "pairing not accepted (code {:08x})",
             reply_error(&reply).unwrap_or(0)
         )));
     }
@@ -177,7 +178,7 @@ async fn pair_inner(
         host_ip,
     };
     let profile_written = selected_host(&current) == Some(host_hex.as_str());
-    let json = build_list(&current, &me, None).map_err(|e| Error::List(e.to_string()))?;
+    let json = build_list(&current, &me, None).map_err(Error::UserList)?;
     let reply = ctl_within(
         ep,
         mac,
@@ -187,9 +188,7 @@ async fn pair_inner(
         CMD_T,
     )
     .await?
-    .ok_or(Error::Timeout(
-        "Antwort auf das Schreiben der Benutzerliste",
-    ))?;
+    .ok_or(Error::Timeout(Step::WriteListReply))?;
     if let Some(code) = reply_error(&reply) {
         return Err(Error::ListRejected(code));
     }

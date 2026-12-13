@@ -23,8 +23,9 @@ use onyxscan_app::backup::{BackupInfo, ImportOutcome};
 use onyxscan_app::core::{
     AppDirs, Connection, Core, PairOutcome, ScanResult, connection_message, save_order,
 };
+use onyxscan_app::i18n::{self as texts, t, tf};
 use onyxscan_app::scansnap_home;
-use onyxscan_app::settings::{AfterButton, Settings};
+use onyxscan_app::settings::{AfterButton, Language, Settings};
 use onyxscan_net::Trigger;
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
@@ -43,7 +44,7 @@ struct StateView {
     /// `connected`, `profile_missing`, `not_paired`, `not_selected`, `busy`, `not_found`,
     /// `failed`, `searching`.
     state: &'static str,
-    /// Short German text.
+    /// Short text in the active language.
     text: String,
     /// A scan is running (from the window or the button).
     scanning: bool,
@@ -52,6 +53,9 @@ struct StateView {
     scansnap_home: bool,
     /// A button scan is being saved at once (text recognition can take a moment).
     saving: bool,
+    /// The connection state behind `text`, to word it again when the language changes.
+    #[serde(skip)]
+    conn: Option<Connection>,
 }
 
 /// What the small window after the Scan button shows.
@@ -105,10 +109,11 @@ fn publish(app: &AppHandle, c: &Connection, scanning: bool) {
     let view = StateView {
         state: state_name(c),
         text: if scanning {
-            "scannt".into()
+            t("status.scanning")
         } else {
             connection_message(c)
         },
+        conn: Some(c.clone()),
         scanning,
         saving: lock(&st.view).saving,
         // only looked at while busy: a few ms for the process list
@@ -128,9 +133,9 @@ fn set_scanning(app: &AppHandle, scanning: bool) {
     let mut v = lock(&st.view).clone();
     v.scanning = scanning;
     v.text = if scanning {
-        "scannt".into()
+        t("status.scanning")
     } else if v.state == "connected" {
-        "bereit".into()
+        t("status.ready")
     } else {
         v.text
     };
@@ -168,7 +173,7 @@ fn show_main(app: &AppHandle) {
         Ok(w) => {
             let _ = w.set_focus();
         }
-        Err(e) => eprintln!("Onyxscan: Fenster nicht geöffnet: {e}"),
+        Err(e) => eprintln!("Onyxscan: window not opened: {e}"),
     }
 }
 
@@ -353,8 +358,70 @@ fn settings_get(st: State<'_, AppState>) -> Settings {
 #[tauri::command]
 fn settings_set(app: AppHandle, st: State<'_, AppState>, settings: Settings) -> Result<(), String> {
     let want = settings.autostart;
+    let language = settings.language;
     st.core.set_settings(settings)?;
+    apply_language(&app, language);
     set_autostart(&app, want)
+}
+
+/// The window texts in the active language.
+#[derive(Serialize)]
+struct I18nView {
+    /// `de` or `en`.
+    lang: &'static str,
+    /// Every text by key.
+    strings: serde_json::Map<String, serde_json::Value>,
+}
+
+#[tauri::command]
+fn i18n() -> I18nView {
+    let lang = texts::language();
+    I18nView {
+        lang: lang.code(),
+        strings: texts::strings(lang),
+    }
+}
+
+/// The tray menu's items, kept to word them again when the language changes.
+struct TrayMenu {
+    open: MenuItem<tauri::Wry>,
+    scan: MenuItem<tauri::Wry>,
+    quit: MenuItem<tauri::Wry>,
+}
+
+/// Switches to the language `choice` stands for, if that is another one than now: the tray menu,
+/// its tooltip and the status text follow, and the open windows reload (`language-changed`).
+fn apply_language(app: &AppHandle, choice: Language) {
+    let lang = choice.resolve();
+    if lang == texts::language() {
+        return;
+    }
+    texts::set_language(lang);
+    if let Some(menu) = app.try_state::<TrayMenu>() {
+        let _ = menu.open.set_text(t("tray.open"));
+        let _ = menu.scan.set_text(t("tray.scan"));
+        let _ = menu.quit.set_text(t("tray.quit"));
+    }
+    if let Some(tray) = app.tray_by_id("main") {
+        let tip = match updater::known(app).version {
+            Some(v) => tf("tray.update_available", &[("version", &v)]),
+            None => "Onyxscan".to_owned(),
+        };
+        let _ = tray.set_tooltip(Some(tip));
+    }
+    let st = app.state::<AppState>();
+    let mut v = lock(&st.view).clone();
+    v.text = if v.scanning {
+        t("status.scanning")
+    } else {
+        match &v.conn {
+            Some(c) => connection_message(c),
+            None => t("status.searching"),
+        }
+    };
+    *lock(&st.view) = v.clone();
+    let _ = app.emit("scanner-state", v);
+    let _ = app.emit("language-changed", lang.code());
 }
 
 /// Turns starting with the system on or off.
@@ -365,7 +432,7 @@ fn set_autostart(app: &AppHandle, want: bool) -> Result<(), String> {
     let auto = app.autolaunch();
     if auto.is_enabled().unwrap_or(false) != want {
         let r = if want { auto.enable() } else { auto.disable() };
-        r.map_err(|e| format!("Autostart nicht geändert: {e}"))?;
+        r.map_err(|e| tf("error.autostart", &[("error", &e.to_string())]))?;
     }
     Ok(())
 }
@@ -376,14 +443,15 @@ fn set_autostart(app: &AppHandle, want: bool) -> Result<(), String> {
 /// current user's entry.
 #[cfg(windows)]
 fn windows_autostart(app: &AppHandle) -> Result<auto_launch::AutoLaunch, String> {
-    let exe = std::env::current_exe().map_err(|e| format!("Autostart nicht geändert: {e}"))?;
+    let exe =
+        std::env::current_exe().map_err(|e| tf("error.autostart", &[("error", &e.to_string())]))?;
     auto_launch::AutoLaunchBuilder::new()
         .set_app_name(&app.package_info().name)
         .set_app_path(&exe.display().to_string())
         .set_args(&[AUTOSTART_ARG])
         .set_windows_enable_mode(auto_launch::WindowsEnableMode::CurrentUser)
         .build()
-        .map_err(|e| format!("Autostart nicht geändert: {e}"))
+        .map_err(|e| tf("error.autostart", &[("error", &e.to_string())]))
 }
 
 /// Marks a start by the system's autostart: Onyxscan then waits in the notification area.
@@ -406,7 +474,7 @@ async fn set_scanner_ip(st: State<'_, AppState>, ip: String) -> Result<(), Strin
     } else {
         let ip: Ipv4Addr = ip
             .parse()
-            .map_err(|_| format!("„{ip}“ ist keine IPv4-Adresse"))?;
+            .map_err(|_| tf("error.not_ipv4", &[("ip", ip)]))?;
         st.core.set_scanner_ip(ip)?;
     }
     st.core.shutdown().await;
@@ -487,9 +555,9 @@ async fn backup_save(
             let picked = app
                 .dialog()
                 .file()
-                .set_title("Sichern")
-                .set_file_name("onyxscan-sicherung.json")
-                .add_filter("Onyxscan-Sicherung", &["json"])
+                .set_title(t("dialog.backup_save"))
+                .set_file_name(t("dialog.backup_file_name"))
+                .add_filter(t("dialog.backup_filter"), &["json"])
                 .blocking_save_file();
             let Some(file) = picked else { return Ok(None) };
             file.into_path().map_err(|e| e.to_string())?
@@ -519,8 +587,8 @@ async fn backup_pick(
             let picked = app
                 .dialog()
                 .file()
-                .set_title("Sicherung einspielen")
-                .add_filter("Onyxscan-Sicherung", &["json"])
+                .set_title(t("dialog.backup_pick"))
+                .add_filter(t("dialog.backup_filter"), &["json"])
                 .blocking_pick_file();
             let Some(file) = picked else { return Ok(None) };
             file.into_path().map_err(|e| e.to_string())?
@@ -545,7 +613,9 @@ async fn backup_import(
         .core
         .import_backup(std::path::Path::new(&path), replace_settings)?;
     if done.settings_replaced {
-        set_autostart(&app, st.core.settings().autostart)?;
+        let s = st.core.settings();
+        apply_language(&app, s.language);
+        set_autostart(&app, s.autostart)?;
     }
     if done.scanner_set {
         // connect again with the address from the backup
@@ -560,7 +630,7 @@ async fn pick_folder(app: AppHandle) -> Result<Option<String>, String> {
     let picked = app
         .dialog()
         .file()
-        .set_title("Ordner wählen")
+        .set_title(t("dialog.pick_folder"))
         .blocking_pick_folder();
     Ok(picked
         .and_then(|f| f.into_path().ok())
@@ -578,10 +648,10 @@ async fn quick_save(st: State<'_, AppState>, name: String) -> Result<String, Str
     let (order, ids) = {
         let mut q = lock(&st.quick);
         let Some(view) = q.as_mut() else {
-            return Err("Nichts zu speichern".into());
+            return Err(t("quick.nothing_to_save"));
         };
         if view.saving {
-            return Err("Wird schon gespeichert".into());
+            return Err(t("quick.already_saving"));
         }
         view.saving = true;
         let order = save_order(&view.result.pages, st.core.settings().drop_blank);
@@ -650,7 +720,7 @@ fn quick_close(app: AppHandle, st: State<'_, AppState>) {
 fn announce_update(app: &AppHandle, info: &UpdateInfo) {
     let _ = app.emit("update-available", info);
     if let (Some(tray), Some(v)) = (app.tray_by_id("main"), &info.version) {
-        let _ = tray.set_tooltip(Some(format!("Onyxscan – Version {v} ist da")));
+        let _ = tray.set_tooltip(Some(tf("tray.update_available", &[("version", v)])));
     }
 }
 
@@ -659,16 +729,14 @@ fn update_blocked(app: &AppHandle) -> Result<(), String> {
     let st = app.state::<AppState>();
     let v = lock(&st.view);
     if v.scanning || v.saving {
-        return Err("Erst den laufenden Scan abwarten.".into());
+        return Err(t("update.wait_scan"));
     }
     drop(v);
     if lock(&st.quick).as_ref().is_some_and(|q| q.saved.is_none()) {
-        return Err(
-            "Im kleinen Fenster warten gescannte Seiten: erst speichern oder verwerfen.".into(),
-        );
+        return Err(t("update.wait_quick"));
     }
     if lock(&st.main).has_pages() {
-        return Err("Gescannte Seiten warten: erst speichern oder verwerfen.".into());
+        return Err(t("update.wait_pages"));
     }
     Ok(())
 }
@@ -779,7 +847,7 @@ fn dev_fake(app: AppHandle, action: String, n: u32, text: String) -> Result<(), 
         return dev::command(&d, &action, n, &text);
     }
     let _ = (app, action, n, text);
-    Err("Test-Scanner nicht aktiv".into())
+    Err("test scanner not active".into())
 }
 
 async fn quit(app: AppHandle) {
@@ -812,14 +880,14 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
         let has_bus = host.has_bus();
         app.manage(host);
         if !has_bus {
-            eprintln!("Onyxscan: kein Sitzungs-D-Bus, daher ohne Symbol im Infobereich");
+            eprintln!("Onyxscan: no session D-Bus, so no tray icon");
             return Ok(());
         }
     }
 
-    let open = MenuItem::with_id(app, "open", "Öffnen", true, None::<&str>)?;
-    let scan = MenuItem::with_id(app, "scan", "Scannen", true, None::<&str>)?;
-    let quit_item = MenuItem::with_id(app, "quit", "Beenden", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", t("tray.open"), true, None::<&str>)?;
+    let scan = MenuItem::with_id(app, "scan", t("tray.scan"), true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", t("tray.quit"), true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &scan, &quit_item])?;
     let mut b = TrayIconBuilder::with_id("main")
         .tooltip("Onyxscan")
@@ -854,6 +922,11 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
         b = b.icon(icon.clone());
     }
     b.build(app)?;
+    app.manage(TrayMenu {
+        open,
+        scan,
+        quit: quit_item,
+    });
     Ok(())
 }
 
@@ -891,6 +964,7 @@ fn main() {
     };
     #[cfg(not(feature = "fake"))]
     let core = Arc::new(Core::new(AppDirs::standard()));
+    texts::set_language(core.settings().language.resolve());
     builder
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main(app);
@@ -907,10 +981,11 @@ fn main() {
             core: core.clone(),
             view: Mutex::new(StateView {
                 state: "searching",
-                text: "sucht Scanner".into(),
+                text: t("status.searching"),
                 scanning: false,
                 scansnap_home: false,
                 saving: false,
+                conn: None,
             }),
             quick: Mutex::new(None),
             main: Mutex::new(MainState::default()),
@@ -959,6 +1034,7 @@ fn main() {
             suggested_name,
             settings_get,
             settings_set,
+            i18n,
             scanner_ip,
             set_scanner_ip,
             test_connection,
@@ -989,7 +1065,7 @@ fn main() {
         .map(|app| {
             app.run(|_, event| {
                 // the last window closing is no reason to end: the Scan button still counts.
-                // Only "Beenden" ends Onyxscan (with an exit code).
+                // Only "Quit" in the tray menu ends Onyxscan (with an exit code).
                 if let tauri::RunEvent::ExitRequested {
                     code: None, api, ..
                 } = event
@@ -998,5 +1074,38 @@ fn main() {
                 }
             })
         })
-        .unwrap_or_else(|e| eprintln!("Onyxscan konnte nicht starten: {e}"));
+        .unwrap_or_else(|e| eprintln!("Onyxscan could not start: {e}"));
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_installer_speaks_english_and_german() {
+        // NSIS picks the system's language; any other system gets the first one, English
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let nsis = &conf["bundle"]["windows"]["nsis"];
+        assert_eq!(nsis["languages"], serde_json::json!(["English", "German"]));
+        assert_eq!(nsis["displayLanguageSelector"], false);
+        // both custom files define the same texts
+        let names = |text: &str, lang: &str| -> Vec<String> {
+            text.lines()
+                .filter(|l| l.starts_with("LangString "))
+                .map(|l| {
+                    assert!(l.contains(lang), "{l}");
+                    l.split_whitespace().nth(1).unwrap_or("").to_owned()
+                })
+                .collect()
+        };
+        let de = names(include_str!("../windows/German.nsh"), "${LANG_GERMAN}");
+        let en = names(include_str!("../windows/English.nsh"), "${LANG_ENGLISH}");
+        assert_eq!(de, en);
+        assert!(de.len() > 20);
+        for (lang, file) in [
+            ("German", "windows/German.nsh"),
+            ("English", "windows/English.nsh"),
+        ] {
+            assert_eq!(nsis["customLanguageFiles"][lang], file);
+        }
+    }
 }

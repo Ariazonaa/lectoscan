@@ -2,14 +2,19 @@
 
 use std::path::{Path, PathBuf};
 
-/// Fills a name pattern: `{datum}` → `YYYY-MM-DD`, `{zeit}` → `HH-MM`, `{nr}` → the lowest number
+/// Fills a name pattern: `{datum}` or `{date}` → `YYYY-MM-DD`, `{zeit}` or `{time}` → `HH-MM`,
+/// `{nr}` → the lowest number
 /// from 1 for which no `<name>.pdf` exists in `dir` yet. Characters Windows does not allow become
 /// `_`; an empty result becomes `Scan`. `now` is (year, month, day, hour, minute).
 pub fn file_name(pattern: &str, now: (i32, u8, u8, u8, u8), dir: &Path) -> String {
     let (y, mo, d, h, mi) = now;
+    let date = format!("{y:04}-{mo:02}-{d:02}");
+    let time = format!("{h:02}-{mi:02}");
     let base = pattern
-        .replace("{datum}", &format!("{y:04}-{mo:02}-{d:02}"))
-        .replace("{zeit}", &format!("{h:02}-{mi:02}"));
+        .replace("{datum}", &date)
+        .replace("{date}", &date)
+        .replace("{zeit}", &time)
+        .replace("{time}", &time);
     let clean = |s: &str| -> String {
         let s: String = s
             .chars()
@@ -63,7 +68,9 @@ pub fn write_unique(dir: &Path, stem: &str, ext: &str, data: &[u8]) -> std::io::
             Err(e) => return Err(e),
         }
     }
-    Err(std::io::Error::other("zu viele gleichnamige Dateien"))
+    Err(std::io::Error::other(crate::i18n::t(
+        "error.too_many_files",
+    )))
 }
 
 #[cfg(test)]
@@ -90,6 +97,15 @@ mod tests {
         assert_eq!(
             file_name("{datum}_{zeit}", (2026, 12, 13, 9, 5), &dir),
             "2026-12-13_09-05"
+        );
+        // the English names work the same
+        assert_eq!(
+            file_name("{date}_{time}", (2026, 12, 13, 9, 5), &dir),
+            "2026-12-13_09-05"
+        );
+        assert_eq!(
+            file_name("{date} Scan {nr}", (2026, 12, 13, 9, 5), &dir),
+            "2026-12-13 Scan 2"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

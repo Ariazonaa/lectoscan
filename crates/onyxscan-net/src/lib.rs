@@ -11,7 +11,7 @@ mod session;
 mod transport;
 mod watch;
 
-pub use error::Error;
+pub use error::{Error, Step};
 pub use find::find_scanners;
 pub use identity::{HOST_PORT, Identity};
 pub use onyxscan_proto::{ScanMode, ScanSettings};

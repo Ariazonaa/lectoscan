@@ -32,13 +32,13 @@ pub struct PdfPage<'a> {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PdfError {
     /// Nothing to write.
-    #[error("keine Seiten")]
+    #[error("no pages")]
     NoPages,
     /// Rotation other than 0, 90, 180, 270.
-    #[error("ungültige Drehung {0}")]
+    #[error("invalid rotation {0}")]
     BadRotation(u16),
     /// Width, height or dpi is zero.
-    #[error("ungültige Seitengröße")]
+    #[error("invalid page size")]
     BadSize,
 }
 

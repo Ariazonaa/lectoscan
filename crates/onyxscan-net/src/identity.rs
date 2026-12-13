@@ -41,7 +41,7 @@ struct Call {
 }
 
 fn hex<const N: usize>(name: &str, s: &str) -> Result<[u8; N], Error> {
-    let bad = || Error::Identity(format!("{name}: {} Hex-Zeichen erwartet", 2 * N));
+    let bad = || Error::Identity(format!("{name}: {} hex digits expected", 2 * N));
     if s.len() != 2 * N || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(bad());
     }
@@ -64,7 +64,7 @@ fn find(calls: &[Call], sub: u16, field: &str) -> Result<String, Error> {
         .and_then(|c| c.request.get(field))
         .and_then(Value::as_str)
         .map(str::to_owned)
-        .ok_or_else(|| Error::Identity(format!("{field} fehlt im Aufruf 0x{sub:04x}")))
+        .ok_or_else(|| Error::Identity(format!("{field} missing in call 0x{sub:04x}")))
 }
 
 /// Host port announced to the scanner (the one ScanSnap Home uses).
@@ -117,7 +117,7 @@ impl Identity {
             .write(true)
             .create_new(true)
             .open(path)
-            .map_err(|e| Error::Identity(format!("{} nicht anlegbar: {e}", path.display())))?;
+            .map_err(|e| Error::Identity(format!("{} cannot be created: {e}", path.display())))?;
         f.write_all(
             format!(
                 "{json:#}
@@ -125,7 +125,7 @@ impl Identity {
             )
             .as_bytes(),
         )
-        .map_err(|e| Error::Identity(format!("{} nicht schreibbar: {e}", path.display())))
+        .map_err(|e| Error::Identity(format!("{} cannot be written: {e}", path.display())))
     }
 
     /// Host ID as 16 lowercase hex characters, as the scanner lists it.
@@ -137,9 +137,9 @@ impl Identity {
     pub fn load(path: impl AsRef<Path>) -> Result<Identity, Error> {
         let path = path.as_ref();
         let text = std::fs::read_to_string(path)
-            .map_err(|e| Error::Identity(format!("{} nicht lesbar: {e}", path.display())))?;
+            .map_err(|e| Error::Identity(format!("{} cannot be read: {e}", path.display())))?;
         let raw: Raw = serde_json::from_str(&text)
-            .map_err(|e| Error::Identity(format!("{} ungültig: {e}", path.display())))?;
+            .map_err(|e| Error::Identity(format!("{} invalid: {e}", path.display())))?;
         Identity::from_raw(raw)
     }
 
@@ -147,7 +147,7 @@ impl Identity {
     /// `identity` part of an app backup.
     pub fn from_value(v: &Value) -> Result<Identity, Error> {
         let raw =
-            Raw::deserialize(v).map_err(|e| Error::Identity(format!("Kennung ungültig: {e}")))?;
+            Raw::deserialize(v).map_err(|e| Error::Identity(format!("identity invalid: {e}")))?;
         Identity::from_raw(raw)
     }
 

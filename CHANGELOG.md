@@ -5,6 +5,10 @@ release notes, which the app also shows in its update note.
 
 ## Unreleased
 
+- English user interface. Onyxscan follows the system's language (German on a German system,
+  English otherwise); the settings can fix it to Deutsch or English, and the windows switch at
+  once. The installer speaks English or German too. File name patterns also accept `{date}` and
+  `{time}`. The command-line tool speaks English; its German option names still work.
 - In-app updates: Onyxscan looks for a new version at start and once a day (can be turned off) and
   installs it only on a click. Updates are signed; a changed download is refused. Before
   installing, the app's files are copied to `backups/vor-update-…`, and never while a scan runs or

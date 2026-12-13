@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use onyxscan_net::fake::FakeScanner;
 use onyxscan_net::{Error, Identity, pair};
+use onyxscan_proto::users::ListError;
 use serde_json::{Value, json};
 
 const OTHER: &str = "aaaaaaaaaaaaaaaa";
@@ -156,7 +157,10 @@ async fn list_without_select_is_refused_before_pairing() {
     let (ep, h) = FakeScanner::start().await;
     h.initial_list(json!({"conn_user":{"users":[]},"profiles":[],"version":3}));
     let e = pair(ep, &identity(), |_| Ok(())).await.unwrap_err();
-    assert!(matches!(e, Error::List(_)), "{e:?}");
+    assert!(
+        matches!(e, Error::UserList(ListError::MissingSelect)),
+        "{e:?}"
+    );
     assert!(!h.control_cmds().contains(&(0x11, None)));
 }
 
@@ -192,8 +196,11 @@ async fn borrowed_identity_is_refused_before_pairing() {
     l["conn_user"]["users"][0]["host_id"] = json!(me_hex());
     h.initial_list(l.clone());
     let e = pair(ep, &identity(), |_| Ok(())).await.unwrap_err();
-    assert!(matches!(e, Error::List(_)), "{e:?}");
-    assert!(e.to_string().contains("anderen Computer"), "{e}");
+    assert!(
+        matches!(e, Error::UserList(ListError::ForeignHost)),
+        "{e:?}"
+    );
+    assert!(e.to_string().contains("another computer"), "{e}");
     assert!(
         !h.control_cmds().contains(&(0x11, None)),
         "pairing never started"
@@ -204,7 +211,7 @@ async fn borrowed_identity_is_refused_before_pairing() {
 #[test]
 fn list_rejected_message_names_likely_causes() {
     let m = Error::ListRejected(0xffff_ffff).to_string();
-    assert!(m.contains("zu viele Benutzer"), "{m}");
+    assert!(m.contains("too many users"), "{m}");
 }
 
 #[tokio::test]

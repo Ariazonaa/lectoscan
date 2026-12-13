@@ -83,7 +83,7 @@ pub(crate) fn local_ip(ep: &Endpoint) -> Result<Ipv4Addr, Error> {
         .map_err(Error::Unreachable)?;
     match s.local_addr().map_err(Error::Unreachable)? {
         SocketAddr::V4(a) => Ok(*a.ip()),
-        SocketAddr::V6(_) => Err(Error::Protocol("keine lokale IPv4-Adresse".into())),
+        SocketAddr::V6(_) => Err(Error::Protocol("no local IPv4 address".into())),
     }
 }
 
@@ -288,7 +288,7 @@ impl Session {
     fn ch(&mut self) -> Result<&mut ScanChannel, Error> {
         self.ch
             .as_mut()
-            .ok_or_else(|| Error::Protocol("Kanal nicht verbunden".into()))
+            .ok_or_else(|| Error::Protocol("channel not connected".into()))
     }
 
     async fn ensure_channel(&mut self) -> Result<(), Error> {
@@ -311,7 +311,7 @@ impl Session {
             .ch()?
             .cmd(&cdb::request_sense(), 18, &[], CMD_T)
             .await?;
-        parse_sense(&r.data).ok_or_else(|| Error::Protocol("Sense-Daten unlesbar".into()))
+        parse_sense(&r.data).ok_or_else(|| Error::Protocol("sense data unreadable".into()))
     }
 
     /// A setup command that must succeed.
@@ -395,14 +395,14 @@ impl Session {
                 let want = [u8::from(i == 1), chunk[i]];
                 if r.data.get(..2) != Some(&want[..]) {
                     return Err(Error::Protocol(format!(
-                        "unerwarteter Abschnittskopf {:02x?} statt {want:02x?}",
+                        "unexpected chunk header {:02x?} instead of {want:02x?}",
                         r.data.get(..2).unwrap_or_default()
                     )));
                 }
                 jpeg[i].extend_from_slice(&r.data[2..]);
                 chunk[i] = chunk[i]
                     .checked_add(1)
-                    .ok_or_else(|| Error::Protocol("zu viele Bildabschnitte".into()))?;
+                    .ok_or_else(|| Error::Protocol("too many image chunks".into()))?;
                 if r.status == 0 {
                     continue;
                 }
@@ -432,7 +432,7 @@ impl Session {
                     // status 0 but no usable size: take it from the JPEG itself
                     _ => {
                         let size = onyxscan_proto::image::jpeg_size(&jpeg[i]).ok_or_else(|| {
-                            Error::Protocol("Bildgröße fehlt in Bildinfo und JPEG".into())
+                            Error::Protocol("image size missing in image info and JPEG".into())
                         })?;
                         info[i] = Some(size);
                     }

@@ -39,10 +39,12 @@ onyxscan scan                 # once, started from the PC (color, 300 dpi, both 
 onyxscan listen               # wait for the Scan button on the panel, scan, repeat (Ctrl+C ends)
 onyxscan status               # paper loaded? button pressed?
 onyxscan find                 # search the network for scanners
+onyxscan users                # users and profiles on the scanner (read only)
 ```
 
-Options for `scan` and `listen`: `--dpi 150|300|600` (all tested on the iX1600), `--einseitig`
-(front side only), `--grau` (8-bit greyscale JPEGs: the scanner sends color, the PC converts).
+Options for `scan` and `listen`: `--dpi 150|300|600` (all tested on the iX1600), `--front-only`
+(front side only), `--gray` (8-bit grayscale JPEGs: the scanner sends color, the PC converts). The
+older German names `--einseitig`, `--grau` and `liste` still work.
 
 Common options go **before** the command, e.g. `onyxscan --ip 192.0.2.41 scan`:
 `--out <dir>` (default `captures/cli`), `--identity <file>`, `--ip <address>`.

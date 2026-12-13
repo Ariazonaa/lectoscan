@@ -109,7 +109,7 @@ pub fn command(dev: &Dev, action: &str, n: u32, text: &str) -> Result<(), String
             h.set_selected(&own_host()?);
             h.set_profiles(serde_json::json!([]));
         }
-        other => return Err(format!("unbekannt: {other}")),
+        other => return Err(format!("unknown action: {other}")),
     }
     Ok(())
 }

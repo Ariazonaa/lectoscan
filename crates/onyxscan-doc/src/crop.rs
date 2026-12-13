@@ -28,10 +28,10 @@ pub struct Paper {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CropError {
     /// The JPEG could not be read.
-    #[error("Bild nicht lesbar: {0}")]
+    #[error("image unreadable: {0}")]
     Decode(String),
     /// The cut-out could not be written as JPEG.
-    #[error("Bild nicht speicherbar: {0}")]
+    #[error("image cannot be encoded: {0}")]
     Encode(String),
 }
 

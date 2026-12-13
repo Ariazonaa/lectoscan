@@ -7,6 +7,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::i18n::tf;
+
 /// `C:\Program Files (x86)\PFU\ScanSnap\Home` (from `%ProgramFiles(x86)%`).
 pub fn default_dir() -> PathBuf {
     let base = std::env::var_os("ProgramFiles(x86)")
@@ -54,20 +56,14 @@ pub fn end_in(dir: &Path) -> Result<usize, String> {
             }
         }
         if !refused.is_empty() {
-            return Err(format!(
-                "ScanSnap Home ließ sich nicht ganz beenden: {}",
-                refused.join(", ")
-            ));
+            return Err(tf("ssh.not_ended", &[("programs", &refused.join(", "))]));
         }
     }
     let left = running_in(dir);
     if left.is_empty() {
         Ok(ended)
     } else {
-        Err(format!(
-            "ScanSnap Home startet immer wieder: {}",
-            left.join(", ")
-        ))
+        Err(tf("ssh.restarts", &[("programs", &left.join(", "))]))
     }
 }
 
@@ -119,6 +115,7 @@ mod imp {
     };
 
     use super::{directly_in, forms_of};
+    use crate::i18n::t;
 
     /// Closes a handle when dropped.
     struct Handle(HANDLE);
@@ -206,13 +203,13 @@ mod imp {
         if unsafe { WaitForSingleObject(h.0, 5_000) } == WAIT_OBJECT_0 {
             Ok(())
         } else {
-            Err("endet nicht".into())
+            Err(t("ssh.does_not_end"))
         }
     }
 
     fn plain(e: &std::io::Error) -> String {
         if e.raw_os_error() == Some(5) {
-            return "keine Rechte".into();
+            return t("ssh.no_rights");
         }
         let text = e.to_string();
         match text.find(" (os error") {
@@ -226,12 +223,14 @@ mod imp {
 mod imp {
     use std::path::Path;
 
+    use crate::i18n::t;
+
     pub fn processes_in(_dir: &Path) -> Vec<(u32, String)> {
         Vec::new()
     }
 
     pub fn terminate(_pid: u32) -> Result<(), String> {
-        Err("nur unter Windows".into())
+        Err(t("ssh.windows_only"))
     }
 }
 

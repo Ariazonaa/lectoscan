@@ -17,6 +17,8 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["sync", "time", "rt"] }
 time = { version = "0.3", features = ["local-offset"] }
 dirs = "6"
+# the system language, for the "auto" language setting
+sys-locale = "0.3"
 
 [target.'cfg(windows)'.dependencies]
 # finding and ending ScanSnap Home's programs

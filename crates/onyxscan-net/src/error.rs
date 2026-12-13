@@ -1,32 +1,37 @@
+use std::fmt;
 use std::io;
 
 use onyxscan_proto::scsi::Sense;
+use onyxscan_proto::users::ListError;
 
 /// Everything that can go wrong talking to the scanner.
+///
+/// The texts are plain English for logs and the command-line tool; the app shows its own
+/// translated message for each variant.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// An operation did not finish in time; names what.
-    #[error("Zeitüberschreitung: {0}")]
-    Timeout(&'static str),
+    #[error("timeout: {0}")]
+    Timeout(Step),
     /// Connecting or talking to the scanner failed at socket level.
-    #[error("Scanner nicht erreichbar: {0}")]
+    #[error("scanner unreachable: {0}")]
     Unreachable(io::Error),
     /// The scanner did not accept our registration.
     #[error(
-        "Scanner ist belegt oder antwortet nicht auf die Anmeldung: ScanSnap Home beenden und erneut versuchen"
+        "scanner is busy or does not answer the registration: quit ScanSnap Home and try again"
     )]
     Busy,
     /// Our host is not the one selected on the touch panel (registration error fffffff9).
-    #[error("Onyxscan ist am Scanner nicht ausgewählt: am Display den Benutzer „Onyxscan“ wählen")]
+    #[error("Onyxscan is not selected on the scanner: select the user \"Onyxscan\" on the panel")]
     NotSelected,
     /// The scanner refused a request.
-    #[error("Scanner lehnt ab: {0}")]
+    #[error("scanner refuses: {0}")]
     Rejected(String),
     /// No paper in the feeder.
-    #[error("Kein Papier im Einzug")]
+    #[error("no paper in the feeder")]
     FeederEmpty,
     /// A scan stopped after at least one complete sheet; `pages` holds the sheets that are done.
-    #[error("Scan nach {} Seiten abgebrochen: {cause}", .pages.len())]
+    #[error("scan stopped after {} pages: {cause}", .pages.len())]
     Partial {
         /// Pages of the complete sheets.
         pages: Vec<crate::Page>,
@@ -35,28 +40,70 @@ pub enum Error {
     },
     /// The scanner reported a SCSI error.
     #[error(
-        "{} (Sense {}/{:02x}/{:02x})",
-        .0.description().unwrap_or("Scanner meldet Fehler"),
+        "{} (sense {}/{:02x}/{:02x})",
+        .0.description().unwrap_or("scanner reports an error"),
         .0.key,
         .0.asc,
         .0.ascq
     )]
     Scanner(Sense),
     /// Unexpected bytes or an unusable channel.
-    #[error("Protokollfehler: {0}")]
+    #[error("protocol error: {0}")]
     Protocol(String),
     /// The scanner refused the user list (code from bytes 8..12 of its reply).
     #[error(
-        "Scanner lehnt die Benutzerliste ab (Code {0:08x}); mögliche Ursachen: zu viele Benutzer am Scanner, Name zu lang"
+        "scanner refuses the user list (code {0:08x}); possible causes: too many users on the scanner, name too long"
     )]
     ListRejected(u32),
-    /// The user list from the scanner cannot be extended safely.
-    #[error("Benutzerliste unbrauchbar: {0}")]
+    /// The user list from the scanner is unusable (no JSON, not UTF-8).
+    #[error("user list unusable: {0}")]
     List(String),
+    /// The user list cannot be extended safely; nothing was written.
+    #[error("user list unusable: {0}")]
+    UserList(ListError),
     /// The backup of the user list could not be stored; nothing was changed.
-    #[error("Sicherung der Benutzerliste fehlgeschlagen, nichts geändert: {0}")]
+    #[error("backup of the user list failed, nothing changed: {0}")]
     Backup(String),
     /// The identity file is missing or malformed.
-    #[error("Kennung unbrauchbar: {0}")]
+    #[error("identity unusable: {0}")]
     Identity(String),
+}
+
+/// What took too long, for [`Error::Timeout`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// Opening the TCP connection.
+    Connect,
+    /// The scanner's greeting after connecting.
+    Greeting,
+    /// Sending a control command.
+    SendControl,
+    /// Sending a SCSI command on the scan channel.
+    SendScsi,
+    /// The reply to a SCSI command.
+    ScsiReply,
+    /// The reply to reading the user list.
+    UserListReply,
+    /// The reply to the start of pairing.
+    PairingReply,
+    /// The reply to writing the user list.
+    WriteListReply,
+    /// Closing the scan session.
+    CloseSession,
+}
+
+impl fmt::Display for Step {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Step::Connect => "connecting",
+            Step::Greeting => "scanner greeting",
+            Step::SendControl => "sending the control command",
+            Step::SendScsi => "sending the SCSI command",
+            Step::ScsiReply => "reply to a SCSI command",
+            Step::UserListReply => "reply to the user list",
+            Step::PairingReply => "reply to the start of pairing",
+            Step::WriteListReply => "reply to writing the user list",
+            Step::CloseSession => "closing the scan session",
+        })
+    }
 }
