@@ -251,9 +251,14 @@ fn show_quick(app: &AppHandle) {
 async fn on_button(app: &AppHandle) {
     let core = app.state::<AppState>().core.clone();
     set_scanning(app, true);
+    let before = core.settings().profile;
     let result = core.scan(Trigger::Button).await;
     set_scanning(app, false);
     let s = core.settings();
+    if s.profile != before {
+        // the scan took the profile chosen on the scanner's panel: the profile bar follows
+        let _ = app.emit("settings-changed", &s);
+    }
     match s.after_button {
         AfterButton::MainWindow => {
             to_main(app, result);
@@ -330,7 +335,12 @@ async fn watch(app: AppHandle) {
         loop {
             match core.button_pressed().await {
                 Ok(true) => on_button(&app).await,
-                Ok(false) => tokio::time::sleep(onyxscan_net::DEFAULT_POLL).await,
+                Ok(false) => {
+                    // profiles changed or a new session: bring the scanner's panel in line
+                    // (writing closes the session; the next poll then connects again)
+                    core.sync_panel().await;
+                    tokio::time::sleep(onyxscan_net::DEFAULT_POLL).await;
+                }
                 Err(_) => break,
             }
         }

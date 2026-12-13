@@ -5,6 +5,15 @@ release notes, which the app also shows in its update note.
 
 ## Unreleased
 
+- The profiles appear on the scanner's touch panel, in the app's order, with their names,
+  resolution, colour and sides, and the panel's Scan button scans with the profile chosen there
+  (it becomes the active one in the main window too; if the scanner cannot tell, the active one is
+  used as before). Onyxscan writes them after changes (a few seconds after the last edit, never
+  during a scan) and when it connects and the panel shows something else, only while Onyxscan is
+  the user selected on the panel, with a backup of the scanner's user list first; other users'
+  profiles stay as they are. "Write the profile again" writes all of them. New setting "Show
+  profiles on the scanner's panel" (on); off, the panel shows only "Onyxscan" as before. Each
+  profile keeps its own ID on the panel when it is renamed or moved.
 - Command line: `onyxscan panel write <name>[:<dpi>:<color|gray>:<both|front>] ...` puts several
   Onyxscan profiles on the scanner's touch panel (backup of the user list first; other users'
   profiles stay as they are), `onyxscan panel current` shows the profile selected on the panel.

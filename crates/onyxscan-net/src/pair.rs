@@ -123,6 +123,25 @@ pub async fn pair(
     write_list(ep, id, on_backup, &build).await
 }
 
+/// Pairs like [`pair`], but when Onyxscan is the user selected on the panel its profiles become
+/// `profiles` (as [`write_profiles`] writes them) instead of the single one; otherwise only the
+/// user entry is written, as [`pair`] does. `profiles` must not be empty.
+pub async fn pair_with_profiles(
+    ep: Endpoint,
+    id: &Identity,
+    profiles: &[PanelProfile],
+    on_backup: impl FnOnce(&str) -> Result<(), Error>,
+) -> Result<PairReport, Error> {
+    let build = |cur: &Value, me: &OwnUser| {
+        if selected_host(cur) == Some(me.host_id_hex) {
+            build_panel_list(cur, me, profiles, None).map_err(list_error)
+        } else {
+            build_list(cur, me, None).map_err(Error::UserList)
+        }
+    };
+    write_list(ep, id, on_backup, &build).await
+}
+
 /// `NotSelected` from the list builder is the same situation as the scanner's `fffffff9`.
 fn list_error(e: ListError) -> Error {
     match e {

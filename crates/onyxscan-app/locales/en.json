@@ -73,7 +73,10 @@
 
   "profiles.choose": "Choose a profile",
   "profiles.title": "Profiles",
-  "profiles.hint": "Choose one at the bottom of the main window. The scanner's Scan button uses the one chosen last.",
+  "profiles.hint": "Choose one at the bottom of the main window or on the scanner's panel.",
+  "profiles.hint_off": "Choose one at the bottom of the main window. The scanner's Scan button uses the one chosen last.",
+  "profiles.on_panel": "Show profiles on the scanner's panel",
+  "profiles.on_panel_hint": "The scanner's Scan button then uses the profile chosen on its panel. Off: the panel shows only “Onyxscan”, and the Scan button uses the profile chosen here last.",
   "settings.ocr_lang.missing": "Windows has no text recognition installed for {languages}. To add it, open Windows PowerShell as administrator and enter:",
   "profiles.active": "active",
   "profiles.edit": "Edit",

@@ -73,7 +73,10 @@
 
   "profiles.choose": "Vorlage wählen",
   "profiles.title": "Vorlagen",
-  "profiles.hint": "Unten im Hauptfenster wählen. Die Scan-Taste am Gerät nimmt die zuletzt gewählte.",
+  "profiles.hint": "Unten im Hauptfenster oder am Scanner-Display wählen.",
+  "profiles.hint_off": "Unten im Hauptfenster wählen. Die Scan-Taste am Gerät nimmt die zuletzt gewählte.",
+  "profiles.on_panel": "Vorlagen am Scanner-Display anzeigen",
+  "profiles.on_panel_hint": "Die Scan-Taste am Gerät nimmt dann die Vorlage, die am Display gewählt ist. Aus: Am Display steht nur „Onyxscan“, die Scan-Taste nimmt die zuletzt hier gewählte Vorlage.",
   "settings.ocr_lang.missing": "Windows fehlt die Texterkennung für {languages}. Nachinstallieren: Windows PowerShell als Administrator öffnen und das hier eingeben:",
   "profiles.active": "aktiv",
   "profiles.edit": "Bearbeiten",

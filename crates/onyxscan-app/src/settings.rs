@@ -87,8 +87,13 @@ pub struct Settings {
     /// Scan profiles in the order shown (see [`crate::profiles`]); empty only in files written
     /// before profiles existed, filled by [`Settings::ensure_profiles`].
     pub profiles: Vec<Profile>,
-    /// Id of the active profile: chosen last in the main window, used by the panel's Scan button.
+    /// Id of the active profile: chosen last in the main window or on the scanner's panel, used
+    /// by the panel's Scan button.
     pub profile: String,
+    /// Show the profiles on the scanner's touch panel: all of them are written there, and the
+    /// panel's Scan button scans with the one chosen on the panel. Off: only the single profile
+    /// "Onyxscan", and the Scan button uses the active profile.
+    pub panel_profiles: bool,
 }
 
 impl Default for Settings {
@@ -120,6 +125,7 @@ impl Default for Settings {
             language: Language::Auto,
             profiles: Vec::new(),
             profile: String::new(),
+            panel_profiles: true,
         }
     }
 }
@@ -340,6 +346,7 @@ mod tests {
         assert!(s.drop_blank);
         assert!(s.update_check);
         assert_eq!(s.language, Language::Auto);
+        assert!(s.panel_profiles);
     }
 
     fn dir(tag: &str) -> PathBuf {
@@ -380,6 +387,7 @@ mod tests {
         // added later: their defaults
         assert!(s.update_check);
         assert_eq!(s.language, Language::Auto);
+        assert!(s.panel_profiles);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -599,6 +607,34 @@ mod tests {
         assert_eq!(v["profiles"][1]["format"], "tiff");
         assert_eq!(v["profiles"][1]["ocr"], false);
         assert_eq!(v["profiles"][0]["name"], "Brief");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn panel_ids_and_the_panel_switch_load_value_by_value() {
+        let d = dir("panel");
+        std::fs::write(
+            d.join("settings.json"),
+            r#"{"panel_profiles": false, "profile": "p1", "profiles": [
+                {"id": "p1", "name": "Brief", "panel_id": "99998888777766665555444433332222"},
+                {"id": "p2", "name": "Alt"},
+                {"id": "p3", "name": "Kaputt", "panel_id": 17, "dpi": 600}
+            ]}"#,
+        )
+        .unwrap();
+        let s = Settings::load(&d);
+        assert!(!s.panel_profiles);
+        let ids: Vec<&str> = s.profiles.iter().map(|p| p.panel_id.as_str()).collect();
+        assert_eq!(ids, ["99998888777766665555444433332222", "", ""]);
+        assert_eq!(
+            s.profiles[2].dpi, 600,
+            "a broken panel ID costs only that value"
+        );
+        s.save(&d).unwrap();
+        assert_eq!(Settings::load(&d), s);
+        // not a boolean: the default (on)
+        std::fs::write(d.join("settings.json"), r#"{"panel_profiles": "ja"}"#).unwrap();
+        assert!(Settings::load(&d).panel_profiles);
         let _ = std::fs::remove_dir_all(&d);
     }
 

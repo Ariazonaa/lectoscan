@@ -552,6 +552,8 @@ function renderSettings() {
   if (!s) return;
   $('updateCheck').checked = s.update_check;
   $('autostart').checked = s.autostart;
+  $('panelProfiles').checked = s.panel_profiles !== false;
+  $('profilesHint').textContent = s.panel_profiles !== false ? T('profiles.hint') : T('profiles.hint_off');
   renderProfileList();
   if (document.activeElement !== $('language')) $('language').value = s.language || 'auto';
   const box = $('modes');
@@ -1102,6 +1104,7 @@ function wire() {
   $('toSettings').onclick = openSettings;
   $('back').onclick = () => { ui.view = 'main'; render(); };
   $('autostart').onchange = () => saveSettings({ autostart: $('autostart').checked });
+  $('panelProfiles').onchange = () => saveSettings({ panel_profiles: $('panelProfiles').checked });
   $('ocrMain').onchange = () => saveSettings({ ocr: $('ocrMain').checked });
   $('language').onchange = () => {
     // the window reloads in the new language: come back to the settings
@@ -1189,6 +1192,13 @@ async function start() {
   await listen('pages-added', (e) => { if (ui.view !== 'main') ui.view = 'main'; addPages(e.payload); });
   await listen('start-scan', () => { ui.view = 'main'; doScan(); });
   await listen('update-available', (e) => { ui.update = e.payload; render(); });
+  // a button scan took the profile chosen on the scanner's panel: the profile bar follows
+  await listen('settings-changed', async (e) => {
+    ui.settings = e.payload;
+    await refreshName(false);
+    renderSettings();
+    render();
+  });
   await listen('update-progress', (e) => { ui.updateProgress = e.payload; render(); });
   // listening now: scans that came while the window was closed, a scan asked for from the tray
   const waiting = await invoke('main_ready');

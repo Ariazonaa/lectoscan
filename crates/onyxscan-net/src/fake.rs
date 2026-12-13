@@ -67,6 +67,8 @@ struct State {
     max_scan: usize,
     pairing: bool,
     reject_list: bool,
+    /// Answers 0x0200 with an error (see [`FakeHandle::reject_selected_profile`]).
+    reject_selected: bool,
     list_delay: Option<Duration>,
     fail_read_after_write: bool,
     list_written: bool,
@@ -141,6 +143,7 @@ impl FakeScanner {
             max_scan: 0,
             pairing: false,
             reject_list: false,
+            reject_selected: false,
             list_delay: None,
             fail_read_after_write: false,
             list_written: false,
@@ -319,6 +322,10 @@ impl FakeHandle {
     pub fn reject_list(&self) {
         lock(&self.state).reject_list = true;
     }
+    /// Answers 0x0200 (the profile selected on the panel) with `ffffffff`.
+    pub fn reject_selected_profile(&self) {
+        lock(&self.state).reject_selected = true;
+    }
     /// After a successful 0x0110, every 0x0100 fails (`ffffffff`).
     pub fn fail_list_read_after_write(&self) {
         lock(&self.state).fail_read_after_write = true;
@@ -447,6 +454,9 @@ async fn list_call(st: &Shared, sub: u16, f: &[u8]) -> Option<Vec<u8>> {
     match sub {
         0x0200 => {
             let g = lock(st);
+            if g.reject_selected {
+                return Some(error_frame(0xffff_ffff));
+            }
             let profiles: Vec<Value> = panel_profile(&g).into_iter().collect();
             let v = json!({"profiles": profiles, "version": g.list["version"].clone()});
             drop(g);

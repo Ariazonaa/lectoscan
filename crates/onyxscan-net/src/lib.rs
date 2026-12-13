@@ -17,7 +17,9 @@ pub use identity::{HOST_PORT, Identity};
 pub use onyxscan_proto::scsi::Inquiry;
 pub use onyxscan_proto::users::{PanelProfile, SelectedProfile, panel_prof_id};
 pub use onyxscan_proto::{ScanMode, ScanSettings};
-pub use pair::{PairReport, pair, read_users, selected_profile, write_profiles};
+pub use pair::{
+    PairReport, pair, pair_with_profiles, read_users, selected_profile, write_profiles,
+};
 pub use session::{Page, Session, Trigger};
 pub use transport::{Endpoint, ScanChannel, control, reachable};
 pub use watch::{DEFAULT_POLL, wait_for_button};

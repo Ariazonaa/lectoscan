@@ -136,7 +136,7 @@
 
       <section class="card wide">
         <h2 data-i18n="profiles.title"></h2>
-        <div class="hint" data-i18n="profiles.hint"></div>
+        <div class="hint" id="profilesHint" data-i18n="profiles.hint"></div>
         <div class="ocrlang" id="ocrLang" hidden>
           <div class="hint" id="ocrLangText"></div>
           <code class="cmd" id="ocrLangCmd"></code>
@@ -147,6 +147,8 @@
           <button type="button" class="outline" id="importBtn" data-i18n="import.button"></button>
           <span class="muted" id="importMsg"></span>
         </div>
+        <label class="check" style="margin-top:14px"><input type="checkbox" id="panelProfiles"><span data-i18n="profiles.on_panel"></span></label>
+        <div class="hint" data-i18n="profiles.on_panel_hint"></div>
       </section>
 
       <section class="card">

@@ -11,7 +11,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use onyxscan_doc::{PdfPage, TextLine, write_pdf};
-use onyxscan_net::{Endpoint, Error, Identity, Inquiry, Page, ScanSettings, Session, Trigger};
+use onyxscan_net::{
+    Endpoint, Error, Identity, Inquiry, Page, PanelProfile, ScanSettings, Session, Trigger,
+};
 use onyxscan_proto::scsi::Side;
 use serde::Serialize;
 
@@ -20,6 +22,7 @@ use crate::diag::{self, Environment, Log, folder_name};
 use crate::files::{NumberedName, file_name_with, numbered_stems, write_new, write_unique};
 use crate::i18n::{self, Lang, t, tf};
 use crate::messages::net_error;
+use crate::panel;
 use crate::profiles::{Format, Profile, new_id};
 use crate::scansnap_profiles::{self, ImportError, Imported, Note};
 use crate::settings::Settings;
@@ -142,6 +145,37 @@ pub struct ScanResult {
     pub profile: String,
 }
 
+/// What [`Core::sync_panel`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PanelSync {
+    /// Nothing to do.
+    Idle,
+    /// The profiles changed a moment ago: written once the changes stop.
+    Waiting,
+    /// The panel shows the profiles already; nothing written.
+    InSync,
+    /// Onyxscan is not the user selected on the panel; nothing written.
+    NotSelected,
+    /// Written. The session was closed for it; the next connect opens a new one.
+    Written,
+    /// Reading or writing failed, with the reason in English (as logged). The same profiles are
+    /// not tried again until they change.
+    Failed(String),
+}
+
+/// The app's profiles on the scanner's panel (see [`Core::sync_panel`]).
+#[derive(Debug, Default)]
+struct PanelState {
+    /// When the profiles last changed, while not written yet.
+    changed: Option<Instant>,
+    /// The user list read when the session opened: compared once with the profiles.
+    seen: Option<serde_json::Value>,
+    /// The profiles the panel shows, as last written or found there.
+    shown: Option<Vec<PanelProfile>>,
+    /// Profiles whose writing failed: not tried again until they change.
+    failed: Option<Vec<PanelProfile>>,
+}
+
 /// Result of pairing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PairOutcome {
@@ -189,6 +223,10 @@ pub struct Core {
     device: Mutex<Option<Inquiry>>,
     /// The connection state seen last, to log changes only.
     last_conn: Mutex<Option<Connection>>,
+    /// The profiles on the scanner's panel.
+    panel: Mutex<PanelState>,
+    /// How long profile changes must rest before they are written to the panel.
+    panel_delay: Duration,
 }
 
 /// A ScanSnap Home profile offered for import, with what differs as text in the active language.
@@ -207,6 +245,12 @@ const PROBE_WAIT: Duration = Duration::from_millis(1500);
 /// A scanner that does not answer at its remembered address is mostly asleep, not moved: look
 /// for a new address only this often.
 const SEARCH_EVERY: Duration = Duration::from_secs(30);
+/// Several quick profile edits are written to the panel together, this long after the last one.
+const PANEL_DELAY: Duration = Duration::from_secs(3);
+/// Longest wait for the scanner to name the profile chosen on its panel.
+const PANEL_WAIT: Duration = Duration::from_secs(5);
+/// Longest wait for the user list while comparing it with the profiles.
+const LIST_WAIT: Duration = Duration::from_secs(10);
 
 /// Whether it is time to search the network again (see [`SEARCH_EVERY`]).
 fn search_due(last: Option<Instant>, now: Instant) -> bool {
@@ -312,6 +356,12 @@ impl Core {
             // an update from a version without profiles: keep the ids from now on
             let _ = settings.save(&dirs.base);
         }
+        if let Ok(id) = Identity::load(dirs.identity())
+            && panel::assign_ids(&mut settings.profiles, &id.prof_id)
+        {
+            // the panel IDs are given once and kept from now on
+            let _ = settings.save(&dirs.base);
+        }
         let log = Arc::new(Log::new(dirs.base.join("logs")));
         log.protect_path(&dirs.base);
         protect_folders(&log, &settings);
@@ -332,7 +382,16 @@ impl Core {
             log,
             device: Mutex::new(None),
             last_conn: Mutex::new(None),
+            panel: Mutex::new(PanelState::default()),
+            panel_delay: PANEL_DELAY,
         }
+    }
+
+    /// Writes profile changes to the panel `d` after the last one instead of the usual three
+    /// seconds (tests).
+    pub fn with_panel_delay(mut self, d: Duration) -> Core {
+        self.panel_delay = d;
+        self
     }
 
     /// The app's log (see [`crate::diag`]).
@@ -399,16 +458,46 @@ impl Core {
             }
         }
         s.sync_active();
-        self.store_settings(s)
+        self.store_settings(s).map(|_| ())
     }
 
-    fn store_settings(&self, s: Settings) -> Result<(), String> {
+    /// The identity's profile ID, if this PC is paired.
+    fn identity_prof_id(&self) -> Option<String> {
+        Identity::load(self.dirs.identity())
+            .ok()
+            .map(|id| id.prof_id)
+    }
+
+    /// Checks and stores `s`; returns it as stored. Panel IDs are the core's own: a profile
+    /// without one keeps the one it has now, new profiles get one (see [`panel::assign_ids`]).
+    /// When this changes what the panel should show, the panel is written soon (see
+    /// [`sync_panel`](Self::sync_panel)).
+    fn store_settings(&self, mut s: Settings) -> Result<Settings, String> {
         check_settings(&s)?;
+        let old = self.settings();
+        for p in s.profiles.iter_mut().filter(|p| p.panel_id.is_empty()) {
+            if let Some(q) = old.profiles.iter().find(|q| q.id == p.id) {
+                p.panel_id = q.panel_id.clone();
+            }
+        }
+        let ident = self.identity_prof_id();
+        if let Some(ident) = &ident {
+            panel::assign_ids(&mut s.profiles, ident);
+        }
         protect_folders(&self.log, &s);
         s.save(&self.dirs.base)
             .map_err(|e| tf("error.settings_not_saved", &[("error", &e.to_string())]))?;
-        *self.settings.lock().unwrap_or_else(|p| p.into_inner()) = s;
-        Ok(())
+        *self.settings.lock().unwrap_or_else(|p| p.into_inner()) = s.clone();
+        if let Some(ident) = &ident
+            && panel::wanted(&old, ident) != panel::wanted(&s, ident)
+        {
+            self.panel_state().changed = Some(Instant::now());
+        }
+        Ok(s)
+    }
+
+    fn panel_state(&self) -> std::sync::MutexGuard<'_, PanelState> {
+        self.panel.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     /// Changes the settings with `f` and stores them; returns them.
@@ -418,8 +507,7 @@ impl Core {
     ) -> Result<Settings, String> {
         let mut s = self.settings();
         f(&mut s)?;
-        self.store_settings(s.clone())?;
-        Ok(s)
+        self.store_settings(s)
     }
 
     /// Makes the profile `id` the active one (the next scan and the panel's Scan button use it).
@@ -449,9 +537,14 @@ impl Core {
                 .iter_mut()
                 .find(|q| !p.id.is_empty() && q.id == p.id)
             {
-                Some(q) => *q = p.clone(),
+                Some(q) => {
+                    // the panel ID stays the profile's own, whatever the window sends
+                    p.panel_id = q.panel_id.clone();
+                    *q = p.clone();
+                }
                 None => {
                     p.id = new_id();
+                    p.panel_id.clear();
                     s.profiles.push(p.clone());
                 }
             }
@@ -528,6 +621,7 @@ impl Core {
             .into_iter()
             .map(|mut p| {
                 p.id = new_id();
+                p.panel_id.clear();
                 if p.name.trim().is_empty() {
                     p.name = t("import.no_name");
                 }
@@ -676,8 +770,13 @@ impl Core {
             self.log.info("session opened (the scanner named no model)");
         }
         *slot = Some(s);
-        let missing = profile_missing(self.endpoint(ip), id).await;
+        let list = read_list(self.endpoint(ip), id).await;
+        let missing = list
+            .as_ref()
+            .is_some_and(|l| selected_without_profile(l, &id.host_id_hex()));
         self.profile_missing.store(missing, Ordering::SeqCst);
+        // compared with the profiles by the next sync_panel
+        self.panel_state().seen = list;
         self.open_state()
     }
 
@@ -776,6 +875,9 @@ impl Core {
                 profile: self.settings().profile,
             };
         };
+        if trigger == Trigger::Button {
+            self.follow_panel().await;
+        }
         let s = self.settings();
         self.log.info(format!(
             "scan started ({}): {}, {} dpi, {}, {}",
@@ -1139,8 +1241,31 @@ impl Core {
             }
             id
         };
+        // a new identity: the profiles get their panel IDs now
+        let _ = self.store_settings(self.settings());
+        let wanted = panel::wanted(&self.settings(), &id.prof_id);
+        let report =
+            onyxscan_net::pair_with_profiles(self.endpoint(ip), &id, &wanted, self.list_backup())
+                .await
+                .map_err(|e| net_error(&e))?;
+        if report.profile_written {
+            let mut p = self.panel_state();
+            p.changed = None;
+            p.failed = None;
+            p.shown = Some(wanted);
+        }
+        if self.fixed.is_none() {
+            let _ = self.set_scanner_ip(ip);
+        }
+        Ok(PairOutcome {
+            profile_written: report.profile_written,
+        })
+    }
+
+    /// Stores the scanner's user list in `backups/` before it is written (pairing, profiles).
+    fn list_backup(&self) -> impl FnOnce(&str) -> Result<(), Error> + use<> {
         let backups = self.dirs.base.join("backups");
-        let report = onyxscan_net::pair(self.endpoint(ip), &id, |json| {
+        move |json| {
             let t = now_local();
             let stem = format!(
                 "benutzerliste-{:04}-{:02}-{:02}",
@@ -1151,15 +1276,153 @@ impl Core {
             write_unique(&backups, &stem, "json", json.as_bytes())
                 .map(|_| ())
                 .map_err(|e| Error::Backup(e.to_string()))
-        })
-        .await
-        .map_err(|e| net_error(&e))?;
-        if self.fixed.is_none() {
-            let _ = self.set_scanner_ip(ip);
         }
-        Ok(PairOutcome {
-            profile_written: report.profile_written,
-        })
+    }
+
+    /// The panel's Scan button was pressed: makes the profile chosen on the panel the active one
+    /// when it is one of ours (0x0200 names it only now, after the press). Otherwise, or when the
+    /// scanner cannot tell, the active profile stays and the log says why.
+    async fn follow_panel(&self) {
+        let s = self.settings();
+        if !s.panel_profiles {
+            return;
+        }
+        let (Ok(id), Some(ip)) = (Identity::load(self.dirs.identity()), self.scanner_ip()) else {
+            return;
+        };
+        let asked = tokio::time::timeout(
+            PANEL_WAIT,
+            onyxscan_net::selected_profile(self.endpoint(ip), &id),
+        )
+        .await;
+        let fallback = |why: String| {
+            self.log.warn(format!(
+                "panel: {why}; scanning with the active profile ({})",
+                profile_place(&s)
+            ));
+        };
+        let chosen = match asked {
+            Ok(Ok(Some(p))) => p,
+            Ok(Ok(None)) => return fallback("the scanner names no chosen profile".to_owned()),
+            Ok(Err(e)) => return fallback(format!("asking for the chosen profile failed: {e}")),
+            Err(_) => return fallback("the scanner did not name the chosen profile".to_owned()),
+        };
+        let ours = s
+            .profiles
+            .iter()
+            .find(|p| !p.panel_id.is_empty() && p.panel_id.eq_ignore_ascii_case(&chosen.prof_id));
+        let Some(p) = ours else {
+            return fallback("the profile chosen on the panel is not one of Onyxscan's".to_owned());
+        };
+        if p.id != s.profile
+            && let Err(e) = self.select_profile(&p.id)
+        {
+            return fallback(format!("choosing the panel's profile failed: {e}"));
+        }
+        self.log.info(format!(
+            "panel: scanning with the profile chosen on the panel ({})",
+            profile_place(&self.settings())
+        ));
+    }
+
+    /// Brings the scanner's panel in line with the profiles: once after a session opened (the
+    /// list read then), and when the profiles changed and then rested for a moment (several
+    /// quick edits give one write). Writes only while Onyxscan is the user selected on the
+    /// panel, never during a scan, and only when the panel shows something else; the user list
+    /// is backed up first. With the panel switch off only the single profile "Onyxscan" is
+    /// written. Call it now and then while connected (the window does it between button polls).
+    pub async fn sync_panel(&self) -> PanelSync {
+        if self.scanning.load(Ordering::SeqCst) {
+            return PanelSync::Idle;
+        }
+        // cheap while nothing is to do: called between button polls
+        let seen = {
+            let mut p = self.panel_state();
+            match p.changed {
+                Some(t) if t.elapsed() < self.panel_delay => return PanelSync::Waiting,
+                Some(_) => p.seen.take(),
+                None => match p.seen.take() {
+                    Some(list) => Some(list),
+                    None => return PanelSync::Idle,
+                },
+            }
+        };
+        let Ok(id) = Identity::load(self.dirs.identity()) else {
+            return PanelSync::Idle;
+        };
+        let mut slot = self.session.lock().await;
+        if self.scanning.load(Ordering::SeqCst) {
+            // a scan waits for the session: come back afterwards
+            self.panel_state().seen = seen;
+            return PanelSync::Idle;
+        }
+        let s = self.settings();
+        let wanted = panel::wanted(&s, &id.prof_id);
+        {
+            let mut p = self.panel_state();
+            p.changed = None;
+            if p.failed.as_ref() == Some(&wanted) {
+                return PanelSync::Idle;
+            }
+            if seen.is_none() && p.shown.as_ref() == Some(&wanted) {
+                return PanelSync::InSync;
+            }
+        }
+        let Some(ip) = self.scanner_ip() else {
+            return PanelSync::Idle;
+        };
+        let list = match seen {
+            Some(list) => list,
+            None => match read_list_within(self.endpoint(ip), &id).await {
+                Ok(list) => list,
+                Err(e) => {
+                    self.log
+                        .warn(format!("panel: reading the user list failed: {e}"));
+                    return PanelSync::Failed(e);
+                }
+            },
+        };
+        if !panel::selected(&list, &id.host_id_hex()) {
+            self.log.info(
+                "panel: profiles not written, Onyxscan is not the user selected on the panel",
+            );
+            return PanelSync::NotSelected;
+        }
+        if panel::shows(&list, &wanted, &id.prof_id, s.panel_profiles) {
+            self.panel_state().shown = Some(wanted);
+            return PanelSync::InSync;
+        }
+        // as pairing: no session of ours while the list is written
+        if let Some(open) = slot.take() {
+            let _ = tokio::time::timeout(CLOSE_LIMIT, open.close()).await;
+        }
+        let written =
+            onyxscan_net::write_profiles(self.endpoint(ip), &id, &wanted, self.list_backup()).await;
+        let mut p = self.panel_state();
+        match written {
+            Ok(_) => {
+                self.profile_missing.store(false, Ordering::SeqCst);
+                self.log.info(format!(
+                    "panel: {} profiles written to the panel",
+                    wanted.len()
+                ));
+                p.failed = None;
+                p.shown = Some(wanted);
+                PanelSync::Written
+            }
+            Err(Error::NotSelected) => {
+                self.log.info(
+                    "panel: profiles not written, Onyxscan is not the user selected on the panel",
+                );
+                PanelSync::NotSelected
+            }
+            Err(e) => {
+                self.log
+                    .error(format!("panel: writing the profiles failed: {e}"));
+                p.failed = Some(wanted);
+                PanelSync::Failed(e.to_string())
+            }
+        }
     }
 
     /// The address in `scanner.json` (unlike [`scanner_ip`](Self::scanner_ip) never the fixed one).
@@ -1364,6 +1627,7 @@ impl Core {
             ),
             format!("Autostart: {}", on(s.autostart)),
             format!("Look for updates: {}", on(s.update_check)),
+            format!("Profiles on the scanner's panel: {}", on(s.panel_profiles)),
             format!(
                 "Scanner address set: {}",
                 yes(self.remembered_ip().is_some())
@@ -1408,16 +1672,18 @@ impl Core {
     }
 }
 
-/// Whether Onyxscan is the user selected on the panel and has no profile there. Reads the user
-/// list once (read only); if it cannot be read, nothing is reported.
-async fn profile_missing(ep: Endpoint, id: &Identity) -> bool {
-    let Ok(text) = onyxscan_net::read_users(ep, id).await else {
-        return false;
-    };
-    let Ok(list) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return false;
-    };
-    selected_without_profile(&list, &id.host_id_hex())
+/// The scanner's user list (read only); `None` if it cannot be read.
+async fn read_list(ep: Endpoint, id: &Identity) -> Option<serde_json::Value> {
+    read_list_within(ep, id).await.ok()
+}
+
+/// The scanner's user list (read only), at most [`LIST_WAIT`]; the error in English for the log.
+async fn read_list_within(ep: Endpoint, id: &Identity) -> Result<serde_json::Value, String> {
+    let text = tokio::time::timeout(LIST_WAIT, onyxscan_net::read_users(ep, id))
+        .await
+        .map_err(|_| "no answer".to_owned())?
+        .map_err(|e| e.to_string())?;
+    serde_json::from_str(&text).map_err(|e| format!("not JSON: {e}"))
 }
 
 /// `list` (as 0x0100 returns it) selects `host_hex` and holds no profile for it.

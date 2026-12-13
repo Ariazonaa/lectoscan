@@ -59,6 +59,9 @@ pub struct Profile {
     pub auto_rotate: bool,
     /// Cut each page to the paper and straighten it.
     pub crop: bool,
+    /// The profile's ID on the scanner's touch panel (32 hex digits), given once and kept when
+    /// the profile is renamed or moved (see [`crate::panel::assign_ids`]); empty until then.
+    pub panel_id: String,
 }
 
 impl Default for Profile {
@@ -77,6 +80,7 @@ impl Default for Profile {
             drop_blank: s.drop_blank,
             auto_rotate: s.auto_rotate,
             crop: s.crop,
+            panel_id: String::new(),
         }
     }
 }
@@ -110,6 +114,7 @@ impl Profile {
             drop_blank: s.drop_blank,
             auto_rotate: s.auto_rotate,
             crop: s.crop,
+            panel_id: String::new(),
         }
     }
 }
