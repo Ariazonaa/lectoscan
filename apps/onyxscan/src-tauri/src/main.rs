@@ -630,15 +630,42 @@ async fn end_scansnap_home(app: AppHandle, st: State<'_, AppState>) -> Result<St
     Ok(lock(&st.view).clone())
 }
 
+/// A scanner that answered the search but that Onyxscan cannot use yet.
+#[derive(Serialize)]
+struct OtherScanner {
+    ip: String,
+    /// Product name, empty for an unknown reply.
+    model: String,
+    /// The reply's tag, e.g. `VENS`.
+    tag: String,
+}
+
+/// Result of the search in the settings: scanners to connect to, and the others.
+#[derive(Serialize)]
+struct SearchResult {
+    found: Vec<String>,
+    other: Vec<OtherScanner>,
+}
+
 #[tauri::command]
-async fn search(st: State<'_, AppState>) -> Result<Vec<String>, String> {
-    Ok(st
+async fn search(st: State<'_, AppState>) -> Result<SearchResult, String> {
+    let (found, other): (Vec<_>, Vec<_>) = st
         .core
-        .search()
+        .search_all()
         .await
-        .iter()
-        .map(Ipv4Addr::to_string)
-        .collect())
+        .into_iter()
+        .partition(|f| f.supported());
+    Ok(SearchResult {
+        found: found.iter().map(|f| f.ip.to_string()).collect(),
+        other: other
+            .into_iter()
+            .map(|f| OtherScanner {
+                ip: f.ip.to_string(),
+                tag: f.reply.tag_text(),
+                model: f.reply.model.unwrap_or_default(),
+            })
+            .collect(),
+    })
 }
 
 #[tauri::command]

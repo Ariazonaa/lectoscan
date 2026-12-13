@@ -579,3 +579,110 @@ fn panel_write_refused_when_not_selected() {
         let _ = std::fs::remove_dir_all(&dir);
     });
 }
+
+fn text(o: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    )
+}
+
+#[test]
+fn find_all_prints_every_reply_redacted_with_a_report_hint() {
+    with_fake(1, |ep, h| {
+        use onyxscan_net::fake::FakeReply;
+        h.answer_as(&[
+            FakeReply::Ix1600,
+            FakeReply::Ix1300,
+            FakeReply::Ix500,
+            FakeReply::Unknown,
+        ]);
+        let dir = temp_dir("find-all");
+        let o = run_with(
+            &ep,
+            &dir.join("id.json"),
+            &dir.join("out"),
+            &["find", "--all"],
+        );
+        let t = text(&o);
+        assert_eq!(o.status.code(), Some(0), "{t}");
+        assert!(
+            t.contains("Probes sent: VENS, ssNR, V2ss. Replies: 4"),
+            "{t}"
+        );
+        assert!(t.contains("ScanSnap iX1600 (ssNR)"), "{t}");
+        assert!(t.contains("ScanSnap iX1300 (VENS, 144-byte reply)"), "{t}");
+        assert!(t.contains("ScanSnap iX500 (VENS, 132-byte reply)"), "{t}");
+        assert!(t.contains("unknown ScanSnap (tag XXXX, 48 bytes)"), "{t}");
+        assert!(t.contains("interface version 6"), "{t}");
+        assert!(t.contains("password set: yes"), "{t}");
+        assert_eq!(t.matches("Onyxscan: supported").count(), 1, "{t}");
+        assert_eq!(t.matches("Onyxscan: not supported yet").count(), 3, "{t}");
+        assert!(
+            t.contains(&format!(
+                "scan port {}, control port {}",
+                ep.scan_port, ep.control_port
+            )),
+            "{t}"
+        );
+        // the fake's serials, device names and MACs never show
+        for secret in [
+            "TEST00000013",
+            "TEST000013",
+            "TEST000005",
+            "0020  00 13",
+            "0020  00 05",
+        ] {
+            assert!(!t.contains(secret), "{secret} in {t}");
+        }
+        assert!(t.contains("issues/new?template=scanner.yml"), "{t}");
+        assert!(t.contains("Support my scanner"), "{t}");
+        // find --all only looks: it remembers nothing
+        assert!(!dir.join("scanner.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    });
+}
+
+#[test]
+fn find_lists_other_models_as_not_supported() {
+    with_fake(1, |ep, h| {
+        use onyxscan_net::fake::FakeReply;
+        let dir = temp_dir("find-other");
+        let id = dir.join("id.json");
+        h.answer_as(&[FakeReply::Ix500]);
+        let o = run_with(&ep, &id, &dir.join("out"), &["find"]);
+        let t = text(&o);
+        assert_eq!(o.status.code(), Some(3), "{t}");
+        assert!(
+            t.contains("127.0.0.1  ScanSnap iX500 (VENS, 132-byte reply): not supported yet"),
+            "{t}"
+        );
+        assert!(t.contains("onyxscan find --all"), "{t}");
+        assert!(!dir.join("scanner.json").exists());
+        // the iX1600 answering too: it is listed first and remembered
+        h.answer_as(&[FakeReply::Ix500, FakeReply::Ix1600]);
+        let o = run_with(&ep, &id, &dir.join("out"), &["find"]);
+        let t = text(&o);
+        assert_eq!(o.status.code(), Some(0), "{t}");
+        assert!(t.starts_with("127.0.0.1  ScanSnap iX1600\n"), "{t}");
+        assert!(dir.join("scanner.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    });
+}
+
+#[test]
+fn find_all_without_any_reply_exits_3() {
+    with_fake(1, |ep, h| {
+        h.answer_as(&[]);
+        let dir = temp_dir("find-none");
+        let o = run_with(
+            &ep,
+            &dir.join("id.json"),
+            &dir.join("out"),
+            &["find", "--all"],
+        );
+        assert_eq!(o.status.code(), Some(3), "{}", text(&o));
+        let _ = std::fs::remove_dir_all(&dir);
+    });
+}

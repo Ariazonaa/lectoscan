@@ -204,6 +204,8 @@
   "settings.scanner.connecting": "Verbindet …",
   "settings.scanner.found": "Gefunden: {list}",
   "settings.scanner.none_found": "Kein Scanner gefunden",
+  "settings.scanner.unsupported": "Gefunden, aber noch nicht unterstützt: {list}",
+  "settings.scanner.unknown_model": "unbekannter ScanSnap ({tag})",
   "settings.button.title": "Scan-Taste am Gerät",
   "settings.files.change": "Ändern",
   "settings.files.pattern": "Dateiname",

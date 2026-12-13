@@ -48,9 +48,17 @@ tunnel of SCSI-like commands, no TLS, big endian [1][2][5]. They differ in the 4
 the control channel carries.
 
 ScanSnap Home sends three discovery probes at start-up, tagged `VENS` (flag 0x0010), `ssNR` (flag
-0x0100) and `V2ss` (flag 0x1000) [1] (**capture**, also seen in our iX1600 captures). The iX500 answers
-only `VENS` [2] (**capture**). Which model answers `V2ss` is not known; the iX2500 is the obvious
-candidate (**guess**).
+0x0100) and `V2ss` (flag 0x1000), three times 0.3 s apart [1] (**capture**). Our two captures of
+ScanSnap Home's start with an iX1600 (2026-12-12) show `VENS` then `ssNR` in the same millisecond,
+unicast, and no `V2ss` (**capture**). The iX500 answers only `VENS` [2] (**capture**). Which model
+answers `V2ss` is not known; the iX2500 is the obvious candidate (**guess**).
+
+Since 2026-12-14 Onyxscan's search sends all three probes (`VENS`, `ssNR`, `V2ss`, three rounds 0.3 s
+apart) and reads the `ssNR` reply, both `VENS` layouts and, by guess, a `V2ss` reply in the same
+layout; other replies are kept as "unknown ScanSnap". Only `ssNR` scanners are connected to; the
+others show as "not supported yet". `onyxscan find --all` prints every reply with a redacted hex dump
+for a report. Details: [`protocol/ix1600-notes.md`](protocol/ix1600-notes.md#discovery-with-all-three-probes-2026-12-14).
+Not yet tested against any real `VENS` or `V2ss` scanner.
 
 | | `ssNR` (iX1500, iX1600) | `VENS` newer (iX1300) | `VENS` older (iX500, iX100) |
 | --- | --- | --- | --- |
@@ -220,7 +228,7 @@ is the centre of it. Places to change:
 | Area | File | Change |
 | --- | --- | --- |
 | Magic | `onyxscan-proto/src/frame.rs` | `MAGIC` is a constant `ssNR`; make it a `Dialect` (`Ssnr`, `Vens`, later `V2ss`) for client frames and `FrameReader` |
-| Discovery | `onyxscan-proto/src/probe.rs`, `onyxscan-net/src/find.rs` | send `VENS` (flag 0x0010) and `V2ss` (0x1000) probes too; parse the 132-byte reply; read registered host ID (124), name (40) and, if present, serial (132); `find` today never sees a `VENS` scanner |
+| Discovery | `onyxscan-proto/src/probe.rs`, `onyxscan-net/src/find.rs` | done 2026-12-14: all three probes, both `VENS` reply layouts parsed (model, ports, password flag, interface version); still open: registered host ID (124) for the `VENS` registration |
 | Registration | `onyxscan-proto/src/control.rs` | VENS 0x11 body (96 B: trigger port, encoded password, time, host ID, UTC offset); negative statuses −1..−9 [5] |
 | Identity | `onyxscan-net/src/identity.rs`, `pair.rs`, `onyxscan-proto/src/users.rs` | no user list on VENS models: adopt the host ID the scanner already has (discovery 124 or C2 0x20); keep our own identity only for `ssNR`; hide `pair` |
 | Button | `onyxscan-net/src/watch.rs` | UDP listener on the trigger port (48-byte notices, three copies, de-duplicate by sequence) for iX1300/iX500 and the iX1500 panel datagram; power-on notice on 53220 → register again |
@@ -229,15 +237,15 @@ is the centre of it. Places to change:
 | Scan blocks | `onyxscan-proto/src/mode.rs`, `scsi.rs` | per-model E9/D4 (widths 0x28d0 / 0x2880, heights, multifeed byte), page sizes, `F1` only on iX1600, return slot (iX1300), long-page mutual READ, retry on 3/80/13, sense texts (3/80/07 double feed, 3/80/20 iX100 abort) |
 | Images | `onyxscan-proto/src/image.rs` | patch SOF height always (iX1300 pads every page), rotate 180° where the model needs it, simplex models without back side |
 | Tests | `onyxscan-net/src/fake.rs` | fake scanner per dialect, driven by the byte tables of each write-up |
-| Tools | `onyxscan-proto/src/frame.rs`, `tools/onyxscan-cli/src/capture/`, `tools/capture/capture.ps1` | `onyxscan capture analyse` and `redact` already read `ssNR`, `VENS` and `V2ss` frames; `capture.ps1` defaults to the address in `captures/scanner.json`, which `onyxscan find` cannot write for a VENS scanner, so owners pass `-Scanner <ip>` |
+| Tools | `onyxscan-proto/src/frame.rs`, `tools/onyxscan-cli/src/capture/`, `tools/capture/capture.ps1` | `onyxscan capture analyse` and `redact` already read `ssNR`, `VENS` and `V2ss` frames; `capture.ps1` defaults to the address in `captures/scanner.json`, which `onyxscan find` writes only for supported (`ssNR`) scanners, so owners of other models pass `-Scanner <ip>` |
 
 ## What an owner would need to do
 
 Cheapest first:
 
-1. **Probe only** (no capture, no ScanSnap Home): run a small diagnostic that sends the three discovery
-   tags and prints the answer (model, ports, dialect). This alone tells us the iX2500's dialect. Onyxscan
-   does not have this yet (`onyxscan find` sends only `ssNR`).
+1. **Probe only** (no capture, no ScanSnap Home): `onyxscan find --all` sends the three discovery
+   tags and prints every answer (model, ports, dialect) with a redacted hex dump, and where to report
+   it. This alone tells us the iX2500's dialect.
 2. **Capture of ScanSnap Home** with `tools/capture/capture.ps1 -Scanner <scanner-ip> -Name <model>-<what>`
    (Windows, admin, pktmon; on a Mac: Wireshark or `tcpdump host <scanner-ip>`). ScanSnap Home must be
    quit before the capture starts, then started inside it. One capture per step:

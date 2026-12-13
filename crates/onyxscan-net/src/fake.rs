@@ -1,4 +1,5 @@
-//! In-process fake scanner on 127.0.0.1 (ephemeral ports) that speaks the ssNR protocol.
+//! In-process fake scanner on 127.0.0.1 (ephemeral ports) that speaks the ssNR protocol and can
+//! answer discovery like scanners of the other dialects (see [`FakeReply`]).
 //!
 //! Options are set on the [`FakeHandle`] and take effect immediately.
 
@@ -77,6 +78,90 @@ struct State {
     profiles: HashMap<String, Value>,
     /// Profile chosen on the panel (see [`FakeHandle::select_profile`]).
     panel_profile: Option<String>,
+    /// How discovery probes are answered (see [`FakeHandle::answer_as`]).
+    replies: Vec<FakeReply>,
+    /// Tags of the discovery probes received, in order.
+    probes: Vec<[u8; 4]>,
+}
+
+/// One way the fake answers discovery (see [`FakeHandle::answer_as`]). All replies are made up;
+/// the layouts follow `onyxscan_proto::probe::parse_discovery_reply`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FakeReply {
+    /// Answers the `ssNR` probe with the 144-byte reply of an iX1600 (the default).
+    Ix1600,
+    /// Answers the `VENS` probe with the newer 144-byte `VENS` reply of an iX1300 (password set).
+    Ix1300,
+    /// Answers the `VENS` probe with the older 132-byte `VENS` reply of an iX500 (interface
+    /// version 6).
+    Ix500,
+    /// Answers the `V2ss` probe with a `V2ss` reply in the 144-byte layout, model
+    /// `ScanSnap iX2500` (invented: no `V2ss` reply has been seen yet).
+    V2ss,
+    /// Answers the `ssNR` probe with a 48-byte datagram tagged `XXXX`.
+    Unknown,
+}
+
+/// Length, product name, device name, serial number and last MAC byte of a fake reply.
+type ReplyFields = (usize, &'static [u8], &'static [u8], &'static [u8], u8);
+
+impl FakeReply {
+    /// The probe tag this reply answers (also the tag of the reply, except for `Unknown`).
+    fn answers(self) -> [u8; 4] {
+        match self {
+            FakeReply::Ix1600 | FakeReply::Unknown => *b"ssNR",
+            FakeReply::Ix1300 | FakeReply::Ix500 => *b"VENS",
+            FakeReply::V2ss => *b"V2ss",
+        }
+    }
+
+    /// The reply datagram for a fake at `ep`.
+    fn bytes(self, ep: &Endpoint) -> Vec<u8> {
+        let (len, model, name, serial, last): ReplyFields = match self {
+            FakeReply::Ix1600 => (144, b"ScanSnap iX1600", b"", b"", 0),
+            FakeReply::Ix1300 => (
+                144,
+                b"ScanSnap iX1300",
+                b"iX1300-TEST000013",
+                b"TEST00000013",
+                0x13,
+            ),
+            FakeReply::Ix500 => (132, b"ScanSnap iX500  ", b"iX500-TEST000005", b"", 0x05),
+            FakeReply::V2ss => (
+                144,
+                b"ScanSnap iX2500",
+                b"iX2500-TEST000025",
+                b"TEST00000025",
+                0x25,
+            ),
+            FakeReply::Unknown => {
+                let mut r = vec![0u8; 48];
+                r[..4].copy_from_slice(b"XXXX");
+                return r;
+            }
+        };
+        let mut r = vec![0u8; len];
+        r[..4].copy_from_slice(&self.answers());
+        match self {
+            FakeReply::Ix1300 => r[12..16].copy_from_slice(&1u32.to_be_bytes()),
+            FakeReply::Ix500 => {
+                r[8..10].copy_from_slice(&6u16.to_be_bytes());
+                r[10..12].copy_from_slice(&0x30u16.to_be_bytes());
+                r[12..16].copy_from_slice(&[0xff; 4]);
+            }
+            _ => {}
+        }
+        r[16..20].copy_from_slice(&ep.ip.octets());
+        r[20..24].copy_from_slice(&u32::from(ep.scan_port).to_be_bytes());
+        r[24..28].copy_from_slice(&u32::from(ep.control_port).to_be_bytes());
+        if last != 0 {
+            r[28..34].copy_from_slice(&[0x02, 0, 0, 0, 0, last]);
+        }
+        r[40..40 + name.len()].copy_from_slice(name);
+        r[104..104 + model.len()].copy_from_slice(model);
+        r[132..132 + serial.len()].copy_from_slice(serial);
+        r
+    }
 }
 
 type Shared = Arc<Mutex<State>>;
@@ -150,11 +235,13 @@ impl FakeScanner {
             list: json!({"conn_user":{"select":{"id":"0000000000000000","kind":1},"users":[]},"version":3}),
             profiles: HashMap::new(),
             panel_profile: None,
+            replies: vec![FakeReply::Ix1600],
+            probes: Vec::new(),
         }));
         let tasks = vec![
             serve(control, state.clone(), control_conn),
             serve(scan, state.clone(), scan_conn),
-            tokio::spawn(discovery(udp, ep)),
+            tokio::spawn(discovery(udp, ep, state.clone())),
         ];
         (ep, FakeHandle { state, tasks })
     }
@@ -169,6 +256,15 @@ impl Drop for FakeHandle {
 }
 
 impl FakeHandle {
+    /// Answers discovery probes as these replies say, each to its own probe (default: only the
+    /// iX1600 to `ssNR`); `&[]` answers none.
+    pub fn answer_as(&self, replies: &[FakeReply]) {
+        lock(&self.state).replies = replies.to_vec();
+    }
+    /// Tags of the discovery probes received so far, in order.
+    pub fn probes_received(&self) -> Vec<[u8; 4]> {
+        lock(&self.state).probes.clone()
+    }
     /// Sets the number of sheets in the feeder.
     pub fn pages(&self, n: u32) {
         lock(&self.state).pages = n;
@@ -791,18 +887,23 @@ pub fn page_tags(bytes: &[u8]) -> Vec<(u32, bool)> {
     out
 }
 
-async fn discovery(udp: UdpSocket, ep: Endpoint) {
+async fn discovery(udp: UdpSocket, ep: Endpoint, state: Shared) {
     let mut buf = [0u8; 2048];
     while let Ok((n, from)) = udp.recv_from(&mut buf).await {
-        if n < 4 || buf[..4] != MAGIC {
+        let Some(tag) = buf[..n].get(..4).and_then(|t| <[u8; 4]>::try_from(t).ok()) else {
             continue;
+        };
+        let replies: Vec<Vec<u8>> = {
+            let mut st = lock(&state);
+            st.probes.push(tag);
+            st.replies
+                .iter()
+                .filter(|r| r.answers() == tag)
+                .map(|r| r.bytes(&ep))
+                .collect()
+        };
+        for r in replies {
+            let _ = udp.send_to(&r, from).await;
         }
-        let mut r = [0u8; 144];
-        r[..4].copy_from_slice(&MAGIC);
-        r[16..20].copy_from_slice(&ep.ip.octets());
-        r[20..24].copy_from_slice(&u32::from(ep.scan_port).to_be_bytes());
-        r[24..28].copy_from_slice(&u32::from(ep.control_port).to_be_bytes());
-        r[104..119].copy_from_slice(b"ScanSnap iX1600");
-        let _ = udp.send_to(&r, from).await;
     }
 }

@@ -118,6 +118,7 @@ onyxscan scan                 # once, started from the PC (color, 300 dpi, both 
 onyxscan listen               # wait for the Scan button on the panel, scan, repeat (Ctrl+C ends)
 onyxscan status               # paper loaded? button pressed?
 onyxscan find                 # search the network for scanners
+onyxscan find --all           # every reply of any ScanSnap model, redacted, to report a new model
 onyxscan users                # users and profiles on the scanner (read only)
 onyxscan capture analyse <file.pcapng>          # summary of a packet capture (needs no scanner)
 onyxscan capture redact <in.pcapng> <out.pcapng> # copy without private data, to post in an issue

@@ -681,14 +681,26 @@ impl Core {
         }
     }
 
-    /// Searches scanners on the local network (about 2 s).
+    /// Searches scanners on the local network with all three probes (about 2 s): supported
+    /// ones first, then the others (other ScanSnap dialects, unknown replies). With a fixed
+    /// endpoint (the test scanner) only that address is asked.
+    pub async fn search_all(&self) -> Vec<onyxscan_net::Found> {
+        let targets = match &self.fixed {
+            Some(ep) => vec![std::net::SocketAddr::from((ep.ip, ep.discovery_port))],
+            None => onyxscan_net::host::discovery_targets(
+                Endpoint::scanner(Ipv4Addr::LOCALHOST).discovery_port,
+            ),
+        };
+        onyxscan_net::find_scanners(&targets, SEARCH_WAIT).await
+    }
+
+    /// Searches scanners Onyxscan can connect to (`ssNR` ScanSnaps) on the local network.
     pub async fn search(&self) -> Vec<Ipv4Addr> {
-        let port = self.endpoint(Ipv4Addr::LOCALHOST).discovery_port;
-        let targets = onyxscan_net::host::discovery_targets(port);
-        onyxscan_net::find_scanners(&targets, SEARCH_WAIT)
+        self.search_all()
             .await
             .into_iter()
-            .map(|(ip, _)| ip)
+            .filter(onyxscan_net::Found::supported)
+            .map(|f| f.ip)
             .collect()
     }
 
