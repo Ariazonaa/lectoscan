@@ -196,8 +196,11 @@ this, the iX1600 has not been asked yet.
   the button request, as ScanSnap Home does — not earlier.
 - The Scan button on the panel is only active while a host is connected (with the app closed the
   panel would not take the press).
-- **Still open:** which picture the other `icon_id` numbers show and where they end; what
-  `color_id` does; limits on the number or name length of profiles.
+- **Limits, tested on the iX1600 (2026-12-13):** 30 profiles for our user were accepted and all
+  shown; `icon_id` 1 to 30 all show an icon; a long name (62 characters) is shown cut with "…".
+  More than 30 profiles and icons above 30 were not tried.
+- **Still open:** which picture each `icon_id` shows (the pictures are PFU's and are not copied);
+  what `color_id` does.
 
 ## Open for Phase 1
 
