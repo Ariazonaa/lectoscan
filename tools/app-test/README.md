@@ -12,6 +12,15 @@ Environment for `onyxscan-app.exe`:
 - `ONYXSCAN_FAKE_SSHOME_DIR=<folder>` – programs whose file lies directly in this folder count as
   ScanSnap Home (start e.g. a copy of `ping.exe` named `PfuSshMain.exe` there); never the real one
 
+A running Onyxscan (the installed one) takes over every further start (single instance, by the
+app identifier). To test next to it, build the test app with its own identifier and target folder:
+`TAURI_CONFIG='{"identifier":"app.onyxscan.test"}' CARGO_TARGET_DIR=target/app-test cargo build
+-p onyxscan-desktop --features fake`; its WebView2 data then lands in `%LOCALAPPDATA%pp.onyxscan.test`
+(delete it afterwards).
+
+Language: the windows follow the system language unless `settings.json` says `"language": "de"`
+or `"en"`; switching in the settings reloads the open windows.
+
 Driving the window:
 
 - On the PC: `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333`, then

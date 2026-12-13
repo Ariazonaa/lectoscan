@@ -7,7 +7,7 @@ const $ = (id) => document.getElementById(id);
 let savedPath = '';
 let ocrOn = true;
 
-function plural(n) { return n === 1 ? '1 Seite' : `${n} Seiten`; }
+function plural(n) { return n === 1 ? T('pages.one') : T('pages.many', { n }); }
 
 function showDone(path) {
   savedPath = path;
@@ -23,7 +23,8 @@ async function load() {
   if (!q) { invoke('quick_close'); return; }
   const s = await invoke('settings_get');
   ocrOn = s.ocr;
-  $('profile').textContent = `${s.color === false ? 'Grau' : 'Farbe'} ${s.dpi}` + (s.duplex ? '' : ', vorn');
+  const color = s.color === false ? T('common.gray') : T('common.color');
+  $('profile').textContent = s.duplex ? T('quick.profile', { color, dpi: s.dpi }) : T('quick.profile_front', { color, dpi: s.dpi });
   if (q.saved) { showDone(q.saved); return; }
   const all = q.result.pages;
   // blank pages are left out of the PDF (as in the main window), unless every page is blank
@@ -32,9 +33,9 @@ async function load() {
   const gone = all.length - pages.length;
   $('open').hidden = false;
   $('done').hidden = true;
-  $('head').textContent = all.length ? plural(all.length) + ' gescannt' : 'Nichts gescannt';
+  $('head').textContent = all.length ? T('quick.scanned', { pages: plural(all.length) }) : T('quick.nothing');
   $('blank').hidden = !gone;
-  $('blank').textContent = `${plural(pages.length)}, ${gone} leer weggelassen`;
+  $('blank').textContent = T('file.blank_dropped', { pages: plural(pages.length), n: gone });
   const box = $('sheets');
   box.replaceChildren();
   for (const p of pages.slice(0, 3)) {
@@ -53,12 +54,12 @@ async function load() {
   }
   box.hidden = !pages.length;
   $('name').value = q.name;
-  $('target').textContent = 'Ziel: ' + q.folder;
+  $('target').textContent = T('quick.target', { folder: q.folder });
   $('error').hidden = !q.result.error;
   $('error').textContent = q.result.error || '';
   $('save').disabled = !pages.length;
   $('review').hidden = !pages.length;
-  if (!pages.length) $('drop').textContent = 'Schließen';
+  $('drop').textContent = pages.length ? T('quick.discard') : T('common.close');
   $('name').focus();
   $('name').select();
 }
@@ -68,7 +69,7 @@ async function save() {
   if (!name || $('save').disabled) return;
   for (const b of ['save', 'review', 'drop']) $(b).disabled = true;
   // reading the text takes a moment per page: say so, but not for quick saves
-  const slow = setTimeout(() => { $('save').textContent = ocrOn ? 'Erkennt Text …' : 'Speichert …'; }, 300);
+  const slow = setTimeout(() => { $('save').textContent = ocrOn ? T('file.reading_text') : T('file.saving'); }, 300);
   try {
     showDone(await invoke('quick_save', { name }));
   } catch (e) {
@@ -76,7 +77,7 @@ async function save() {
     $('error').hidden = false;
   } finally {
     clearTimeout(slow);
-    $('save').textContent = 'Speichern';
+    $('save').textContent = T('quick.save');
     for (const b of ['save', 'review', 'drop']) $(b).disabled = false;
   }
 }
@@ -89,5 +90,7 @@ $('close').onclick = () => invoke('quick_close');
 $('openPdf').onclick = () => { invoke('open_file', { path: savedPath }); invoke('quick_close'); };
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('done').hidden) invoke('quick_close'); });
 
-listen('quick-update', load);
-load();
+loadTexts().then(() => {
+  listen('quick-update', load);
+  load();
+});

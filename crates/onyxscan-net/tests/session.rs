@@ -359,10 +359,11 @@ async fn more_chunks_on_the_back_than_on_the_front() {
 }
 
 #[test]
-fn jam_has_a_plain_german_message() {
+fn jam_has_a_plain_message() {
     let sense = onyxscan_proto::scsi::parse_sense(&JAM).unwrap();
+    assert!(sense.is_paper_jam());
     let m = Error::Scanner(sense).to_string();
-    assert!(m.contains("Papierstau"), "{m}");
+    assert!(m.contains("paper jam"), "{m}");
     assert!(m.contains("3/80/01"), "{m}");
 }
 
@@ -403,7 +404,7 @@ async fn short_image_info_without_size_in_the_jpeg_is_an_error() {
     h.short_image_info();
     let e = s.scan(MODE, Trigger::Button).await.unwrap_err();
     assert!(
-        matches!(&e, Error::Protocol(m) if m.contains("Bildgröße")),
+        matches!(&e, Error::Protocol(m) if m.contains("image size")),
         "{e:?}"
     );
     assert_eq!(h.cdbs().last(), Some(&cdb::release()), "session released");

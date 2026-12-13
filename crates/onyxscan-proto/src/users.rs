@@ -28,26 +28,24 @@ pub struct OwnUser<'a> {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ListError {
     /// The list has no `conn_user` object or no `users` array.
-    #[error("Liste ohne Benutzer (conn_user/users fehlt)")]
+    #[error("list without users (conn_user/users missing)")]
     MissingConnUser,
     /// `conn_user` has no `select`.
-    #[error("Liste ohne Auswahl: ist am Display ein Computer gewählt?")]
+    #[error("list without a selection: is a computer selected on the panel?")]
     MissingSelect,
     /// The list has no `profiles` array.
-    #[error("Liste ohne Profile (profiles fehlt)")]
+    #[error("list without profiles (profiles missing)")]
     MissingProfiles,
     /// Our host ID belongs to an entry that is not Onyxscan (e.g. the borrowed ScanSnap Home identity).
     #[error(
-        "Die Kennung gehört zu einem anderen Computer am Scanner; nur eine eigene Onyxscan-Kennung verwenden"
+        "the identity belongs to another computer on the scanner; use an identity of Onyxscan's own"
     )]
     ForeignHost,
     /// Our user ID owns a profile that is not ours.
-    #[error(
-        "Die Benutzer-ID gehört zu fremden Profilen; nur eine eigene Onyxscan-Kennung verwenden"
-    )]
+    #[error("the user ID owns profiles of someone else; use an identity of Onyxscan's own")]
     ForeignProfile,
     /// The new list would change an existing entry (should never happen; checked anyway).
-    #[error("Neue Liste würde bestehende Einträge ändern ({0}); nichts geschrieben")]
+    #[error("the new list would change existing entries ({0}); nothing written")]
     Unsafe(&'static str),
 }
 
@@ -370,9 +368,13 @@ mod tests {
     }
 
     #[test]
-    fn messages_are_german() {
-        assert!(ListError::ForeignHost.to_string().contains("gehört"));
-        assert!(ListError::MissingSelect.to_string().contains("Display"));
+    fn messages_are_plain_english() {
+        assert!(
+            ListError::ForeignHost
+                .to_string()
+                .contains("another computer")
+        );
+        assert!(ListError::MissingSelect.to_string().contains("panel"));
     }
 
     #[test]

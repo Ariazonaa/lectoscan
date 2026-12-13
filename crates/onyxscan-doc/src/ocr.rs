@@ -11,10 +11,10 @@ use image::{GrayImage, imageops};
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum OcrError {
     /// The JPEG could not be read.
-    #[error("Bild nicht lesbar: {0}")]
+    #[error("image unreadable: {0}")]
     Decode(String),
     /// The text recognition failed.
-    #[error("Texterkennung fehlgeschlagen: {0}")]
+    #[error("text recognition failed: {0}")]
     Ocr(String),
 }
 
@@ -375,7 +375,7 @@ pub(crate) mod backend {
                 jobs.into_iter()
                     .map(|job| {
                         job.join()
-                            .unwrap_or_else(|_| Err(OcrError::Ocr("Absturz beim Lesen".into())))
+                            .unwrap_or_else(|_| Err(OcrError::Ocr("crashed while reading".into())))
                     })
                     .collect()
             });
@@ -390,7 +390,7 @@ pub(crate) mod backend {
     fn words(img: &GrayImage, langs: &str) -> Result<Vec<String>, OcrError> {
         // `--psm 6`: the automatic layout would also read sideways text by turning it.
         let out = run(img, &["-l", langs, "--psm", "6", "tsv"])?
-            .ok_or_else(|| OcrError::Ocr("Tesseract hat abgebrochen".into()))?;
+            .ok_or_else(|| OcrError::Ocr("Tesseract stopped".into()))?;
         Ok(parse_tsv(&out, MIN_WORD_CONF)
             .into_iter()
             .flat_map(|l| l.words)
@@ -405,7 +405,7 @@ pub(crate) mod backend {
             return Ok(None);
         };
         let out = run(img, &["-l", langs, "--psm", "3", "tsv"])?
-            .ok_or_else(|| OcrError::Ocr("Tesseract hat abgebrochen".into()))?;
+            .ok_or_else(|| OcrError::Ocr("Tesseract stopped".into()))?;
         Ok(Some(text_lines(&out)))
     }
 

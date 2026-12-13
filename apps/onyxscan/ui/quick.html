@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="de">
+<html>
 <head>
 <meta charset="utf-8">
 <title>Onyxscan</title>
@@ -23,35 +23,36 @@
 </head>
 <body>
 <div class="q">
-  <div class="qhead"><strong id="head">Gescannt</strong><span class="muted" id="profile"></span></div>
+  <div class="qhead"><strong id="head"></strong><span class="muted" id="profile"></span></div>
 
   <div class="qbody" id="open">
     <div class="sheets" id="sheets" aria-hidden="true"></div>
     <div class="muted" style="font-size:14px;text-align:center;margin-top:-8px" id="blank" hidden></div>
     <label class="field">
-      <span style="font-weight:600;font-size:14px;color:var(--text)">Name</span>
+      <span style="font-weight:600;font-size:14px;color:var(--text)" data-i18n="file.name"></span>
       <input class="input" type="text" id="name" spellcheck="false">
     </label>
     <div class="muted" style="font-size:14px" id="target"></div>
     <div class="err" id="error" hidden></div>
     <div class="end">
-      <button type="button" class="save" id="save">Speichern</button>
+      <button type="button" class="save" id="save" data-i18n="quick.save"></button>
       <div class="split">
-        <button type="button" class="link" id="review" style="color:#d4d4d8">Seiten prüfen</button>
-        <button type="button" class="red" id="drop">Verwerfen</button>
+        <button type="button" class="link" id="review" style="color:#d4d4d8" data-i18n="quick.review"></button>
+        <button type="button" class="red" id="drop" data-i18n="quick.discard"></button>
       </div>
     </div>
   </div>
 
   <div class="done" id="done" hidden>
-    <div class="big" style="font-size:24px">Gespeichert</div>
+    <div class="big" style="font-size:24px" data-i18n="saved.title"></div>
     <div class="path" id="doneText"></div>
     <div class="row">
-      <button type="button" class="outline" id="openPdf">Öffnen</button>
-      <button type="button" class="outline" id="close">Schließen</button>
+      <button type="button" class="outline" id="openPdf" data-i18n="common.open"></button>
+      <button type="button" class="outline" id="close" data-i18n="common.close"></button>
     </div>
   </div>
 </div>
+<script src="i18n.js"></script>
 <script src="quick.js"></script>
 </body>
 </html>

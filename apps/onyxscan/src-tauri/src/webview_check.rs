@@ -2,7 +2,9 @@
 //!
 //! Without the runtime Tauri ends with exit code 101 and the user sees nothing (seen in Windows
 //! Sandbox, where WebView2 is only a folder). A native message box says what is missing instead.
+//! It comes before the settings are read, so it speaks the system's language.
 
+use onyxscan_app::i18n::{detect, text, text_f};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     IDYES, MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MB_YESNO, MESSAGEBOX_RESULT,
@@ -12,12 +14,6 @@ use windows::core::{HSTRING, w};
 
 /// Microsoft's download link for the WebView2 bootstrapper (the same one the installer uses).
 const DOWNLOAD: &str = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
-
-const MESSAGE: &str = "Onyxscan braucht die Microsoft-WebView2-Laufzeit. \
-Sie ist auf diesem PC nicht installiert.\n\n\
-Abhilfe: das Onyxscan-Setup mit Internetverbindung noch einmal ausführen oder die \
-WebView2-Laufzeit von Microsoft installieren (kostenlos). Danach Onyxscan neu starten.\n\n\
-Installationsprogramm von Microsoft jetzt herunterladen?";
 
 /// Whether a usable WebView2 runtime is installed (or set via
 /// `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER`).
@@ -31,7 +27,8 @@ pub fn ensure() -> bool {
     if runtime_present() {
         return true;
     }
-    if message(MESSAGE, MB_YESNO | MB_ICONERROR) != IDYES {
+    let lang = detect();
+    if message(&text(lang, "webview.missing"), MB_YESNO | MB_ICONERROR) != IDYES {
         return false;
     }
     // opens the default browser (`explorer <url>` showed the Documents folder for this URL)
@@ -49,9 +46,7 @@ pub fn ensure() -> bool {
     // values up to 32 are error codes, e.g. no browser installed
     if opened.0 as isize <= 32 {
         message(
-            &format!(
-                "Kein Browser gefunden. Das Installationsprogramm gibt es hier:\n\n{DOWNLOAD}"
-            ),
+            &text_f(lang, "webview.no_browser", &[("url", DOWNLOAD)]),
             MB_OK | MB_ICONINFORMATION,
         );
     }

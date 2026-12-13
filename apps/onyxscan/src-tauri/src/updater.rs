@@ -27,6 +27,7 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
+use onyxscan_app::i18n::{t, tf};
 use serde::Serialize;
 use tauri::Emitter;
 #[cfg(feature = "fake")]
@@ -84,25 +85,17 @@ fn current(app: &AppHandle) -> String {
     app.package_info().version.to_string()
 }
 
-/// German message for an updater error.
+/// The message for an updater error in the active language.
 fn message(e: &Error) -> String {
     match e {
-        Error::ReleaseNotFound => "Keine Veröffentlichung gefunden.".into(),
-        Error::Reqwest(_) | Error::Network(_) => {
-            "Keine Verbindung zum Update-Server. Später noch einmal versuchen.".into()
-        }
+        Error::ReleaseNotFound => t("update.no_release"),
+        Error::Reqwest(_) | Error::Network(_) => t("update.no_connection"),
         Error::Minisign(_) | Error::Base64(_) | Error::SignatureUtf8(_) => {
-            "Update nicht installiert: Die Signatur stimmt nicht. Die Datei ist beschädigt oder \
-             wurde verändert."
-                .into()
+            t("update.bad_signature")
         }
-        Error::AuthenticationFailed => {
-            "Update nicht installiert: Die Passwortabfrage wurde abgebrochen.".into()
-        }
-        Error::TargetNotFound(_) | Error::TargetsNotFound(_) => {
-            "Für dieses System gibt es in der neuen Version kein Paket.".into()
-        }
-        other => format!("Update fehlgeschlagen: {other}"),
+        Error::AuthenticationFailed => t("update.password_cancelled"),
+        Error::TargetNotFound(_) | Error::TargetsNotFound(_) => t("update.no_package"),
+        other => tf("update.failed", &[("error", &other.to_string())]),
     }
 }
 
@@ -184,7 +177,7 @@ pub async fn install(
             check(app).await?;
             lock(&app.state::<UpdateState>().found)
                 .clone()
-                .ok_or("Onyxscan ist auf dem neuesten Stand.")?
+                .ok_or_else(|| t("update.up_to_date"))?
         }
     };
     let mut done = 0u64;

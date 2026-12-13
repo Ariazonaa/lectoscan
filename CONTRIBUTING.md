@@ -48,8 +48,8 @@ Every pull request needs:
 - **Conventional commit messages**: `feat: …`, `fix: …`, `docs: …`, `test: …`, `refactor: …`,
   `build: …` — short, in English. Pull requests are squash-merged, so the PR title becomes the
   commit message.
-- **Style**: user interface texts in German (more languages later), code comments in English,
-  no emojis, the AMOLED design from `docs/design/`.
+- **Style**: user interface texts in German and English from the language files (see
+  Translations), code comments in English, no emojis, the AMOLED design from `docs/design/`.
 - **No private data**: no real scans, identity files (`identity.json`), MAC or IP addresses,
   serial numbers or unredacted packet captures — anywhere (code, tests, issues, screenshots).
 - **AI tools** are welcome with disclosure; you stay responsible for every line. Read the
@@ -75,9 +75,13 @@ Two ways to share them:
 
 ## Translations
 
-The user interface will use one language file per language (planned with the English UI). Copy
-the German file, translate it, and send a pull request; someone who speaks the language should
-have read it. AI-assisted translations are fine when disclosed and reviewed.
+The user interface uses one language file per language: `crates/onyxscan-app/locales/de.json`
+and `en.json`, flat objects of dotted keys (`"settings.updates.title": "Updates"`). Placeholders
+in braces (`{version}`) stay as they are. A new language: copy `en.json`, translate the texts, add
+the language in `crates/onyxscan-app/src/i18n.rs` and to the language choice in the settings, and
+send a pull request; `cargo test` checks that every file has the same keys and placeholders.
+Someone who speaks the language should have read it. AI-assisted translations are fine when
+disclosed and reviewed.
 
 ## Licence
 

@@ -9,6 +9,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 use crate::Error;
+use crate::error::Step;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const GREETING_TIMEOUT: Duration = Duration::from_secs(5);
@@ -47,7 +48,7 @@ fn io_err(e: std::io::Error) -> Error {
 async fn connect(ip: Ipv4Addr, port: u16) -> Result<TcpStream, Error> {
     let s = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect((ip, port)))
         .await
-        .map_err(|_| Error::Timeout("Verbindungsaufbau"))?
+        .map_err(|_| Error::Timeout(Step::Connect))?
         .map_err(io_err)?;
     s.set_nodelay(true).map_err(io_err)?;
     Ok(s)
@@ -87,7 +88,7 @@ async fn write_limited(
     s: &mut TcpStream,
     bytes: &[u8],
     timeout: Duration,
-    what: &'static str,
+    what: Step,
 ) -> Result<(), Error> {
     tokio::time::timeout(timeout, s.write_all(bytes))
         .await
@@ -98,11 +99,11 @@ async fn write_limited(
 async fn read_greeting(s: &mut TcpStream, r: &mut FrameReader) -> Result<(), Error> {
     match read_frame(s, r, GREETING_TIMEOUT).await? {
         Read::Frame(f) if f.len() >= SERVER_HEADER => Ok(()),
-        Read::Frame(_) => Err(Error::Protocol("Begrüßung zu kurz".into())),
+        Read::Frame(_) => Err(Error::Protocol("greeting too short".into())),
         Read::Eof => Err(Error::Protocol(
-            "Scanner hat die Verbindung vor der Begrüßung geschlossen".into(),
+            "scanner closed the connection before the greeting".into(),
         )),
-        Read::TimedOut => Err(Error::Timeout("Begrüßung des Scanners")),
+        Read::TimedOut => Err(Error::Timeout(Step::Greeting)),
     }
 }
 
@@ -116,10 +117,10 @@ pub async fn control(
     let mut s = connect(ep.ip, ep.control_port).await?;
     let mut r = FrameReader::default();
     read_greeting(&mut s, &mut r).await?;
-    write_limited(&mut s, frame, timeout, "Senden des Steuerbefehls").await?;
+    write_limited(&mut s, frame, timeout, Step::SendControl).await?;
     match read_frame(&mut s, &mut r, timeout).await? {
         Read::Frame(f) if f.len() >= SERVER_HEADER => Ok(Some(f)),
-        Read::Frame(_) => Err(Error::Protocol("Antwort zu kurz".into())),
+        Read::Frame(_) => Err(Error::Protocol("reply too short".into())),
         Read::Eof | Read::TimedOut => Ok(None),
     }
 }
@@ -164,9 +165,7 @@ impl ScanChannel {
         timeout: Duration,
     ) -> Result<ScsiReply, Error> {
         if self.poisoned {
-            return Err(Error::Protocol(
-                "Kanal nach Zeitüberschreitung unbrauchbar".into(),
-            ));
+            return Err(Error::Protocol("channel unusable after a timeout".into()));
         }
         // Stays set if this future is dropped or fails before a full reply is read.
         self.poisoned = true;
@@ -176,17 +175,15 @@ impl ScanChannel {
             self.mac,
             self.host_ip.octets(),
         );
-        write_limited(&mut self.stream, &frame, timeout, "Senden des SCSI-Befehls").await?;
+        write_limited(&mut self.stream, &frame, timeout, Step::SendScsi).await?;
         match read_frame(&mut self.stream, &mut self.reader, timeout).await? {
             Read::Frame(f) if f.len() >= SCAN_REPLY_MIN => {
                 self.poisoned = false;
                 Ok(parse_scsi_reply(&f))
             }
-            Read::Frame(_) => Err(Error::Protocol("Antwort zu kurz".into())),
-            Read::Eof => Err(Error::Protocol(
-                "Scanner hat die Verbindung geschlossen".into(),
-            )),
-            Read::TimedOut => Err(Error::Timeout("Antwort auf SCSI-Befehl")),
+            Read::Frame(_) => Err(Error::Protocol("reply too short".into())),
+            Read::Eof => Err(Error::Protocol("scanner closed the connection".into())),
+            Read::TimedOut => Err(Error::Timeout(Step::ScsiReply)),
         }
     }
 }

@@ -70,12 +70,20 @@ impl Sense {
         self.key == 3 && self.asc == 0x80 && self.ascq == 0x03
     }
 
-    /// Plain German text for the sense codes seen on the iX1600, `None` for unknown ones.
+    /// Paper jam: key 3, ASC 0x80, ASCQ 0x01.
+    pub fn is_paper_jam(&self) -> bool {
+        self.key == 3 && self.asc == 0x80 && self.ascq == 0x01
+    }
+
+    /// Plain English text for the sense codes seen on the iX1600, `None` for unknown ones (the
+    /// app shows its own translated texts).
     pub fn description(&self) -> Option<&'static str> {
-        match (self.key, self.asc, self.ascq) {
-            (3, 0x80, 0x01) => Some("Papierstau: Blatt herausnehmen, dann erneut scannen"),
-            (3, 0x80, 0x03) => Some("Kein Papier im Einzug"),
-            _ => None,
+        if self.is_paper_jam() {
+            Some("paper jam: take the sheet out, then scan again")
+        } else if self.is_feeder_empty() {
+            Some("no paper in the feeder")
+        } else {
+            None
         }
     }
 }

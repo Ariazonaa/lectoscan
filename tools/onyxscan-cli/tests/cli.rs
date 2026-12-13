@@ -95,7 +95,7 @@ fn empty_feeder_exits_2() {
     let out = dir.join("out");
     let o = with_fake(0, |ep, _| run(&ep, &id, &out, "scan"));
     assert_eq!(o.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&o.stderr).starts_with("Fehler: "));
+    assert!(String::from_utf8_lossy(&o.stderr).starts_with("Error: "));
     assert!(jpegs(&out).is_empty());
 }
 
@@ -106,7 +106,7 @@ fn missing_identity_exits_4() {
     let out = dir.join("out");
     let o = with_fake(1, |ep, _| run(&ep, &id, &out, "scan"));
     assert_eq!(o.status.code(), Some(4));
-    assert!(String::from_utf8_lossy(&o.stderr).contains("Fehler: "));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("Error: "));
 }
 
 #[test]
@@ -116,7 +116,7 @@ fn status_reports_paper() {
     std::fs::write(&id, IDENTITY).unwrap();
     let o = with_fake(1, |ep, _| run(&ep, &id, &dir.join("out"), "status"));
     assert_eq!(o.status.code(), Some(0));
-    assert!(String::from_utf8_lossy(&o.stdout).contains("Papier im Einzug: ja"));
+    assert!(String::from_utf8_lossy(&o.stdout).contains("Paper in the feeder: yes"));
 }
 
 #[test]
@@ -130,9 +130,9 @@ fn refused_registration_exits_3_with_hint() {
     });
     assert_eq!(o.status.code(), Some(3));
     let err = String::from_utf8_lossy(&o.stderr);
-    assert!(err.starts_with("Fehler: "), "{err}");
+    assert!(err.starts_with("Error: "), "{err}");
     assert!(
-        err.contains("Hinweis: Läuft ScanSnap Home? Dann beenden und erneut versuchen."),
+        err.contains("Note: is ScanSnap Home running? Then quit it and try again."),
         "{err}"
     );
 }
@@ -166,7 +166,7 @@ fn pair_creates_identity_and_backup_then_writes_profile_once_selected() {
             .filter(|n| n.starts_with("backup-users-"))
             .collect();
         assert_eq!(backups.len(), 1, "{backups:?}");
-        assert!(stdout.contains("„Onyxscan“ wählen"), "{stdout}");
+        assert!(stdout.contains("choose \"Onyxscan\""), "{stdout}");
         let users = h.list()["conn_user"]["users"].as_array().unwrap().len();
         assert_eq!(users, 2);
 
@@ -177,7 +177,7 @@ fn pair_creates_identity_and_backup_then_writes_profile_once_selected() {
         let o = run(&ep, &id_path, &out, "pair");
         let stdout = String::from_utf8_lossy(&o.stdout);
         assert_eq!(o.status.code(), Some(0), "{stdout}");
-        assert!(stdout.contains("Profil „Onyxscan“ geschrieben"), "{stdout}");
+        assert!(stdout.contains("Profile \"Onyxscan\" written"), "{stdout}");
         assert_eq!(h.list()["profiles"][0]["prof_name"], "Onyxscan");
         assert_eq!(
             std::fs::read_to_string(&id_path).unwrap(),
@@ -259,7 +259,7 @@ fn simplex_writes_only_the_front() {
         let id = dir.join("identity.json");
         std::fs::write(&id, IDENTITY).unwrap();
         let out = dir.join("out");
-        let o = run_with(&ep, &id, &out, &["scan", "--einseitig"]);
+        let o = run_with(&ep, &id, &out, &["scan", "--front-only"]);
         assert_eq!(
             o.status.code(),
             Some(0),
@@ -290,14 +290,14 @@ fn colour_jpeg() -> Vec<u8> {
 }
 
 #[test]
-fn grau_writes_greyscale_jpegs() {
+fn gray_writes_greyscale_jpegs() {
     with_fake(1, |ep, h| {
         h.images(vec![colour_jpeg()], 400, 300);
         let dir = temp_dir("gray");
         let id = dir.join("identity.json");
         std::fs::write(&id, IDENTITY).unwrap();
         let out = dir.join("out");
-        let o = run_with(&ep, &id, &out, &["scan", "--grau", "--dpi", "150"]);
+        let o = run_with(&ep, &id, &out, &["scan", "--gray", "--dpi", "150"]);
         let all = format!(
             "{}{}",
             String::from_utf8_lossy(&o.stdout),
@@ -346,7 +346,7 @@ fn jam_on_second_sheet_saves_the_first_and_exits_4() {
             String::from_utf8_lossy(&o.stdout)
         );
         assert_eq!(jpegs(&out).len(), 2, "sheet 1 front and back kept");
-        assert!(String::from_utf8_lossy(&o.stderr).contains("Fehler"));
+        assert!(String::from_utf8_lossy(&o.stderr).contains("Error"));
         let _ = std::fs::remove_dir_all(&dir);
     });
 }

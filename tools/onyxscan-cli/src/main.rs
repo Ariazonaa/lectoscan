@@ -7,8 +7,8 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use onyxscan_net::{
-    DEFAULT_POLL, Endpoint, Error, Identity, Page, PairReport, ScanSettings, Session, Trigger,
-    pair, wait_for_button,
+    DEFAULT_POLL, Endpoint, Error, Identity, Page, PairReport, ScanSettings, Session, Step,
+    Trigger, pair, wait_for_button,
 };
 use onyxscan_proto::scsi::Side;
 
@@ -16,16 +16,16 @@ use onyxscan_proto::scsi::Side;
 #[command(
     name = "onyxscan",
     version,
-    about = "ScanSnap iX1600 über WLAN bedienen"
+    about = "Use the ScanSnap iX1600 over Wi-Fi"
 )]
 struct Cli {
-    /// IPv4-Adresse des Scanners (sonst die gemerkte Adresse oder die Suche im Netz)
+    /// The scanner's IPv4 address (otherwise the remembered address or a search on the network)
     #[arg(long)]
     ip: Option<Ipv4Addr>,
-    /// Datei mit der eigenen Onyxscan-Kennung (`pair` legt sie an, falls sie fehlt)
+    /// File with Onyxscan's own identity (`pair` creates it if it is missing)
     #[arg(long, default_value = "captures/onyxscan-identity.json")]
     identity: PathBuf,
-    /// Zielordner für die JPEG-Dateien
+    /// Folder for the JPEG files
     #[arg(long, default_value = "captures/cli")]
     out: PathBuf,
     #[arg(long, default_value_t = 53219, hide = true)]
@@ -43,47 +43,48 @@ fn parse_dpi(s: &str) -> Result<u16, String> {
         "150" => Ok(150),
         "300" => Ok(300),
         "600" => Ok(600),
-        _ => Err("erlaubt sind 150, 300 oder 600".into()),
+        _ => Err("allowed are 150, 300 or 600".into()),
     }
 }
 
 #[derive(clap::Args, Clone, Copy)]
 struct ScanArgs {
-    /// In Graustufen speichern (Standard: Farbe; der Scanner liefert Farbe, der PC wandelt um)
-    #[arg(long)]
-    grau: bool,
-    /// Auflösung in dpi
+    /// Save in grayscale (default: color; the scanner sends color, the PC converts)
+    #[arg(long, alias = "grau")]
+    gray: bool,
+    /// Resolution in dpi
     #[arg(long, default_value_t = 300, value_parser = parse_dpi)]
     dpi: u16,
-    /// Nur die Vorderseite behalten
-    #[arg(long)]
-    einseitig: bool,
+    /// Keep the front sides only
+    #[arg(long, alias = "einseitig")]
+    front_only: bool,
 }
 
 impl ScanArgs {
     fn settings(self) -> ScanSettings {
         ScanSettings {
-            color: !self.grau,
+            color: !self.gray,
             dpi: self.dpi,
-            duplex: !self.einseitig,
+            duplex: !self.front_only,
         }
     }
 }
 
 #[derive(Subcommand)]
 enum Command {
-    /// Einmal vom PC aus scannen (Standard: Farbe, 300 dpi, beidseitig)
+    /// Scan once from the PC (default: color, 300 dpi, both sides)
     Scan(ScanArgs),
-    /// Auf die Scan-Taste am Gerät warten und jeweils scannen, bis Strg+C
+    /// Wait for the Scan button on the scanner and scan each time, until Ctrl+C
     Listen(ScanArgs),
-    /// Papier und Tastenanforderung anzeigen
+    /// Show paper and button request
     Status,
-    /// Onyxscan als eigenen Benutzer am Scanner anlegen (erzeugt die Kennung, falls sie fehlt)
+    /// Add Onyxscan as a user of its own on the scanner (creates the identity if it is missing)
     Pair,
-    /// Scanner im Netz suchen und auflisten
+    /// Search for scanners on the network and list them
     Find,
-    /// Benutzer und Profile am Scanner anzeigen (nur lesen)
-    Liste,
+    /// Show users and profiles on the scanner (read only)
+    #[command(alias = "liste")]
+    Users,
 }
 
 enum Failure {
@@ -104,7 +105,7 @@ impl fmt::Display for Failure {
             Failure::Net(e) => e.fmt(f),
             Failure::Io(s) => f.write_str(s),
             Failure::NotFound => f.write_str(
-                "Scanner nicht gefunden: eingeschaltet und im selben Netz? Sonst mit --ip angeben",
+                "scanner not found: switched on and on the same network? Otherwise give it with --ip",
             ),
         }
     }
@@ -139,7 +140,7 @@ fn timestamp() -> String {
 
 /// Writes the pages and returns the number of files.
 fn save(out: &Path, pages: &[Page]) -> Result<usize, Failure> {
-    let io = |e: std::io::Error| Failure::Io(format!("Dateifehler: {e}"));
+    let io = |e: std::io::Error| Failure::Io(format!("file error: {e}"));
     std::fs::create_dir_all(out).map_err(io)?;
     let stamp = timestamp();
     for p in pages {
@@ -156,12 +157,12 @@ fn save(out: &Path, pages: &[Page]) -> Result<usize, Failure> {
         )
         .map_err(io)?;
         println!(
-            "Blatt {} {}: {} ({}x{}, {} KB)",
+            "Sheet {} {}: {} ({}x{}, {} KB)",
             p.sheet,
             if p.side == Side::Front {
-                "vorn"
+                "front"
             } else {
-                "hinten"
+                "back"
             },
             path.display(),
             p.width,
@@ -173,13 +174,13 @@ fn save(out: &Path, pages: &[Page]) -> Result<usize, Failure> {
 }
 
 fn summary(pages: usize) {
-    println!("Fertig: {pages} Seiten gespeichert.");
+    println!("Done: {pages} pages saved.");
 }
 
 fn warn_untested(settings: ScanSettings) {
     if !settings.is_verified() {
         eprintln!(
-            "Hinweis: Diese Einstellung ist am iX1600 ungetestet (geprüft sind 150, 300 und 600 dpi)."
+            "Note: this setting is untested on the iX1600 (150, 300 and 600 dpi are tested)."
         );
     }
 }
@@ -193,7 +194,7 @@ fn to_gray(settings: ScanSettings, mut pages: Vec<Page>) -> Vec<Page> {
     for p in &mut pages {
         match onyxscan_doc::page::gray_jpeg(&p.jpeg) {
             Ok(jpeg) => p.jpeg = jpeg,
-            Err(e) => eprintln!("Blatt {}: bleibt in Farbe ({e})", p.sheet),
+            Err(e) => eprintln!("Sheet {}: stays in color ({e})", p.sheet),
         }
     }
     pages
@@ -208,7 +209,7 @@ async fn run(s: &mut Session, cli: &Cli) -> Result<(), Failure> {
                 Ok(pages) => summary(save(&cli.out, &to_gray(settings, pages))?),
                 Err(Error::Partial { pages, cause }) => {
                     let n = save(&cli.out, &to_gray(settings, pages))?;
-                    println!("{n} Seiten vor dem Abbruch gespeichert.");
+                    println!("{n} pages saved before the scan stopped.");
                     return Err(Failure::Net(*cause));
                 }
                 Err(e) => return Err(e.into()),
@@ -217,32 +218,32 @@ async fn run(s: &mut Session, cli: &Cli) -> Result<(), Failure> {
         Command::Listen(args) => {
             let settings = args.settings();
             warn_untested(settings);
-            println!("Warte auf die Scan-Taste (Strg+C beendet) ...");
+            println!("Waiting for the Scan button (Ctrl+C ends) ...");
             let mut total = 0;
             loop {
                 wait_for_button(s, DEFAULT_POLL).await?;
                 match s.scan(settings, Trigger::Button).await {
                     Ok(pages) => total += save(&cli.out, &to_gray(settings, pages))?,
-                    Err(Error::FeederEmpty) => println!("Kein Papier im Einzug."),
+                    Err(Error::FeederEmpty) => println!("No paper in the feeder."),
                     Err(Error::Partial { pages, cause }) => {
                         total += save(&cli.out, &to_gray(settings, pages))?;
-                        eprintln!("Fehler: {cause}");
+                        eprintln!("Error: {cause}");
                     }
                     // e.g. a jam on the first sheet: report it and keep waiting, like a partial batch
-                    Err(e @ Error::Scanner(_)) => eprintln!("Fehler: {e}"),
+                    Err(e @ Error::Scanner(_)) => eprintln!("Error: {e}"),
                     Err(e) => return Err(e.into()),
                 }
-                println!("Insgesamt {total} Seiten. Warte auf die Scan-Taste ...");
+                println!("{total} pages in all. Waiting for the Scan button ...");
             }
         }
-        Command::Pair | Command::Find | Command::Liste => {
+        Command::Pair | Command::Find | Command::Users => {
             unreachable!("handled before the session opens")
         }
         Command::Status => {
             let st = s.status().await?;
-            let yn = |b: bool| if b { "ja" } else { "nein" };
-            println!("Papier im Einzug: {}", yn(st.paper_loaded()));
-            println!("Tastendruck angefordert: {}", yn(st.button_requested()));
+            let yn = |b: bool| if b { "yes" } else { "no" };
+            println!("Paper in the feeder: {}", yn(st.paper_loaded()));
+            println!("Button press requested: {}", yn(st.button_requested()));
         }
     }
     Ok(())
@@ -257,10 +258,10 @@ fn own_identity(cli: &Cli, scanner_ip: Ipv4Addr) -> Result<Identity, Failure> {
         onyxscan_net::host::adapter_mac(scanner_ip).unwrap_or_else(onyxscan_net::host::random_mac);
     let id = Identity::generate(mac);
     if let Some(dir) = cli.identity.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir).map_err(|e| Failure::Io(format!("Dateifehler: {e}")))?;
+        std::fs::create_dir_all(dir).map_err(|e| Failure::Io(format!("file error: {e}")))?;
     }
     id.save_new(&cli.identity)?;
-    println!("Neue Kennung angelegt: {}", cli.identity.display());
+    println!("New identity created: {}", cli.identity.display());
     Ok(id)
 }
 
@@ -303,7 +304,7 @@ fn create_unique_with(
             Err(e) => return Err(e),
         }
     }
-    Err(std::io::Error::other("zu viele gleichnamige Dateien"))
+    Err(std::io::Error::other("too many files with the same name"))
 }
 
 fn save_backup(out: &Path, json: &str) -> Result<PathBuf, Error> {
@@ -337,34 +338,34 @@ async fn run_pair(ep: Endpoint, cli: &Cli) -> (Result<PairReport, Failure>, bool
             tokio::select! {
                 r = &mut fut => break r,
                 _ = tokio::signal::ctrl_c() => {
-                    eprintln!("Bitte warten: die Kopplung wird sauber beendet ...");
+                    eprintln!("Please wait: pairing is being finished cleanly ...");
                 }
             }
         }
     };
     if let Some(path) = &backup {
-        println!("Sicherung der Benutzerliste: {}", path.display());
+        println!("Backup of the user list: {}", path.display());
     }
     (report.map_err(Failure::from), backup.is_some())
 }
 
 fn print_pair(r: &PairReport) {
     println!(
-        "Gekoppelt: {} Benutzer, {} Profile beim gewählten Benutzer.",
+        "Paired: {} users, {} profiles for the selected user.",
         r.users, r.profiles
     );
     if !r.read_back {
         println!(
-            "Hinweis: Die Liste wurde geschrieben, ließ sich danach aber nicht nachlesen; die Zahlen stammen aus der geschriebenen Liste."
+            "Note: the list was written but could not be read back afterwards; the numbers come from the list as written."
         );
     }
     if r.profile_written {
         println!(
-            "Profil „Onyxscan“ geschrieben. Fertig: `onyxscan scan` und `onyxscan listen` funktionieren jetzt."
+            "Profile \"Onyxscan\" written. Done: `onyxscan scan` and `onyxscan listen` work now."
         );
     } else {
         println!(
-            "Nächster Schritt: Am Display oben auf den Benutzernamen tippen, „Onyxscan“ wählen, dann `onyxscan pair` noch einmal ausführen."
+            "Next step: tap the user name at the top of the display, choose \"Onyxscan\", then run `onyxscan pair` again."
         );
     }
 }
@@ -452,18 +453,18 @@ async fn run_list(cli: &Cli) -> Result<(), Failure> {
     let (ip, _) = resolve_ip(cli).await?;
     let text = onyxscan_net::read_users(endpoint(cli, ip), &id).await?;
     let v: serde_json::Value =
-        serde_json::from_str(&text).map_err(|e| Failure::Io(format!("Liste unlesbar: {e}")))?;
+        serde_json::from_str(&text).map_err(|e| Failure::Io(format!("list unreadable: {e}")))?;
     let me = id.host_id_hex();
     let selected = v["conn_user"]["select"]["id"].as_str().unwrap_or("");
-    println!("Benutzer:");
+    println!("Users:");
     for u in v["conn_user"]["users"].as_array().into_iter().flatten() {
         let host = u["host_id"].as_str().unwrap_or("");
         let mut marks = Vec::new();
         if host == selected {
-            marks.push("gewählt");
+            marks.push("selected");
         }
         if host == me {
-            marks.push("dieser PC");
+            marks.push("this PC");
         }
         let name = u["name"].as_str().unwrap_or("?");
         if marks.is_empty() {
@@ -473,7 +474,7 @@ async fn run_list(cli: &Cli) -> Result<(), Failure> {
         }
     }
     let profiles = v["profiles"].as_array().map_or(0, Vec::len);
-    println!("Profile des gewählten Benutzers: {profiles}");
+    println!("Profiles of the selected user: {profiles}");
     for p in v["profiles"].as_array().into_iter().flatten() {
         println!("  {}", p["prof_name"].as_str().unwrap_or("?"));
     }
@@ -494,10 +495,10 @@ async fn run_find(cli: &Cli) -> Result<(), Failure> {
 
 async fn real_main(cli: &Cli) -> u8 {
     let fail = |f: Failure| {
-        eprintln!("Fehler: {f}");
+        eprintln!("Error: {f}");
         let code = f.exit_code();
         if code == 3 && !matches!(f, Failure::Net(Error::NotSelected)) {
-            eprintln!("Hinweis: Läuft ScanSnap Home? Dann beenden und erneut versuchen.");
+            eprintln!("Note: is ScanSnap Home running? Then quit it and try again.");
         }
         code
     };
@@ -507,7 +508,7 @@ async fn real_main(cli: &Cli) -> u8 {
             Err(f) => fail(f),
         };
     }
-    if matches!(cli.command, Command::Liste) {
+    if matches!(cli.command, Command::Users) {
         return match run_list(cli).await {
             Ok(()) => 0,
             Err(f) => fail(f),
@@ -560,16 +561,16 @@ async fn real_main(cli: &Cli) -> u8 {
     // Closing is bounded: a second Ctrl+C or 15 s without an answer ends the program anyway.
     let closed = tokio::select! {
         r = tokio::time::timeout(std::time::Duration::from_secs(15), session.close()) => {
-            r.unwrap_or(Err(Error::Timeout("Schließen der Scan-Sitzung")))
+            r.unwrap_or(Err(Error::Timeout(Step::CloseSession)))
         }
         _ = tokio::signal::ctrl_c() => {
-            eprintln!("Abgebrochen, Sitzung nicht geschlossen.");
+            eprintln!("Cancelled, session not closed.");
             return 130;
         }
     };
     match result {
         None => {
-            eprintln!("Abgebrochen.");
+            eprintln!("Cancelled.");
             130
         }
         Some(Err(f)) => fail(f),
@@ -586,6 +587,17 @@ async fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_older_german_names_still_work() {
+        let cli = Cli::try_parse_from(["onyxscan", "scan", "--grau", "--einseitig"]).unwrap();
+        let Command::Scan(args) = cli.command else {
+            panic!("not scan")
+        };
+        assert!(args.gray && args.front_only);
+        let cli = Cli::try_parse_from(["onyxscan", "liste"]).unwrap();
+        assert!(matches!(cli.command, Command::Users));
+    }
 
     #[test]
     fn unique_file_never_overwrites() {
@@ -607,7 +619,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let r = create_unique_with(&dir, "scan", "jpg", |f| {
             std::io::Write::write_all(f, b"half")?;
-            Err(std::io::Error::other("Platte voll"))
+            Err(std::io::Error::other("disk full"))
         });
         assert!(r.is_err());
         assert!(!dir.join("scan.jpg").exists(), "partial file removed");

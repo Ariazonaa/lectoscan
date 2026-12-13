@@ -1,6 +1,7 @@
 //! The app's state: one scanner session, the scanned pages, settings and identity.
 //!
-//! Everything returns plain values or German messages, so the window layer only passes them on.
+//! Everything returns plain values or messages in the active language (see [`crate::i18n`]), so
+//! the window layer only passes them on.
 
 use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
@@ -16,6 +17,8 @@ use serde::Serialize;
 
 use crate::backup::{self, BackupFile, BackupInfo, IdentityPlan, ImportOutcome, ScannerEntry};
 use crate::files::{file_name, write_unique};
+use crate::i18n::{t, tf};
+use crate::messages::net_error;
 use crate::settings::Settings;
 
 /// Where the app keeps its files (`settings.json`, `identity.json`, `scanner.json`, `backups/`).
@@ -160,7 +163,7 @@ fn connection_of(e: &Error) -> Connection {
         Error::NotSelected => Connection::NotSelected,
         Error::Busy => Connection::Busy,
         Error::Unreachable(_) | Error::Timeout(_) => Connection::NotFound,
-        other => Connection::Failed(other.to_string()),
+        other => Connection::Failed(net_error(other)),
     }
 }
 
@@ -208,13 +211,13 @@ impl Core {
             t.second()
         );
         crate::update_backup::save(&self.dirs.base, version, &stamp)
-            .map_err(|e| format!("Sicherung vor dem Update fehlgeschlagen: {e}"))
+            .map_err(|e| tf("error.update_backup", &[("error", &e.to_string())]))
     }
 
     /// Notes that an update replaces `version` now (read by the new version's first start).
     pub fn mark_update(&self, version: &str) -> Result<(), String> {
         crate::update_backup::write_marker(&self.dirs.base, version)
-            .map_err(|e| format!("Update nicht vorbereitet: {e}"))
+            .map_err(|e| tf("error.update_marker", &[("error", &e.to_string())]))
     }
 
     /// The version an update just replaced, once; `None` on an ordinary start (or to withdraw
@@ -234,7 +237,7 @@ impl Core {
     pub fn set_settings(&self, s: Settings) -> Result<(), String> {
         check_settings(&s)?;
         s.save(&self.dirs.base)
-            .map_err(|e| format!("Einstellungen nicht gespeichert: {e}"))?;
+            .map_err(|e| tf("error.settings_not_saved", &[("error", &e.to_string())]))?;
         *self.settings.lock().unwrap_or_else(|p| p.into_inner()) = s;
         Ok(())
     }
@@ -256,7 +259,7 @@ impl Core {
     pub fn set_scanner_ip(&self, ip: Ipv4Addr) -> Result<(), String> {
         std::fs::create_dir_all(&self.dirs.base).map_err(|e| e.to_string())?;
         std::fs::write(self.dirs.scanner(), format!("{{\"ip\":\"{ip}\"}}\n"))
-            .map_err(|e| format!("Adresse nicht gespeichert: {e}"))
+            .map_err(|e| tf("error.address_not_saved", &[("error", &e.to_string())]))
     }
 
     /// Forgets the remembered address: the next connect searches again.
@@ -301,7 +304,7 @@ impl Core {
         let id = match Identity::load(self.dirs.identity()) {
             Ok(id) => id,
             Err(_) if !self.has_identity() => return Connection::NotPaired,
-            Err(e) => return Connection::Failed(e.to_string()),
+            Err(e) => return Connection::Failed(net_error(&e)),
         };
         let Some((ip, from_memory)) = self.resolve().await else {
             return Connection::NotFound;
@@ -361,13 +364,13 @@ impl Core {
             return Ok(false);
         };
         let Some(s) = slot.as_mut() else {
-            return Err("nicht verbunden".into());
+            return Err(t("error.not_connected"));
         };
         match s.status().await {
             Ok(st) => Ok(st.button_requested()),
             Err(e) => {
                 *slot = None;
-                Err(e.to_string())
+                Err(net_error(&e))
             }
         }
     }
@@ -382,7 +385,7 @@ impl Core {
         {
             return ScanResult {
                 pages: Vec::new(),
-                error: Some("Scan läuft bereits".into()),
+                error: Some(t("error.scan_running")),
             };
         }
         let _flag = ScanFlag(&self.scanning);
@@ -403,12 +406,12 @@ impl Core {
         };
         let (pages, error) = match session.scan(settings, trigger).await {
             Ok(pages) => (pages, None),
-            Err(Error::Partial { pages, cause }) => (pages, Some(cause.to_string())),
+            Err(Error::Partial { pages, cause }) => (pages, Some(net_error(&cause))),
             Err(e) => {
                 if matches!(e, Error::Unreachable(_) | Error::Timeout(_)) {
                     *slot = None;
                 }
-                (Vec::new(), Some(e.to_string()))
+                (Vec::new(), Some(net_error(&e)))
             }
         };
         drop(slot);
@@ -522,14 +525,14 @@ impl Core {
                 .map(|(id, rotate)| {
                     map.get(id)
                         .map(|p| (p.clone(), *rotate))
-                        .ok_or_else(|| "Seite nicht mehr vorhanden".to_owned())
+                        .ok_or_else(|| t("error.page_gone"))
                 })
                 .collect::<Result<_, _>>()?
         };
         let ocr = self.settings().ocr;
         let bytes = tokio::task::spawn_blocking(move || build_pdf(&pages, ocr))
             .await
-            .map_err(|e| format!("PDF nicht erstellt: {e}"))??;
+            .map_err(|e| tf("error.pdf_failed", &[("error", &e.to_string())]))??;
         let path =
             write_unique(folder, &name, "pdf", &bytes).map_err(|e| save_error(folder, &e))?;
         self.remember_folder(folder);
@@ -551,7 +554,7 @@ impl Core {
     /// selected on the panel; then pair again.
     pub async fn pair(&self) -> Result<PairOutcome, String> {
         if self.scanning.load(Ordering::SeqCst) {
-            return Err("Scan läuft bereits".into());
+            return Err(t("error.scan_running"));
         }
         let mut slot = self.session.lock().await;
         if let Some(s) = slot.take() {
@@ -564,14 +567,14 @@ impl Core {
             .await
             .ok_or_else(|| connection_message(&Connection::NotFound))?;
         let id = if self.has_identity() {
-            Identity::load(self.dirs.identity()).map_err(|e| e.to_string())?
+            Identity::load(self.dirs.identity()).map_err(|e| net_error(&e))?
         } else {
             let mac =
                 onyxscan_net::host::adapter_mac(ip).unwrap_or_else(onyxscan_net::host::random_mac);
             let id = Identity::generate(mac);
             std::fs::create_dir_all(&self.dirs.base).map_err(|e| e.to_string())?;
             id.save_new(self.dirs.identity())
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| net_error(&e))?;
             id
         };
         let backups = self.dirs.base.join("backups");
@@ -588,7 +591,7 @@ impl Core {
                 .map_err(|e| Error::Backup(e.to_string()))
         })
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| net_error(&e))?;
         if self.fixed.is_none() {
             let _ = self.set_scanner_ip(ip);
         }
@@ -617,12 +620,12 @@ impl Core {
             _ => false,
         };
         if same_dir {
-            return Err("Die Sicherung gehört nicht in den Onyxscan-Ordner".into());
+            return Err(t("backup.wrong_folder"));
         }
         let identity = match std::fs::read_to_string(self.dirs.identity()) {
             Ok(text) => Some(
                 serde_json::from_str::<serde_json::Value>(&text)
-                    .map_err(|_| "Die Kennung dieses PCs ist beschädigt".to_owned())?,
+                    .map_err(|_| t("backup.identity_damaged"))?,
             ),
             Err(_) => None,
         };
@@ -651,13 +654,20 @@ impl Core {
         let written = std::fs::write(&tmp, json + "\n").and_then(|()| std::fs::rename(&tmp, to));
         written.map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
-            format!("Sicherung nicht geschrieben: {e}")
+            tf("backup.not_written", &[("error", &e.to_string())])
         })
     }
 
     fn read_contents(from: &Path) -> Result<backup::Contents, String> {
-        let text = std::fs::read_to_string(from)
-            .map_err(|e| format!("{} nicht lesbar: {e}", from.display()))?;
+        let text = std::fs::read_to_string(from).map_err(|e| {
+            tf(
+                "backup.unreadable",
+                &[
+                    ("path", &from.display().to_string()),
+                    ("error", &e.to_string()),
+                ],
+            )
+        })?;
         backup::parse(&text)
     }
 
@@ -698,7 +708,7 @@ impl Core {
         let c = Core::read_contents(from)?;
         let plan = self.identity_plan(c.identity.as_ref());
         if c.kind == "kennung" && plan != IdentityPlan::Take {
-            return Err("Es gibt schon eine Kennung; sie wird nicht ersetzt".into());
+            return Err(t("backup.identity_exists"));
         }
         let settings = c.settings.filter(|_| replace_settings);
         if let Some(s) = &settings {
@@ -707,7 +717,7 @@ impl Core {
         if let (IdentityPlan::Take, Some(id)) = (plan, &c.identity) {
             std::fs::create_dir_all(&self.dirs.base).map_err(|e| e.to_string())?;
             id.save_new(self.dirs.identity())
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| net_error(&e))?;
         }
         let settings_replaced = settings.is_some();
         if let Some(s) = settings {
@@ -763,7 +773,7 @@ fn selected_without_profile(list: &serde_json::Value, host_hex: &str) -> bool {
 /// Settings the app can work with (the scanner knows 150, 300 and 600 dpi).
 fn check_settings(s: &Settings) -> Result<(), String> {
     if !matches!(s.dpi, 150 | 300 | 600) {
-        return Err(format!("Auflösung {} dpi wird nicht unterstützt", s.dpi));
+        return Err(tf("error.dpi", &[("dpi", &s.dpi.to_string())]));
     }
     Ok(())
 }
@@ -771,15 +781,16 @@ fn check_settings(s: &Settings) -> Result<(), String> {
 /// A plain message for a failed save into `folder`.
 fn save_error(folder: &Path, e: &std::io::Error) -> String {
     use std::io::ErrorKind;
-    let f = folder.display();
+    let f = folder.display().to_string();
+    let f = f.as_str();
     match e.kind() {
-        ErrorKind::NotFound => format!("Ordner {f} nicht erreichbar (Laufwerk getrennt?)"),
-        ErrorKind::PermissionDenied => format!("Keine Schreibrechte im Ordner {f}"),
+        ErrorKind::NotFound => tf("error.folder_unreachable", &[("folder", f)]),
+        ErrorKind::PermissionDenied => tf("error.folder_no_rights", &[("folder", f)]),
         // 183 ERROR_ALREADY_EXISTS / 267 ERROR_DIRECTORY: a file is in the way of the folder
         _ if matches!(e.raw_os_error(), Some(183 | 267))
             || e.kind() == ErrorKind::NotADirectory =>
         {
-            format!("Ordner {f} ist nicht nutzbar (dort liegt eine Datei mit dem Namen)")
+            tf("error.folder_blocked", &[("folder", f)])
         }
         _ => {
             let text = e.to_string();
@@ -787,7 +798,7 @@ fn save_error(folder: &Path, e: &std::io::Error) -> String {
                 Some(i) => text[..i].to_owned(),
                 None => text,
             };
-            format!("Speichern in {f} fehlgeschlagen: {text}")
+            tf("error.save_failed", &[("folder", f), ("error", &text)])
         }
     }
 }
@@ -812,7 +823,7 @@ fn build_pdf(pages: &[(StoredPage, u16)], ocr: bool) -> Result<Vec<u8>, String> 
             text,
         })
         .collect();
-    write_pdf(&pdf_pages).map_err(|e| format!("PDF nicht erstellt: {e}"))
+    write_pdf(&pdf_pages).map_err(|e| tf("error.pdf_failed", &[("error", &e.to_string())]))
 }
 
 /// The text of each page as turned for the PDF, one thread per processor core (at most four:
@@ -894,19 +905,15 @@ async fn prepare(pages: Vec<Page>, opt: Prep) -> Vec<(Page, u16, bool)> {
     .unwrap_or(fallback)
 }
 
-/// A short German message for a connection state.
+/// A short message for a connection state in the active language.
 pub fn connection_message(c: &Connection) -> String {
     match c {
-        Connection::Connected => "Verbunden".into(),
-        Connection::ProfileMissing => {
-            "Am Scanner fehlt das Profil „Onyxscan“; das Display meldet beim Scannen „Das Gerät antwortet nicht“".into()
-        }
-        Connection::NotPaired => "Noch nicht eingerichtet".into(),
-        Connection::NotSelected => {
-            "Am Scanner ist ein anderer Benutzer gewählt: am Display oben auf den Namen tippen und „Onyxscan“ wählen".into()
-        }
-        Connection::Busy => "Scanner ist belegt (läuft ScanSnap Home?)".into(),
-        Connection::NotFound => "Scanner nicht gefunden: eingeschaltet und im WLAN?".into(),
+        Connection::Connected => t("status.connected"),
+        Connection::ProfileMissing => t("status.profile_missing"),
+        Connection::NotPaired => t("status.not_paired"),
+        Connection::NotSelected => t("status.not_selected"),
+        Connection::Busy => t("status.busy"),
+        Connection::NotFound => t("status.not_found"),
         Connection::Failed(m) => m.clone(),
     }
 }

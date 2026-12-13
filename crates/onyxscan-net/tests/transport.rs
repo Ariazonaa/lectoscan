@@ -119,7 +119,7 @@ async fn silent_scanner_times_out_and_poisons() {
     assert!(c.is_poisoned());
     let e = c.cmd(&cdb::inquiry(), 0x60, &[], T).await.unwrap_err();
     assert!(
-        matches!(&e, Error::Protocol(m) if m.contains("unbrauchbar")),
+        matches!(&e, Error::Protocol(m) if m.contains("unusable")),
         "{e:?}"
     );
     // the second command never reached the wire

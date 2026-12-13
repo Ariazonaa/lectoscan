@@ -8,21 +8,24 @@ const $ = (id) => document.getElementById(id);
 const PAGE_BASE = navigator.userAgent.includes('Windows') ? 'http://page.localhost/' : 'page://localhost/';
 const pageUrl = (id) => PAGE_BASE + id;
 
-const PROFILES = [
-  { name: 'Dokument', info: 'Farbe 300', dpi: 300, duplex: true, color: true },
-  { name: 'Grau', info: 'Grau 300', dpi: 300, duplex: true, color: false },
-  { name: 'Foto', info: 'Farbe 600', dpi: 600, duplex: true, color: true },
-  { name: 'Einseitig', info: 'nur Vorderseite', dpi: 300, duplex: false, color: true },
+// built when drawn: the texts follow the language
+const profiles = () => [
+  { name: T('profile.document'), info: T('profile.document_info'), dpi: 300, duplex: true, color: true },
+  { name: T('profile.gray'), info: T('profile.gray_info'), dpi: 300, duplex: true, color: false },
+  { name: T('profile.photo'), info: T('profile.photo_info'), dpi: 600, duplex: true, color: true },
+  { name: T('profile.simplex'), info: T('profile.simplex_info'), dpi: 300, duplex: false, color: true },
 ];
-const MODES = [
-  { value: 'small_window', name: 'Kleines Fenster', info: 'Name prüfen, dann speichern' },
-  { value: 'save_directly', name: 'Gleich speichern', info: 'Ohne Nachfrage in den Standardordner' },
-  { value: 'main_window', name: 'Hauptfenster', info: 'Seiten erst ansehen und ordnen' },
+const modes = () => [
+  { value: 'small_window', name: T('mode.small_window'), info: T('mode.small_window_info') },
+  { value: 'save_directly', name: T('mode.save_directly'), info: T('mode.save_directly_info') },
+  { value: 'main_window', name: T('mode.main_window'), info: T('mode.main_window_info') },
 ];
+// works in both languages ({datum} and {date} mean the same)
+const DEFAULT_PATTERN = '{datum} Scan {nr}';
 
 const ui = {
   view: 'main',
-  conn: { state: 'searching', text: 'sucht Scanner', scanning: false },
+  conn: { state: 'searching', text: '', scanning: false },
   settings: null,
   pages: [],          // { id, rot, blank, keep }: blank pages are left out unless kept
   sel: 0,             // index into pages
@@ -49,7 +52,7 @@ const ui = {
 
 // ---------- helpers ----------
 
-function plural(n) { return n === 1 ? '1 Seite' : `${n} Seiten`; }
+function plural(n) { return n === 1 ? T('pages.one') : T('pages.many', { n }); }
 
 // Pages that are left out of the PDF: blank ones (unless kept) while the switch is on. When
 // every page is blank, none is left out: then the scan had a reason.
@@ -105,12 +108,13 @@ function renderStatus() {
   const c = ui.conn;
   const scanning = c.scanning || ui.busy;
   const SHORT = {
-    connected: 'bereit', searching: 'sucht', not_paired: 'nicht eingerichtet',
-    not_selected: 'Onyxscan nicht gewählt', busy: 'belegt', not_found: 'nicht gefunden', failed: 'Fehler',
-    profile_missing: 'Profil fehlt',
+    connected: T('status_short.connected'), searching: T('status_short.searching'),
+    not_paired: T('status_short.not_paired'), not_selected: T('status_short.not_selected'),
+    busy: T('status_short.busy'), not_found: T('status_short.not_found'), failed: T('status_short.failed'),
+    profile_missing: T('status_short.profile_missing'),
   };
-  $('statusText').textContent = scanning ? 'scannt'
-    : c.saving ? (ui.settings && ui.settings.ocr ? 'erkennt Text' : 'speichert')
+  $('statusText').textContent = scanning ? T('status.scanning')
+    : c.saving ? (ui.settings && ui.settings.ocr ? T('status_short.reading_text') : T('status_short.saving'))
     : SHORT[c.state] || c.text;
   $('statusText').title = c.text;
   $('dot').style.background = scanning || c.saving ? 'var(--accent)'
@@ -122,7 +126,7 @@ function renderProfiles() {
   const box = $('profiles');
   box.replaceChildren();
   const s = ui.settings;
-  for (const p of PROFILES) {
+  for (const p of profiles()) {
     const b = document.createElement('button');
     b.type = 'button';
     const on = s && s.dpi === p.dpi && s.duplex === p.duplex && s.color === p.color;
@@ -147,7 +151,7 @@ function renderStrip(gone) {
     b.type = 'button';
     b.className = 'thumb' + (i === ui.sel ? ' on' : '') + (out ? ' gone' : '');
     b.draggable = true;
-    b.setAttribute('aria-label', out ? 'Leere Seite anzeigen, fällt weg' : `Seite ${n} anzeigen`);
+    b.setAttribute('aria-label', out ? T('strip.show_gone') : T('strip.show_page', { n }));
     const paper = document.createElement('span');
     paper.className = 'paper';
     const img = document.createElement('img');
@@ -159,7 +163,7 @@ function renderStrip(gone) {
     paper.append(img);
     const label = document.createElement('span');
     // numbers as in the PDF; a left-out page has none
-    label.textContent = out ? 'fällt weg' : String(n);
+    label.textContent = out ? T('strip.gone') : String(n);
     b.append(paper, label);
     b.onclick = () => { ui.sel = i; render(); };
     b.ondragstart = (e) => { e.dataTransfer.setData('text/plain', String(i)); };
@@ -211,20 +215,20 @@ function render() {
     // user selected on the panel (not_selected) only at the scanner
     const ssh = c.state === 'busy' && c.scansnap_home;
     const prof = c.state === 'profile_missing';
-    $('offlineTitle').textContent = c.state === 'searching' ? 'Sucht Scanner …'
-      : c.state === 'not_selected' ? 'Onyxscan ist nicht gewählt'
-      : c.state === 'busy' ? 'Scanner ist belegt'
-      : prof ? 'Profil fehlt am Scanner' : 'Scanner nicht gefunden';
+    $('offlineTitle').textContent = c.state === 'searching' ? T('offline.searching')
+      : c.state === 'not_selected' ? T('offline.not_selected')
+      : c.state === 'busy' ? T('offline.busy')
+      : prof ? T('offline.profile_missing') : T('offline.not_found');
     $('offlineText').textContent = c.state === 'searching' ? ''
-      : ssh ? 'ScanSnap Home hält den Scanner. Onyxscan kann es beenden; nach dem nächsten Anmelden startet es wieder.'
-      : prof ? 'Onyxscan ist am Display gewählt, hat dort aber kein Profil. Beim Scannen meldet das Display „Das Gerät antwortet nicht“.'
+      : ssh ? T('offline.ssh_text')
+      : prof ? T('offline.profile_text')
       : c.text;
     $('endSsh').hidden = !ssh && ui.fixing !== 'ssh';
     $('endSsh').disabled = !!ui.fixing;
-    $('endSsh').textContent = ui.fixing === 'ssh' ? 'Beendet ScanSnap Home …' : 'ScanSnap Home beenden';
+    $('endSsh').textContent = ui.fixing === 'ssh' ? T('offline.ending_ssh') : T('offline.end_ssh');
     $('rewriteProfile').hidden = !prof && ui.fixing !== 'profile';
     $('rewriteProfile').disabled = !!ui.fixing;
-    $('rewriteProfile').textContent = ui.fixing === 'profile' ? 'Schreibt Profil …' : 'Profil neu schreiben';
+    $('rewriteProfile').textContent = ui.fixing === 'profile' ? T('offline.writing_profile') : T('offline.rewrite_profile');
     $('retry').hidden = c.state === 'searching';
     $('retry').disabled = !!ui.fixing;
     $('offlineError').hidden = !ui.fixError;
@@ -255,7 +259,7 @@ function render() {
     const canKeep = p.blank && ui.settings && ui.settings.drop_blank && (gone.has(p.id) || p.keep);
     $('keepBlank').style.visibility = canKeep ? 'visible' : 'hidden';
     $('keepBlank').disabled = !canKeep;
-    $('keepBlank').textContent = p.keep ? 'Weglassen' : 'Doch behalten';
+    $('keepBlank').textContent = p.keep ? T('page.drop') : T('page.keep');
     $('mvLeft').disabled = ui.sel === 0;
     $('mvRight').disabled = ui.sel === ui.pages.length - 1;
   }
@@ -268,23 +272,24 @@ function render() {
   renderProfiles();
 
   const scanBtn = $('scanBtn');
-  scanBtn.textContent = scanning ? 'Scannt …' : has ? 'Anfügen' : 'Scannen';
+  scanBtn.textContent = scanning ? T('scan.running') : has ? T('scan.add') : T('scan.start');
   scanBtn.disabled = scanning || c.state === 'not_paired';
 
   renderFolders();
   $('mainCrop').checked = !!(ui.settings && ui.settings.crop);
-  $('summary').textContent = !has ? 'Noch nichts zu speichern'
-    : plural(kept) + (gone.size ? `, ${gone.size} leer weggelassen` : '');
+  $('summary').textContent = !has ? T('file.nothing')
+    : gone.size ? T('file.blank_dropped', { pages: plural(kept), n: gone.size }) : plural(kept);
   $('dropBlank').checked = !!(ui.settings && ui.settings.drop_blank);
   $('saveBtn').disabled = !kept || scanning || ui.saving || !$('name').value.trim();
-  $('saveBtn').textContent = ui.savingLong ? (ui.settings.ocr ? 'Erkennt Text …' : 'Speichert …') : 'Als PDF speichern';
+  $('saveBtn').textContent = ui.savingLong ? (ui.settings.ocr ? T('file.reading_text') : T('file.saving')) : T('file.save');
   $('ocrMain').checked = !!(ui.settings && ui.settings.ocr);
   $('ocrMain').disabled = ui.saving;
 }
 
 // ---------- target folder ----------
 
-const OTHER_FOLDER = '(anderer Ordner)';
+// option value for "pick another folder": never a real path (those are absolute)
+const OTHER_FOLDER = '*other*';
 
 /// The folder the next PDF goes to: the one picked for this document, else the standard folder.
 function targetFolder() {
@@ -292,7 +297,7 @@ function targetFolder() {
 }
 
 /// Fills the folder choice: standard folder, the last used ones, the one picked for this document,
-/// and "Anderer Ordner …".
+/// and "Other folder …".
 function renderFolders() {
   const sel = $('folder');
   if (!ui.settings || document.activeElement === sel) return;
@@ -310,13 +315,13 @@ function renderFolders() {
     const parts = f.split(/[\\/]/).filter(Boolean);
     const name = parts.pop() || f;
     const where = (f.startsWith('/') ? '/' : '') + parts.join(sep);
-    o.textContent = (f === ui.settings.folder ? `${name} (Standard)` : name) + (where ? `  —  ${where}` : '');
+    o.textContent = (f === ui.settings.folder ? T('folder.standard', { name }) : name) + (where ? `  —  ${where}` : '');
     o.title = f;
     sel.append(o);
   }
   const other = document.createElement('option');
   other.value = OTHER_FOLDER;
-  other.textContent = 'Anderer Ordner …';
+  other.textContent = T('folder.other');
   sel.append(other);
   sel.value = targetFolder();
   sel.title = targetFolder();
@@ -406,7 +411,7 @@ async function saveSettings(patch) {
   try {
     await invoke('settings_set', { settings: next });
     ui.settings = next;
-    note('Gespeichert');
+    note(T('settings.saved'));
   } catch (e) {
     note(errText(e), true);
   }
@@ -422,20 +427,31 @@ function note(text, bad) {
   if (!bad) note.t = setTimeout(() => { n.textContent = ''; }, 2500);
 }
 
+// the file name a pattern gives now; the German and English placeholder names both work
 function example(pattern) {
   const d = new Date();
   const pad = (x) => String(x).padStart(2, '0');
+  const date = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const time = `${pad(d.getHours())}-${pad(d.getMinutes())}`;
   return (pattern || '')
-    .replaceAll('{datum}', `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`)
-    .replaceAll('{zeit}', `${pad(d.getHours())}-${pad(d.getMinutes())}`)
+    .replaceAll('{datum}', date).replaceAll('{date}', date)
+    .replaceAll('{zeit}', time).replaceAll('{time}', time)
     .replaceAll('{nr}', '1') + '.pdf';
+}
+
+// the hint under the file name field, with the placeholder names of the current language
+function patternHint() {
+  const name = (word) => '{' + word + '}';
+  return T('settings.files.pattern_hint', {
+    date: name(T('pattern.date')), time: name(T('pattern.time')), nr: name(T('pattern.nr')),
+  });
 }
 
 function updateBusyText(u) {
   const p = ui.updateProgress;
-  if (p && p.total && p.done >= p.total) return `Onyxscan ${u.version} wird installiert und startet gleich neu …`;
-  if (p && p.total) return `Lädt Onyxscan ${u.version} … ${Math.floor((p.done / p.total) * 100)} %`;
-  return `Lädt Onyxscan ${u.version} …`;
+  if (p && p.total && p.done >= p.total) return T('update.installing', { version: u.version });
+  if (p && p.total) return T('update.downloading_pct', { version: u.version, pct: Math.floor((p.done / p.total) * 100) });
+  return T('update.downloading', { version: u.version });
 }
 
 function renderUpdate() {
@@ -445,35 +461,35 @@ function renderUpdate() {
   $('updateBar').hidden = !show;
   if (show && updated) {
     // first start after an update: say so once
-    $('updateText').textContent = `Onyxscan wurde von Version ${u.updated_from} auf ${u.current} aktualisiert.`;
+    $('updateText').textContent = T('update.updated', { from: u.updated_from, to: u.current });
     $('updateNotesBtn').hidden = true;
     $('updateNotes').hidden = true;
     $('updateInstall').hidden = true;
     $('updateLater').hidden = false;
-    $('updateLater').textContent = 'OK';
+    $('updateLater').textContent = T('common.ok');
   } else if (show) {
     $('updateText').textContent = ui.updateBusy
       ? updateBusyText(u)
-      : (ui.updateMsg && ui.view === 'main' ? ui.updateMsg : `Onyxscan ${u.version} ist da.`);
+      : (ui.updateMsg && ui.view === 'main' ? ui.updateMsg : T('update.available', { version: u.version }));
     $('updateNotesBtn').hidden = !u.notes || ui.updateBusy;
     $('updateNotes').hidden = !ui.updateNotes || !u.notes;
     $('updateNotes').textContent = u.notes || '';
     $('updateInstall').hidden = false;
     $('updateInstall').disabled = ui.updateBusy;
     $('updateLater').hidden = ui.updateBusy;
-    $('updateLater').textContent = 'Später';
+    $('updateLater').textContent = T('update.later');
   }
-  $('updateVersion').textContent = u.current ? `Installiert: Version ${u.current}` : '';
+  $('updateVersion').textContent = u.current ? T('update.installed', { version: u.current }) : '';
   $('updateState').textContent = ui.updateMsg;
 }
 
 async function updateCheckNow() {
-  ui.updateMsg = 'Sucht …';
+  ui.updateMsg = T('common.searching');
   render();
   try {
     ui.update = await invoke('update_check');
     ui.updateLater = '';
-    ui.updateMsg = ui.update.version ? `Version ${ui.update.version} ist da.` : 'Onyxscan ist auf dem neuesten Stand.';
+    ui.updateMsg = ui.update.version ? T('update.version_available', { version: ui.update.version }) : T('update.up_to_date');
   } catch (e) {
     ui.updateMsg = errText(e);
   }
@@ -503,15 +519,17 @@ function renderSettings() {
   $('setFolder').textContent = s.folder;
   $('setFolder').title = s.folder;
   if (document.activeElement !== $('pattern')) $('pattern').value = s.name_pattern;
-  $('patternExample').textContent = 'Ergibt: ' + example($('pattern').value);
+  $('patternExample').textContent = T('settings.files.pattern_example', { name: example($('pattern').value) });
   $('autostart').checked = s.autostart;
   $('crop').checked = s.crop;
   $('autoRotate').checked = s.auto_rotate;
   $('setDropBlank').checked = s.drop_blank;
   $('ocr').checked = s.ocr;
+  $('patternHint').textContent = patternHint();
+  if (document.activeElement !== $('language')) $('language').value = s.language || 'auto';
   const box = $('modes');
   box.replaceChildren();
-  for (const m of MODES) {
+  for (const m of modes()) {
     const l = document.createElement('label');
     l.className = 'choice' + (s.after_button === m.value ? ' on' : '');
     l.innerHTML = '<input type="radio" name="taste"><span><strong></strong><small></small></span>';
@@ -537,7 +555,7 @@ async function openSettings() {
 function setupStep(step, text, error) {
   ui.setupStep = step;
   for (let i = 1; i <= 3; i++) $('st' + i).classList.toggle('on', i <= step);
-  $('setupTitle').textContent = step === 3 ? 'Fertig' : 'Einrichten';
+  $('setupTitle').textContent = step === 3 ? T('setup.done') : T('setup.title');
   $('setupText').textContent = text;
   $('setupPair').hidden = step !== 1;
   $('setupImport').hidden = step !== 1;
@@ -546,18 +564,18 @@ function setupStep(step, text, error) {
   $('setupError').textContent = error || '';
 }
 
-const SETUP_START = 'Onyxscan meldet sich beim iX1600 als eigener Benutzer an. Was am Scanner schon eingerichtet ist, bleibt erhalten; vorher wird eine Sicherung angelegt.';
-const SETUP_SELECT = 'Jetzt am Display des Scanners oben auf den Benutzernamen tippen und „Onyxscan“ wählen. Onyxscan wartet darauf.';
+const setupStart = () => T('setup.start');
+const setupSelect = () => T('setup.select');
 
 async function setupPair() {
-  setupStep(2, 'Koppelt mit dem Scanner …');
+  setupStep(2, T('setup.pairing'));
   $('setupPair').disabled = true;
   try {
     const r = await invoke('pair');
-    if (r.profile_written) setupStep(3, 'Onyxscan ist eingerichtet. Papier einlegen und die Scan-Taste drücken.');
-    else setupStep(2, SETUP_SELECT);
+    if (r.profile_written) setupStep(3, T('setup.ready'));
+    else setupStep(2, setupSelect());
   } catch (e) {
-    setupStep(1, SETUP_START, errText(e));
+    setupStep(1, setupStart(), errText(e));
   } finally {
     $('setupPair').disabled = false;
   }
@@ -568,27 +586,32 @@ async function setupPair() {
 // file dialogs cannot be clicked headless: the test driver sets a path (only fake builds use it)
 const testPath = () => window.__onyxTestPath || null;
 
-const ID_PLAN = {
-  take: 'wird übernommen, kein neues Koppeln nötig',
-  same: 'ist schon dieselbe',
-  kept: 'bleibt: dieser PC ist schon mit dem Scanner gekoppelt',
-  none: 'nicht in der Datei',
-};
+const idPlan = (plan) => ({
+  take: T('restore.id_take'),
+  same: T('restore.id_same'),
+  kept: T('restore.id_kept'),
+  none: T('restore.id_none'),
+})[plan];
 
 function settingsSummary(s) {
-  return [s.folder, example(s.name_pattern), `${s.color === false ? 'Grau' : 'Farbe'} ${s.dpi} dpi, ${s.duplex ? 'beidseitig' : 'nur Vorderseite'}`].join('\n');
+  const scan = T('restore.scan_summary', {
+    color: s.color === false ? T('common.gray') : T('common.color'),
+    dpi: s.dpi,
+    sides: s.duplex ? T('restore.duplex') : T('restore.simplex'),
+  });
+  return [s.folder, example(s.name_pattern), scan].join('\n');
 }
 
 async function backupSave() {
   try {
     const p = await invoke('backup_save', { path: testPath() });
-    if (p) note('Gesichert: ' + p);
+    if (p) note(T('settings.start.saved', { path: p }));
   } catch (e) { note(errText(e), true); }
 }
 
 // where the import was started: 'setup' or 'settings'
 function restoreError(text) {
-  if (ui.view === 'setup') setupStep(1, SETUP_START, text);
+  if (ui.view === 'setup') setupStep(1, setupStart(), text);
   else note(text, true);
 }
 
@@ -606,19 +629,19 @@ async function backupLoad() {
   }
   if (info.identity !== 'take' && !info.settings_differ) {
     restoreError(info.identity === 'kept'
-      ? 'Nichts zu übernehmen: die Einstellungen sind gleich, und dieser PC hat schon eine eigene Kennung'
-      : 'Nichts zu übernehmen: alles ist schon so');
+      ? T('restore.nothing_kept')
+      : T('restore.nothing'));
     return;
   }
   ui.restore = pick;
-  $('rsId').textContent = ID_PLAN[info.identity];
+  $('rsId').textContent = idPlan(info.identity);
   const s = info.settings;
   $('rsSetLabel').hidden = $('rsSet').hidden = !s;
-  $('rsSet').textContent = s ? (info.settings_differ ? settingsSummary(s) : 'gleich wie jetzt') : '';
+  $('rsSet').textContent = s ? (info.settings_differ ? settingsSummary(s) : T('restore.same')) : '';
   $('rsReplaceRow').hidden = !(s && info.settings_differ);
   $('rsReplace').checked = true;
   $('rsHint').hidden = !(s && info.settings_differ && info.folder_missing);
-  $('rsHint').textContent = 'Den Ordner gibt es auf diesem PC noch nicht; er wird beim ersten Speichern angelegt.';
+  $('rsHint').textContent = T('restore.folder_missing');
   $('rsError').hidden = true;
   $('restore').hidden = false;
   $('rsOk').focus();
@@ -641,13 +664,13 @@ async function backupImport(path, replace) {
   closeRestore();
   ui.settings = await invoke('settings_get');
   const parts = [];
-  if (done.identity === 'take') parts.push('Kennung übernommen');
-  if (done.identity === 'kept') parts.push('Kennung dieses PCs bleibt');
-  if (done.settings_replaced) parts.push('Einstellungen übernommen');
-  const text = parts.join(', ') || 'Nichts geändert';
+  if (done.identity === 'take') parts.push(T('restore.done_id_taken'));
+  if (done.identity === 'kept') parts.push(T('restore.done_id_kept'));
+  if (done.settings_replaced) parts.push(T('restore.done_settings'));
+  const text = parts.join(', ') || T('restore.done_nothing');
   if (ui.view === 'setup') {
-    if (done.identity === 'take') setupStep(2, text + '. Verbindet …');
-    else setupStep(1, text + '.');
+    if (done.identity === 'take') setupStep(2, T('restore.done_connecting', { text }));
+    else setupStep(1, T('restore.done_sentence', { text }));
   } else {
     $('ip').value = await invoke('scanner_ip');
     renderSettings();
@@ -661,16 +684,16 @@ async function backupImport(path, replace) {
 async function setupOnState() {
   if (ui.view !== 'setup' || ui.setupStep !== 2) return;
   const s = ui.conn.state;
-  if (s === 'not_selected') setupStep(2, SETUP_SELECT);
+  if (s === 'not_selected') setupStep(2, setupSelect());
   if ((s === 'connected' || s === 'profile_missing') && !setupOnState.running) {
     // selected now (still without a profile): pair once more so the Onyxscan profile is
     // written for this user
     setupOnState.running = true;
     try {
       const r = await invoke('pair');
-      if (r.profile_written) setupStep(3, 'Onyxscan ist eingerichtet. Papier einlegen und die Scan-Taste drücken.');
+      if (r.profile_written) setupStep(3, T('setup.ready'));
     } catch (e) {
-      setupStep(2, SETUP_SELECT, errText(e));
+      setupStep(2, setupSelect(), errText(e));
     } finally {
       setupOnState.running = false;
     }
@@ -703,7 +726,7 @@ function rewriteProfile() {
   return fix('profile', async () => {
     // pairing backs up the scanner's list first, then writes the profile for the selected user
     const r = await invoke('pair');
-    if (!r.profile_written) throw new Error('Profil nicht geschrieben: am Display ist ein anderer Benutzer gewählt');
+    if (!r.profile_written) throw new Error(T('offline.profile_not_written'));
     return invoke('test_connection');
   });
 }
@@ -729,7 +752,7 @@ function wire() {
   $('updateNow').onclick = updateCheckNow;
   $('updateCheck').onchange = () => saveSettings({ update_check: $('updateCheck').checked });
   $('retry').onclick = async () => {
-    ui.conn = { ...ui.conn, state: 'searching', text: 'sucht Scanner' };
+    ui.conn = { ...ui.conn, state: 'searching', text: T('status.searching') };
     render();
     ui.conn = await invoke('test_connection');
     render();
@@ -804,40 +827,45 @@ function wire() {
   // settings
   $('toSettings').onclick = openSettings;
   $('back').onclick = () => { ui.view = 'main'; render(); };
-  $('pattern').oninput = () => { $('patternExample').textContent = 'Ergibt: ' + example($('pattern').value); };
-  $('pattern').onchange = () => saveSettings({ name_pattern: $('pattern').value.trim() || '{datum} Scan {nr}' }).then(() => refreshName(false));
+  $('pattern').oninput = () => { $('patternExample').textContent = T('settings.files.pattern_example', { name: example($('pattern').value) }); };
+  $('pattern').onchange = () => saveSettings({ name_pattern: $('pattern').value.trim() || DEFAULT_PATTERN }).then(() => refreshName(false));
   $('autostart').onchange = () => saveSettings({ autostart: $('autostart').checked });
   $('crop').onchange = () => saveSettings({ crop: $('crop').checked });
   $('autoRotate').onchange = () => saveSettings({ auto_rotate: $('autoRotate').checked });
   $('setDropBlank').onchange = () => saveSettings({ drop_blank: $('setDropBlank').checked });
   $('ocr').onchange = () => saveSettings({ ocr: $('ocr').checked });
   $('ocrMain').onchange = () => saveSettings({ ocr: $('ocrMain').checked });
+  $('language').onchange = () => {
+    // the window reloads in the new language: come back to the settings
+    sessionStorage.setItem('onyxscan.view', 'settings');
+    saveSettings({ language: $('language').value });
+  };
   $('ip').onchange = async () => {
-    try { await invoke('set_scanner_ip', { ip: $('ip').value }); note('Gespeichert'); }
+    try { await invoke('set_scanner_ip', { ip: $('ip').value }); note(T('settings.saved')); }
     catch (e) { note(errText(e), true); }
   };
   $('testConn').onclick = async () => {
-    $('testText').textContent = 'Verbindet …';
+    $('testText').textContent = T('settings.scanner.connecting');
     try {
       await invoke('set_scanner_ip', { ip: $('ip').value });
       ui.conn = await invoke('test_connection');
-      $('testText').textContent = ui.conn.state === 'connected' ? 'Verbunden' : ui.conn.text;
+      $('testText').textContent = ui.conn.state === 'connected' ? T('status.connected') : ui.conn.text;
       $('ip').value = await invoke('scanner_ip');
     } catch (e) { $('testText').textContent = errText(e); }
     render();
   };
   $('searchBtn').onclick = async () => {
-    $('testText').textContent = 'Sucht …';
+    $('testText').textContent = T('common.searching');
     const found = await invoke('search');
-    if (found.length) { $('ip').value = found[0]; $('testText').textContent = 'Gefunden: ' + found.join(', '); }
-    else $('testText').textContent = 'Kein Scanner gefunden';
+    if (found.length) { $('ip').value = found[0]; $('testText').textContent = T('settings.scanner.found', { list: found.join(', ') }); }
+    else $('testText').textContent = T('settings.scanner.none_found');
   };
   $('backupSave').onclick = backupSave;
   $('backupLoad').onclick = backupLoad;
   $('rsOk').onclick = () => { if (ui.restore) backupImport(ui.restore.path, $('rsReplace').checked && !$('rsReplaceRow').hidden); };
   $('rsCancel').onclick = closeRestore;
   $('restore').onkeydown = (e) => { if (e.key === 'Escape') closeRestore(); };
-  $('repair').onclick = () => { ui.view = 'setup'; setupStep(1, SETUP_START); render(); };
+  $('repair').onclick = () => { ui.view = 'setup'; setupStep(1, setupStart()); render(); };
 
   // setup
   $('setupPair').onclick = setupPair;
@@ -846,13 +874,18 @@ function wire() {
 }
 
 async function start() {
+  await loadTexts();
   wire();
   ui.settings = await invoke('settings_get');
   ui.conn = await invoke('status');
   if (!(await invoke('has_identity'))) {
     ui.view = 'setup';
-    setupStep(1, SETUP_START);
+    setupStep(1, setupStart());
+  } else if (sessionStorage.getItem('onyxscan.view') === 'settings') {
+    // reloaded after switching the language there
+    await openSettings();
   }
+  sessionStorage.removeItem('onyxscan.view');
   await refreshName(true);
   restoreDoc(await invoke('main_restore'));
   ui.update = await invoke('update_known');
@@ -861,7 +894,7 @@ async function start() {
   await listen('scanner-state', (e) => {
     ui.conn = e.payload;
     if (ui.conn.state === 'connected') ui.fixError = '';
-    if (ui.conn.state === 'not_paired' && ui.view === 'main') { ui.view = 'setup'; setupStep(1, SETUP_START); }
+    if (ui.conn.state === 'not_paired' && ui.view === 'main') { ui.view = 'setup'; setupStep(1, setupStart()); }
     render();
     setupOnState();
   });

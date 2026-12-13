@@ -33,9 +33,12 @@
       },
       "nsis": {
         "installMode": "currentUser",
-        "languages": ["German"],
+        "languages": ["English", "German"],
         "displayLanguageSelector": false,
-        "customLanguageFiles": { "German": "windows/German.nsh" },
+        "customLanguageFiles": {
+          "German": "windows/German.nsh",
+          "English": "windows/English.nsh"
+        },
         "installerIcon": "icons/icon.ico",
         "uninstallerIcon": "icons/icon.ico",
         "sidebarImage": "windows/sidebar.bmp"

@@ -21,6 +21,8 @@ use onyxscan_net::Identity;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::i18n::{t, tf};
+use crate::messages::net_error;
 use crate::settings::Settings;
 
 /// Value of the `format` field.
@@ -100,10 +102,10 @@ pub struct ImportOutcome {
 
 /// Reads a backup or a plain identity file.
 pub(crate) fn parse(text: &str) -> Result<Contents, String> {
-    const NOT_OURS: &str = "Keine Onyxscan-Sicherung";
-    let v: Value = serde_json::from_str(text).map_err(|_| NOT_OURS.to_owned())?;
+    let not_ours = || t("backup.not_ours");
+    let v: Value = serde_json::from_str(text).map_err(|_| not_ours())?;
     if v.get("host_id").is_some() && v.get("format").is_none() {
-        let id = Identity::from_value(&v).map_err(|e| e.to_string())?;
+        let id = Identity::from_value(&v).map_err(|e| net_error(&e))?;
         return Ok(Contents {
             kind: "kennung",
             identity: Some(id),
@@ -112,28 +114,28 @@ pub(crate) fn parse(text: &str) -> Result<Contents, String> {
         });
     }
     if v.get("format").and_then(Value::as_str) != Some(FORMAT) {
-        return Err(NOT_OURS.into());
+        return Err(not_ours());
     }
     let version = v.get("version").and_then(Value::as_u64).unwrap_or(0);
     if version == 0 {
-        return Err("Sicherung ohne gültige Version".into());
+        return Err(t("backup.no_version"));
     }
     if version > u64::from(VERSION) {
-        return Err("Sicherung stammt aus einer neueren Onyxscan-Version".into());
+        return Err(t("backup.newer"));
     }
     let present = |key: &str| v.get(key).filter(|x| !x.is_null());
     let identity = present("identity")
         .map(Identity::from_value)
         .transpose()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| net_error(&e))?;
     let settings = present("settings")
         .map(Settings::deserialize)
         .transpose()
-        .map_err(|e| format!("Einstellungen in der Sicherung ungültig: {e}"))?;
+        .map_err(|e| tf("backup.bad_settings", &[("error", &e.to_string())]))?;
     let scanner = present("scanner")
         .map(|s| ScannerEntry::deserialize(s).map(|e| e.ip))
         .transpose()
-        .map_err(|e| format!("Scanner-Adresse in der Sicherung ungültig: {e}"))?;
+        .map_err(|e| tf("backup.bad_scanner", &[("error", &e.to_string())]))?;
     Ok(Contents {
         kind: "sicherung",
         identity,

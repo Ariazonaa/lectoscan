@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::i18n::{self, Lang};
+
 /// What happens when the Scan button on the panel is pressed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -17,13 +19,37 @@ pub enum AfterButton {
     MainWindow,
 }
 
+/// The language of the window and messages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    /// As the system: German on a German system, English everywhere else.
+    #[default]
+    Auto,
+    /// German.
+    De,
+    /// English.
+    En,
+}
+
+impl Language {
+    /// The language to use now (`Auto` asks the system).
+    pub fn resolve(self) -> Lang {
+        match self {
+            Language::Auto => i18n::detect(),
+            Language::De => Lang::De,
+            Language::En => Lang::En,
+        }
+    }
+}
+
 /// Everything the user can set.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     /// Default folder for PDFs.
     pub folder: PathBuf,
-    /// File name pattern with `{datum}`, `{zeit}`, `{nr}`.
+    /// File name pattern with `{datum}` (or `{date}`), `{zeit}` (or `{time}`), `{nr}`.
     pub name_pattern: String,
     /// Behaviour of the panel's Scan button.
     pub after_button: AfterButton,
@@ -49,6 +75,8 @@ pub struct Settings {
     pub drop_blank: bool,
     /// Look for a new version at start and once a day (installing always waits for a click).
     pub update_check: bool,
+    /// Language of the window and messages.
+    pub language: Language,
 }
 
 impl Default for Settings {
@@ -77,6 +105,7 @@ impl Default for Settings {
             recent_folders: Vec::new(),
             drop_blank: true,
             update_check: true,
+            language: Language::Auto,
         }
     }
 }
@@ -160,6 +189,7 @@ mod tests {
         assert!(s.color);
         assert!(s.drop_blank);
         assert!(s.update_check);
+        assert_eq!(s.language, Language::Auto);
     }
 
     fn dir(tag: &str) -> PathBuf {
@@ -197,8 +227,9 @@ mod tests {
         assert_eq!(s.dpi, 600);
         assert!(!s.color && !s.duplex && !s.crop && !s.auto_rotate && !s.ocr && !s.drop_blank);
         assert_eq!(s.recent_folders, vec![PathBuf::from(r"E:\Archiv")]);
-        // added later: its default
+        // added later: their defaults
         assert!(s.update_check);
+        assert_eq!(s.language, Language::Auto);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -239,6 +270,34 @@ mod tests {
         assert_eq!(v["ocr"], false);
         // and loading it again gives what was saved
         assert_eq!(Settings::load(&d), s);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn language_is_read_and_a_strange_one_keeps_auto() {
+        let d = dir("lang");
+        std::fs::write(d.join("settings.json"), r#"{"language": "en", "dpi": 600}"#).unwrap();
+        let s = Settings::load(&d);
+        assert_eq!(s.language, Language::En);
+        assert_eq!(s.language.resolve(), Lang::En);
+        assert_eq!(s.dpi, 600);
+        std::fs::write(d.join("settings.json"), r#"{"language": "de"}"#).unwrap();
+        assert_eq!(Settings::load(&d).language.resolve(), Lang::De);
+        // a language a newer version added: auto, the rest stays
+        std::fs::write(
+            d.join("settings.json"),
+            r#"{"language": "fr", "ocr": false}"#,
+        )
+        .unwrap();
+        let s = Settings::load(&d);
+        assert_eq!(s.language, Language::Auto);
+        assert!(!s.ocr);
+        // and it survives saving unchanged
+        s.save(&d).unwrap();
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(d.join("settings.json")).unwrap())
+                .unwrap();
+        assert_eq!(v["language"], "fr");
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -26,12 +26,17 @@ built-in test scanner (see `tools/app-test/README.md`) and look at the screensho
 
 ## Style
 
-- User interface texts: German (more languages later), short, no emojis.
+- User interface texts: German and English, short, no emojis. Every text the user sees lives in
+  the language files `crates/onyxscan-app/locales/de.json` and `en.json` (same keys in both; a
+  test checks it): Rust uses `onyxscan_app::i18n::{t, tf}`, the windows `T(key)` and
+  `data-i18n` attributes. No user texts as literals in Rust, JS or HTML.
 - Code comments, doc comments, commit messages: English. No emojis anywhere.
 - Look: the AMOLED design in `docs/design/` — true black background, one blue accent
   (`#2f6bff`), white primary buttons, rounded corners. Don't introduce other themes.
-- Rust: edition 2024, no `unsafe` without a `SAFETY:` comment, errors as plain German messages
-  for the user.
+- Rust: edition 2024, no `unsafe` without a `SAFETY:` comment, errors as plain messages for the
+  user from the language files. The library crates (`onyxscan-proto`, `-net`, `-doc`) and the
+  command-line tool speak plain English; `onyxscan_app::messages` turns their errors into the
+  user's language.
 
 ## Layout
 

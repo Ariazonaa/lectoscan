@@ -55,7 +55,8 @@ The owner uses Onyxscan every day instead of ScanSnap Home.
   list (sleep, router restart, long stacks, receipts, NAS offline).
 - Self-healing connection after scanner standby, PC sleep and Wi-Fi drops; honest status and a
   "save diagnostics" button (no identity or addresses inside).
-- English user interface (Fluent files shared by Rust and JS), German stays.
+- English user interface: done (one JSON language file per language in
+  `crates/onyxscan-app/locales/`, shared by Rust and the windows), German stays.
 - Quick wins: Tesseract gets the real DPI; missing Windows OCR language packs are shown.
 
 ### v0.3 — Public release

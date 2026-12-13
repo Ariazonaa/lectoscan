@@ -16,10 +16,10 @@ pub const GRAY_QUALITY: u8 = 80;
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PageError {
     /// The JPEG could not be read.
-    #[error("Bild nicht lesbar: {0}")]
+    #[error("image unreadable: {0}")]
     Decode(String),
     /// The result could not be written as JPEG.
-    #[error("Bild nicht speicherbar: {0}")]
+    #[error("image cannot be encoded: {0}")]
     Encode(String),
 }
 
