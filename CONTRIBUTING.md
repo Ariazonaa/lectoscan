@@ -88,6 +88,20 @@ disclosed and reviewed.
 Onyxscan is licensed under MIT OR Apache-2.0. By contributing you agree that your contribution
 is licensed the same way — no extra agreement needed.
 
+Dependencies must have a licence allowed in `deny.toml` (permissive licences; no GPL, LGPL or
+AGPL). When you add or update a crate (anything that changes `Cargo.lock`), regenerate
+`THIRD_PARTY_NOTICES.md` and commit it with the change:
+
+```
+cargo deny check licenses bans advisories
+tools/licenses/notices.sh
+```
+
+Both need the tools in the versions pinned in `.github/workflows/release.yml` (`cargo-deny`,
+`cargo-about` with `--features cli`); if you would rather not install them, run the commands in a
+throwaway container (for example the one from `packaging/linux/Dockerfile`). The release workflow
+runs the same checks and fails if the committed file is out of date.
+
 ## Code of conduct
 
 Be kind and constructive. This project follows the [Code of Conduct](CODE_OF_CONDUCT.md).

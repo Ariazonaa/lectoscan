@@ -1,0 +1,54 @@
+# cargo-deny: licences, banned and duplicate crates, security advisories.
+# Run: cargo deny check licenses bans advisories (the release workflow does, see CONTRIBUTING.md)
+
+[graph]
+# the platforms Onyxscan ships for
+targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
+all-features = true
+
+[advisories]
+# vulnerabilities always fail; unmaintained crates only count for our own direct dependencies,
+# deep in the Tauri stack we cannot replace them
+unmaintained = "workspace"
+ignore = []
+
+[licenses]
+# Permissive licences in use. No GPL, LGPL or AGPL: such crates must not be added.
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.8
+# Decided per crate. MPL-2.0 is file-level copyleft: fine for crates used unmodified from
+# crates.io (their source stays available there); changes to their files would have to be
+# published under MPL-2.0. New MPL crates need a decision here.
+exceptions = [
+    # CSS and HTML parsing inside tauri-utils (Tauri's HTML handling), from the Servo project
+    { crate = "cssparser", allow = ["MPL-2.0"] },
+    { crate = "cssparser-macros", allow = ["MPL-2.0"] },
+    { crate = "dtoa-short", allow = ["MPL-2.0"] },
+    { crate = "selectors", allow = ["MPL-2.0"] },
+    # small helper of dirs-sys (the per-user folders, used by dirs and Tauri)
+    { crate = "option-ext", allow = ["MPL-2.0"] },
+]
+
+# our own crates (publish = false) carry MIT OR Apache-2.0 anyway; no need to check them
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# our own crates use path dependencies without a version
+allow-wildcard-paths = true
+highlight = "all"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

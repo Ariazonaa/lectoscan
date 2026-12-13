@@ -3,6 +3,7 @@ name = "onyxscan-doc"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 rust-version.workspace = true
 description = "Documents from ScanSnap pages: PDF without re-encoding"
 
