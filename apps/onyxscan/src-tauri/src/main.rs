@@ -16,6 +16,7 @@ mod webview_check;
 use std::borrow::Cow;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -37,9 +38,9 @@ use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 #[cfg(not(windows))]
 use tauri_plugin_autostart::ManagerExt as _;
-use tauri_plugin_dialog::DialogExt as _;
+use tauri_plugin_dialog::{DialogExt as _, MessageDialogButtons, MessageDialogKind};
 
-use main_window::{MainState, Pending};
+use main_window::{CloseAction, MainState, Pending, close_action};
 use updater::{UpdateInfo, UpdateState};
 
 /// Connection state as the windows show it.
@@ -102,6 +103,8 @@ struct AppState {
     view: Mutex<StateView>,
     quick: Mutex<Option<QuickView>>,
     main: Mutex<MainState>,
+    /// The question before quitting with unsaved pages is open.
+    asking_quit: AtomicBool,
 }
 
 fn state_name(c: &Connection) -> &'static str {
@@ -1074,6 +1077,52 @@ async fn quit(app: AppHandle) {
     app.exit(0);
 }
 
+/// Scanned pages not saved yet: in the main window and in the small window.
+fn unsaved_pages(app: &AppHandle) -> usize {
+    let st = app.state::<AppState>();
+    let quick = lock(&st.quick)
+        .as_ref()
+        .filter(|q| q.saved.is_none())
+        .map_or(0, |q| q.result.pages.len());
+    quick + lock(&st.main).page_count()
+}
+
+/// Asks whether to quit although `n` scanned pages are not saved: "Quit" quits and discards
+/// them, "Back" keeps the window open. A second close request while the question is open does
+/// nothing.
+fn ask_quit(window: &tauri::Window, n: usize) {
+    let st = window.state::<AppState>();
+    if st.asking_quit.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let text = if n == 1 {
+        t("quit.unsaved_one")
+    } else {
+        tf("quit.unsaved_many", &[("n", &n.to_string())])
+    };
+    let app = window.app_handle().clone();
+    window
+        .dialog()
+        .message(text)
+        .title("Onyxscan")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            t("quit.quit"),
+            t("quit.back"),
+        ))
+        .parent(window)
+        .show(move |quit_anyway| {
+            let st = app.state::<AppState>();
+            st.asking_quit.store(false, Ordering::SeqCst);
+            if quit_anyway {
+                st.core
+                    .log()
+                    .info(format!("quit: {n} unsaved pages discarded"));
+                tauri::async_runtime::spawn(quit(app.clone()));
+            }
+        });
+}
+
 /// Whether the tray icon can be seen, so that a hidden main window can be found again.
 /// Always on Windows; on Linux only while a tray host runs (see [`tray_host`]).
 fn tray_visible(app: &AppHandle) -> bool {
@@ -1216,6 +1265,7 @@ fn main() {
             }),
             quick: Mutex::new(None),
             main: Mutex::new(MainState::default()),
+            asking_quit: AtomicBool::new(false),
         })
         .register_uri_scheme_protocol("page", |ctx, req| {
             page_response(ctx.app_handle(), req.uri().path())
@@ -1268,13 +1318,24 @@ fn main() {
             match event {
                 // Closing ends the window and its webview; Onyxscan stays in the notification
                 // area for the Scan button. Without a visible tray icon nothing could open the
-                // window again: quit instead (Linux without a tray host).
-                WindowEvent::CloseRequested { .. } if !tray_visible(window.app_handle()) => {
-                    tauri::async_runtime::spawn(quit(window.app_handle().clone()));
+                // window again: quit instead (Linux without a tray host), but ask first when
+                // that would discard scanned pages.
+                WindowEvent::CloseRequested { api, .. } => {
+                    let app = window.app_handle();
+                    match close_action(tray_visible(app), unsaved_pages(app)) {
+                        // from the close request on, scans wait for the next window: the
+                        // closing one would not show them any more
+                        CloseAction::Hide => lock(&app.state::<AppState>().main).closed(),
+                        CloseAction::Quit => {
+                            tauri::async_runtime::spawn(quit(app.clone()));
+                        }
+                        CloseAction::Ask(n) => {
+                            api.prevent_close();
+                            ask_quit(window, n);
+                        }
+                    }
                 }
-                // from the close request on, scans wait for the next window: the closing one
-                // would not show them any more
-                WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => {
+                WindowEvent::Destroyed => {
                     lock(&window.app_handle().state::<AppState>().main).closed();
                 }
                 _ => {}

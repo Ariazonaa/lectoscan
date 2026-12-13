@@ -289,6 +289,11 @@
   "tray.quit": "Beenden",
   "tray.update_available": "Onyxscan – Version {version} ist da",
 
+  "quit.unsaved_one": "Es liegt 1 gescannte Seite vor, die noch nicht gespeichert ist. Trotzdem beenden?",
+  "quit.unsaved_many": "Es liegen {n} gescannte Seiten vor, die noch nicht gespeichert sind. Trotzdem beenden?",
+  "quit.quit": "Beenden",
+  "quit.back": "Zurück",
+
   "dialog.backup_save": "Sichern",
   "dialog.backup_file_name": "onyxscan-sicherung.json",
   "dialog.backup_filter": "Onyxscan-Sicherung",

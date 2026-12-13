@@ -289,6 +289,11 @@
   "tray.quit": "Quit",
   "tray.update_available": "Onyxscan – version {version} is available",
 
+  "quit.unsaved_one": "There is 1 scanned page that is not saved yet. Quit anyway?",
+  "quit.unsaved_many": "There are {n} scanned pages that are not saved yet. Quit anyway?",
+  "quit.quit": "Quit",
+  "quit.back": "Back",
+
   "dialog.backup_save": "Back up",
   "dialog.backup_file_name": "onyxscan-backup.json",
   "dialog.backup_filter": "Onyxscan backup",

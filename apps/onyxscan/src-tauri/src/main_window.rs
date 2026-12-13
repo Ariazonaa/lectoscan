@@ -66,18 +66,46 @@ impl MainState {
 
     /// Scanned pages wait for the user: in the window's document or not yet handed to it.
     pub fn has_pages(&self) -> bool {
-        !self.inbox.iter().all(|r| r.pages.is_empty())
-            || self
-                .doc
-                .as_ref()
-                .and_then(|d| d.get("pages"))
-                .and_then(Value::as_array)
-                .is_some_and(|p| !p.is_empty())
+        self.page_count() > 0
+    }
+
+    /// How many scanned pages wait for the user, in the window's document and not yet handed
+    /// to it.
+    pub fn page_count(&self) -> usize {
+        let waiting: usize = self.inbox.iter().map(|r| r.pages.len()).sum();
+        let shown = self
+            .doc
+            .as_ref()
+            .and_then(|d| d.get("pages"))
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        waiting + shown
     }
 
     /// The window is gone: from now on everything waits again.
     pub fn closed(&mut self) {
         self.ready = false;
+    }
+}
+
+/// What closing the main window does.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CloseAction {
+    /// Close the window; Onyxscan stays in the notification area.
+    Hide,
+    /// Quit Onyxscan: no tray icon could open the window again, and nothing is lost.
+    Quit,
+    /// Ask first: quitting would discard this many scanned pages that are not saved.
+    Ask(usize),
+}
+
+/// Decides what closing the main window does. `tray_visible`: a tray icon can open the window
+/// again; `unsaved`: scanned pages not saved yet (main window and small window together).
+pub fn close_action(tray_visible: bool, unsaved: usize) -> CloseAction {
+    match (tray_visible, unsaved) {
+        (true, _) => CloseAction::Hide,
+        (false, 0) => CloseAction::Quit,
+        (false, n) => CloseAction::Ask(n),
     }
 }
 
@@ -152,6 +180,43 @@ mod tests {
         });
         m.deliver(with_page);
         assert!(m.has_pages());
+    }
+
+    #[test]
+    fn pages_are_counted_in_the_document_and_the_inbox() {
+        let mut m = MainState::default();
+        assert_eq!(m.page_count(), 0);
+        m.stash(json!({ "pages": [{ "id": 1 }, { "id": 2 }] }));
+        assert_eq!(m.page_count(), 2);
+        let mut with_pages = result(1);
+        for id in [8, 9, 10] {
+            with_pages.pages.push(onyxscan_app::core::PageInfo {
+                id,
+                sheet: 1,
+                side: "front",
+                width: 10,
+                height: 10,
+                rotate: 0,
+                blank: false,
+            });
+        }
+        m.deliver(with_pages);
+        m.deliver(result(2));
+        assert_eq!(m.page_count(), 5);
+        // a document without a page list holds nothing
+        m.stash(json!({ "name": "Brief" }));
+        assert_eq!(m.page_count(), 3);
+    }
+
+    #[test]
+    fn closing_asks_only_when_pages_would_be_lost() {
+        // with a tray icon the window can be opened again: nothing is lost
+        assert_eq!(close_action(true, 0), CloseAction::Hide);
+        assert_eq!(close_action(true, 4), CloseAction::Hide);
+        // without one closing quits, after asking if scanned pages are not saved
+        assert_eq!(close_action(false, 0), CloseAction::Quit);
+        assert_eq!(close_action(false, 1), CloseAction::Ask(1));
+        assert_eq!(close_action(false, 12), CloseAction::Ask(12));
     }
 
     #[test]

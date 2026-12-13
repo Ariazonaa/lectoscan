@@ -5,6 +5,10 @@ release notes, which the app also shows in its update note.
 
 ## Unreleased
 
+- Linux without a notification area (for example GNOME without the AppIndicator extension):
+  closing the main window while scanned pages are not saved yet now asks first ("Quit anyway?")
+  instead of quitting and losing them. "Back" keeps the window open; without unsaved pages, or
+  with a tray icon, closing works as before.
 - The profiles appear on the scanner's touch panel, in the app's order, with their names,
   resolution, colour and sides, and the panel's Scan button scans with the profile chosen there
   (it becomes the active one in the main window too; if the scanner cannot tell, the active one is
