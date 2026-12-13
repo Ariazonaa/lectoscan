@@ -1,0 +1,230 @@
+//! Scan profiles ("Vorlagen"): named sets of how to scan and where to save, chosen in the main
+//! window before scanning; the panel's Scan button uses the one chosen last.
+//!
+//! Before profiles existed, Onyxscan had one set of settings plus four fixed quick choices
+//! (document, grey, photo, front side only). [`defaults_from`] turns such settings into a first
+//! list of profiles with the same choices, so nothing changes for someone updating.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use serde::{Deserialize, Serialize};
+
+use crate::settings::Settings;
+
+/// Colour of the saved pages. The scanner always sends colour; grey is made on the PC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ColorMode {
+    #[default]
+    Color,
+    Gray,
+}
+
+/// What a scan is saved as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Format {
+    /// One PDF with all pages.
+    #[default]
+    Pdf,
+    /// One JPEG per page.
+    Jpeg,
+}
+
+/// One profile. Missing fields take their defaults, so profiles written by an older version
+/// still load.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Profile {
+    /// Stable identifier (survives renaming); see [`new_id`].
+    pub id: String,
+    /// Name shown on the button.
+    pub name: String,
+    /// Folder the files go to.
+    pub folder: PathBuf,
+    /// File name pattern with `{datum}`, `{zeit}`, `{nr}`.
+    pub name_pattern: String,
+    /// Resolution: 150, 300 or 600.
+    pub dpi: u16,
+    pub color: ColorMode,
+    /// Keep back sides.
+    pub duplex: bool,
+    pub format: Format,
+    /// Searchable PDF (text layer). Not used for JPEG.
+    pub ocr: bool,
+    /// Leave blank pages out.
+    pub drop_blank: bool,
+    /// Turn pages that lie upside down or sideways.
+    pub auto_rotate: bool,
+    /// Cut each page to the paper and straighten it.
+    pub crop: bool,
+}
+
+impl Default for Profile {
+    fn default() -> Self {
+        let s = Settings::default();
+        Profile {
+            id: String::new(),
+            name: String::new(),
+            folder: s.folder,
+            name_pattern: s.name_pattern,
+            dpi: s.dpi,
+            color: ColorMode::Color,
+            duplex: s.duplex,
+            format: Format::Pdf,
+            ocr: s.ocr,
+            drop_blank: s.drop_blank,
+            auto_rotate: s.auto_rotate,
+            crop: s.crop,
+        }
+    }
+}
+
+/// A new identifier, unique within this run and practically across runs (time plus counter).
+pub fn new_id() -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    format!("p{nanos:x}{:x}", COUNTER.fetch_add(1, Ordering::Relaxed))
+}
+
+impl Profile {
+    /// A profile with the scan and save choices of `s` (the settings before profiles existed).
+    pub fn from_settings(s: &Settings, name: &str) -> Profile {
+        Profile {
+            id: new_id(),
+            name: name.to_owned(),
+            folder: s.folder.clone(),
+            name_pattern: s.name_pattern.clone(),
+            dpi: s.dpi,
+            color: if s.color {
+                ColorMode::Color
+            } else {
+                ColorMode::Gray
+            },
+            duplex: s.duplex,
+            format: Format::Pdf,
+            ocr: s.ocr,
+            drop_blank: s.drop_blank,
+            auto_rotate: s.auto_rotate,
+            crop: s.crop,
+        }
+    }
+}
+
+/// The first profiles for settings that have none yet: the four former quick choices, all with
+/// the folder, file name and processing of `s`. `names` are the shown names in this order:
+/// document, grey, photo, front side only (the caller passes them in the user's language).
+/// The one that matches `s` comes first, so the button scan keeps doing what it did.
+pub fn defaults_from(s: &Settings, names: [&str; 4]) -> Vec<Profile> {
+    let base = |name: &str, dpi: u16, color: ColorMode, duplex: bool| Profile {
+        dpi,
+        color,
+        duplex,
+        ..Profile::from_settings(s, name)
+    };
+    let mut list = vec![
+        base(names[0], 300, ColorMode::Color, true),
+        base(names[1], 300, ColorMode::Gray, true),
+        base(names[2], 600, ColorMode::Color, true),
+        base(names[3], 300, ColorMode::Color, false),
+    ];
+    let current = Profile::from_settings(s, "");
+    if let Some(i) = list.iter().position(|p| {
+        p.dpi == current.dpi && p.color == current.color && p.duplex == current.duplex
+    }) {
+        let p = list.remove(i);
+        list.insert(0, p);
+    } else {
+        // settings unlike all four (e.g. grey at 600 dpi): keep them as a profile of their own
+        list.insert(0, Profile::from_settings(s, names[0]));
+    }
+    list
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NAMES: [&str; 4] = ["Dokument", "Grau", "Foto", "Einseitig"];
+
+    #[test]
+    fn ids_are_unique() {
+        let a = new_id();
+        let b = new_id();
+        assert_ne!(a, b);
+        assert!(a.starts_with('p'));
+    }
+
+    #[test]
+    fn the_former_quick_choices_become_profiles_with_the_users_folder() {
+        let s = Settings {
+            folder: PathBuf::from("/scans"),
+            name_pattern: "Post {nr}".into(),
+            ocr: false,
+            ..Settings::default()
+        };
+        let list = defaults_from(&s, NAMES);
+        let names: Vec<&str> = list.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Dokument", "Grau", "Foto", "Einseitig"]);
+        assert_eq!(list[1].color, ColorMode::Gray);
+        assert_eq!(list[2].dpi, 600);
+        assert!(!list[3].duplex);
+        for p in &list {
+            assert_eq!(p.folder, PathBuf::from("/scans"));
+            assert_eq!(p.name_pattern, "Post {nr}");
+            assert!(!p.ocr);
+            assert_eq!(p.format, Format::Pdf);
+        }
+        // every profile has its own id
+        let mut ids: Vec<&str> = list.iter().map(|p| p.id.as_str()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 4);
+    }
+
+    #[test]
+    fn the_choice_in_use_comes_first() {
+        // someone who scanned grey keeps scanning grey after the update
+        let s = Settings {
+            color: false,
+            ..Settings::default()
+        };
+        let list = defaults_from(&s, NAMES);
+        assert_eq!(list[0].name, "Grau");
+        assert_eq!(list.len(), 4);
+    }
+
+    #[test]
+    fn settings_unlike_all_quick_choices_get_a_profile_of_their_own() {
+        let s = Settings {
+            color: false,
+            dpi: 600,
+            duplex: false,
+            ..Settings::default()
+        };
+        let list = defaults_from(&s, NAMES);
+        assert_eq!(list.len(), 5);
+        assert_eq!(list[0].name, "Dokument");
+        assert_eq!(
+            (list[0].dpi, list[0].color, list[0].duplex),
+            (600, ColorMode::Gray, false)
+        );
+    }
+
+    #[test]
+    fn profiles_of_an_older_version_still_load() {
+        // a profile saved before `format` existed, plus a value this version does not know
+        let p: Profile = serde_json::from_str(
+            r#"{"id":"p1","name":"Brief","dpi":600,"color":"gray","duplex":false}"#,
+        )
+        .unwrap();
+        assert_eq!(p.name, "Brief");
+        assert_eq!(p.dpi, 600);
+        assert_eq!(p.color, ColorMode::Gray);
+        assert_eq!(p.format, Format::Pdf);
+        assert!(p.crop);
+    }
+}

@@ -6,6 +6,7 @@ pub mod core;
 pub mod files;
 pub mod i18n;
 pub mod messages;
+pub mod profiles;
 pub mod scansnap_home;
 pub mod settings;
 pub mod update_backup;
