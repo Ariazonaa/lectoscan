@@ -97,15 +97,19 @@ pub enum CloseAction {
     Quit,
     /// Ask first: quitting would discard this many scanned pages that are not saved.
     Ask(usize),
+    /// Ask first: a scan is running, and quitting would lose its pages.
+    AskScanning,
 }
 
 /// Decides what closing the main window does. `tray_visible`: a tray icon can open the window
-/// again; `unsaved`: scanned pages not saved yet (main window and small window together).
-pub fn close_action(tray_visible: bool, unsaved: usize) -> CloseAction {
-    match (tray_visible, unsaved) {
-        (true, _) => CloseAction::Hide,
-        (false, 0) => CloseAction::Quit,
-        (false, n) => CloseAction::Ask(n),
+/// again; `unsaved`: scanned pages not saved yet (main window and small window together);
+/// `scanning`: a scan is running (its pages are not counted yet).
+pub fn close_action(tray_visible: bool, unsaved: usize, scanning: bool) -> CloseAction {
+    match (tray_visible, unsaved, scanning) {
+        (true, _, _) => CloseAction::Hide,
+        (false, _, true) => CloseAction::AskScanning,
+        (false, 0, false) => CloseAction::Quit,
+        (false, n, false) => CloseAction::Ask(n),
     }
 }
 
@@ -211,12 +215,20 @@ mod tests {
     #[test]
     fn closing_asks_only_when_pages_would_be_lost() {
         // with a tray icon the window can be opened again: nothing is lost
-        assert_eq!(close_action(true, 0), CloseAction::Hide);
-        assert_eq!(close_action(true, 4), CloseAction::Hide);
+        assert_eq!(close_action(true, 0, false), CloseAction::Hide);
+        assert_eq!(close_action(true, 4, true), CloseAction::Hide);
         // without one closing quits, after asking if scanned pages are not saved
-        assert_eq!(close_action(false, 0), CloseAction::Quit);
-        assert_eq!(close_action(false, 1), CloseAction::Ask(1));
-        assert_eq!(close_action(false, 12), CloseAction::Ask(12));
+        assert_eq!(close_action(false, 0, false), CloseAction::Quit);
+        assert_eq!(close_action(false, 1, false), CloseAction::Ask(1));
+        assert_eq!(close_action(false, 12, false), CloseAction::Ask(12));
+    }
+
+    #[test]
+    fn closing_during_a_scan_asks_too() {
+        // the pages of a running scan are not counted yet, but quitting would lose them
+        assert_eq!(close_action(false, 0, true), CloseAction::AskScanning);
+        assert_eq!(close_action(false, 3, true), CloseAction::AskScanning);
+        assert_eq!(close_action(true, 0, true), CloseAction::Hide);
     }
 
     #[test]

@@ -291,6 +291,7 @@
 
   "quit.unsaved_one": "Es liegt 1 gescannte Seite vor, die noch nicht gespeichert ist. Trotzdem beenden?",
   "quit.unsaved_many": "Es liegen {n} gescannte Seiten vor, die noch nicht gespeichert sind. Trotzdem beenden?",
+  "quit.scanning": "Es läuft gerade ein Scan. Beim Beenden gehen seine Seiten verloren. Trotzdem beenden?",
   "quit.quit": "Beenden",
   "quit.back": "Zurück",
 

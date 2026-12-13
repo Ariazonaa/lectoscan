@@ -291,6 +291,7 @@
 
   "quit.unsaved_one": "There is 1 scanned page that is not saved yet. Quit anyway?",
   "quit.unsaved_many": "There are {n} scanned pages that are not saved yet. Quit anyway?",
+  "quit.scanning": "A scan is running. Quitting now loses its pages. Quit anyway?",
   "quit.quit": "Quit",
   "quit.back": "Back",
 

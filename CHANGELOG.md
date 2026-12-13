@@ -5,6 +5,7 @@ release notes, which the app also shows in its update note.
 
 ## Unreleased
 
+- Without a tray icon (Linux), closing the window during a running scan asks first as well.
 - Linux without a notification area (for example GNOME without the AppIndicator extension):
   closing the main window while scanned pages are not saved yet now asks first ("Quit anyway?")
   instead of quitting and losing them. "Back" keeps the window open; without unsaved pages, or

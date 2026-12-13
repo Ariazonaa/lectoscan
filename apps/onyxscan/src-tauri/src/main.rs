@@ -1090,12 +1090,14 @@ fn unsaved_pages(app: &AppHandle) -> usize {
 /// Asks whether to quit although `n` scanned pages are not saved: "Quit" quits and discards
 /// them, "Back" keeps the window open. A second close request while the question is open does
 /// nothing.
-fn ask_quit(window: &tauri::Window, n: usize) {
+fn ask_quit(window: &tauri::Window, n: usize, scanning: bool) {
     let st = window.state::<AppState>();
     if st.asking_quit.swap(true, Ordering::SeqCst) {
         return;
     }
-    let text = if n == 1 {
+    let text = if scanning {
+        t("quit.scanning")
+    } else if n == 1 {
         t("quit.unsaved_one")
     } else {
         tf("quit.unsaved_many", &[("n", &n.to_string())])
@@ -1322,7 +1324,8 @@ fn main() {
                 // that would discard scanned pages.
                 WindowEvent::CloseRequested { api, .. } => {
                     let app = window.app_handle();
-                    match close_action(tray_visible(app), unsaved_pages(app)) {
+                    let scanning = lock(&app.state::<AppState>().view).scanning;
+                    match close_action(tray_visible(app), unsaved_pages(app), scanning) {
                         // from the close request on, scans wait for the next window: the
                         // closing one would not show them any more
                         CloseAction::Hide => lock(&app.state::<AppState>().main).closed(),
@@ -1331,7 +1334,11 @@ fn main() {
                         }
                         CloseAction::Ask(n) => {
                             api.prevent_close();
-                            ask_quit(window, n);
+                            ask_quit(window, n, false);
+                        }
+                        CloseAction::AskScanning => {
+                            api.prevent_close();
+                            ask_quit(window, 0, true);
                         }
                     }
                 }
