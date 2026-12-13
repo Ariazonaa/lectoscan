@@ -5,6 +5,8 @@ release notes, which the app also shows in its update note.
 
 ## Unreleased
 
+- 200 dpi (tested on the iX1600) in addition to 150, 300 and 600; the profile editor sets the
+  resolution with a slider that snaps to these steps.
 - Autostart survives reinstalling and updating: the installer removes the entry when it replaces an
   older version; Onyxscan puts it back at start when the setting is on.
 - Profiles ("Vorlagen"): named sets of folder, file name, resolution, colour, sides, format and

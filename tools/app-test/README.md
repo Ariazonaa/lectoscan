@@ -17,7 +17,7 @@ Environment for `onyxscan-app.exe`:
 A running Onyxscan (the installed one) takes over every further start (single instance, by the
 app identifier). To test next to it, build the test app with its own identifier and target folder:
 `TAURI_CONFIG='{"identifier":"app.onyxscan.test"}' CARGO_TARGET_DIR=target/app-test cargo build
--p onyxscan-desktop --features fake`; its WebView2 data then lands in `%LOCALAPPDATA%pp.onyxscan.test`
+-p onyxscan-desktop --features fake`; its WebView2 data then lands in `%LOCALAPPDATA%\app.onyxscan.test`
 (delete it afterwards).
 
 Language: the windows follow the system language unless `settings.json` says `"language": "de"`

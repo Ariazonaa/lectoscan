@@ -45,7 +45,7 @@ pub struct Profile {
     pub folder: PathBuf,
     /// File name pattern with `{datum}`, `{zeit}`, `{nr}`.
     pub name_pattern: String,
-    /// Resolution: 150, 300 or 600.
+    /// Resolution: 150, 200, 300 or 600.
     pub dpi: u16,
     pub color: ColorMode,
     /// Keep back sides.

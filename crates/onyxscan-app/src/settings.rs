@@ -62,7 +62,7 @@ pub struct Settings {
     pub after_button: AfterButton,
     /// Start with Windows (in the notification area).
     pub autostart: bool,
-    /// Resolution: 150, 300 or 600.
+    /// Resolution: 150, 200, 300 or 600.
     pub dpi: u16,
     /// Colour (`true`) or grey. The scanner always sends colour; grey pages are converted on the
     /// PC and get smaller.

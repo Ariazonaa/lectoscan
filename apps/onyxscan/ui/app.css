@@ -161,6 +161,10 @@ select.input option { background: #000; color: var(--text); }
 .pechecks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); column-gap: 28px; }
 .check.off { opacity: .4; cursor: not-allowed; }
 .seg { display: flex; flex-wrap: wrap; gap: 6px; }
+.dpi { display: flex; flex-direction: column; gap: 6px; }
+.dpi-head { color: #ffffff; font-size: 15px; }
+.dpi input[type="range"] { width: 100%; accent-color: var(--accent); margin: 0; }
+.dpi-ticks { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; }
 .seg button { min-height: 40px; padding: 0 16px; border: 1px solid var(--line2); border-radius: 20px; background: transparent; color: var(--muted); }
 .seg button:hover { color: #ffffff; }
 .seg button.on { border-color: var(--accent); color: #ffffff; }

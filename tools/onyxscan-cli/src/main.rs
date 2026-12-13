@@ -41,9 +41,10 @@ struct Cli {
 fn parse_dpi(s: &str) -> Result<u16, String> {
     match s {
         "150" => Ok(150),
+        "200" => Ok(200),
         "300" => Ok(300),
         "600" => Ok(600),
-        _ => Err("allowed are 150, 300 or 600".into()),
+        _ => Err("allowed are 150, 200, 300 or 600".into()),
     }
 }
 
@@ -180,7 +181,7 @@ fn summary(pages: usize) {
 fn warn_untested(settings: ScanSettings) {
     if !settings.is_verified() {
         eprintln!(
-            "Note: this setting is untested on the iX1600 (150, 300 and 600 dpi are tested)."
+            "Note: this setting is untested on the iX1600 (150, 200, 300 and 600 dpi are tested)."
         );
     }
 }

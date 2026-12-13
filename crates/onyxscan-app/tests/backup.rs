@@ -255,7 +255,7 @@ fn foreign_newer_or_broken_backups_change_nothing() {
     let bad = write(
         "bad.json",
         serde_json::json!({"format": "onyxscan-sicherung", "version": 1, "identity": id,
-            "settings": {"dpi": 200}}),
+            "settings": {"dpi": 250}}),
     );
     assert!(core.import_backup(&bad, true).is_err());
     assert!(!core.has_identity());

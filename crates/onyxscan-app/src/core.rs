@@ -1025,10 +1025,10 @@ fn selected_without_profile(list: &serde_json::Value, host_hex: &str) -> bool {
     selected && none
 }
 
-/// Settings the app can work with (the scanner knows 150, 300 and 600 dpi).
+/// Settings the app can work with (the scanner knows 150, 200, 300 and 600 dpi).
 fn check_settings(s: &Settings) -> Result<(), String> {
     for dpi in std::iter::once(s.dpi).chain(s.profiles.iter().map(|p| p.dpi)) {
-        if !matches!(dpi, 150 | 300 | 600) {
+        if !matches!(dpi, 150 | 200 | 300 | 600) {
             return Err(tf("error.dpi", &[("dpi", &dpi.to_string())]));
         }
     }
@@ -1282,6 +1282,22 @@ pub fn connection_message(c: &Connection) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_scanners_resolutions_are_accepted() {
+        for dpi in [150, 200, 300, 600] {
+            let s = Settings {
+                dpi,
+                ..Settings::default()
+            };
+            assert!(check_settings(&s).is_ok(), "{dpi}");
+        }
+        let s = Settings {
+            dpi: 250,
+            ..Settings::default()
+        };
+        assert!(check_settings(&s).is_err());
+    }
 
     #[test]
     fn a_new_address_is_searched_for_at_most_every_half_minute() {

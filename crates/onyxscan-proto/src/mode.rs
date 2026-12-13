@@ -37,7 +37,7 @@ impl ScanMode {
 
 /// Color, resolution and sides of a scan.
 ///
-/// The resolution goes to E9 bytes 0..4 and D4 bytes 34..38; 150, 300 and 600 dpi were tested
+/// The resolution goes to E9 bytes 0..4 and D4 bytes 34..38; 150, 200, 300 and 600 dpi were tested
 /// live on the iX1600. Gray is not sent to the scanner (clearing D4 byte 14 still gave color in a
 /// live test), so a gray scan arrives in color and must be converted on the host. Duplex is a
 /// host-side choice too: the scanner always reads both sides, simplex drops the back.
@@ -45,7 +45,7 @@ impl ScanMode {
 pub struct ScanSettings {
     /// Color (`true`) or gray.
     pub color: bool,
-    /// Resolution in dpi (150, 300 or 600).
+    /// Resolution in dpi (150, 200, 300 or 600).
     pub dpi: u16,
     /// Keep the back side.
     pub duplex: bool,
@@ -61,7 +61,7 @@ impl ScanSettings {
 
     /// Whether the scanner side of these settings was seen working on the iX1600.
     pub fn is_verified(&self) -> bool {
-        matches!(self.dpi, 150 | 300 | 600)
+        matches!(self.dpi, 150 | 200 | 300 | 600)
     }
 
     /// Gray is produced on the host from the color scan.
@@ -155,7 +155,7 @@ mod tests {
 
     #[test]
     fn live_tested_resolutions_are_verified() {
-        for dpi in [150, 300, 600] {
+        for dpi in [150, 200, 300, 600] {
             assert!(
                 ScanSettings {
                     dpi,
@@ -167,7 +167,7 @@ mod tests {
         }
         assert!(
             !ScanSettings {
-                dpi: 200,
+                dpi: 250,
                 ..ScanSettings::DEFAULT
             }
             .is_verified()

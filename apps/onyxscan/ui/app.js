@@ -636,6 +636,9 @@ function openEditor(p) {
   $('peName').focus();
 }
 
+/** Resolutions the iX1600 scans at (150, 200, 300, 600 dpi, all tested on the device). */
+const DPI_STEPS = [150, 200, 300, 600];
+
 function segment(box, options, value, pick) {
   box.replaceChildren();
   for (const [v, text] of options) {
@@ -657,7 +660,14 @@ function renderEditor() {
   const jpeg = p.format === 'jpeg';
   $('peExample').textContent = T('settings.files.pattern_example', { name: example($('pePattern').value, jpeg ? 'jpg' : 'pdf') });
   $('peHint').textContent = patternHint();
-  segment($('peDpi'), [150, 300, 600].map((d) => [d, T('profiles.dpi', { dpi: d })]), p.dpi, (v) => { p.dpi = v; });
+  // the scanner's own steps only: the slider snaps to them
+  const step = DPI_STEPS.indexOf(p.dpi);
+  $('peDpi').value = String(step < 0 ? 2 : step);
+  $('peDpiValue').textContent = T('profiles.dpi', { dpi: p.dpi });
+  $('peDpi').oninput = () => {
+    p.dpi = DPI_STEPS[Number($('peDpi').value)];
+    $('peDpiValue').textContent = T('profiles.dpi', { dpi: p.dpi });
+  };
   segment($('peColor'), [['color', T('common.color')], ['gray', T('common.gray')]], p.color, (v) => { p.color = v; });
   segment($('peSides'), [[true, T('profiles.duplex')], [false, T('profiles.simplex')]], p.duplex, (v) => { p.duplex = v; });
   segment($('peFormat'), [['pdf', T('profiles.pdf')], ['jpeg', T('profiles.jpeg')]], p.format, (v) => { p.format = v; });
