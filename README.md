@@ -7,6 +7,16 @@ Onyxscan registers as its own user on the scanner. Press the **Scan button on th
 and the pages arrive on your PC: cropped to the paper, turned the right way up, blank backs left
 out, saved as a searchable PDF (or as JPEG images) in the folder of the profile you chose.
 
+![Onyxscan's main window: a scanned two-page invoice, cut to the paper and straightened, its blank back sides marked as left out; the profiles at the bottom, file name, folder and Save as PDF on the right](docs/screenshots/main-de.png)
+
+| | |
+| --- | --- |
+| <img src="docs/screenshots/main-en.png" width="420" alt="The main window in English: an invoice, a receipt and a business card scanned in one go, the business card cut out straight"> | <img src="docs/screenshots/quick-de.png" width="230" alt="The small window after pressing the Scan button on the scanner: a scanned receipt, its file name and Save"> |
+| <img src="docs/screenshots/settings-de.png" width="420" alt="Settings: scanner address, what the Scan button does, and the list of profiles"> | <img src="docs/screenshots/profile-editor-de.png" width="420" alt="Editing a profile: name, folder, file name, resolution, colour, sides, format and processing"> |
+| <img src="docs/screenshots/import-de.png" width="420" alt="Taking over ScanSnap Home's profiles: what was found and where Onyxscan differs"> | |
+
+Screenshots with made-up pages and profiles; how they are made: `tools/app-test/README.md`.
+
 ## What it does
 
 - **Scan button on the panel** or scanning from the PC; after the button, a small window asks only

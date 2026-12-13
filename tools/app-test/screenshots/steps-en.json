@@ -1,0 +1,16 @@
+[
+  {"page": "=http://tauri.localhost/"},
+  {"cdp": "Emulation.setDeviceMetricsOverride", "params": {"width": 1280, "height": 840, "deviceScaleFactor": 1, "mobile": false}},
+  {"eval": "window.__TAURI__.core.invoke('dev_fake', {action: 'select', n: 0, text: ''})"},
+  {"eval": "window.__TAURI__.core.invoke('test_connection').then((c) => (ui.conn = c, render(), c.state))"},
+  {"eval": "rewriteProfile().then(() => ui.conn.state)"},
+  {"until": "ui.conn.state === 'connected'", "timeout": 30000},
+  {"log": "main window in English: invoice, receipt and business card in one go"},
+  {"eval": "window.__TAURI__.core.invoke('dev_fake', {action: 'pages', n: 4, text: ''})"},
+  {"click": "#scanBtn"},
+  {"until": "document.querySelectorAll('#strip .thumb').length === 8 && !ui.busy", "timeout": 180000},
+  {"eval": "ui.sel = 6; render(); 'ok'"},
+  {"until": "[...document.images].every((i) => i.complete)", "timeout": 15000},
+  {"wait": 1000},
+  {"shot": "main-en.png"}
+]
