@@ -611,6 +611,44 @@ mod tests {
     }
 
     #[test]
+    fn pdf_protection_loads_value_by_value() {
+        use crate::profiles::PdfProtection;
+        let d = dir("protection");
+        std::fs::write(
+            d.join("settings.json"),
+            r#"{"profile": "p1", "profiles": [
+                {"id": "p1", "name": "Bank", "pdf_protection": "password"},
+                {"id": "p2", "name": "Alt"},
+                {"id": "p3", "name": "Neu", "pdf_protection": "certificate", "dpi": 600}
+            ]}"#,
+        )
+        .unwrap();
+        let s = Settings::load(&d);
+        let p: Vec<PdfProtection> = s.profiles.iter().map(|p| p.pdf_protection).collect();
+        assert_eq!(
+            p,
+            [
+                PdfProtection::Password,
+                PdfProtection::Archive,
+                PdfProtection::Archive
+            ]
+        );
+        assert_eq!(
+            s.profiles[2].dpi, 600,
+            "an unknown choice costs only itself"
+        );
+        // the newer version's choice stays in the file
+        s.save(&d).unwrap();
+        let v: Value =
+            serde_json::from_str(&std::fs::read_to_string(d.join("settings.json")).unwrap())
+                .unwrap();
+        assert_eq!(v["profiles"][0]["pdf_protection"], "password");
+        assert_eq!(v["profiles"][1]["pdf_protection"], "archive");
+        assert_eq!(v["profiles"][2]["pdf_protection"], "certificate");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn panel_ids_and_the_panel_switch_load_value_by_value() {
         let d = dir("panel");
         std::fs::write(

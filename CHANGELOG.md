@@ -10,6 +10,14 @@ ScanSnap iX1600, from the PC and from the panel's Scan button: own pairing on th
 cropping and straightening, automatic turning, searchable PDFs, blank page removal, grey conversion,
 installer for Windows and packages for Linux. Added since the first internal build:
 
+- PDFs are now PDF/A-2b, the archive format (checked with veraPDF): same look and size, plus
+  title, date and program in the file's properties. Alternatively a profile can save PDFs with a
+  password ("PDF protection" in the profile editor: "Archive (PDF/A)" or "With password"):
+  encrypted with AES-256, opening needs the password, everything else (printing, copying) stays
+  allowed. PDF/A and a password exclude each other. The password is kept in the system's password
+  store (Windows Credential Manager, Secret Service on Linux), never in the settings or a backup;
+  button scans use it without asking. Without a stored password (for example after moving to
+  another PC) Onyxscan saves nothing unprotected: it says so and keeps the pages.
 - Without a tray icon (Linux), closing the window during a running scan asks first as well.
 - Linux without a notification area (for example GNOME without the AppIndicator extension):
   closing the main window while scanned pages are not saved yet now asks first ("Quit anyway?")

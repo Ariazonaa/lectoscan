@@ -32,6 +32,18 @@ pub enum Format {
     Jpeg,
 }
 
+/// How a profile's PDFs are protected. PDF/A forbids encryption, so it is one or the other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PdfProtection {
+    /// PDF/A-2b for long-term archiving, opens without a password.
+    #[default]
+    Archive,
+    /// Encrypted (AES-256); opening needs the password kept for the profile in the system's
+    /// credential store (see [`crate::secrets`]), never in the settings file.
+    Password,
+}
+
 /// One profile. Missing fields take their defaults, so profiles written by an older version
 /// still load.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,6 +63,8 @@ pub struct Profile {
     /// Keep back sides.
     pub duplex: bool,
     pub format: Format,
+    /// PDF/A or a password (PDF only).
+    pub pdf_protection: PdfProtection,
     /// Searchable PDF (text layer). Not used for JPEG.
     pub ocr: bool,
     /// Leave blank pages out.
@@ -99,6 +113,7 @@ impl Default for Profile {
             color: ColorMode::Color,
             duplex: s.duplex,
             format: Format::Pdf,
+            pdf_protection: PdfProtection::Archive,
             ocr: s.ocr,
             drop_blank: s.drop_blank,
             auto_rotate: s.auto_rotate,
@@ -134,6 +149,7 @@ impl Profile {
             },
             duplex: s.duplex,
             format: Format::Pdf,
+            pdf_protection: PdfProtection::Archive,
             ocr: s.ocr,
             drop_blank: s.drop_blank,
             auto_rotate: s.auto_rotate,
@@ -260,6 +276,11 @@ mod tests {
         assert_eq!(p.dpi, 600);
         assert_eq!(p.color, ColorMode::Gray);
         assert_eq!(p.format, Format::Pdf);
+        assert_eq!(
+            p.pdf_protection,
+            PdfProtection::Archive,
+            "no choice yet: PDF/A"
+        );
         assert!(p.crop);
         assert_eq!(p.panel_icon, 7, "no icon yet: the document icon");
     }

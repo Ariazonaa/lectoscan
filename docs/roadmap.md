@@ -70,7 +70,8 @@ Onyxscan on GitHub, installable and updatable by anyone.
 - Windows code signing is optional and may never come: until then the README explains the SmartScreen
   warning for unsigned software and how to install anyway.
 - Distribution: winget, AUR, Flathub; later the Microsoft Store.
-- PDF/A-2b (validated with veraPDF in CI); redaction tool for captures; issue labels.
+- PDF/A-2b (validated with veraPDF in CI): done, with a PDF with a password (AES-256) as the
+  alternative per profile; redaction tool for captures; issue labels.
 
 ### More ScanSnaps
 

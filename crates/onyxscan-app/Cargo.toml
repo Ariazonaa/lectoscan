@@ -22,6 +22,8 @@ dirs = "6"
 sys-locale = "0.3"
 # reading ScanSnap Home's profile file (no DTDs, no external entities)
 roxmltree = "0.21"
+# PDF passwords in the system's credential store (Windows Credential Manager, Secret Service)
+keyring = "4.2"
 
 [target.'cfg(windows)'.dependencies]
 # finding and ending ScanSnap Home's programs; reading its home folder from the registry

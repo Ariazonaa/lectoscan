@@ -422,16 +422,39 @@ fn profile_select(st: State<'_, AppState>, id: String) -> Result<Settings, Strin
     st.core.select_profile(&id)
 }
 
-/// Stores a profile (a new one when its id is empty or unknown); returns the settings.
+/// Stores a profile (a new one when its id is empty or unknown) and, if given, its new PDF
+/// password (into the system's credential store, never the settings); returns the settings.
+/// Off the main thread: the credential store may take a moment (or ask to be unlocked).
 #[tauri::command]
-fn profile_save(st: State<'_, AppState>, profile: Profile) -> Result<Settings, String> {
-    st.core.save_profile(profile)
+async fn profile_save(
+    st: State<'_, AppState>,
+    profile: Profile,
+    password: Option<String>,
+) -> Result<Settings, String> {
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        core.save_profile_with(profile, password.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-/// Deletes a profile (never the last one); returns the settings.
+/// Whether a PDF password is stored for the profile `id` (the editor shows "unchanged").
 #[tauri::command]
-fn profile_delete(st: State<'_, AppState>, id: String) -> Result<Settings, String> {
-    st.core.delete_profile(&id)
+async fn profile_has_password(st: State<'_, AppState>, id: String) -> Result<bool, String> {
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.has_pdf_password(&id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Deletes a profile (never the last one) and its PDF password; returns the settings.
+#[tauri::command]
+async fn profile_delete(st: State<'_, AppState>, id: String) -> Result<Settings, String> {
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.delete_profile(&id))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Moves a profile one place up or down; returns the settings.
@@ -1234,6 +1257,10 @@ fn main() {
             }
             None => Core::new(AppDirs::standard()),
         };
+        let core = match dev::secret_store() {
+            Some(store) => core.with_secret_store(store),
+            None => core,
+        };
         match dev::scansnap_profiles_file() {
             Some(file) => Arc::new(core.with_scansnap_file(file)),
             None => Arc::new(core),
@@ -1359,6 +1386,7 @@ fn main() {
             settings_set,
             profile_select,
             profile_save,
+            profile_has_password,
             profile_delete,
             profile_move,
             import_read,

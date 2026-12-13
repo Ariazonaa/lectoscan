@@ -559,10 +559,10 @@ APL Apple Image Capture / Continuity · PNG Paperless-ngx (capture) · GEN Geniu
 | Local OCR, searchable PDF | Y | Y | Y | Y | Y | Y | P (paid) | Y | Y | Y | Y | N | Y | P (cloud) | Y | Y | P (paid) | **Y** |
 | OCR engine | own | ABBYY FRE 11 | Kofax | ? | ABBYY | Tesseract 5.5 | Tesseract 5 | own? | ABBYY | IRIS | Tesseract & co | – | Tesseract | Adobe | Apple | Tesseract | own | **Windows OCR / Tesseract** |
 | OCR languages (approx.) | ~27 | ? | ~40 (DCP licence) | ? | ? | 100+ | 34 | ~25 | 198 | 138 | Tesseract | – | Tesseract | 19 | ? | Tesseract | 100+ (SDK) | **OS / Tesseract** |
-| PDF/A | P (1b, Win) | Y (1b-3u) | Y (DCP) | ? | ? | Y (1b-3u) | N? | P (Enterprise) | Y (1a-3u, UA) | Y | P | N | N | ? | N | Y (default) | ? | **N** |
+| PDF/A | P (1b, Win) | Y (1b-3u) | Y (DCP) | ? | ? | Y (1b-3u) | N? | P (Enterprise) | Y (1a-3u, UA) | Y | P | N | N | ? | N | Y (default) | ? | **Y** (2b, default) |
 | MRC / high-compression PDF | P? | N? | ? | ? | ? | N | N | ? | Y | Y (iHQC) | N | N | N | Y | N | N | ? | **N** |
 | JBIG2 / CCITT for B&W | P (MMR) | ? | ? | ? | ? | Y | Y (G4) | ? | Y | ? | ? | N | N | ? | ? | Y | ? | **N** |
-| PDF password | Y | Y | ? | ? | ? | Y | N? | ? | Y | ? | N | N | N | P (paid) | N | – | Y | **N** |
+| PDF password | Y | Y | ? | ? | ? | Y | N? | ? | Y | ? | N | N | N | P (paid) | N | – | Y | **Y** (AES-256) |
 | Split output (per page / n pages) | Y | Y | Y | ? | P (staple) | Y | P | Y | Y | Y | ? | N | N | ? | N | – | ? | **N** |
 | Separator sheets (blank, patch, barcode) | N | Y | Y | N | N | P (Patch-T) | P (blank) | Y (barcode) | N | Y | N | N | N | N | N | Y | N | **N** |
 | Zonal OCR / data capture | P | Y | Y | N | N | N | N | N | P (templates) | ? | N | N | N | N | N | Y (3.6) | N | **N** |

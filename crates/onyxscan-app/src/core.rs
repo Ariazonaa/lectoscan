@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use onyxscan_doc::{PdfPage, TextLine, write_pdf};
+use onyxscan_doc::{PdfDate, PdfMeta, PdfPage, Protection, TextLine, write_pdf_with};
 use onyxscan_net::{
     Endpoint, Error, Identity, Inquiry, Page, PanelProfile, ScanSettings, Session, Trigger,
 };
@@ -23,8 +23,9 @@ use crate::files::{NumberedName, file_name_with, numbered_stems, write_new, writ
 use crate::i18n::{self, Lang, t, tf};
 use crate::messages::net_error;
 use crate::panel;
-use crate::profiles::{Format, MAX_PANEL_ICON, Profile, new_id};
+use crate::profiles::{Format, MAX_PANEL_ICON, PdfProtection, Profile, new_id};
 use crate::scansnap_profiles::{self, ImportError, Imported, Note};
+use crate::secrets::{SecretStore, SystemStore};
 use crate::settings::Settings;
 
 /// Where the app keeps its files (`settings.json`, `identity.json`, `scanner.json`, `backups/`).
@@ -227,6 +228,8 @@ pub struct Core {
     panel: Mutex<PanelState>,
     /// How long profile changes must rest before they are written to the panel.
     panel_delay: Duration,
+    /// Where the profiles' PDF passwords are kept (see [`crate::secrets`]).
+    secrets: Arc<dyn SecretStore>,
 }
 
 /// A ScanSnap Home profile offered for import, with what differs as text in the active language.
@@ -277,16 +280,24 @@ struct Target {
     name_pattern: String,
     format: Format,
     ocr: bool,
+    /// PDF/A or a password, and the profile whose password it is (id and name).
+    protection: PdfProtection,
+    profile: String,
+    profile_name: String,
 }
 
 impl Target {
     /// The scan values, which mirror the active profile.
     fn active(s: &Settings) -> Target {
+        let active = s.active();
         Target {
             folder: s.folder.clone(),
             name_pattern: s.name_pattern.clone(),
             format: s.format(),
             ocr: s.ocr,
+            protection: active.map_or(PdfProtection::Archive, |p| p.pdf_protection),
+            profile: s.profile.clone(),
+            profile_name: active.map(|p| p.name.clone()).unwrap_or_default(),
         }
     }
 
@@ -296,7 +307,15 @@ impl Target {
             name_pattern: p.name_pattern.clone(),
             format: p.format,
             ocr: p.ocr,
+            protection: p.pdf_protection,
+            profile: p.id.clone(),
+            profile_name: p.name.clone(),
         }
+    }
+
+    /// Whether the files are PDFs with a password.
+    fn locked(&self) -> bool {
+        self.format == Format::Pdf && self.protection == PdfProtection::Password
     }
 }
 
@@ -384,7 +403,15 @@ impl Core {
             last_conn: Mutex::new(None),
             panel: Mutex::new(PanelState::default()),
             panel_delay: PANEL_DELAY,
+            secrets: Arc::new(SystemStore),
         }
+    }
+
+    /// Keeps the PDF passwords in `store` instead of the system's credential store (tests, the
+    /// test build).
+    pub fn with_secret_store(mut self, store: Arc<dyn SecretStore>) -> Core {
+        self.secrets = store;
+        self
     }
 
     /// Writes profile changes to the panel `d` after the last one instead of the usual three
@@ -488,6 +515,7 @@ impl Core {
         s.save(&self.dirs.base)
             .map_err(|e| tf("error.settings_not_saved", &[("error", &e.to_string())]))?;
         *self.settings.lock().unwrap_or_else(|p| p.into_inner()) = s.clone();
+        self.forget_passwords(&old, &s);
         if let Some(ident) = &ident
             && panel::wanted(&old, ident) != panel::wanted(&s, ident)
         {
@@ -523,7 +551,19 @@ impl Core {
 
     /// Stores `p`: replaces the profile with its id, or adds it at the end (with a new id) when
     /// there is none. The active profile's changes reach the scan values at once.
-    pub fn save_profile(&self, mut p: Profile) -> Result<Settings, String> {
+    pub fn save_profile(&self, p: Profile) -> Result<Settings, String> {
+        self.save_profile_with(p, None)
+    }
+
+    /// Like [`save_profile`](Self::save_profile), with a new PDF password for the profile
+    /// (`None` or empty: keep the stored one). The password goes into the system's credential
+    /// store, never into the settings. A profile that saves PDFs with a password needs one,
+    /// given now or stored before; switched back to PDF/A its password is removed.
+    pub fn save_profile_with(
+        &self,
+        mut p: Profile,
+        password: Option<&str>,
+    ) -> Result<Settings, String> {
         p.name = p.name.trim().to_owned();
         if p.name.is_empty() {
             return Err(t("profiles.name_missing"));
@@ -537,22 +577,33 @@ impl Core {
         if p.name_pattern.trim().is_empty() {
             p.name_pattern = Settings::default().name_pattern;
         }
+        let known = !p.id.is_empty() && self.settings().profiles.iter().any(|q| q.id == p.id);
+        if !known {
+            // the id the password is kept under must be the one the profile is stored with
+            p.id = new_id();
+            p.panel_id.clear();
+        }
+        let password = password.filter(|pw| !pw.is_empty());
+        if p.pdf_protection == PdfProtection::Password {
+            match password {
+                Some(pw) => self
+                    .secrets
+                    .set(&p.id, pw)
+                    .map_err(|e| tf("error.password_store", &[("error", &e)]))?,
+                None if p.format == Format::Pdf && !self.has_pdf_password(&p.id)? => {
+                    return Err(t("profiles.password_missing"));
+                }
+                None => {}
+            }
+        }
         self.change(|s| {
-            match s
-                .profiles
-                .iter_mut()
-                .find(|q| !p.id.is_empty() && q.id == p.id)
-            {
+            match s.profiles.iter_mut().find(|q| q.id == p.id) {
                 Some(q) => {
                     // the panel ID stays the profile's own, whatever the window sends
                     p.panel_id = q.panel_id.clone();
                     *q = p.clone();
                 }
-                None => {
-                    p.id = new_id();
-                    p.panel_id.clear();
-                    s.profiles.push(p.clone());
-                }
+                None => s.profiles.push(p.clone()),
             }
             if s.profile == p.id {
                 s.select(&p.id);
@@ -579,6 +630,34 @@ impl Core {
             }
             Ok(())
         })
+    }
+
+    /// Whether a PDF password is stored for the profile `id`.
+    pub fn has_pdf_password(&self, id: &str) -> Result<bool, String> {
+        self.secrets
+            .get(id)
+            .map(|p| p.is_some_and(|p| !p.is_empty()))
+            .map_err(|e| tf("error.password_store", &[("error", &e)]))
+    }
+
+    /// Removes the stored passwords of profiles that had one in `old` and are gone in `new` or
+    /// save PDF/A now. A failure is only logged: the entry stays unused.
+    fn forget_passwords(&self, old: &Settings, new: &Settings) {
+        for p in old
+            .profiles
+            .iter()
+            .filter(|p| p.pdf_protection == PdfProtection::Password)
+        {
+            let kept = new
+                .profiles
+                .iter()
+                .any(|q| q.id == p.id && q.pdf_protection == PdfProtection::Password);
+            if !kept && let Err(e) = self.secrets.delete(&p.id) {
+                self.log.warn(format!(
+                    "removing a PDF password from the credential store: {e}"
+                ));
+            }
+        }
     }
 
     /// Moves the profile `id` one place up (`up`) or down; at the edge nothing changes.
@@ -1082,7 +1161,7 @@ impl Core {
         target: Target,
     ) -> Result<PathBuf, String> {
         let what = format!(
-            "{} pages as {}{}",
+            "{} pages as {}{}{}",
             order.len(),
             match target.format {
                 Format::Pdf => "PDF",
@@ -1090,6 +1169,12 @@ impl Core {
             },
             if target.format == Format::Pdf && target.ocr {
                 " with text recognition"
+            } else {
+                ""
+            },
+            // PDF/A is the default and not mentioned
+            if target.locked() {
+                " with password"
             } else {
                 ""
             }
@@ -1143,11 +1228,27 @@ impl Core {
         };
         let path = match format {
             Format::Pdf => {
+                let lookup = target.locked().then(|| {
+                    (
+                        self.secrets.clone(),
+                        target.profile.clone(),
+                        target.profile_name.clone(),
+                    )
+                });
                 let ocr = target.ocr;
                 let log = self.log.clone();
-                let bytes = tokio::task::spawn_blocking(move || build_pdf(&pages, ocr, &log))
-                    .await
-                    .map_err(|e| tf("error.pdf_failed", &[("error", &e.to_string())]))??;
+                let meta = pdf_meta(&name, &pages);
+                let bytes = tokio::task::spawn_blocking(move || {
+                    // without its password a protected PDF is not written at all (never
+                    // unprotected); asking the store may block, hence off the async threads
+                    let password = match lookup {
+                        Some((store, id, name)) => Some(stored_password(&*store, &id, &name)?),
+                        None => None,
+                    };
+                    build_pdf(&pages, ocr, &meta, password.as_deref(), &log)
+                })
+                .await
+                .map_err(|e| tf("error.pdf_failed", &[("error", &e.to_string())]))??;
                 write_unique(folder, &name, "pdf", &bytes).map_err(|e| save_error(folder, &e))?
             }
             Format::Jpeg => {
@@ -1647,6 +1748,7 @@ impl Core {
         for (i, p) in s.profiles.iter().enumerate() {
             settings.push(format!(
                 "  {}: {} dpi, {}, {}, {}, text recognition {}, drop blank pages {}, turn {}, crop {}",
+                // the password itself never appears anywhere
                 i + 1,
                 p.dpi,
                 match p.color {
@@ -1654,9 +1756,10 @@ impl Core {
                     crate::profiles::ColorMode::Gray => "grey",
                 },
                 if p.duplex { "both sides" } else { "front only" },
-                match p.format {
-                    Format::Pdf => "PDF",
-                    Format::Jpeg => "JPEG",
+                match (p.format, p.pdf_protection) {
+                    (Format::Pdf, PdfProtection::Archive) => "PDF/A",
+                    (Format::Pdf, PdfProtection::Password) => "PDF with password",
+                    (Format::Jpeg, _) => "JPEG",
                 },
                 on(p.ocr),
                 on(p.drop_blank),
@@ -1831,9 +1934,45 @@ fn save_error(folder: &Path, e: &std::io::Error) -> String {
     }
 }
 
-/// The PDF of `pages` (page, clockwise turn); with `ocr` each page's text is read first, several
-/// pages side by side.
-fn build_pdf(pages: &[(StoredPage, u16)], ocr: bool, log: &Log) -> Result<Vec<u8>, String> {
+/// The PDF password stored in `store` for the profile `id` (named `name`), or why there is none.
+fn stored_password(store: &dyn SecretStore, id: &str, name: &str) -> Result<String, String> {
+    match store.get(id) {
+        Ok(Some(pw)) if !pw.is_empty() => Ok(pw),
+        Ok(_) => Err(tf("error.pdf_password_missing", &[("profile", name)])),
+        Err(e) => Err(tf("error.password_store", &[("error", &e)])),
+    }
+}
+
+/// Title, time and programs for a PDF named `name` (without extension) of `pages`.
+fn pdf_meta(name: &str, pages: &[(StoredPage, u16)]) -> PdfMeta {
+    let t = now_local();
+    let version = env!("CARGO_PKG_VERSION");
+    let dpi = pages.first().map_or(0, |(p, _)| p.dpi);
+    PdfMeta {
+        title: name.to_owned(),
+        created: PdfDate {
+            year: u16::try_from(t.year()).unwrap_or(0),
+            month: t.month().into(),
+            day: t.day(),
+            hour: t.hour(),
+            minute: t.minute(),
+            second: t.second(),
+            offset_minutes: t.offset().whole_minutes(),
+        },
+        creator: format!("Onyxscan {version} (ScanSnap iX1600, {dpi} dpi)"),
+        producer: format!("Onyxscan {version}"),
+    }
+}
+
+/// The PDF of `pages` (page, clockwise turn): PDF/A-2b, or encrypted with `password`. With `ocr`
+/// each page's text is read first, several pages side by side.
+fn build_pdf(
+    pages: &[(StoredPage, u16)],
+    ocr: bool,
+    meta: &PdfMeta,
+    password: Option<&str>,
+    log: &Log,
+) -> Result<Vec<u8>, String> {
     let texts: Vec<Vec<TextLine>> = if ocr {
         read_texts(pages, log)
     } else {
@@ -1851,7 +1990,12 @@ fn build_pdf(pages: &[(StoredPage, u16)], ocr: bool, log: &Log) -> Result<Vec<u8
             text,
         })
         .collect();
-    write_pdf(&pdf_pages).map_err(|e| tf("error.pdf_failed", &[("error", &e.to_string())]))
+    let protection = match password {
+        Some(pw) => Protection::Password(pw),
+        None => Protection::Archive,
+    };
+    write_pdf_with(&pdf_pages, meta, protection)
+        .map_err(|e| tf("error.pdf_failed", &[("error", &e.to_string())]))
 }
 
 /// Each page as a JPEG turned upright (unturned pages are written as scanned).

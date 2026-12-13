@@ -246,6 +246,13 @@
           <span class="hint" id="peExample"></span>
           <span class="hint" id="peHint"></span>
         </label>
+        <div class="field"><span id="peIconLabel" data-i18n="profiles.panel_icon"></span>
+          <div class="iconpick">
+            <select class="input" id="peIcon" aria-labelledby="peIconLabel"></select>
+            <input class="input num" type="number" id="peIconNr" min="1" max="30" step="1" inputmode="numeric" data-i18n-aria="profiles.icon_number" hidden>
+          </div>
+          <span class="hint" id="peIconHint" data-i18n="profiles.icon_hint" hidden></span>
+        </div>
       </div>
       <div class="pecol">
         <div class="field"><span data-i18n="profiles.resolution"></span>
@@ -258,12 +265,22 @@
         <div class="field"><span data-i18n="profiles.color_mode"></span><div class="seg" id="peColor"></div></div>
         <div class="field"><span data-i18n="profiles.sides"></span><div class="seg" id="peSides"></div></div>
         <div class="field"><span data-i18n="profiles.format"></span><div class="seg" id="peFormat"></div></div>
-        <div class="field"><span id="peIconLabel" data-i18n="profiles.panel_icon"></span>
-          <div class="iconpick">
-            <select class="input" id="peIcon" aria-labelledby="peIconLabel"></select>
-            <input class="input num" type="number" id="peIconNr" min="1" max="30" step="1" inputmode="numeric" data-i18n-aria="profiles.icon_number" hidden>
-          </div>
-          <span class="hint" id="peIconHint" data-i18n="profiles.icon_hint" hidden></span>
+        <!-- PDF only: PDF/A or a password (the password goes to the system's credential store) -->
+        <div class="field" id="peProtectBox">
+          <span data-i18n="profiles.protection"></span>
+          <div class="seg" id="peProtect"></div>
+          <span class="hint" data-i18n="profiles.protection_hint"></span>
+        </div>
+        <div class="field" id="pePwBox" hidden>
+          <label class="field">
+            <span data-i18n="profiles.password"></span>
+            <input class="input" type="password" id="pePw" autocomplete="new-password" spellcheck="false">
+          </label>
+          <label class="field">
+            <span data-i18n="profiles.password_repeat"></span>
+            <input class="input" type="password" id="pePw2" autocomplete="new-password" spellcheck="false">
+          </label>
+          <span class="hint" data-i18n="profiles.password_hint"></span>
         </div>
       </div>
     </div>
