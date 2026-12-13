@@ -41,11 +41,21 @@ pub struct TextLine {
 }
 
 /// The text of a page as it is shown: the JPEG turned clockwise by `rotate` (0, 90, 180, 270;
-/// other values count as 0), so that the text stands upright for the recognition. The boxes are
-/// in pixels of that turned page. `None` when this system has no text recognition.
-pub fn read_text(jpeg: &[u8], rotate: u16) -> Result<Option<Vec<TextLine>>, OcrError> {
+/// other values count as 0), so that the text stands upright for the recognition. `dpi` is the
+/// page's resolution (0: unknown); Tesseract sizes its search by it. The boxes are in pixels of
+/// that turned page. `None` when this system has no text recognition.
+pub fn read_text(jpeg: &[u8], rotate: u16, dpi: u16) -> Result<Option<Vec<TextLine>>, OcrError> {
     let img = decode(jpeg)?;
-    backend::lines(&turned(&img, rotate))
+    backend::lines(&turned(&img, rotate), dpi)
+}
+
+/// The resolution of a page of `dpi` scaled from `from` to `to` pixels on its longer side
+/// (0 stays 0: unknown).
+pub(crate) fn scaled_dpi(dpi: u16, from: u32, to: u32) -> u16 {
+    if from == 0 || to >= from {
+        return dpi;
+    }
+    u16::try_from(u64::from(dpi) * u64::from(to) / u64::from(from)).unwrap_or(dpi)
 }
 
 /// The JPEG as grey image.
@@ -85,25 +95,88 @@ fn implausible(text: &str, width: f32, height: f32) -> bool {
         || (text.chars().count() >= 2 && height > width)
 }
 
+/// A language the user works in for which the system has no text recognition installed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissingLanguage {
+    /// Language tag, such as `de-DE`.
+    pub tag: String,
+    /// The language's name in the system's display language.
+    pub name: String,
+}
+
+/// The user's languages (on Windows: the profile languages, which its OCR reads in) for which
+/// no text recognition is installed; empty when all are there, and on other systems.
+pub fn missing_languages() -> Vec<MissingLanguage> {
+    backend::missing_languages()
+}
+
+/// The tags in `wanted` that none of `installed` covers; a recogniser counts for every region of
+/// its language (`de-DE` also reads `de-AT`).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn not_covered<'a>(wanted: &'a [String], installed: &[String]) -> Vec<&'a str> {
+    let primary = |tag: &str| tag.split('-').next().unwrap_or(tag).to_ascii_lowercase();
+    wanted
+        .iter()
+        .filter(|w| !installed.iter().any(|i| primary(i) == primary(w)))
+        .map(String::as_str)
+        .collect()
+}
+
 #[cfg(windows)]
 pub(crate) mod backend {
     //! Windows' built-in OCR (`Windows.Media.Ocr`).
 
     use image::GrayImage;
+    use windows::Globalization::Language;
     use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
     use windows::Media::Ocr::{OcrEngine, OcrResult};
     use windows::Security::Cryptography::CryptographicBuffer;
+    use windows::System::UserProfile::GlobalizationPreferences;
     use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+    use windows::core::HSTRING;
 
-    use super::{OcrError, TextLine, TextWord};
+    use super::{MissingLanguage, OcrError, TextLine, TextWord};
+
+    /// The profile languages without an installed OCR recogniser.
+    pub fn missing_languages() -> Vec<MissingLanguage> {
+        init_com();
+        let Ok(wanted) = GlobalizationPreferences::Languages() else {
+            return Vec::new();
+        };
+        let wanted: Vec<String> = wanted.into_iter().map(|t| t.to_string()).collect();
+        let installed: Vec<String> = OcrEngine::AvailableRecognizerLanguages()
+            .map(|list| {
+                list.into_iter()
+                    .filter_map(|l| l.LanguageTag().ok())
+                    .map(|t| t.to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        super::not_covered(&wanted, &installed)
+            .into_iter()
+            .map(|tag| MissingLanguage {
+                tag: tag.to_owned(),
+                name: Language::CreateLanguage(&HSTRING::from(tag))
+                    .and_then(|l| l.DisplayName())
+                    .map_or_else(|_| tag.to_owned(), |n| n.to_string()),
+            })
+            .collect()
+    }
+
+    /// WinRT needs COM on this thread; a second call on the same thread is harmless.
+    fn init_com() {
+        // SAFETY: plain COM initialisation, no pointers handed over.
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    }
 
     /// Windows OCR has no orientation detection of its own: always the four readings.
-    pub fn orientation(_img: &GrayImage) -> Result<Option<u16>, OcrError> {
+    pub fn orientation(_img: &GrayImage, _dpi: u16) -> Result<Option<u16>, OcrError> {
         Ok(None)
     }
 
     /// The words in each view, one view after the other; `None` if no OCR language is installed.
-    pub fn words_in(views: &[GrayImage]) -> Result<Option<Vec<Vec<String>>>, OcrError> {
+    /// Windows OCR takes no resolution.
+    pub fn words_in(views: &[GrayImage], _dpi: u16) -> Result<Option<Vec<Vec<String>>>, OcrError> {
         let Some(engine) = engine() else {
             return Ok(None);
         };
@@ -122,7 +195,7 @@ pub(crate) mod backend {
     }
 
     /// The lines in `img` with their word boxes; `None` if no OCR language is installed.
-    pub fn lines(img: &GrayImage) -> Result<Option<Vec<TextLine>>, OcrError> {
+    pub fn lines(img: &GrayImage, _dpi: u16) -> Result<Option<Vec<TextLine>>, OcrError> {
         let Some(engine) = engine() else {
             return Ok(None);
         };
@@ -168,9 +241,7 @@ pub(crate) mod backend {
 
     /// An engine for the user's profile languages; `None` if no OCR language is installed.
     fn engine() -> Option<OcrEngine> {
-        // WinRT needs COM on this thread; a second call on the same thread is harmless.
-        // SAFETY: plain COM initialisation, no pointers handed over.
-        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        init_com();
         OcrEngine::TryCreateFromUserProfileLanguages().ok()
     }
 
@@ -201,13 +272,25 @@ pub(crate) mod backend {
     //! Tesseract, called as a program: no library to link, and a missing Tesseract only means
     //! that pages are not turned and PDFs get no text layer.
 
-    use std::io::Write;
-    use std::process::{Command, Stdio};
+    use std::io::{Read, Write};
+    use std::process::{Child, Command, ExitStatus, Stdio};
     use std::sync::OnceLock;
+    use std::time::{Duration, Instant};
 
     use image::GrayImage;
 
-    use super::{OcrError, TextLine, TextWord};
+    use super::{MissingLanguage, OcrError, TextLine, TextWord};
+
+    /// Tesseract's languages are not checked against the user's: always empty.
+    pub fn missing_languages() -> Vec<MissingLanguage> {
+        Vec::new()
+    }
+
+    /// Longest a single Tesseract run may take (as OCRmyPDF's page timeout); then it is ended
+    /// and the page goes without text (or without turn).
+    const RUN_LIMIT: Duration = Duration::from_secs(180);
+    /// Resolutions Tesseract takes as credible (its own limits); others are not passed on.
+    const DPI_RANGE: std::ops::RangeInclusive<u16> = 70..=2400;
 
     /// Tesseract's own orientation detection is trusted from this confidence on (its own scale;
     /// measured: cards 3.7–6, letters 9–25; small print shrunk too far came out wrong at up to
@@ -300,47 +383,96 @@ pub(crate) mod backend {
         cmd
     }
 
-    /// Runs Tesseract on `img` (handed over as PGM on stdin) and returns what it printed;
-    /// `None` if it ended with an error.
-    fn run(img: &GrayImage, args: &[&str]) -> Result<Option<String>, OcrError> {
+    /// `--dpi <dpi>` for a resolution Tesseract takes, else nothing (it then guesses).
+    fn dpi_args(dpi: u16) -> Vec<String> {
+        if DPI_RANGE.contains(&dpi) {
+            vec!["--dpi".into(), dpi.to_string()]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Runs Tesseract on `img` (handed over as PGM on stdin, of resolution `dpi`) and returns
+    /// what it printed; `None` if it ended with an error. A run past [`RUN_LIMIT`] is ended
+    /// and is an error.
+    fn run(img: &GrayImage, dpi: u16, args: &[&str]) -> Result<Option<String>, OcrError> {
         let (w, h) = img.dimensions();
         let mut pgm = format!("P5\n{w} {h}\n255\n").into_bytes();
         pgm.extend_from_slice(img.as_raw());
-        let mut child = command()
+        let child = command()
             .args(["-", "stdout"])
+            .args(dpi_args(dpi))
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| OcrError::Ocr(e.to_string()))?;
-        let mut stdin = child.stdin.take().expect("stdin is piped");
-        let out = std::thread::scope(|s| {
-            // Tesseract may stop reading early (bad image): the write error then does not matter.
-            s.spawn(move || stdin.write_all(&pgm));
-            child.wait_with_output()
-        })
-        .map_err(|e| OcrError::Ocr(e.to_string()))?;
-        Ok(out
-            .status
+        let (status, out) = finish(child, pgm, RUN_LIMIT)?;
+        Ok(status
             .success()
-            .then(|| String::from_utf8_lossy(&out.stdout).into_owned()))
+            .then(|| String::from_utf8_lossy(&out).into_owned()))
+    }
+
+    /// Hands `input` to the child's stdin and collects its stdout until it ends; ends it (kill)
+    /// once `limit` has passed, which is an error. The pipes are served by threads of their
+    /// own that are not waited for after a kill: a program the child started (a wrapper
+    /// script's Tesseract) may hold them open longer.
+    fn finish(
+        mut child: Child,
+        input: Vec<u8>,
+        limit: Duration,
+    ) -> Result<(ExitStatus, Vec<u8>), OcrError> {
+        let mut stdin = child.stdin.take().expect("stdin is piped");
+        let mut stdout = child.stdout.take().expect("stdout is piped");
+        // Tesseract may stop reading early (bad image, or ended): the write error then does not
+        // matter.
+        std::thread::spawn(move || stdin.write_all(&input));
+        let reader = std::thread::spawn(move || {
+            let mut out = Vec::new();
+            let _ = stdout.read_to_end(&mut out);
+            out
+        });
+        let start = Instant::now();
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    let out = reader.join().unwrap_or_default();
+                    return Ok((status, out));
+                }
+                Ok(None) if start.elapsed() >= limit => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(OcrError::Ocr(format!(
+                        "no result within {} s",
+                        limit.as_secs_f32()
+                    )));
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                Err(e) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(OcrError::Ocr(e.to_string()));
+                }
+            }
+        }
     }
 
     /// The clockwise turn Tesseract's orientation detection asks for, if it is sure.
-    pub fn orientation(img: &GrayImage) -> Result<Option<u16>, OcrError> {
+    pub fn orientation(img: &GrayImage, dpi: u16) -> Result<Option<u16>, OcrError> {
         if !tesseract().is_some_and(|t| t.osd) {
             return Ok(None);
         }
         let smaller;
-        let img = if img.width().max(img.height()) > OSD_MAX_SIDE {
+        let long = img.width().max(img.height());
+        let (img, dpi) = if long > OSD_MAX_SIDE {
             smaller = super::shrink(img.clone(), OSD_MAX_SIDE);
-            &smaller
+            (&smaller, super::scaled_dpi(dpi, long, OSD_MAX_SIDE))
         } else {
-            img
+            (img, dpi)
         };
         // Fails ("Too few characters") on pages with little or no text.
-        let Some(out) = run(img, &["--psm", "0"])? else {
+        let Some(out) = run(img, dpi, &["--psm", "0"])? else {
             return Ok(None);
         };
         Ok(parse_osd(&out))
@@ -360,7 +492,7 @@ pub(crate) mod backend {
 
     /// The words in each view, read side by side (one Tesseract per processor core); `None` if
     /// Tesseract or a language for it is not installed.
-    pub fn words_in(views: &[GrayImage]) -> Result<Option<Vec<Vec<String>>>, OcrError> {
+    pub fn words_in(views: &[GrayImage], dpi: u16) -> Result<Option<Vec<Vec<String>>>, OcrError> {
         let Some(langs) = tesseract().and_then(|t| t.langs.as_deref()) else {
             return Ok(None);
         };
@@ -370,7 +502,7 @@ pub(crate) mod backend {
             let read: Vec<Result<Vec<String>, OcrError>> = std::thread::scope(|s| {
                 let jobs: Vec<_> = batch
                     .iter()
-                    .map(|view| s.spawn(move || words(view, langs)))
+                    .map(|view| s.spawn(move || words(view, dpi, langs)))
                     .collect();
                 jobs.into_iter()
                     .map(|job| {
@@ -387,9 +519,9 @@ pub(crate) mod backend {
     }
 
     /// The words Tesseract reads in `img` as one block of lines.
-    fn words(img: &GrayImage, langs: &str) -> Result<Vec<String>, OcrError> {
+    fn words(img: &GrayImage, dpi: u16, langs: &str) -> Result<Vec<String>, OcrError> {
         // `--psm 6`: the automatic layout would also read sideways text by turning it.
-        let out = run(img, &["-l", langs, "--psm", "6", "tsv"])?
+        let out = run(img, dpi, &["-l", langs, "--psm", "6", "tsv"])?
             .ok_or_else(|| OcrError::Ocr("Tesseract stopped".into()))?;
         Ok(parse_tsv(&out, MIN_WORD_CONF)
             .into_iter()
@@ -400,11 +532,11 @@ pub(crate) mod backend {
 
     /// The lines in `img` with their word boxes (automatic layout: columns and blocks are kept
     /// apart); `None` if Tesseract or a language for it is not installed.
-    pub fn lines(img: &GrayImage) -> Result<Option<Vec<TextLine>>, OcrError> {
+    pub fn lines(img: &GrayImage, dpi: u16) -> Result<Option<Vec<TextLine>>, OcrError> {
         let Some(langs) = tesseract().and_then(|t| t.langs.as_deref()) else {
             return Ok(None);
         };
-        let out = run(img, &["-l", langs, "--psm", "3", "tsv"])?
+        let out = run(img, dpi, &["-l", langs, "--psm", "3", "tsv"])?
             .ok_or_else(|| OcrError::Ocr("Tesseract stopped".into()))?;
         Ok(Some(text_lines(&out)))
     }
@@ -480,6 +612,71 @@ pub(crate) mod backend {
         }
 
         #[test]
+        fn the_resolution_is_passed_when_tesseract_takes_it() {
+            assert_eq!(dpi_args(300), ["--dpi", "300"]);
+            assert_eq!(dpi_args(600), ["--dpi", "600"]);
+            assert!(dpi_args(0).is_empty(), "unknown");
+            assert!(dpi_args(50).is_empty(), "below Tesseract's range");
+        }
+
+        /// A child with piped stdin and stdout.
+        fn child(script: &str) -> Child {
+            Command::new("sh")
+                .args(["-c", script])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap()
+        }
+
+        #[test]
+        fn a_run_past_the_limit_is_ended() {
+            let start = Instant::now();
+            let r = finish(
+                child("exec sleep 30"),
+                Vec::new(),
+                Duration::from_millis(300),
+            );
+            assert!(r.is_err(), "{r:?}");
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "{:?}",
+                start.elapsed()
+            );
+            // a child that neither reads nor ends: the input does not block either
+            let r = finish(
+                child("exec sleep 30"),
+                vec![0; 1 << 20],
+                Duration::from_millis(300),
+            );
+            assert!(r.is_err());
+            assert!(start.elapsed() < Duration::from_secs(10));
+            // a wrapper script whose program keeps the pipes open after the script is ended
+            let r = finish(
+                child("sleep 30; true"),
+                vec![0; 1 << 20],
+                Duration::from_millis(300),
+            );
+            assert!(r.is_err());
+            assert!(start.elapsed() < Duration::from_secs(15));
+        }
+
+        #[test]
+        fn a_run_within_the_limit_hands_over_everything() {
+            // more than a pipe holds, both ways
+            let input = vec![b'x'; 300_000];
+            let (status, out) = finish(
+                child("cat; head -c 300000 /dev/zero"),
+                input,
+                Duration::from_secs(30),
+            )
+            .unwrap();
+            assert!(status.success());
+            assert_eq!(out.len(), 600_000);
+            assert!(out[..300_000].iter().all(|b| *b == b'x'));
+        }
+
+        #[test]
         fn orientation_only_when_sure() {
             let sure = "Page number: 0\nOrientation in degrees: 90\nRotate: 270\n\
                         Orientation confidence: 4.80\nScript: Latin\nScript confidence: 2.1\n";
@@ -527,6 +724,35 @@ pub(crate) mod backend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn languages_without_a_recogniser_of_their_language_are_missing() {
+        let tags = |t: &[&str]| t.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let wanted = tags(&["de-DE", "en-US", "fr-CH"]);
+        assert_eq!(
+            not_covered(&wanted, &tags(&["en-GB", "DE-AT"])),
+            ["fr-CH"],
+            "any region of the language reads it"
+        );
+        assert_eq!(not_covered(&wanted, &[]), ["de-DE", "en-US", "fr-CH"]);
+        assert!(not_covered(&[], &tags(&["de-DE"])).is_empty());
+    }
+
+    #[test]
+    fn the_check_for_missing_languages_runs() {
+        // whatever this machine has installed: names are filled in
+        for l in missing_languages() {
+            assert!(!l.tag.is_empty() && !l.name.is_empty(), "{l:?}");
+        }
+    }
+
+    #[test]
+    fn the_resolution_shrinks_with_the_image() {
+        assert_eq!(scaled_dpi(600, 7016, 3600), 307);
+        assert_eq!(scaled_dpi(300, 1800, 3600), 300, "not shrunk");
+        assert_eq!(scaled_dpi(0, 7016, 1800), 0, "unknown stays unknown");
+        assert_eq!(scaled_dpi(300, 0, 1800), 300);
+    }
 
     #[test]
     fn sideways_or_empty_boxes_are_implausible() {

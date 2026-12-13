@@ -46,7 +46,7 @@ fn main() {
                 return Vec::new();
             }
             let t = std::time::Instant::now();
-            let lines = read_text(j, *rot).expect("ocr").unwrap_or_default();
+            let lines = read_text(j, *rot, dpi).expect("ocr").unwrap_or_default();
             let words: usize = lines.iter().map(|l| l.words.len()).sum();
             println!("{name}: {words} Wörter, {} ms", t.elapsed().as_millis());
             lines

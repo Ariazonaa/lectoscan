@@ -50,6 +50,147 @@ pub fn file_name_with(
         .unwrap_or_else(|| clean(&base.replace("{nr}", "x")))
 }
 
+/// One piece of a name pattern, for matching a name against it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Piece {
+    Char(char),
+    Date,
+    Time,
+    Nr,
+}
+
+/// A file name made from a pattern with `{nr}`: the text around the number, so the same name
+/// can be made with other numbers (JPEG pages each take the next free number).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NumberedName {
+    /// The text between the places of the number (one more than there are places).
+    parts: Vec<String>,
+    nr: u32,
+}
+
+impl NumberedName {
+    /// Reads `name` as made by [`file_name`] from `pattern`: `{datum}`/`{date}` and
+    /// `{zeit}`/`{time}` stand for any date and time in their form, `{nr}` for a number from 1
+    /// (the same one wherever it appears). `None` if the pattern has no `{nr}` or the name does
+    /// not fit it (typed by hand, say).
+    pub fn parse(pattern: &str, name: &str) -> Option<Self> {
+        let mut pieces = Vec::new();
+        let mut rest = pattern;
+        'outer: while let Some(c) = rest.chars().next() {
+            for (tag, piece) in [
+                ("{datum}", Piece::Date),
+                ("{date}", Piece::Date),
+                ("{zeit}", Piece::Time),
+                ("{time}", Piece::Time),
+                ("{nr}", Piece::Nr),
+            ] {
+                if let Some(r) = rest.strip_prefix(tag) {
+                    pieces.push(piece);
+                    rest = r;
+                    continue 'outer;
+                }
+            }
+            rest = &rest[c.len_utf8()..];
+            let c = if r#"<>:"/\|?*"#.contains(c) || c.is_control() {
+                '_'
+            } else {
+                c
+            };
+            pieces.push(Piece::Char(c));
+        }
+        // the ends are trimmed as in [`file_name`]
+        let is =
+            |p: Option<&Piece>, f: fn(char) -> bool| matches!(p, Some(Piece::Char(c)) if f(*c));
+        while is(pieces.first(), char::is_whitespace) {
+            pieces.remove(0);
+        }
+        while is(pieces.last(), char::is_whitespace) {
+            pieces.pop();
+        }
+        while is(pieces.last(), |c| c == '.') {
+            pieces.pop();
+        }
+        if !pieces.contains(&Piece::Nr) {
+            return None;
+        }
+        let name: Vec<char> = name.chars().collect();
+        let mut spans = Vec::new();
+        if !fits(&pieces, &name, 0, &mut spans) {
+            return None;
+        }
+        let (s, e) = spans[0];
+        let nr: u32 = name[s..e].iter().collect::<String>().parse().ok()?;
+        let mut parts = Vec::new();
+        let mut at = 0;
+        for (s, e) in spans {
+            parts.push(name[at..s].iter().collect());
+            at = e;
+        }
+        parts.push(name[at..].iter().collect());
+        Some(Self { parts, nr })
+    }
+
+    /// The number in the name.
+    pub fn number(&self) -> u32 {
+        self.nr
+    }
+
+    /// The name with `n` in place of the number.
+    pub fn with(&self, n: u32) -> String {
+        self.parts.join(&n.to_string())
+    }
+}
+
+/// Whether `name[at..]` fits `pieces`; `spans` collects where the numbers stand (all the same
+/// digits, from 1, without leading zero).
+fn fits(pieces: &[Piece], name: &[char], at: usize, spans: &mut Vec<(usize, usize)>) -> bool {
+    let digit = |i: usize| name.get(i).is_some_and(char::is_ascii_digit);
+    let form = |shape: &str| {
+        shape.chars().enumerate().all(|(i, s)| match s {
+            'd' => digit(at + i),
+            c => name.get(at + i) == Some(&c),
+        })
+    };
+    let Some((first, rest)) = pieces.split_first() else {
+        return at == name.len();
+    };
+    match first {
+        Piece::Char(c) => name.get(at) == Some(c) && fits(rest, name, at + 1, spans),
+        Piece::Date => form("dddd-dd-dd") && fits(rest, name, at + 10, spans),
+        Piece::Time => form("dd-dd") && fits(rest, name, at + 5, spans),
+        Piece::Nr => {
+            if let Some(&(s, e)) = spans.first() {
+                let len = e - s;
+                if name.get(at..at + len) != Some(&name[s..e]) {
+                    return false;
+                }
+                spans.push((at, at + len));
+                if fits(rest, name, at + len, spans) {
+                    return true;
+                }
+                spans.pop();
+                return false;
+            }
+            if !digit(at) || name[at] == '0' {
+                return false;
+            }
+            let mut end = at;
+            while digit(end) && end - at < 9 {
+                end += 1;
+            }
+            // longest first, then shorter if the rest does not fit
+            for e in (at + 1..=end).rev() {
+                spans.push((at, e));
+                if fits(rest, name, e, spans) {
+                    return true;
+                }
+                spans.pop();
+            }
+            false
+        }
+    }
+}
+
 /// File names (without extension) for `count` pages saved one file each: the name itself for one
 /// page, else `<name>_01`, `_02`, … (three digits from 100 pages on), so they sort in page order.
 pub fn numbered_stems(name: &str, count: usize) -> Vec<String> {
@@ -63,31 +204,14 @@ pub fn numbered_stems(name: &str, count: usize) -> Vec<String> {
 /// Writes `data` to `<dir>/<stem>.<ext>`, or `<stem>-2.<ext>`, `-3`, … if that exists; creates
 /// `dir` if needed. Never overwrites; a failed write removes the partial file.
 pub fn write_unique(dir: &Path, stem: &str, ext: &str, data: &[u8]) -> std::io::Result<PathBuf> {
-    std::fs::create_dir_all(dir)?;
     for n in 1..1000 {
-        let name = if n == 1 {
-            format!("{stem}.{ext}")
+        let stem = if n == 1 {
+            stem.to_owned()
         } else {
-            format!("{stem}-{n}.{ext}")
+            format!("{stem}-{n}")
         };
-        let path = dir.join(name);
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(mut f) => {
-                return match std::io::Write::write_all(&mut f, data) {
-                    Ok(()) => Ok(path),
-                    Err(e) => {
-                        drop(f);
-                        let _ = std::fs::remove_file(&path);
-                        Err(e)
-                    }
-                };
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
+        if let Some(path) = write_new(dir, &stem, ext, data)? {
+            return Ok(path);
         }
     }
     Err(std::io::Error::other(crate::i18n::t(
@@ -95,9 +219,75 @@ pub fn write_unique(dir: &Path, stem: &str, ext: &str, data: &[u8]) -> std::io::
     )))
 }
 
+/// Writes `data` to `<dir>/<stem>.<ext>` if no such file exists yet (`Ok(None)` if one does);
+/// creates `dir` if needed. A failed write removes the partial file.
+pub fn write_new(
+    dir: &Path,
+    stem: &str,
+    ext: &str,
+    data: &[u8],
+) -> std::io::Result<Option<PathBuf>> {
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join(format!("{stem}.{ext}"));
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+    {
+        Ok(mut f) => match std::io::Write::write_all(&mut f, data) {
+            Ok(()) => Ok(Some(path)),
+            Err(e) => {
+                drop(f);
+                let _ = std::fs::remove_file(&path);
+                Err(e)
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_from_a_pattern_can_be_made_with_other_numbers() {
+        let n = NumberedName::parse("{datum} Scan {nr}", "2026-12-13 Scan 7").unwrap();
+        assert_eq!(n.number(), 7);
+        assert_eq!(n.with(8), "2026-12-13 Scan 8");
+        // the date and time stay as in the name, even if the clock moved on
+        let n = NumberedName::parse("Foto_{date}_{time}_{nr}", "Foto_2026-12-13_09-05_12").unwrap();
+        assert_eq!(n.number(), 12);
+        assert_eq!(n.with(13), "Foto_2026-12-13_09-05_13");
+        // the number in the middle, several digits, and twice
+        let n = NumberedName::parse("{nr}. Brief {nr}", "10. Brief 10").unwrap();
+        assert_eq!(n.with(11), "11. Brief 11");
+        // characters Windows does not allow are compared as `_`, the ends trimmed as in names
+        let n = NumberedName::parse(" a/b {nr}. ", "a_b 3").unwrap();
+        assert_eq!(n.with(4), "a_b 4");
+    }
+
+    #[test]
+    fn a_name_not_made_from_the_pattern_has_no_number() {
+        assert_eq!(NumberedName::parse("Scan {nr}", "Brief"), None);
+        assert_eq!(NumberedName::parse("Scan {nr}", "Scan "), None);
+        assert_eq!(NumberedName::parse("Scan {nr}", "Scan x"), None);
+        assert_eq!(NumberedName::parse("Scan {nr}", "Scan 0"), None);
+        assert_eq!(NumberedName::parse("Scan", "Scan"), None);
+        assert_eq!(NumberedName::parse("{datum} {nr}", "2026-1-13 1"), None);
+        assert_eq!(NumberedName::parse("{nr}-{nr}", "1-2"), None);
+    }
+
+    #[test]
+    fn write_new_leaves_existing_files_alone() {
+        let dir = tmp("new");
+        let a = write_new(&dir, "x", "jpg", b"one").unwrap();
+        assert_eq!(a, Some(dir.join("x.jpg")));
+        assert_eq!(write_new(&dir, "x", "jpg", b"two").unwrap(), None);
+        assert_eq!(std::fs::read(dir.join("x.jpg")).unwrap(), b"one");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn one_page_keeps_the_name_several_are_numbered() {

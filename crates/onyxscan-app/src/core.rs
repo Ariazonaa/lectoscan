@@ -16,7 +16,7 @@ use onyxscan_proto::scsi::Side;
 use serde::Serialize;
 
 use crate::backup::{self, BackupFile, BackupInfo, IdentityPlan, ImportOutcome, ScannerEntry};
-use crate::files::{file_name_with, numbered_stems, write_unique};
+use crate::files::{NumberedName, file_name_with, numbered_stems, write_new, write_unique};
 use crate::i18n::{self, Lang, t, tf};
 use crate::messages::net_error;
 use crate::profiles::{Format, Profile, new_id};
@@ -74,6 +74,28 @@ pub enum Connection {
     NotFound,
     /// Anything else, with the message.
     Failed(String),
+}
+
+/// A language of the user's without text recognition on this system, for the settings' hint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MissingOcrLanguage {
+    /// Language tag, such as `de-DE`.
+    pub tag: String,
+    /// Its name in the system's display language.
+    pub name: String,
+}
+
+/// The user's languages the system cannot read text in (Windows: no OCR language pack
+/// installed); empty when nothing is missing and on other systems. Takes a moment: call it off
+/// the async threads.
+pub fn missing_ocr_languages() -> Vec<MissingOcrLanguage> {
+    onyxscan_doc::ocr::missing_languages()
+        .into_iter()
+        .map(|l| MissingOcrLanguage {
+            tag: l.tag,
+            name: l.name,
+        })
+        .collect()
 }
 
 /// A scanned page as the window sees it; the image is fetched with [`Core::page_jpeg`].
@@ -736,8 +758,9 @@ impl Core {
     }
 
     /// Like [`save_pdf`](Self::save_pdf) into `folder`; the folder is then remembered among the
-    /// last used ones. JPEG: one file per page in `order`, named by
-    /// [`numbered_stems`](crate::files::numbered_stems); returns the first file.
+    /// last used ones. JPEG: one file per page in `order`; returns the first file. Several pages
+    /// under a name made from a pattern with `{nr}` each take the next free number (like
+    /// ScanSnap Home), other names get [`numbered_stems`](crate::files::numbered_stems).
     pub async fn save_pdf_in(
         &self,
         order: &[(u64, u16)],
@@ -780,12 +803,39 @@ impl Core {
                 let files = tokio::task::spawn_blocking(move || build_jpegs(&pages))
                     .await
                     .map_err(|e| tf("error.jpeg_failed", &[("error", &e.to_string())]))??;
-                let stems = numbered_stems(&name, files.len());
+                let pattern = self.settings().name_pattern;
+                let numbered = (files.len() > 1)
+                    .then(|| NumberedName::parse(&pattern, &name))
+                    .flatten();
                 let mut first = None;
-                for (stem, bytes) in stems.iter().zip(&files) {
-                    let path = write_unique(folder, stem, "jpg", bytes)
-                        .map_err(|e| save_error(folder, &e))?;
-                    first.get_or_insert(path);
+                match numbered {
+                    // the name comes from the pattern: each page takes the next free number
+                    Some(numbered) => {
+                        let mut nr = numbered.number();
+                        for bytes in &files {
+                            let path = loop {
+                                if nr >= numbered.number().saturating_add(10_000) {
+                                    return Err(t("error.too_many_files"));
+                                }
+                                let stem = numbered.with(nr);
+                                nr += 1;
+                                if let Some(path) = write_new(folder, &stem, "jpg", bytes)
+                                    .map_err(|e| save_error(folder, &e))?
+                                {
+                                    break path;
+                                }
+                            };
+                            first.get_or_insert(path);
+                        }
+                    }
+                    None => {
+                        let stems = numbered_stems(&name, files.len());
+                        for (stem, bytes) in stems.iter().zip(&files) {
+                            let path = write_unique(folder, stem, "jpg", bytes)
+                                .map_err(|e| save_error(folder, &e))?;
+                            first.get_or_insert(path);
+                        }
+                    }
                 }
                 first.ok_or_else(|| t("error.page_gone"))?
             }
@@ -1198,7 +1248,9 @@ fn read_texts(pages: &[(StoredPage, u16)]) -> Vec<Vec<TextLine>> {
         std::thread::scope(|scope| {
             let jobs: Vec<_> = batch
                 .iter()
-                .map(|(p, rotate)| scope.spawn(move || onyxscan_doc::read_text(&p.jpeg, *rotate)))
+                .map(|(p, rotate)| {
+                    scope.spawn(move || onyxscan_doc::read_text(&p.jpeg, *rotate, p.dpi))
+                })
                 .collect();
             for job in jobs {
                 let text = job.join().ok().and_then(Result::ok).flatten();
@@ -1251,7 +1303,7 @@ async fn prepare(pages: Vec<Page>, opt: Prep) -> Vec<(Page, u16, bool)> {
                 };
                 // a blank page has nothing to read
                 let turn = if opt.orient && !blank {
-                    onyxscan_doc::orient::upright_rotation(&p.jpeg)
+                    onyxscan_doc::orient::upright_rotation(&p.jpeg, opt.dpi)
                         .ok()
                         .flatten()
                         .unwrap_or(0)

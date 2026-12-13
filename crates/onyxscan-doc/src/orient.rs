@@ -10,7 +10,7 @@
 
 use image::GrayImage;
 
-use crate::ocr::{backend, decode, shrink, turned};
+use crate::ocr::{backend, decode, scaled_dpi, shrink, turned};
 
 /// Why a page could not be read (the same as for the text layer).
 pub use crate::ocr::OcrError as OrientError;
@@ -25,16 +25,19 @@ const MARGIN: f32 = 1.5;
 const TURNS: [u16; 4] = [0, 90, 180, 270];
 
 /// Clockwise turn (0, 90, 180, 270) that makes the page readable; `None` when it cannot be told
-/// (no text, unclear result, or no text recognition on this system).
-pub fn upright_rotation(jpeg: &[u8]) -> Result<Option<u16>, OrientError> {
+/// (no text, unclear result, or no text recognition on this system). `dpi` is the page's
+/// resolution (0: unknown).
+pub fn upright_rotation(jpeg: &[u8], dpi: u16) -> Result<Option<u16>, OrientError> {
     let img = decode(jpeg)?;
     // Before shrinking: Tesseract's detection misjudges small print at 1800 px.
-    if let Some(turn) = backend::orientation(&img)? {
+    if let Some(turn) = backend::orientation(&img, dpi)? {
         return Ok(Some(turn));
     }
+    let long = img.width().max(img.height());
     let img = shrink(img, MAX_SIDE);
+    let dpi = scaled_dpi(dpi, long, MAX_SIDE);
     let views: Vec<GrayImage> = TURNS.iter().map(|turn| turned(&img, *turn)).collect();
-    let Some(read) = backend::words_in(&views)? else {
+    let Some(read) = backend::words_in(&views, dpi)? else {
         return Ok(None);
     };
     let mut scores: Vec<(usize, u16)> = read.iter().map(|w| score(w)).zip(TURNS).collect();
