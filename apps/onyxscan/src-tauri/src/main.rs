@@ -1176,6 +1176,22 @@ mod tests {
     }
 
     #[test]
+    fn the_package_texts_are_english() {
+        // shortDescription becomes the .desktop Comment and the package summary, longDescription
+        // the package description: one text for everyone, so plain English
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        for key in ["shortDescription", "longDescription"] {
+            let text = conf["bundle"][key].as_str().unwrap();
+            assert!(text.is_ascii(), "{key}: {text}");
+            for german in [" mit ", " und ", " über ", "Scannen", "WLAN", "Seiten"] {
+                assert!(!text.contains(german), "{key}: {text}");
+            }
+            assert!(text.contains("ScanSnap iX1600"), "{key}: {text}");
+        }
+    }
+
+    #[test]
     fn the_installer_asks_before_installing_webview2() {
         // Tauri's own WebView2 step runs before every hook and cannot ask, so it is off and the
         // pre-install hook does the job

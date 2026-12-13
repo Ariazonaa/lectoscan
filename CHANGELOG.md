@@ -9,6 +9,7 @@ release notes, which the app also shows in its update note.
   release, next to an SBOM; the program files list their dependencies (cargo-auditable).
 - 200 dpi (tested on the iX1600) in addition to 150, 300 and 600; the profile editor sets the
   resolution with a slider that snaps to these steps.
+- Linux packages: the package description and the menu entry's comment are in English.
 - Autostart survives reinstalling and updating: the installer removes the entry when it replaces an
   older version; Onyxscan puts it back at start when the setting is on.
 - Profiles ("Vorlagen"): named sets of folder, file name, resolution, colour, sides, format and
@@ -34,7 +35,8 @@ release notes, which the app also shows in its update note.
 - Settings are read value by value: a value an older or newer version cannot read keeps its
   default instead of resetting all settings, and values written by a newer version survive saving.
 - The main window closes for real: in the notification area Onyxscan needs a few MB instead of
-  about 160 MB. Pages, order, turns, name and folder are kept for when it opens again.
+  about 160 MB (Linux: about 140 MB instead of 320 MB, as WebKit's libraries and network process
+  stay). Pages, order, turns, name and folder are kept for when it opens again.
 - Cropping keeps about 3 mm of the scanner background around the paper and finds faint paper
   edges (white card on the light feeder) instead of cutting at the nearest text line.
 

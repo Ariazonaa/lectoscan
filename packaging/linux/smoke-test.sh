@@ -47,7 +47,8 @@ HOME=/tmp/oxs-home XDG_CONFIG_HOME=/tmp/oxs-b XDG_DOCUMENTS_DIR=/tmp/oxs-home/Do
   ONYXSCAN_FAKE=1 ONYXSCAN_FAKE_PAIRED=1 ONYXSCAN_FAKE_IMAGES="$PAGES" "$FAKE" >"$OUT/fake.log" 2>&1 &
 P=$!
 place; sleep 3; shot 2-bereit
-xdotool mousemove 628 781 click 1; sleep 8; shot 3-gescannt
+# Scan sits right of the profiles: 720 hits it in English ("Scan") and German ("Scannen")
+xdotool mousemove 720 781 click 1; sleep 20; shot 3-gescannt
 xdotool mousemove 1085 764 click 1; sleep 4; shot 4-gespeichert
 echo "--- PDFs:"; find /tmp/oxs-home -name '*.pdf' -exec ls -la {} \;
 kill $P 2>/dev/null; kill $XVFB 2>/dev/null
