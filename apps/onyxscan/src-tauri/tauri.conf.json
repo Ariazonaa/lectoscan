@@ -26,6 +26,9 @@
   "bundle": {
     "active": true,
     "targets": ["nsis", "deb", "rpm", "appimage"],
+    "resources": {
+      "../../../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
+    },
     "windows": {
       "webviewInstallMode": {
         "type": "skip"

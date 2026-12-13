@@ -3,6 +3,7 @@ name = "onyxscan-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 rust-version.workspace = true
 description = "Onyxscan: Windows app for the ScanSnap iX1600 over Wi-Fi"
 
