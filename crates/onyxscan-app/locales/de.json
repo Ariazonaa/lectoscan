@@ -320,6 +320,7 @@
   "net.step.user_list_reply": "Antwort auf die Benutzerliste",
   "net.step.pairing_reply": "Antwort auf den Kopplungsstart",
   "net.step.write_list_reply": "Antwort auf das Schreiben der Benutzerliste",
+  "net.step.profile_reply": "Antwort auf die am Display gewählte Vorlage",
   "net.step.close_session": "Schließen der Scan-Sitzung",
   "net.unreachable": "Scanner nicht erreichbar: {error}",
   "net.busy": "Scanner ist belegt oder antwortet nicht auf die Anmeldung: ScanSnap Home beenden und erneut versuchen",
@@ -339,6 +340,8 @@
   "net.list_error.foreign_host": "Die Kennung gehört zu einem anderen Computer am Scanner; nur eine eigene Onyxscan-Kennung verwenden",
   "net.list_error.foreign_profile": "Die Benutzer-ID gehört zu fremden Profilen; nur eine eigene Onyxscan-Kennung verwenden",
   "net.list_error.unsafe": "Neue Liste würde bestehende Einträge ändern ({field}); nichts geschrieben",
+  "net.list_error.not_selected": "Onyxscan ist am Display nicht als Benutzer ausgewählt; nichts geschrieben",
+  "net.list_error.invalid_profile": "Vorlagen fürs Display unbrauchbar ({detail}); nichts geschrieben",
   "net.backup": "Sicherung der Benutzerliste fehlgeschlagen, nichts geändert: {detail}",
   "net.identity": "Kennung unbrauchbar: {detail}",
 

@@ -25,7 +25,7 @@ pub const SUB_USERS: u16 = 0x0100;
 pub const SUB_SET_USERS: u16 = 0x0110;
 /// JSON sub-call: select profile.
 pub const SUB_SELECT_PROFILE: u16 = 0x0610;
-/// JSON sub-call: profile list.
+/// JSON sub-call: the profile selected on the panel (`{"profiles":[ … ], "version": …}`).
 pub const SUB_PROFILES: u16 = 0x0200;
 
 /// Length of the registration body.

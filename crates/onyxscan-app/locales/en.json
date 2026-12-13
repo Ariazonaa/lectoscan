@@ -320,6 +320,7 @@
   "net.step.user_list_reply": "reply to the user list",
   "net.step.pairing_reply": "reply to the start of pairing",
   "net.step.write_list_reply": "reply to writing the user list",
+  "net.step.profile_reply": "reply to the selected profile",
   "net.step.close_session": "closing the scan session",
   "net.unreachable": "Scanner cannot be reached: {error}",
   "net.busy": "Scanner is busy or does not answer the sign-in: quit ScanSnap Home and try again",
@@ -339,6 +340,8 @@
   "net.list_error.foreign_host": "The identity belongs to another computer on the scanner; use an Onyxscan identity of your own",
   "net.list_error.foreign_profile": "The user ID belongs to someone else’s profiles; use an Onyxscan identity of your own",
   "net.list_error.unsafe": "The new list would change existing entries ({field}); nothing written",
+  "net.list_error.not_selected": "Onyxscan is not the user selected on the display; nothing written",
+  "net.list_error.invalid_profile": "Profiles for the display unusable ({detail}); nothing written",
   "net.backup": "Backup of the user list failed, nothing changed: {detail}",
   "net.identity": "Identity unusable: {detail}",
 

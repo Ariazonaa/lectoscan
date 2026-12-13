@@ -62,6 +62,7 @@ fn step_text(lang: Lang, step: Step) -> String {
         Step::UserListReply => t("net.step.user_list_reply"),
         Step::PairingReply => t("net.step.pairing_reply"),
         Step::WriteListReply => t("net.step.write_list_reply"),
+        Step::ProfileReply => t("net.step.profile_reply"),
         Step::CloseSession => t("net.step.close_session"),
     }
 }
@@ -75,5 +76,9 @@ fn list_error(lang: Lang, e: &ListError) -> String {
         ListError::ForeignHost => t("net.list_error.foreign_host"),
         ListError::ForeignProfile => t("net.list_error.foreign_profile"),
         ListError::Unsafe(field) => text_f(lang, "net.list_error.unsafe", &[("field", field)]),
+        ListError::NotSelected => t("net.list_error.not_selected"),
+        ListError::InvalidProfile(why) => {
+            text_f(lang, "net.list_error.invalid_profile", &[("detail", why)])
+        }
     }
 }

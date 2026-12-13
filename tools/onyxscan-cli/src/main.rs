@@ -7,8 +7,8 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use onyxscan_net::{
-    DEFAULT_POLL, Endpoint, Error, Identity, Page, PairReport, ScanSettings, Session, Step,
-    Trigger, pair, wait_for_button,
+    DEFAULT_POLL, Endpoint, Error, Identity, Page, PairReport, PanelProfile, ScanSettings, Session,
+    Step, Trigger, pair, panel_prof_id, selected_profile, wait_for_button, write_profiles,
 };
 use onyxscan_proto::scsi::Side;
 
@@ -88,9 +88,88 @@ enum Command {
     /// Show users and profiles on the scanner (read only)
     #[command(alias = "liste")]
     Users,
+    /// Onyxscan's profiles on the scanner's touch panel
+    #[command(subcommand)]
+    Panel(PanelCommand),
     /// Analyse a packet capture, or make a copy that is safe to post (needs no scanner)
     #[command(subcommand)]
     Capture(CaptureCommand),
+}
+
+#[derive(Subcommand)]
+enum PanelCommand {
+    /// Write Onyxscan's profiles for the panel, in this order, in place of the ones written
+    /// before. Backs up the user list to --out first; Onyxscan must be the user selected on the
+    /// panel. Other users' profiles stay as they are.
+    Write {
+        /// A profile as NAME[:DPI[:color|gray[:both|front]]], e.g. "Document:300:color:both"
+        /// (defaults: 300 dpi, color, both sides). The first one keeps the identity's profile ID,
+        /// which scans started from the PC select.
+        #[arg(required = true, value_parser = parse_panel_spec)]
+        profiles: Vec<PanelSpec>,
+    },
+    /// Show the profile selected on the panel (read only)
+    Current,
+}
+
+/// One profile from the command line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PanelSpec {
+    name: String,
+    dpi: u16,
+    color: bool,
+    duplex: bool,
+}
+
+fn parse_panel_spec(s: &str) -> Result<PanelSpec, String> {
+    let mut parts = s.split(':');
+    let name = parts.next().unwrap_or_default().trim();
+    if name.is_empty() {
+        return Err("the profile needs a name".into());
+    }
+    let dpi = parts.next().map_or(Ok(300), parse_dpi)?;
+    let color = match parts.next() {
+        None | Some("color") => true,
+        Some("gray") => false,
+        Some(_) => return Err("color mode is color or gray".into()),
+    };
+    let duplex = match parts.next() {
+        None | Some("both") => true,
+        Some("front") => false,
+        Some(_) => return Err("sides are both or front".into()),
+    };
+    if parts.next().is_some() {
+        return Err("too many parts: NAME[:DPI[:color|gray[:both|front]]]".into());
+    }
+    Ok(PanelSpec {
+        name: name.to_owned(),
+        dpi,
+        color,
+        duplex,
+    })
+}
+
+/// The panel profiles for `specs`: the first keeps the identity's profile ID, the others get one
+/// derived from their name, so writing the same names again replaces them.
+fn panel_profiles(id: &Identity, specs: &[PanelSpec]) -> Result<Vec<PanelProfile>, Failure> {
+    let mut out: Vec<PanelProfile> = Vec::new();
+    for (i, s) in specs.iter().enumerate() {
+        if specs[..i].iter().any(|o| o.name == s.name) {
+            return Err(Failure::Io(format!(
+                "profile name \"{}\" given twice; names must differ",
+                s.name
+            )));
+        }
+        let prof_id = if i == 0 {
+            id.prof_id.clone()
+        } else {
+            panel_prof_id(&id.prof_id, &format!("cli:{}", s.name))
+        };
+        out.push(PanelProfile::new(
+            &prof_id, &s.name, s.dpi, s.color, s.duplex,
+        ));
+    }
+    Ok(out)
 }
 
 #[derive(Subcommand)]
@@ -140,6 +219,7 @@ fn run_capture(c: &CaptureCommand) -> Result<(), Failure> {
     .map_err(Failure::Io)
 }
 
+#[derive(Debug)]
 enum Failure {
     Net(Error),
     Io(String),
@@ -289,7 +369,11 @@ async fn run(s: &mut Session, cli: &Cli) -> Result<(), Failure> {
                 println!("{total} pages in all. Waiting for the Scan button ...");
             }
         }
-        Command::Pair | Command::Find | Command::Users | Command::Capture(_) => {
+        Command::Pair
+        | Command::Find
+        | Command::Users
+        | Command::Panel(_)
+        | Command::Capture(_) => {
             unreachable!("handled before the session opens")
         }
         Command::Status => {
@@ -372,6 +456,20 @@ fn save_backup(out: &Path, json: &str) -> Result<PathBuf, Error> {
     .map_err(io)
 }
 
+/// Awaits `fut` to the end: Ctrl+C must not cut a write to the user list short, the scanner would
+/// stay on "Wird verarbeitet".
+async fn to_the_end<T>(fut: impl std::future::Future<Output = T>) -> T {
+    tokio::pin!(fut);
+    loop {
+        tokio::select! {
+            r = &mut fut => break r,
+            _ = tokio::signal::ctrl_c() => {
+                eprintln!("Please wait: pairing is being finished cleanly ...");
+            }
+        }
+    }
+}
+
 /// Runs pairing; the flag says whether pairing got as far as the backup (and so may have touched
 /// the scanner). Only when it did not is a retry at another address safe.
 async fn run_pair(ep: Endpoint, cli: &Cli) -> (Result<PairReport, Failure>, bool) {
@@ -380,22 +478,11 @@ async fn run_pair(ep: Endpoint, cli: &Cli) -> (Result<PairReport, Failure>, bool
         Err(f) => return (Err(f), false),
     };
     let mut backup = None;
-    let report = {
-        let fut = pair(ep, &id, |json| {
-            backup = Some(save_backup(&cli.out, json)?);
-            Ok(())
-        });
-        tokio::pin!(fut);
-        // Ctrl+C must not cut pairing short: the scanner would stay on "Wird verarbeitet".
-        loop {
-            tokio::select! {
-                r = &mut fut => break r,
-                _ = tokio::signal::ctrl_c() => {
-                    eprintln!("Please wait: pairing is being finished cleanly ...");
-                }
-            }
-        }
-    };
+    let report = to_the_end(pair(ep, &id, |json| {
+        backup = Some(save_backup(&cli.out, json)?);
+        Ok(())
+    }))
+    .await;
     if let Some(path) = &backup {
         println!("Backup of the user list: {}", path.display());
     }
@@ -421,6 +508,65 @@ fn print_pair(r: &PairReport) {
             "Next step: tap the user name at the top of the display, choose \"Onyxscan\", then run `onyxscan pair` again."
         );
     }
+}
+
+/// Writes the panel profiles after a backup of the user list.
+async fn run_panel_write(cli: &Cli, specs: &[PanelSpec]) -> Result<(), Failure> {
+    let id = Identity::load(&cli.identity)?;
+    let profiles = panel_profiles(&id, specs)?;
+    let (ip, _) = resolve_ip(cli).await?;
+    let mut backup = None;
+    let report = to_the_end(write_profiles(endpoint(cli, ip), &id, &profiles, |json| {
+        backup = Some(save_backup(&cli.out, json)?);
+        Ok(())
+    }))
+    .await;
+    if let Some(path) = &backup {
+        println!("Backup of the user list: {}", path.display());
+    }
+    let r = report?;
+    remember_ip(cli, ip);
+    println!(
+        "Written: {} Onyxscan profiles for the panel ({} profiles for the selected user in all).",
+        profiles.len(),
+        r.profiles
+    );
+    for p in &profiles {
+        println!(
+            "  {} ({} dpi, {}, {})",
+            p.name,
+            p.dpi,
+            if p.color { "color" } else { "gray" },
+            if p.duplex { "both sides" } else { "front only" }
+        );
+    }
+    if !r.read_back {
+        println!(
+            "Note: the list was written but could not be read back afterwards; the numbers come from the list as written."
+        );
+    }
+    Ok(())
+}
+
+/// Prints the profile selected on the panel. Reads only.
+async fn run_panel_current(cli: &Cli) -> Result<(), Failure> {
+    let id = Identity::load(&cli.identity)?;
+    let (ip, _) = resolve_ip(cli).await?;
+    match selected_profile(endpoint(cli, ip), &id).await? {
+        Some(p) => {
+            println!("Selected on the panel: {} ({})", p.name, p.prof_id);
+            if let Some(owner) = &p.user_id {
+                let whose = if *owner == id.user_id {
+                    "Onyxscan on this PC"
+                } else {
+                    "another user"
+                };
+                println!("Owner: {whose}");
+            }
+        }
+        None => println!("No profile selected on the panel."),
+    }
+    Ok(())
 }
 
 /// Folder for `scanner.json`: next to the identity file.
@@ -567,6 +713,16 @@ async fn real_main(cli: &Cli) -> u8 {
             Err(f) => fail(f),
         };
     }
+    if let Command::Panel(p) = &cli.command {
+        let r = match p {
+            PanelCommand::Write { profiles } => run_panel_write(cli, profiles).await,
+            PanelCommand::Current => run_panel_current(cli).await,
+        };
+        return match r {
+            Ok(()) => 0,
+            Err(f) => fail(f),
+        };
+    }
     if matches!(cli.command, Command::Users) {
         return match run_list(cli).await {
             Ok(()) => 0,
@@ -656,6 +812,59 @@ mod tests {
         assert!(args.gray && args.front_only);
         let cli = Cli::try_parse_from(["onyxscan", "liste"]).unwrap();
         assert!(matches!(cli.command, Command::Users));
+    }
+
+    #[test]
+    fn panel_specs_parse_with_defaults() {
+        let p = |s: &str| parse_panel_spec(s);
+        assert_eq!(
+            p("Dokument"),
+            Ok(PanelSpec {
+                name: "Dokument".into(),
+                dpi: 300,
+                color: true,
+                duplex: true
+            })
+        );
+        assert_eq!(
+            p("Grau:200:gray:front"),
+            Ok(PanelSpec {
+                name: "Grau".into(),
+                dpi: 200,
+                color: false,
+                duplex: false
+            })
+        );
+        assert_eq!(p("Foto:600").map(|s| (s.dpi, s.color)), Ok((600, true)));
+        assert!(p("").is_err());
+        assert!(p("A:400").is_err());
+        assert!(p("A:300:blue").is_err());
+        assert!(p("A:300:color:back").is_err());
+        assert!(p("A:300:color:both:x").is_err());
+        let cli = Cli::try_parse_from(["onyxscan", "panel", "write", "A", "B:150"]).unwrap();
+        let Command::Panel(PanelCommand::Write { profiles }) = cli.command else {
+            panic!("not panel write")
+        };
+        assert_eq!(profiles.len(), 2);
+        assert!(Cli::try_parse_from(["onyxscan", "panel", "write"]).is_err());
+    }
+
+    #[test]
+    fn panel_profile_ids_first_keeps_the_identity() {
+        let id = Identity {
+            host_id: [1; 8],
+            host_mac: [2; 6],
+            host_port: 55265,
+            user_id: "u".into(),
+            prof_id: "0123456789abcdef0123456789abcdef".into(),
+        };
+        let spec = |n: &str| parse_panel_spec(n).unwrap();
+        let a = panel_profiles(&id, &[spec("A"), spec("B")]).unwrap();
+        assert_eq!(a[0].prof_id, id.prof_id);
+        assert_eq!(a[1].prof_id, panel_prof_id(&id.prof_id, "cli:B"));
+        let again = panel_profiles(&id, &[spec("A"), spec("C"), spec("B")]).unwrap();
+        assert_eq!(again[2].prof_id, a[1].prof_id, "same name, same ID");
+        assert!(panel_profiles(&id, &[spec("A"), spec("A:150")]).is_err());
     }
 
     #[test]

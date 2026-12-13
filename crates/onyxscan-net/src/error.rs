@@ -88,6 +88,8 @@ pub enum Step {
     PairingReply,
     /// The reply to writing the user list.
     WriteListReply,
+    /// The reply to reading the profile selected on the panel.
+    ProfileReply,
     /// Closing the scan session.
     CloseSession,
 }
@@ -103,6 +105,7 @@ impl fmt::Display for Step {
             Step::UserListReply => "reply to the user list",
             Step::PairingReply => "reply to the start of pairing",
             Step::WriteListReply => "reply to writing the user list",
+            Step::ProfileReply => "reply to the selected profile",
             Step::CloseSession => "closing the scan session",
         })
     }

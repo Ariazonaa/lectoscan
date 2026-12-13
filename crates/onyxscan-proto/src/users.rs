@@ -1,4 +1,5 @@
-//! The scanner's user and profile list (0x0100 read, 0x0110 write) and how to add Onyxscan to it.
+//! The scanner's user and profile list (0x0100 read, 0x0110 write), how to add Onyxscan and its
+//! profiles to it, and the profile selected on the panel (0x0200).
 //!
 //! Rules learnt on the iX1600 (see `docs/protocol/ix1600-notes.md`): existing users and profiles must
 //! stay unchanged and in place, `select` can only be changed on the panel, profiles are stored per
@@ -47,6 +48,13 @@ pub enum ListError {
     /// The new list would change an existing entry (should never happen; checked anyway).
     #[error("the new list would change existing entries ({0}); nothing written")]
     Unsafe(&'static str),
+    /// Profiles can only be written while Onyxscan is the user selected on the panel; otherwise
+    /// they would land in another user's list.
+    #[error("Onyxscan is not the user selected on the panel; nothing written")]
+    NotSelected,
+    /// The profiles to write are not usable (no profiles, a profile ID twice, ...).
+    #[error("profiles for the panel unusable ({0}); nothing written")]
+    InvalidProfile(&'static str),
 }
 
 /// Host ID of the user selected on the panel.
@@ -92,109 +100,84 @@ fn own_profile(me: &OwnUser, template: &Value, disp_order: i64) -> Value {
     p
 }
 
-/// Compact JSON for 0x0110: the current list with Onyxscan's user entry in its place (appended if
-/// new). Our profile is added only when our user is the one selected on the panel, because
-/// profiles belong to the selected user. `template` is used for a new profile when the list has no
-/// own profile; otherwise the first existing profile with `scan_info`, else a built-in one.
-pub fn build_list(
-    current: &Value,
-    me: &OwnUser,
-    template: Option<&Value>,
-) -> Result<String, ListError> {
+/// The parts of a current list every write needs, after the checks every write makes: our host ID
+/// is not taken by someone else's entry, and every profile with our user ID carries one of our
+/// profile IDs (and none of ours belongs to someone else).
+struct Current<'a> {
+    select: &'a Value,
+    users: &'a [Value],
+    profiles: &'a [Value],
+}
+
+fn prof_id_of(p: &Value) -> Option<&str> {
+    p.get("prof_id").and_then(Value::as_str)
+}
+
+fn parse_current<'a>(current: &'a Value, me: &OwnUser) -> Result<Current<'a>, ListError> {
     let conn = current
         .get("conn_user")
         .and_then(Value::as_object)
         .ok_or(ListError::MissingConnUser)?;
     let select = conn.get("select").ok_or(ListError::MissingSelect)?;
-    let old_users = conn
+    let users = conn
         .get("users")
         .and_then(Value::as_array)
         .ok_or(ListError::MissingConnUser)?;
-    let old_profiles = current
+    let profiles = current
         .get("profiles")
         .and_then(Value::as_array)
-        .cloned()
         .ok_or(ListError::MissingProfiles)?;
-    let host_of = |u: &Value| u.get("host_id").and_then(Value::as_str).map(str::to_owned);
-    let ours = |u: &Value| host_of(u).as_deref() == Some(me.host_id_hex);
-    if old_users
-        .iter()
-        .any(|u| ours(u) && u.get("name").and_then(Value::as_str) != Some(NAME))
-    {
+    if users.iter().any(|u| {
+        u.get("host_id").and_then(Value::as_str) == Some(me.host_id_hex)
+            && u.get("name").and_then(Value::as_str) != Some(NAME)
+    }) {
         return Err(ListError::ForeignHost);
     }
     let owner = |p: &Value| p.get("user_id").and_then(Value::as_str) == Some(me.user_id);
-    let is_own_profile = |p: &Value| p.get("prof_id").and_then(Value::as_str) == Some(me.prof_id);
-    // A profile of ours must carry our prof_id, and our prof_id must not belong to someone else.
-    if old_profiles.iter().any(|p| owner(p) != is_own_profile(p)) {
+    let own_id = |p: &Value| prof_id_of(p).is_some_and(|id| is_own_prof_id(me.prof_id, id));
+    if profiles.iter().any(|p| owner(p) != own_id(p)) {
         return Err(ListError::ForeignProfile);
     }
+    Ok(Current {
+        select,
+        users,
+        profiles,
+    })
+}
 
+/// The user list with our entry in its place (appended if new), checked entry by entry against
+/// the original: every old user stays as it was, except our own entry, which may be refreshed in
+/// place; at most our entry is appended.
+fn users_with_own_entry(old: &[Value], me: &OwnUser) -> Result<Vec<Value>, ListError> {
+    let ours = |u: &Value| u.get("host_id").and_then(Value::as_str) == Some(me.host_id_hex);
     let entry = own_entry(me);
-    let mut users: Vec<Value> = old_users
+    let mut users: Vec<Value> = old
         .iter()
-        .map(|u| {
-            if u.get("host_id").and_then(Value::as_str) == Some(me.host_id_hex) {
-                entry.clone()
-            } else {
-                u.clone()
-            }
-        })
+        .map(|u| if ours(u) { entry.clone() } else { u.clone() })
         .collect();
     if !users.contains(&entry) {
-        users.push(entry);
+        users.push(entry.clone());
     }
-
-    let mine = |p: &Value| p.get("user_id").and_then(Value::as_str) == Some(me.user_id);
-    let others: Vec<Value> = old_profiles.iter().filter(|p| !mine(p)).cloned().collect();
-    let profiles = if selected_host(current) == Some(me.host_id_hex) {
-        let tpl = old_profiles
+    let ok = (users.len() == old.len() || users.len() == old.len() + 1)
+        && old
             .iter()
-            .find(|p| p.get("prof_id").and_then(Value::as_str) == Some(me.prof_id))
-            .or(template)
-            .or_else(|| others.iter().find(|p| p.get("scan_info").is_some()))
-            .cloned()
-            .unwrap_or_else(builtin_template);
-        let order = others
-            .iter()
-            .filter_map(|p| p.get("disp_order")?.as_i64())
-            .max()
-            .unwrap_or(0)
-            + 1;
-        let mut v = others.clone();
-        v.push(own_profile(me, &tpl, order));
-        v
+            .zip(&users)
+            .all(|(o, n)| if ours(o) { n == &entry } else { n == o })
+        && users[old.len()..].iter().all(|u| u == &entry);
+    if ok {
+        Ok(users)
     } else {
-        old_profiles.clone()
-    };
-
-    // Safety, entry by entry against the original: every old user stays as it was, except our own
-    // Onyxscan entry, which may be refreshed in place; at most our entry is appended.
-    let users_ok = (users.len() == old_users.len() || users.len() == old_users.len() + 1)
-        && old_users.iter().zip(&users).all(|(old, new)| {
-            if ours(old) {
-                new == &own_entry(me)
-            } else {
-                new == old
-            }
-        })
-        && users[old_users.len()..].iter().all(|u| u == &own_entry(me));
-    if !users_ok {
-        return Err(ListError::Unsafe("users"));
+        Err(ListError::Unsafe("users"))
     }
-    // Profiles: either unchanged, or the old list without our own profile plus our profile at the end.
-    let kept: Vec<&Value> = old_profiles.iter().filter(|p| !is_own_profile(p)).collect();
-    let profiles_ok = if profiles == old_profiles {
-        true
-    } else {
-        profiles.len() == kept.len() + 1
-            && profiles.iter().zip(&kept).all(|(new, old)| new == *old)
-            && profiles.last().is_some_and(is_own_profile)
-    };
-    if !profiles_ok {
-        return Err(ListError::Unsafe("profiles"));
-    }
+}
 
+/// Compact JSON in the key order ScanSnap Home writes.
+fn compact_list(
+    current: &Value,
+    select: &Value,
+    users: Vec<Value>,
+    profiles: Vec<Value>,
+) -> String {
     let mut conn_out = Map::new();
     conn_out.insert("select".into(), select.clone());
     conn_out.insert("users".into(), Value::Array(users));
@@ -205,7 +188,334 @@ pub fn build_list(
         "version".into(),
         current.get("version").cloned().unwrap_or(json!(3)),
     );
-    Ok(Value::Object(out).to_string())
+    Value::Object(out).to_string()
+}
+
+fn max_disp_order<'a>(profiles: impl IntoIterator<Item = &'a Value>) -> i64 {
+    profiles
+        .into_iter()
+        .filter_map(|p| p.get("disp_order")?.as_i64())
+        .max()
+        .unwrap_or(0)
+}
+
+/// Compact JSON for 0x0110: the current list with Onyxscan's user entry in its place (appended if
+/// new). Our profile (the identity's `prof_id`) is added only when our user is the one selected on
+/// the panel, because profiles belong to the selected user. `template` is used for a new profile
+/// when the list has no own profile; otherwise the first existing profile with `scan_info`, else a
+/// built-in one. Other Onyxscan profiles written by [`build_panel_list`] stay as they are.
+pub fn build_list(
+    current: &Value,
+    me: &OwnUser,
+    template: Option<&Value>,
+) -> Result<String, ListError> {
+    let cur = parse_current(current, me)?;
+    let users = users_with_own_entry(cur.users, me)?;
+
+    let is_own_profile = |p: &Value| prof_id_of(p) == Some(me.prof_id);
+    let others: Vec<Value> = cur
+        .profiles
+        .iter()
+        .filter(|p| !is_own_profile(p))
+        .cloned()
+        .collect();
+    let profiles = if selected_host(current) == Some(me.host_id_hex) {
+        let tpl = cur
+            .profiles
+            .iter()
+            .find(|p| is_own_profile(p))
+            .or(template)
+            .or_else(|| others.iter().find(|p| p.get("scan_info").is_some()))
+            .cloned()
+            .unwrap_or_else(builtin_template);
+        let order = max_disp_order(&others) + 1;
+        let mut v = others.clone();
+        v.push(own_profile(me, &tpl, order));
+        v
+    } else {
+        cur.profiles.to_vec()
+    };
+
+    // Profiles: either unchanged, or the old list without our own profile plus our profile at the end.
+    let profiles_ok = profiles == cur.profiles
+        || profiles.len() == others.len() + 1
+            && profiles.iter().zip(&others).all(|(new, old)| new == old)
+            && profiles.last().is_some_and(is_own_profile);
+    if !profiles_ok {
+        return Err(ListError::Unsafe("profiles"));
+    }
+    Ok(compact_list(current, cur.select, users, profiles))
+}
+
+/// Default icon of an Onyxscan profile on the panel (the document icon of the built-in profile).
+pub const DEFAULT_ICON_ID: u32 = 7;
+/// Default colour of an Onyxscan profile on the panel (as Onyxscan's single profile has it).
+pub const DEFAULT_COLOR_ID: u32 = 2;
+
+/// One Onyxscan profile as the scanner's touch panel shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PanelProfile {
+    /// Profile ID (32 hex): the identity's own one, or one from [`panel_prof_id`].
+    pub prof_id: String,
+    /// Name shown on the panel.
+    pub name: String,
+    /// Icon on the panel.
+    pub icon_id: u32,
+    /// Colour of the icon on the panel.
+    pub color_id: u32,
+    /// Resolution in dpi: 150, 200, 300 or 600.
+    pub dpi: u16,
+    /// Colour (otherwise grey).
+    pub color: bool,
+    /// Both sides (otherwise the front only).
+    pub duplex: bool,
+}
+
+impl PanelProfile {
+    /// A profile with the default icon and colour.
+    pub fn new(prof_id: &str, name: &str, dpi: u16, color: bool, duplex: bool) -> PanelProfile {
+        PanelProfile {
+            prof_id: prof_id.to_owned(),
+            name: name.to_owned(),
+            icon_id: DEFAULT_ICON_ID,
+            color_id: DEFAULT_COLOR_ID,
+            dpi,
+            color,
+            duplex,
+        }
+    }
+}
+
+/// ScanSnap's name for a resolution in dpi (`resolution` in `scan_info`).
+pub fn resolution_name(dpi: u16) -> Option<&'static str> {
+    match dpi {
+        150 => Some("normal"),
+        200 => Some("fine"),
+        300 => Some("superfine"),
+        600 => Some("excellent"),
+        _ => None,
+    }
+}
+
+/// The dpi of a ScanSnap resolution name; `None` for `auto` and unknown names.
+pub fn resolution_dpi(name: &str) -> Option<u16> {
+    [150, 200, 300, 600]
+        .into_iter()
+        .find(|&d| resolution_name(d) == Some(name))
+}
+
+/// 64-bit FNV-1a: fixed for all time, unlike the standard library's hasher.
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// First half of every derived profile ID: the identity's first 16 hex digits, or a hash of it
+/// when it is not 32 hex digits (test identities).
+fn family_prefix(identity_prof_id: &str) -> String {
+    let is_hex32 =
+        identity_prof_id.len() == 32 && identity_prof_id.bytes().all(|b| b.is_ascii_hexdigit());
+    if is_hex32 {
+        identity_prof_id[..16].to_ascii_lowercase()
+    } else {
+        format!("{:016x}", fnv1a64(identity_prof_id.as_bytes()))
+    }
+}
+
+/// The panel's profile ID for one app profile: 32 hex digits, the identity's prefix followed by a
+/// hash of `app_profile_id`. It depends on nothing else, so it stays the same when the profile is
+/// renamed or the profiles are reordered, and [`is_own_prof_id`] recognises it as Onyxscan's.
+/// The default profile may use `identity_prof_id` itself instead, so that the profile PC scans
+/// select (0x0610) stays on the scanner.
+pub fn panel_prof_id(identity_prof_id: &str, app_profile_id: &str) -> String {
+    format!(
+        "{}{:016x}",
+        family_prefix(identity_prof_id),
+        fnv1a64(app_profile_id.as_bytes())
+    )
+}
+
+/// Whether `prof_id` is one of Onyxscan's: the identity's own or one from [`panel_prof_id`].
+pub fn is_own_prof_id(identity_prof_id: &str, prof_id: &str) -> bool {
+    prof_id == identity_prof_id
+        || prof_id.len() == 32
+            && prof_id.bytes().all(|b| b.is_ascii_hexdigit())
+            && prof_id[..16].eq_ignore_ascii_case(&family_prefix(identity_prof_id))
+}
+
+fn check_panel_profiles(me: &OwnUser, profiles: &[PanelProfile]) -> Result<(), ListError> {
+    if profiles.is_empty() {
+        return Err(ListError::InvalidProfile("no profiles"));
+    }
+    for (i, p) in profiles.iter().enumerate() {
+        if !is_own_prof_id(me.prof_id, &p.prof_id) {
+            return Err(ListError::InvalidProfile(
+                "profile ID not derived from the identity",
+            ));
+        }
+        if profiles[..i].iter().any(|q| q.prof_id == p.prof_id) {
+            return Err(ListError::InvalidProfile("profile ID used twice"));
+        }
+        if p.name.trim().is_empty() {
+            return Err(ListError::InvalidProfile("profile without a name"));
+        }
+        if resolution_name(p.dpi).is_none() {
+            return Err(ListError::InvalidProfile(
+                "resolution not 150, 200, 300 or 600 dpi",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn panel_profile_value(me: &OwnUser, p: &PanelProfile, template: &Value, disp_order: i64) -> Value {
+    let mut v = template.clone();
+    let Some(o) = v.as_object_mut() else {
+        return panel_profile_value(me, p, &builtin_template(), disp_order);
+    };
+    for (k, val) in [
+        ("prof_id", json!(p.prof_id)),
+        ("prof_name", json!(p.name)),
+        ("prof_desc", json!("")),
+        ("user_name", json!(NAME)),
+        ("user_id", json!(me.user_id)),
+        ("host_address", json!(me.host_ip.to_string())),
+        ("icon_id", json!(p.icon_id)),
+        ("color_id", json!(p.color_id)),
+        ("disp_order", json!(disp_order)),
+    ] {
+        o.insert(k.to_owned(), val);
+    }
+    let usable = o
+        .get("scan_info")
+        .and_then(Value::as_array)
+        .is_some_and(|a| a.first().is_some_and(Value::is_object));
+    if !usable {
+        o.insert("scan_info".into(), builtin_template()["scan_info"].clone());
+    }
+    if let Some(info) = o
+        .get_mut("scan_info")
+        .and_then(|s| s.get_mut(0))
+        .and_then(Value::as_object_mut)
+    {
+        let resolution = resolution_name(p.dpi).unwrap_or("superfine");
+        info.insert("resolution".into(), json!(resolution));
+        info.insert(
+            "color_mode".into(),
+            json!(if p.color { "color" } else { "gray" }),
+        );
+        info.insert(
+            "paper_handling".into(),
+            json!(if p.duplex { "both" } else { "single" }),
+        );
+    }
+    v
+}
+
+/// Compact JSON for 0x0110 with several Onyxscan profiles: the current list with Onyxscan's user
+/// entry in its place (appended if new), every profile that is not ours unchanged and in place,
+/// our old profiles removed and `profiles` appended in their order, after the others'
+/// `disp_order`. Only when our user is the one selected on the panel (profiles belong to the
+/// selected user); otherwise [`ListError::NotSelected`]. A profile that existed already keeps the
+/// rest of its fields; a new one starts from `template`, else the first profile with
+/// `scan_info`, else the built-in one.
+pub fn build_panel_list(
+    current: &Value,
+    me: &OwnUser,
+    profiles: &[PanelProfile],
+    template: Option<&Value>,
+) -> Result<String, ListError> {
+    let cur = parse_current(current, me)?;
+    if selected_host(current) != Some(me.host_id_hex) {
+        return Err(ListError::NotSelected);
+    }
+    check_panel_profiles(me, profiles)?;
+    let users = users_with_own_entry(cur.users, me)?;
+
+    let ours = |p: &Value| prof_id_of(p).is_some_and(|id| is_own_prof_id(me.prof_id, id));
+    let others: Vec<Value> = cur.profiles.iter().filter(|p| !ours(p)).cloned().collect();
+    let fallback = template
+        .or_else(|| others.iter().find(|p| p.get("scan_info").is_some()))
+        .cloned()
+        .unwrap_or_else(builtin_template);
+    let first_order = max_disp_order(&others) + 1;
+    let mut out = others.clone();
+    for (i, p) in profiles.iter().enumerate() {
+        let tpl = cur
+            .profiles
+            .iter()
+            .find(|old| prof_id_of(old) == Some(p.prof_id.as_str()))
+            .unwrap_or(&fallback);
+        let order = first_order + i64::try_from(i).unwrap_or(i64::MAX - first_order);
+        out.push(panel_profile_value(me, p, tpl, order));
+    }
+
+    // Safety against the original: the profiles that are not ours, unchanged and in their order,
+    // then exactly the requested ones, each owned by our user.
+    let new_own = &out[others.len()..];
+    let profiles_ok = out.len() == others.len() + profiles.len()
+        && out
+            .iter()
+            .zip(cur.profiles.iter().filter(|p| !ours(p)))
+            .all(|(n, o)| n == o)
+        && new_own.iter().zip(profiles).all(|(n, p)| {
+            prof_id_of(n) == Some(p.prof_id.as_str())
+                && n.get("user_id").and_then(Value::as_str) == Some(me.user_id)
+        });
+    if !profiles_ok {
+        return Err(ListError::Unsafe("profiles"));
+    }
+    Ok(compact_list(current, cur.select, users, out))
+}
+
+/// The profile selected on the panel, from the reply to 0x0200.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectedProfile {
+    /// Profile ID.
+    pub prof_id: String,
+    /// Name shown on the panel.
+    pub name: String,
+    /// Owner of the profile, if the reply names it.
+    pub user_id: Option<String>,
+    /// Resolution in dpi, if it is one of the four fixed ones.
+    pub dpi: Option<u16>,
+    /// Colour (`true`) or grey (`false`); `None` for auto, black and white or unknown.
+    pub color: Option<bool>,
+    /// Both sides (`true`) or the front only (`false`), if known.
+    pub duplex: Option<bool>,
+}
+
+/// Reads the reply to 0x0200 (`{"profiles":[ … ], "version": …}`): the first profile is the one
+/// selected on the panel. `Ok(None)` when the list is empty.
+pub fn parse_selected_profile(reply: &Value) -> Result<Option<SelectedProfile>, ListError> {
+    let list = reply
+        .get("profiles")
+        .and_then(Value::as_array)
+        .ok_or(ListError::MissingProfiles)?;
+    let Some(p) = list.first() else {
+        return Ok(None);
+    };
+    let text = |v: Option<&Value>| v.and_then(Value::as_str).map(str::to_owned);
+    let prof_id = text(p.get("prof_id")).ok_or(ListError::MissingProfiles)?;
+    let info = p.get("scan_info").and_then(|s| s.get(0));
+    let field = |k: &str| info.and_then(|i| i.get(k)).and_then(Value::as_str);
+    Ok(Some(SelectedProfile {
+        prof_id,
+        name: text(p.get("prof_name")).unwrap_or_default(),
+        user_id: text(p.get("user_id")),
+        dpi: field("resolution").and_then(resolution_dpi),
+        color: match field("color_mode") {
+            Some("color") => Some(true),
+            Some("gray") => Some(false),
+            _ => None,
+        },
+        duplex: match field("paper_handling") {
+            Some("both") => Some(true),
+            Some("single") => Some(false),
+            _ => None,
+        },
+    }))
 }
 
 #[cfg(test)]
@@ -381,5 +691,278 @@ mod tests {
     fn selected_host_reads_select_id() {
         assert_eq!(selected_host(&list(ME)), Some(ME));
         assert_eq!(selected_host(&json!({})), None);
+    }
+
+    // --- several profiles on the panel ---
+
+    /// A list with our user selected; PC-B's place is taken by our entry.
+    fn selected_list(profiles: Value) -> Value {
+        let mut cur = list(ME);
+        cur["conn_user"]["users"][1] = json!({"app_ver":1,"host_id":ME,"name":"Onyxscan"});
+        cur["profiles"] = profiles;
+        cur
+    }
+
+    fn panel_set() -> Vec<PanelProfile> {
+        let id = me().prof_id;
+        vec![
+            PanelProfile::new(id, "Dokument", 300, true, true),
+            PanelProfile::new(&panel_prof_id(id, "p1a2b"), "Grau", 200, false, false),
+            PanelProfile::new(&panel_prof_id(id, "p3c4d"), "Foto", 600, true, false),
+        ]
+    }
+
+    fn ids(v: &Value) -> Vec<String> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["prof_id"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn panel_profiles_written_after_the_others_in_order() {
+        let cur = selected_list(json!([profile("p1", "ua"), profile("p2", "ua")]));
+        let out = parse(&build_panel_list(&cur, &me(), &panel_set(), None).unwrap());
+        let profiles = out["profiles"].as_array().unwrap();
+        assert_eq!(profiles.len(), 5);
+        assert_eq!(profiles[..2], cur["profiles"].as_array().unwrap()[..]);
+        let set = panel_set();
+        for (p, want) in profiles[2..].iter().zip(&set) {
+            assert_eq!(p["prof_id"], want.prof_id);
+            assert_eq!(p["prof_name"], want.name);
+            assert_eq!(p["user_id"], me().user_id);
+            assert_eq!(p["user_name"], "Onyxscan");
+            assert_eq!(p["host_address"], "192.0.2.7");
+            assert_eq!(p["icon_id"], DEFAULT_ICON_ID);
+            assert_eq!(p["color_id"], DEFAULT_COLOR_ID);
+        }
+        let order: Vec<i64> = profiles[2..]
+            .iter()
+            .map(|p| p["disp_order"].as_i64().unwrap())
+            .collect();
+        assert_eq!(order, [2, 3, 4], "after the others' disp_order 1");
+        let info = |i: usize| &profiles[i]["scan_info"][0];
+        assert_eq!(info(2)["resolution"], "superfine");
+        assert_eq!(info(2)["color_mode"], "color");
+        assert_eq!(info(2)["paper_handling"], "both");
+        assert_eq!(info(3)["resolution"], "fine");
+        assert_eq!(info(3)["color_mode"], "gray");
+        assert_eq!(info(3)["paper_handling"], "single");
+        assert_eq!(info(4)["resolution"], "excellent");
+        // users: our entry refreshed in place, nothing appended
+        assert_eq!(out["conn_user"]["users"].as_array().unwrap().len(), 3);
+        assert_eq!(out["conn_user"]["select"], cur["conn_user"]["select"]);
+    }
+
+    #[test]
+    fn panel_list_keeps_foreign_profiles_in_place_around_ours() {
+        // our old profiles sit between and after foreign ones; the foreign ones keep their order
+        let old_own = profile(&panel_prof_id(me().prof_id, "pold"), me().user_id);
+        let cur = selected_list(json!([
+            profile("p1", "ua"),
+            old_own,
+            profile("p2", "ub"),
+            profile(me().prof_id, me().user_id),
+        ]));
+        let out = parse(&build_panel_list(&cur, &me(), &panel_set(), None).unwrap());
+        let set = panel_set();
+        assert_eq!(
+            ids(&out["profiles"]),
+            [
+                "p1",
+                "p2",
+                &set[0].prof_id,
+                &set[1].prof_id,
+                &set[2].prof_id
+            ]
+        );
+        assert_eq!(out["profiles"][0], cur["profiles"][0]);
+        assert_eq!(out["profiles"][1], cur["profiles"][2]);
+    }
+
+    #[test]
+    fn our_old_profiles_not_in_the_new_set_are_removed() {
+        let id = me().prof_id;
+        let gone = panel_prof_id(id, "pgone");
+        let cur = selected_list(json!([
+            profile("p1", "ua"),
+            profile(id, me().user_id),
+            profile(&gone, me().user_id),
+        ]));
+        let only = [PanelProfile::new(id, "Dokument", 300, true, true)];
+        let out = parse(&build_panel_list(&cur, &me(), &only, None).unwrap());
+        assert_eq!(ids(&out["profiles"]), ["p1", id]);
+    }
+
+    #[test]
+    fn existing_profile_keeps_its_other_fields() {
+        let id = me().prof_id;
+        let mut old = profile(id, me().user_id);
+        old["feed"] = json!("manual");
+        old["scan_info"][0]["doc_type"] = json!("receipt");
+        let cur = selected_list(json!([old]));
+        let only = [PanelProfile::new(id, "Neu", 150, false, true)];
+        let out = parse(&build_panel_list(&cur, &me(), &only, None).unwrap());
+        let p = &out["profiles"][0];
+        assert_eq!(p["feed"], "manual");
+        assert_eq!(p["prof_name"], "Neu");
+        assert_eq!(p["scan_info"][0]["doc_type"], "receipt");
+        assert_eq!(p["scan_info"][0]["resolution"], "normal");
+        assert_eq!(p["scan_info"][0]["color_mode"], "gray");
+    }
+
+    #[test]
+    fn new_profile_without_scan_info_template_gets_the_builtin_one() {
+        let cur = selected_list(json!([]));
+        let tpl = json!({"prof_id": "x", "scan_info": []});
+        let only = [PanelProfile::new(me().prof_id, "A", 300, true, false)];
+        let out = parse(&build_panel_list(&cur, &me(), &only, Some(&tpl)).unwrap());
+        let info = &out["profiles"][0]["scan_info"][0];
+        assert_eq!(info["paper_handling"], "single");
+        assert_eq!(info["doc_type"], "document");
+    }
+
+    #[test]
+    fn panel_list_refused_when_another_user_is_selected() {
+        let cur = list("aaaaaaaaaaaaaaaa");
+        assert_eq!(
+            build_panel_list(&cur, &me(), &panel_set(), None),
+            Err(ListError::NotSelected)
+        );
+    }
+
+    #[test]
+    fn panel_list_refuses_foreign_profiles_and_bad_sets() {
+        let id = me().prof_id;
+        // a profile with our user ID but a profile ID that is not ours
+        let cur = selected_list(json!([profile("p9", me().user_id)]));
+        assert_eq!(
+            build_panel_list(&cur, &me(), &panel_set(), None),
+            Err(ListError::ForeignProfile)
+        );
+        // one of our derived profile IDs owned by someone else
+        let cur = selected_list(json!([profile(&panel_prof_id(id, "px"), "ua")]));
+        assert_eq!(
+            build_panel_list(&cur, &me(), &panel_set(), None),
+            Err(ListError::ForeignProfile)
+        );
+        let cur = selected_list(json!([]));
+        let refused = |set: &[PanelProfile]| {
+            matches!(
+                build_panel_list(&cur, &me(), set, None),
+                Err(ListError::InvalidProfile(_))
+            )
+        };
+        assert!(refused(&[]), "no profiles");
+        let foreign = [PanelProfile::new("p1", "A", 300, true, true)];
+        assert!(refused(&foreign), "foreign id");
+        let twice = [
+            PanelProfile::new(id, "A", 300, true, true),
+            PanelProfile::new(id, "B", 300, true, true),
+        ];
+        assert!(refused(&twice), "same id twice");
+        assert!(
+            refused(&[PanelProfile::new(id, " ", 300, true, true)]),
+            "no name"
+        );
+        assert!(
+            refused(&[PanelProfile::new(id, "A", 400, true, true)]),
+            "dpi"
+        );
+    }
+
+    #[test]
+    fn build_list_keeps_panel_profiles_of_ours() {
+        // pairing again after several profiles were written: the derived ones stay in place
+        let derived = profile(&panel_prof_id(me().prof_id, "p1"), me().user_id);
+        let cur = selected_list(json!([
+            profile("p1", "ua"),
+            profile(me().prof_id, me().user_id),
+            derived.clone(),
+        ]));
+        let out = parse(&build_list(&cur, &me(), None).unwrap());
+        let got = ids(&out["profiles"]);
+        assert_eq!(got.len(), 3);
+        assert_eq!(out["profiles"][1], derived);
+        assert_eq!(got[2], me().prof_id);
+    }
+
+    #[test]
+    fn panel_prof_id_is_stable_and_recognised() {
+        let id = me().prof_id;
+        let a = panel_prof_id(id, "p18c2f0a1b2c3d4e50");
+        assert_eq!(a, panel_prof_id(id, "p18c2f0a1b2c3d4e50"));
+        assert_eq!(a.len(), 32);
+        assert!(
+            a.bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        );
+        assert!(a.starts_with(&id[..16]));
+        assert_ne!(a, panel_prof_id(id, "p18c2f0a1b2c3d4e51"));
+        assert_ne!(a, id);
+        // the hash is fixed for all versions: FNV-1a 64 of "p1"
+        assert_eq!(
+            panel_prof_id(id, "p1"),
+            format!("{}08d59707b575eaba", &id[..16])
+        );
+        assert!(is_own_prof_id(id, id));
+        assert!(is_own_prof_id(id, &a));
+        assert!(is_own_prof_id(id, &a.to_ascii_uppercase()));
+        assert!(!is_own_prof_id(id, "p1"));
+        assert!(!is_own_prof_id(id, &format!("0{}", &a[1..])));
+        // identities that are not 32 hex digits (tests) still give 32 hex digits
+        let t = panel_prof_id("prof-1", "p1");
+        assert_eq!(t.len(), 32);
+        assert!(is_own_prof_id("prof-1", &t));
+        assert!(is_own_prof_id("prof-1", "prof-1"));
+    }
+
+    #[test]
+    fn resolution_names_both_ways() {
+        for (dpi, name) in [
+            (150, "normal"),
+            (200, "fine"),
+            (300, "superfine"),
+            (600, "excellent"),
+        ] {
+            assert_eq!(resolution_name(dpi), Some(name));
+            assert_eq!(resolution_dpi(name), Some(dpi));
+        }
+        assert_eq!(resolution_name(400), None);
+        assert_eq!(resolution_dpi("auto"), None);
+    }
+
+    #[test]
+    fn selected_profile_parsed_from_the_0200_reply() {
+        let reply = json!({"profiles":[{"prof_id":"abc","prof_name":"Grau","user_id":"u1",
+            "scan_info":[{"resolution":"fine","color_mode":"gray","paper_handling":"single"}]}],
+            "version":1});
+        let p = parse_selected_profile(&reply).unwrap().unwrap();
+        assert_eq!(
+            p,
+            SelectedProfile {
+                prof_id: "abc".into(),
+                name: "Grau".into(),
+                user_id: Some("u1".into()),
+                dpi: Some(200),
+                color: Some(false),
+                duplex: Some(false),
+            }
+        );
+        let auto = json!({"profiles":[{"prof_id":"x","scan_info":[{"resolution":"auto",
+            "color_mode":"auto"}]}]});
+        let p = parse_selected_profile(&auto).unwrap().unwrap();
+        assert_eq!((p.dpi, p.color, p.duplex), (None, None, None));
+        assert_eq!(p.name, "");
+        assert_eq!(parse_selected_profile(&json!({"profiles":[]})), Ok(None));
+        assert_eq!(
+            parse_selected_profile(&json!({"version":1})),
+            Err(ListError::MissingProfiles)
+        );
+        assert_eq!(
+            parse_selected_profile(&json!({"profiles":[{"prof_name":"x"}]})),
+            Err(ListError::MissingProfiles)
+        );
     }
 }

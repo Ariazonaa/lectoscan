@@ -498,3 +498,84 @@ fn capture_redact_refuses_to_overwrite_its_input_and_files_without_scanner() {
     assert!(String::from_utf8_lossy(&o.stderr).contains("--scanner"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn panel_list(selected: &str) -> serde_json::Value {
+    serde_json::json!({"conn_user":{"select":{"id":selected,"kind":1},"users":[
+        {"app_ver":1,"host_id":"aaaaaaaaaaaaaaaa","name":"PC-A"},
+        {"app_ver":1,"host_id":"1122334455667788","name":"Onyxscan"}]},
+        "profiles":[{"prof_id":"p1","prof_name":"Fremd","user_id":"ua","disp_order":1,
+            "scan_info":[{"color_mode":"auto"}]}],"version":3})
+}
+
+fn backups(out: &Path) -> Vec<String> {
+    jpegs(out)
+        .into_iter()
+        .filter(|n| n.starts_with("backup-users-"))
+        .collect()
+}
+
+#[test]
+fn panel_write_then_current_end_to_end() {
+    with_fake(0, |ep, h| {
+        h.initial_list(panel_list("1122334455667788"));
+        let dir = temp_dir("panel");
+        let id = dir.join("identity.json");
+        std::fs::write(&id, IDENTITY).unwrap();
+        let out = dir.join("out");
+        let o = run_with(
+            &ep,
+            &id,
+            &out,
+            &["panel", "write", "Dokument", "Grau:200:gray:front"],
+        );
+        let stdout = String::from_utf8_lossy(&o.stdout);
+        assert_eq!(
+            o.status.code(),
+            Some(0),
+            "{stdout}{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        assert!(stdout.contains("Written: 2 Onyxscan profiles"), "{stdout}");
+        assert_eq!(backups(&out).len(), 1);
+        let l = h.list();
+        let profiles = l["profiles"].as_array().unwrap();
+        assert_eq!(profiles.len(), 3);
+        assert_eq!(profiles[0]["prof_name"], "Fremd", "others untouched");
+        assert_eq!(
+            profiles[1]["prof_id"], "prof-1",
+            "first keeps the identity's ID"
+        );
+        assert_eq!(profiles[1]["scan_info"][0]["resolution"], "superfine");
+        assert_eq!(profiles[2]["prof_name"], "Grau");
+        assert_eq!(profiles[2]["scan_info"][0]["color_mode"], "gray");
+        assert_eq!(profiles[2]["scan_info"][0]["paper_handling"], "single");
+
+        h.select_profile(profiles[2]["prof_id"].as_str().unwrap());
+        let o = run_with(&ep, &id, &out, &["panel", "current"]);
+        let stdout = String::from_utf8_lossy(&o.stdout);
+        assert_eq!(o.status.code(), Some(0), "{stdout}");
+        assert!(stdout.contains("Selected on the panel: Grau ("), "{stdout}");
+        assert!(stdout.contains("Owner: Onyxscan on this PC"), "{stdout}");
+        assert_eq!(backups(&out).len(), 1, "current writes nothing");
+        let _ = std::fs::remove_dir_all(&dir);
+    });
+}
+
+#[test]
+fn panel_write_refused_when_not_selected() {
+    with_fake(0, |ep, h| {
+        let before = panel_list("aaaaaaaaaaaaaaaa");
+        h.initial_list(before.clone());
+        let dir = temp_dir("panel-other");
+        let id = dir.join("identity.json");
+        std::fs::write(&id, IDENTITY).unwrap();
+        let out = dir.join("out");
+        let o = run_with(&ep, &id, &out, &["panel", "write", "Dokument"]);
+        assert_eq!(o.status.code(), Some(3));
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(err.contains("not selected"), "{err}");
+        assert!(backups(&out).is_empty(), "refused before the backup");
+        assert_eq!(h.list(), before, "nothing written");
+        let _ = std::fs::remove_dir_all(&dir);
+    });
+}

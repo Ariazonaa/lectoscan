@@ -5,6 +5,10 @@ release notes, which the app also shows in its update note.
 
 ## Unreleased
 
+- Command line: `onyxscan panel write <name>[:<dpi>:<color|gray>:<both|front>] ...` puts several
+  Onyxscan profiles on the scanner's touch panel (backup of the user list first; other users'
+  profiles stay as they are), `onyxscan panel current` shows the profile selected on the panel.
+  Not yet tried on the iX1600.
 - `onyxscan capture redact <in> <out>` writes a copy of a packet capture that is safe to post in a
   public issue: addresses, IDs, names, Wi-Fi names, serial numbers and the scanned images are
   replaced or blanked, consistently and with the same lengths, so the copy can still be analysed.

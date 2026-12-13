@@ -339,6 +339,14 @@ fn scanner_errors_read_as_before_in_german_and_plainly_in_english() {
         "Benutzerliste unbrauchbar: Neue Liste würde bestehende Einträge ändern (users); nichts geschrieben"
     );
     assert_eq!(
+        de(&Error::UserList(ListError::NotSelected)),
+        "Benutzerliste unbrauchbar: Onyxscan ist am Display nicht als Benutzer ausgewählt; nichts geschrieben"
+    );
+    assert_eq!(
+        de(&Error::Timeout(Step::ProfileReply)),
+        "Zeitüberschreitung: Antwort auf die am Display gewählte Vorlage"
+    );
+    assert_eq!(
         de(&Error::ListRejected(0xffff_fff0)),
         "Scanner lehnt die Benutzerliste ab (Code fffffff0); mögliche Ursachen: zu viele Benutzer am Scanner, Name zu lang"
     );

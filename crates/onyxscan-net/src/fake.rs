@@ -73,6 +73,8 @@ struct State {
     /// `conn_user` + `version` of the user list; profiles are kept per selected host.
     list: Value,
     profiles: HashMap<String, Value>,
+    /// Profile chosen on the panel (see [`FakeHandle::select_profile`]).
+    panel_profile: Option<String>,
 }
 
 type Shared = Arc<Mutex<State>>;
@@ -144,6 +146,7 @@ impl FakeScanner {
             list_written: false,
             list: json!({"conn_user":{"select":{"id":"0000000000000000","kind":1},"users":[]},"version":3}),
             profiles: HashMap::new(),
+            panel_profile: None,
         }));
         let tasks = vec![
             serve(control, state.clone(), control_conn),
@@ -295,6 +298,15 @@ impl FakeHandle {
     pub fn select_host(&self, host_id_hex: &str) {
         lock(&self.state).list["conn_user"]["select"]["id"] = json!(host_id_hex);
     }
+    /// The user taps this profile on the panel; 0x0200 answers with it while the selected host
+    /// has it, otherwise with the host's first profile.
+    pub fn select_profile(&self, prof_id: &str) {
+        lock(&self.state).panel_profile = Some(prof_id.to_owned());
+    }
+    /// The profile 0x0200 answers with now, if any.
+    pub fn panel_profile(&self) -> Option<Value> {
+        panel_profile(&lock(&self.state))
+    }
     /// The list as 0x0100 returns it now (profiles of the selected host).
     pub fn list(&self) -> Value {
         list_reply(&lock(&self.state))
@@ -403,6 +415,16 @@ fn list_reply(g: &State) -> Value {
     Value::Object(out)
 }
 
+/// The selected host's profile chosen on the panel, else its first one.
+fn panel_profile(g: &State) -> Option<Value> {
+    let list = g.profiles.get(&selected(&g.list))?.as_array()?;
+    let chosen = g.panel_profile.as_deref();
+    list.iter()
+        .find(|p| chosen.is_some() && p["prof_id"].as_str() == chosen)
+        .or_else(|| list.first())
+        .cloned()
+}
+
 /// 20-byte reply carrying an error code in bytes 8..12, as the scanner sends it.
 fn error_frame(code: u32) -> Vec<u8> {
     let mut f = server_frame(0, &[0; 4]);
@@ -420,9 +442,16 @@ fn json_frame(sub: u16, json: &[u8]) -> Vec<u8> {
     server_frame(0, &body)
 }
 
-/// Handles 0x41 0x0100 and 0x0110; `None` for other subs.
+/// Handles 0x41 0x0100, 0x0110 and 0x0200; `None` for other subs.
 async fn list_call(st: &Shared, sub: u16, f: &[u8]) -> Option<Vec<u8>> {
     match sub {
+        0x0200 => {
+            let g = lock(st);
+            let profiles: Vec<Value> = panel_profile(&g).into_iter().collect();
+            let v = json!({"profiles": profiles, "version": g.list["version"].clone()});
+            drop(g);
+            Some(json_frame(sub, v.to_string().as_bytes()))
+        }
         0x0100 => {
             let g = lock(st);
             if g.fail_read_after_write && g.list_written {
@@ -504,7 +533,7 @@ async fn control_conn(mut s: TcpStream, st: Shared) {
             lock(&st).pairing = reg_flag == 5;
             server_frame(if reject { 0 } else { 0x0100_0000 }, &[0; 4])
         }
-        0x41 if matches!(sub, Some(0x0100 | 0x0110)) => {
+        0x41 if matches!(sub, Some(0x0100 | 0x0110 | 0x0200)) => {
             match list_call(&st, sub.unwrap_or_default(), &f).await {
                 Some(r) => r,
                 None => return,

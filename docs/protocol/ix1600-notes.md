@@ -31,7 +31,7 @@ Status: the sections up to "Open" describe ScanSnap Home's traffic; "Result of P
 | 0x0210 | after registration | same keys as 0x0410 | ack |
 | 0x0100 | after 0x0210 | none | users (`conn_user`) and profiles, ~3.5 KB |
 | 0x0610 | PC-started scan only, right before `D5` | version, prof_id | ack |
-| 0x0200 | right after a scan | none | profiles, ~0.8 KB |
+| 0x0200 | right after the panel's button request (C2), before the scan | none | the profile selected on the panel, ~0.8 KB |
 
 The iX1500 write-up has no 0x0410 and no 0x0200.
 
@@ -149,6 +149,41 @@ Learnt from a capture of ScanSnap Home saving a profile and from failed attempts
 - **Paper jam** (sheet held while feeding): `E0` → CHECK CONDITION, sense 3/80/01; after D6 the
   scanner answers again at once. A crumpled sheet and two stacked sheets were fed without error
   (the scanner separated the two); no double-feed sense could be provoked.
+
+## Several Onyxscan profiles on the panel (2026-12-13, not yet tried on the device)
+
+From a ScanSnap Home capture (read with `onyxscan capture analyse`) and built into the protocol
+crates and the CLI (`onyxscan panel write`, `onyxscan panel current`); the fake scanner follows
+this, the iX1600 has not been asked yet.
+
+- **Panel Scan button under ScanSnap Home:** C2 shows the button request (data bytes 3..4 `0001` in
+  that capture), the host calls `0x41` sub **0x0200** at once (no request body), then scans with
+  the settings of the profile in the reply.
+- **0x0200 reply:** JSON `{"profiles":[ … ], "version": …}` holding the profile **selected on the
+  panel**, with `prof_id`, `prof_name`, `user_id`, `scan_info` (`resolution`, `color_mode`,
+  `paper_handling`, …) like an entry of the 0x0100 list. Onyxscan reads the first entry; an empty
+  list means no profile.
+- **0x0610** (`{"prof_id", "version"}`) comes before a PC-started scan only; noted, not needed for
+  the button.
+- **Several profiles of one user:** profiles live in the user list per user, so Onyxscan writes all
+  its profiles with its own `user_id`, appended after the other profiles' `disp_order`, with the
+  same pairing-state write as pairing (backup, 0x11 flag 5, 0x0110, always finished). Profiles that
+  are not Onyxscan's stay unchanged and in place; Onyxscan's old profiles that are not in the new
+  set are removed. Written only while Onyxscan is the user selected on the panel.
+- **Profile IDs:** the first (default) profile keeps the identity's `prof_id`, which PC scans
+  select with 0x0610. Every other profile gets 32 hex digits: the identity's first 16 followed by
+  a fixed hash (FNV-1a 64) of the app profile's id, so the ID survives renaming and reordering and
+  a profile is recognised as Onyxscan's by its prefix. A profile with Onyxscan's `user_id` but
+  another ID, or one of these IDs owned by someone else, makes the write refuse.
+- **Scan settings in a profile:** `resolution` `normal` 150, `fine` 200, `superfine` 300,
+  `excellent` 600 dpi; `color_mode` `color` or `gray`; `paper_handling` `both` or `single`. The
+  rest of the profile comes from Onyxscan's existing profile with that ID, else from another
+  profile on the scanner, else from a built-in template (as pairing does). Icon 7, colour 2 (the
+  values Onyxscan's single profile already used).
+- **Unverified on the device:** does the panel list several profiles of our user, and in which
+  order; does 0x0200 answer for our user, and also without a registered session (Onyxscan sends
+  0x13 then 0x0200, as for reading the list); do other `icon_id` / `color_id` values work; is
+  there a limit on the number or name length of profiles.
 
 ## Open for Phase 1
 

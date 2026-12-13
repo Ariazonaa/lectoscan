@@ -1,5 +1,6 @@
 //! Pairing: adds Onyxscan as its own user (and, once that user is selected on the panel, its
-//! profile) to the scanner's list, as ScanSnap Home does it.
+//! profile) to the scanner's list, as ScanSnap Home does it; writes several Onyxscan profiles for
+//! the panel the same way; reads the profile selected on the panel.
 //!
 //! Sequence: 0x13 → 0x0100 (backup) → 0x12 → 0x11 flag 5 → 0x0100 → 0x0110 → 0x0100, then always
 //! 0x12 → 0x11 flag 0. Without that finish the panel stays on "Wird verarbeitet".
@@ -7,10 +8,14 @@
 use std::net::Ipv4Addr;
 
 use onyxscan_proto::control::{
-    CMD_HELLO, CMD_JSON, CMD_NAME, CMD_REGISTER, Registration, SUB_SET_USERS, SUB_USERS, json_call,
-    json_reply, pairing_body, registration_body, registration_ok, reply_error,
+    CMD_HELLO, CMD_JSON, CMD_NAME, CMD_REGISTER, Registration, SUB_PROFILES, SUB_SET_USERS,
+    SUB_USERS, json_call, json_reply, pairing_body, registration_body, registration_ok,
+    reply_error,
 };
-use onyxscan_proto::users::{OwnUser, build_list, selected_host};
+use onyxscan_proto::users::{
+    ListError, OwnUser, PanelProfile, SelectedProfile, build_list, build_panel_list,
+    parse_selected_profile, selected_host,
+};
 use serde_json::Value;
 
 use crate::error::Step;
@@ -100,6 +105,10 @@ impl Drop for FinishGuard {
     }
 }
 
+/// Builds the list to write from the current one; called for the dry run and inside the pairing
+/// state. `Sync`, so the futures stay `Send` (the app runs them on its runtime).
+type Build<'a> = &'a (dyn Fn(&Value, &OwnUser) -> Result<String, Error> + Sync);
+
 /// Pairs Onyxscan. `on_backup` gets the current list before anything changes and must store it;
 /// if it fails, pairing does not start. The pairing state is always finished after an error. If
 /// this future is dropped, the finish is spawned on the current tokio runtime, which must keep
@@ -109,6 +118,63 @@ pub async fn pair(
     ep: Endpoint,
     id: &Identity,
     on_backup: impl FnOnce(&str) -> Result<(), Error>,
+) -> Result<PairReport, Error> {
+    let build = |cur: &Value, me: &OwnUser| build_list(cur, me, None).map_err(Error::UserList);
+    write_list(ep, id, on_backup, &build).await
+}
+
+/// `NotSelected` from the list builder is the same situation as the scanner's `fffffff9`.
+fn list_error(e: ListError) -> Error {
+    match e {
+        ListError::NotSelected => Error::NotSelected,
+        e => Error::UserList(e),
+    }
+}
+
+/// Writes `profiles` as Onyxscan's profiles on the panel, in this order, in place of the ones
+/// written before; everything else on the scanner stays as it is. Onyxscan must be the user
+/// selected on the panel ([`Error::NotSelected`] otherwise, before anything is written). Backup,
+/// pairing state and its finish as in [`pair`]; `profile_written` in the report is always true.
+pub async fn write_profiles(
+    ep: Endpoint,
+    id: &Identity,
+    profiles: &[PanelProfile],
+    on_backup: impl FnOnce(&str) -> Result<(), Error>,
+) -> Result<PairReport, Error> {
+    let build =
+        |cur: &Value, me: &OwnUser| build_panel_list(cur, me, profiles, None).map_err(list_error);
+    write_list(ep, id, on_backup, &build).await
+}
+
+/// The profile selected on the panel (0x0200), as ScanSnap Home reads it right after the panel's
+/// Scan button was pressed. `None` when the scanner names no profile. Read only.
+pub async fn selected_profile(
+    ep: Endpoint,
+    id: &Identity,
+) -> Result<Option<SelectedProfile>, Error> {
+    let mac = id.host_mac;
+    ctl(&ep, mac, CMD_NAME, &[], [0; 4]).await?;
+    let reply = ctl(&ep, mac, CMD_JSON, &json_call(SUB_PROFILES, None), [0; 4])
+        .await?
+        .ok_or(Error::Timeout(Step::ProfileReply))?;
+    if let Some(code) = reply_error(&reply) {
+        return Err(Error::Rejected(format!(
+            "reading the selected profile (code {code:08x})"
+        )));
+    }
+    let raw = json_reply(&reply).ok_or_else(|| Error::List("reply without JSON".into()))?;
+    let value: Value =
+        serde_json::from_slice(raw).map_err(|e| Error::List(format!("not JSON: {e}")))?;
+    parse_selected_profile(&value).map_err(Error::UserList)
+}
+
+/// Backup, dry run, pairing state, write, finish, read back: what [`pair`] and
+/// [`write_profiles`] share.
+async fn write_list(
+    ep: Endpoint,
+    id: &Identity,
+    on_backup: impl FnOnce(&str) -> Result<(), Error>,
+    build: Build<'_>,
 ) -> Result<PairReport, Error> {
     let host_ip = local_ip(&ep)?;
     let mac = id.host_mac;
@@ -123,12 +189,12 @@ pub async fn pair(
         prof_id: &id.prof_id,
         host_ip,
     };
-    build_list(&backup, &me, None).map_err(Error::UserList)?;
+    build(&backup, &me)?;
     on_backup(&backup_json)?;
 
     let _ = ctl_within(&ep, mac, CMD_HELLO, &[], HELLO_EXTRA, QUICK_T).await;
     let guard = FinishGuard(Some((ep, id.clone(), host_ip)));
-    let result = pair_inner(&ep, id, host_ip).await;
+    let result = pair_inner(&ep, id, host_ip, build).await;
     guard.finish_now().await;
     let (profile_written, written) = result?;
 
@@ -147,11 +213,13 @@ pub async fn pair(
     })
 }
 
-/// Everything inside the pairing state; returns whether our profile was written and the list sent.
+/// Everything inside the pairing state; returns whether our user was the selected one (so our
+/// profiles were written) and the list sent.
 async fn pair_inner(
     ep: &Endpoint,
     id: &Identity,
     host_ip: Ipv4Addr,
+    build: Build<'_>,
 ) -> Result<(bool, String), Error> {
     let mac = id.host_mac;
     let reply = ctl(
@@ -178,7 +246,7 @@ async fn pair_inner(
         host_ip,
     };
     let profile_written = selected_host(&current) == Some(host_hex.as_str());
-    let json = build_list(&current, &me, None).map_err(Error::UserList)?;
+    let json = build(&current, &me)?;
     let reply = ctl_within(
         ep,
         mac,
