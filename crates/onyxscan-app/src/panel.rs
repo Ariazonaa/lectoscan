@@ -239,13 +239,13 @@ mod tests {
     }
 
     #[test]
-    fn an_icon_outside_1_to_99_goes_to_the_panel_as_the_document_icon() {
+    fn an_icon_outside_1_to_30_goes_to_the_panel_as_the_document_icon() {
         let mut s = settings();
         s.profiles[0].panel_icon = 0;
-        s.profiles[1].panel_icon = 100;
-        s.profiles[2].panel_icon = 99;
+        s.profiles[1].panel_icon = 31;
+        s.profiles[2].panel_icon = 30;
         let icons: Vec<u32> = wanted(&s, IDENT).iter().map(|p| p.icon_id).collect();
-        assert_eq!(icons, [7, 7, 99]);
+        assert_eq!(icons, [7, 7, 30]);
     }
 
     fn entry(p: &PanelProfile, order: i64) -> Value {

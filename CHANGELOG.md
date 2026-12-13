@@ -21,7 +21,7 @@ release notes, which the app also shows in its update note.
   profile keeps its own ID on the panel when it is renamed or moved.
 - Each profile has its own icon on the scanner's panel: "Icon on the panel" in the profile editor
   offers Document, Business card, Photo, Receipt and Magazine (the icons ScanSnap Home's own
-  profiles use) or any other number from 1 to 99. New profiles get the document icon, the photo
+  profiles use) or any other number from 1 to 30. New profiles get the document icon, the photo
   profile among the first profiles the photo icon. Taking over profiles from ScanSnap Home takes
   their icon along. Changing only the icon writes the panel again.
 - Command line: `onyxscan panel write <name>[:<dpi>:<color|gray>:<both|front>:<icon>] ...` puts several

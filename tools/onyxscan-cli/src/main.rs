@@ -104,7 +104,7 @@ enum PanelCommand {
     Write {
         /// A profile as NAME[:DPI[:color|gray[:both|front[:ICON]]]], e.g.
         /// "Document:300:color:both:7" (defaults: 300 dpi, color, both sides, icon 7). ICON is the
-        /// panel's icon number, 1 to 99 (ScanSnap Home's: 7 document, 2 business card, 12 photo,
+        /// panel's icon number, 1 to 30 (ScanSnap Home's: 7 document, 2 business card, 12 photo,
         /// 24 receipt, 15 magazine). The first one keeps the identity's profile ID,
         /// which scans started from the PC select.
         #[arg(required = true, value_parser = parse_panel_spec)]
@@ -127,7 +127,7 @@ struct PanelSpec {
 /// The panel icon when the command line gives none (the document icon).
 const DEFAULT_PANEL_ICON: u16 = 7;
 /// The highest panel icon number accepted.
-const MAX_PANEL_ICON: u16 = 99;
+const MAX_PANEL_ICON: u16 = 30;
 
 fn parse_panel_spec(s: &str) -> Result<PanelSpec, String> {
     let mut parts = s.split(':');
@@ -856,7 +856,8 @@ mod tests {
         );
         assert_eq!(p("Beleg:300:color:front:24").map(|s| s.icon), Ok(24));
         assert_eq!(p("A:300:color:both:1").map(|s| s.icon), Ok(1));
-        assert_eq!(p("A:300:color:both:99").map(|s| s.icon), Ok(99));
+        assert_eq!(p("A:300:color:both:30").map(|s| s.icon), Ok(30));
+        assert!(p("A:300:color:both:31").is_err());
         for bad in ["0", "100", "x", "", "-1"] {
             assert!(p(&format!("A:300:color:both:{bad}")).is_err(), "{bad:?}");
         }

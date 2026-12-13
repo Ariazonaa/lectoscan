@@ -179,7 +179,7 @@ this, the iX1600 has not been asked yet.
   `excellent` 600 dpi; `color_mode` `color` or `gray`; `paper_handling` `both` or `single`. The
   rest of the profile comes from Onyxscan's existing profile with that ID, else from another
   profile on the scanner, else from a built-in template (as pairing does). `icon_id` is the app
-  profile's own icon (`panel_icon`, 1 to 99, default 7 = document); `color_id` stays 2 (the value
+  profile's own icon (`panel_icon`, 1 to 30, default 7 = document); `color_id` stays 2 (the value
   Onyxscan's single profile already used).
 - **Icons:** `icon_id` is the same number as `ProfileIcon` in ScanSnap Home's `PfuSsHome.xml`
   (checked on five profiles: 7 document, 2 business card, 12 photo, 24 receipt, 15 magazine).

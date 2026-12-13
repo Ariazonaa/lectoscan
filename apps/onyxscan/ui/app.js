@@ -636,7 +636,7 @@ function panelIcons() {
   ];
 }
 const DEFAULT_PANEL_ICON = 7;
-const MAX_PANEL_ICON = 99;
+const MAX_PANEL_ICON = 30;
 
 function openEditor(p) {
   if (!Number.isInteger(p.panel_icon)) p.panel_icon = DEFAULT_PANEL_ICON;

@@ -279,18 +279,18 @@ async fn the_panel_shows_each_profiles_icon_and_a_new_icon_is_written() {
 }
 
 #[tokio::test]
-async fn an_icon_number_outside_1_to_99_is_refused() {
+async fn an_icon_number_outside_1_to_30_is_refused() {
     let (core, _h, dir) = setup("icon-range", OWN_HOST).await;
     let before = core.settings();
-    for icon in [0, 100] {
+    for icon in [0, 31, 99] {
         let mut p = before.profiles[0].clone();
         p.panel_icon = icon;
         assert!(core.save_profile(p).is_err(), "icon {icon}");
     }
     assert_eq!(core.settings(), before);
     let mut p = before.profiles[0].clone();
-    p.panel_icon = 99;
-    assert_eq!(core.save_profile(p).unwrap().profiles[0].panel_icon, 99);
+    p.panel_icon = 30;
+    assert_eq!(core.save_profile(p).unwrap().profiles[0].panel_icon, 30);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

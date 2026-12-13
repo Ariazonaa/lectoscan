@@ -164,7 +164,7 @@ here, consistent with `Reso` 0/300/600).
 | `dpi` | `resolution` (scanner) or `Reso` | 150 → 150, 200 → 300 (Onyxscan has no 200), 300 → 300, 600 → 600, automatic → 300 |
 | `duplex` | `paper_handling` (scanner) or `ScanBtnSet` | `both` / 0 → true, `single` / 1 → false |
 | `auto_rotate` | `Config/Rotate` | 1 → true (likely meaning) |
-| `panel_icon` (per profile) | `ProfileIcon` | the number as is (1 to 99); missing or anything else → 7 (document) |
+| `panel_icon` (per profile) | `ProfileIcon` | the number as is (1 to 30); missing or anything else → 7 (document) |
 | `crop`, `after_button`, `autostart` | – | no safe counterpart; keep |
 
 Not taken over: colour mode (Onyxscan always scans in colour; gray is planned on the PC), blank

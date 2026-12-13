@@ -63,14 +63,15 @@ pub struct Profile {
     /// the profile is renamed or moved (see [`crate::panel::assign_ids`]); empty until then.
     pub panel_id: String,
     /// The icon the scanner's touch panel shows for the profile: the number ScanSnap Home calls
-    /// `ProfileIcon` (see [`PANEL_ICONS`]), 1 to 99.
+    /// `ProfileIcon` (see [`PANEL_ICONS`]), 1 to 30 (each shows a picture on the iX1600; higher
+    /// numbers were not tried).
     pub panel_icon: u16,
 }
 
 /// The panel icon of a profile that has none chosen: the document icon.
 pub const DEFAULT_PANEL_ICON: u16 = 7;
 /// The highest panel icon number the profile editor accepts.
-pub const MAX_PANEL_ICON: u16 = 99;
+pub const MAX_PANEL_ICON: u16 = 30;
 /// The panel icons with a name in the profile editor (ScanSnap Home's own profiles use them):
 /// document, business card, photo, receipt, magazine.
 pub const PANEL_ICONS: [u16; 5] = [7, 2, 12, 24, 15];
@@ -264,12 +265,12 @@ mod tests {
     }
 
     #[test]
-    fn panel_icons_outside_1_to_99_become_the_default() {
+    fn panel_icons_outside_1_to_30_become_the_default() {
         assert_eq!(Profile::default().panel_icon, DEFAULT_PANEL_ICON);
-        for icon in [1, 12, 99] {
+        for icon in [1, 12, 30] {
             assert_eq!(usable_panel_icon(icon), icon);
         }
-        for icon in [0, 100, u16::MAX] {
+        for icon in [0, 31, 99, u16::MAX] {
             assert_eq!(usable_panel_icon(icon), DEFAULT_PANEL_ICON);
         }
         assert!(PANEL_ICONS.iter().all(|i| usable_panel_icon(*i) == *i));
