@@ -102,8 +102,10 @@ enum PanelCommand {
     /// before. Backs up the user list to --out first; Onyxscan must be the user selected on the
     /// panel. Other users' profiles stay as they are.
     Write {
-        /// A profile as NAME[:DPI[:color|gray[:both|front]]], e.g. "Document:300:color:both"
-        /// (defaults: 300 dpi, color, both sides). The first one keeps the identity's profile ID,
+        /// A profile as NAME[:DPI[:color|gray[:both|front[:ICON]]]], e.g.
+        /// "Document:300:color:both:7" (defaults: 300 dpi, color, both sides, icon 7). ICON is the
+        /// panel's icon number, 1 to 99 (ScanSnap Home's: 7 document, 2 business card, 12 photo,
+        /// 24 receipt, 15 magazine). The first one keeps the identity's profile ID,
         /// which scans started from the PC select.
         #[arg(required = true, value_parser = parse_panel_spec)]
         profiles: Vec<PanelSpec>,
@@ -119,7 +121,13 @@ struct PanelSpec {
     dpi: u16,
     color: bool,
     duplex: bool,
+    icon: u16,
 }
+
+/// The panel icon when the command line gives none (the document icon).
+const DEFAULT_PANEL_ICON: u16 = 7;
+/// The highest panel icon number accepted.
+const MAX_PANEL_ICON: u16 = 99;
 
 fn parse_panel_spec(s: &str) -> Result<PanelSpec, String> {
     let mut parts = s.split(':');
@@ -138,14 +146,22 @@ fn parse_panel_spec(s: &str) -> Result<PanelSpec, String> {
         Some("front") => false,
         Some(_) => return Err("sides are both or front".into()),
     };
+    let icon = match parts.next() {
+        None => DEFAULT_PANEL_ICON,
+        Some(i) => match i.trim().parse::<u16>() {
+            Ok(n) if (1..=MAX_PANEL_ICON).contains(&n) => n,
+            _ => return Err(format!("the icon is a number from 1 to {MAX_PANEL_ICON}")),
+        },
+    };
     if parts.next().is_some() {
-        return Err("too many parts: NAME[:DPI[:color|gray[:both|front]]]".into());
+        return Err("too many parts: NAME[:DPI[:color|gray[:both|front[:ICON]]]]".into());
     }
     Ok(PanelSpec {
         name: name.to_owned(),
         dpi,
         color,
         duplex,
+        icon,
     })
 }
 
@@ -165,9 +181,10 @@ fn panel_profiles(id: &Identity, specs: &[PanelSpec]) -> Result<Vec<PanelProfile
         } else {
             panel_prof_id(&id.prof_id, &format!("cli:{}", s.name))
         };
-        out.push(PanelProfile::new(
-            &prof_id, &s.name, s.dpi, s.color, s.duplex,
-        ));
+        out.push(PanelProfile {
+            icon_id: u32::from(s.icon),
+            ..PanelProfile::new(&prof_id, &s.name, s.dpi, s.color, s.duplex)
+        });
     }
     Ok(out)
 }
@@ -823,7 +840,8 @@ mod tests {
                 name: "Dokument".into(),
                 dpi: 300,
                 color: true,
-                duplex: true
+                duplex: true,
+                icon: 7
             })
         );
         assert_eq!(
@@ -832,15 +850,22 @@ mod tests {
                 name: "Grau".into(),
                 dpi: 200,
                 color: false,
-                duplex: false
+                duplex: false,
+                icon: 7
             })
         );
+        assert_eq!(p("Beleg:300:color:front:24").map(|s| s.icon), Ok(24));
+        assert_eq!(p("A:300:color:both:1").map(|s| s.icon), Ok(1));
+        assert_eq!(p("A:300:color:both:99").map(|s| s.icon), Ok(99));
+        for bad in ["0", "100", "x", "", "-1"] {
+            assert!(p(&format!("A:300:color:both:{bad}")).is_err(), "{bad:?}");
+        }
         assert_eq!(p("Foto:600").map(|s| (s.dpi, s.color)), Ok((600, true)));
         assert!(p("").is_err());
         assert!(p("A:400").is_err());
         assert!(p("A:300:blue").is_err());
         assert!(p("A:300:color:back").is_err());
-        assert!(p("A:300:color:both:x").is_err());
+        assert!(p("A:300:color:both:7:x").is_err());
         let cli = Cli::try_parse_from(["onyxscan", "panel", "write", "A", "B:150"]).unwrap();
         let Command::Panel(PanelCommand::Write { profiles }) = cli.command else {
             panic!("not panel write")
@@ -865,6 +890,9 @@ mod tests {
         let again = panel_profiles(&id, &[spec("A"), spec("C"), spec("B")]).unwrap();
         assert_eq!(again[2].prof_id, a[1].prof_id, "same name, same ID");
         assert!(panel_profiles(&id, &[spec("A"), spec("A:150")]).is_err());
+        let icons = panel_profiles(&id, &[spec("A"), spec("B:300:color:both:12")]).unwrap();
+        assert_eq!((icons[0].icon_id, icons[1].icon_id), (7, 12));
+        assert!(icons.iter().all(|p| p.color_id == 2));
     }
 
     #[test]

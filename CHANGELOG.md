@@ -14,7 +14,12 @@ release notes, which the app also shows in its update note.
   profiles stay as they are. "Write the profile again" writes all of them. New setting "Show
   profiles on the scanner's panel" (on); off, the panel shows only "Onyxscan" as before. Each
   profile keeps its own ID on the panel when it is renamed or moved.
-- Command line: `onyxscan panel write <name>[:<dpi>:<color|gray>:<both|front>] ...` puts several
+- Each profile has its own icon on the scanner's panel: "Icon on the panel" in the profile editor
+  offers Document, Business card, Photo, Receipt and Magazine (the icons ScanSnap Home's own
+  profiles use) or any other number from 1 to 99. New profiles get the document icon, the photo
+  profile among the first profiles the photo icon. Taking over profiles from ScanSnap Home takes
+  their icon along. Changing only the icon writes the panel again.
+- Command line: `onyxscan panel write <name>[:<dpi>:<color|gray>:<both|front>:<icon>] ...` puts several
   Onyxscan profiles on the scanner's touch panel (backup of the user list first; other users'
   profiles stay as they are), `onyxscan panel current` shows the profile selected on the panel.
   Not yet tried on the iX1600.

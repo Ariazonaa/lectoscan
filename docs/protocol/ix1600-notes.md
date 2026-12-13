@@ -178,8 +178,13 @@ this, the iX1600 has not been asked yet.
 - **Scan settings in a profile:** `resolution` `normal` 150, `fine` 200, `superfine` 300,
   `excellent` 600 dpi; `color_mode` `color` or `gray`; `paper_handling` `both` or `single`. The
   rest of the profile comes from Onyxscan's existing profile with that ID, else from another
-  profile on the scanner, else from a built-in template (as pairing does). Icon 7, colour 2 (the
-  values Onyxscan's single profile already used).
+  profile on the scanner, else from a built-in template (as pairing does). `icon_id` is the app
+  profile's own icon (`panel_icon`, 1 to 99, default 7 = document); `color_id` stays 2 (the value
+  Onyxscan's single profile already used).
+- **Icons:** `icon_id` is the same number as `ProfileIcon` in ScanSnap Home's `PfuSsHome.xml`
+  (checked on five profiles: 7 document, 2 business card, 12 photo, 24 receipt, 15 magazine).
+  `color_id` was 1 for all ScanSnap Home profiles, so it is not a colour chosen per profile.
+  The icon pictures are PFU's: Onyxscan names the numbers but never ships the images.
 - **Verified on the iX1600 (2026-12-13):** five Onyxscan profiles written with `onyxscan panel
   write` appear on the panel in the written order (`disp_order`); other users' profiles stayed
   unchanged. 0x0200 answers for our user, also from a separate control connection without a
@@ -191,8 +196,8 @@ this, the iX1600 has not been asked yet.
   the button request, as ScanSnap Home does — not earlier.
 - The Scan button on the panel is only active while a host is connected (with the app closed the
   panel would not take the press).
-- **Still open:** other `icon_id` / `color_id` values; limits on the number or name length of
-  profiles.
+- **Still open:** which picture the other `icon_id` numbers show and where they end; what
+  `color_id` does; limits on the number or name length of profiles.
 
 ## Open for Phase 1
 

@@ -43,6 +43,7 @@ const ui = {
   updateProgress: null, // { done, total } of the download
   updateMsg: '',      // result of the last check or install attempt
   edit: null,         // profile in the editor (a copy; id '' for a new one)
+  editIconOther: false, // the editor's panel icon is a number of its own, not a named one
   imported: null,     // profiles found in ScanSnap Home, waiting for a choice
 };
 
@@ -624,8 +625,38 @@ async function profileCall(cmd, args) {
 
 // --- editor ---
 
+/** Panel icon numbers with a name (the ones ScanSnap Home's own profiles use). */
+function panelIcons() {
+  return [
+    [7, T('profiles.icon.document')],
+    [2, T('profiles.icon.card')],
+    [12, T('profiles.icon.photo')],
+    [24, T('profiles.icon.receipt')],
+    [15, T('profiles.icon.magazine')],
+  ];
+}
+const DEFAULT_PANEL_ICON = 7;
+const MAX_PANEL_ICON = 99;
+
 function openEditor(p) {
+  if (!Number.isInteger(p.panel_icon)) p.panel_icon = DEFAULT_PANEL_ICON;
   ui.edit = p;
+  ui.editIconOther = !panelIcons().some(([n]) => n === p.panel_icon);
+  const sel = $('peIcon');
+  sel.replaceChildren(...[...panelIcons(), ['other', T('profiles.icon.other')]].map(([v, text]) => {
+    const o = document.createElement('option');
+    o.value = String(v);
+    o.textContent = text;
+    return o;
+  }));
+  sel.onchange = () => {
+    ui.editIconOther = sel.value === 'other';
+    if (!ui.editIconOther) p.panel_icon = Number(sel.value);
+    $('peIconNr').value = String(p.panel_icon);
+    renderEditor();
+    if (ui.editIconOther) $('peIconNr').focus();
+  };
+  $('peIconNr').value = String(p.panel_icon);
   $('peTitle').textContent = p.id ? T('profiles.edit_title') : T('profiles.new');
   $('peName').value = p.name;
   $('pePattern').value = p.name_pattern;
@@ -674,6 +705,9 @@ function renderEditor() {
   segment($('peColor'), [['color', T('common.color')], ['gray', T('common.gray')]], p.color, (v) => { p.color = v; });
   segment($('peSides'), [[true, T('profiles.duplex')], [false, T('profiles.simplex')]], p.duplex, (v) => { p.duplex = v; });
   segment($('peFormat'), [['pdf', T('profiles.pdf')], ['jpeg', T('profiles.jpeg')]], p.format, (v) => { p.format = v; });
+  $('peIcon').value = ui.editIconOther ? 'other' : String(p.panel_icon);
+  $('peIconNr').hidden = !ui.editIconOther;
+  $('peIconHint').hidden = !ui.editIconOther;
   // a JPEG has no text layer: the switch keeps its value for when the profile saves PDF again
   $('peOcr').disabled = jpeg;
   $('peOcrRow').classList.toggle('off', jpeg);
@@ -688,8 +722,19 @@ function closeEditor() {
 async function saveEditor() {
   const p = ui.edit;
   if (!p) return;
+  let icon = p.panel_icon;
+  if (ui.editIconOther) {
+    icon = Number($('peIconNr').value.trim() || NaN);
+    if (!Number.isInteger(icon) || icon < 1 || icon > MAX_PANEL_ICON) {
+      $('peError').textContent = T('profiles.icon_range', { max: MAX_PANEL_ICON });
+      $('peError').hidden = false;
+      $('peIconNr').focus();
+      return;
+    }
+  }
   const profile = {
     ...p,
+    panel_icon: icon,
     name: $('peName').value.trim(),
     name_pattern: $('pePattern').value.trim() || DEFAULT_PATTERN,
     crop: $('peCrop').checked,
@@ -1140,7 +1185,7 @@ function wire() {
   // profiles
   $('profileNew').onclick = () => {
     const a = activeProfile() || {};
-    openEditor({ ...a, id: '', name: T('profiles.copy_name', { name: a.name || '' }).trim() });
+    openEditor({ ...a, id: '', panel_icon: DEFAULT_PANEL_ICON, name: T('profiles.copy_name', { name: a.name || '' }).trim() });
   };
   $('peFolderBtn').onclick = async () => {
     const f = await invoke('pick_folder');

@@ -37,6 +37,7 @@ UTF-8 with BOM. Root `ProfileRoot`; most setting elements carry the attributes
       <UserID>…32 hex…</UserID>
       <HostName>…</HostName>
       <TemplateID>4</TemplateID>
+      <ProfileIcon>7</ProfileIcon>         <!-- icon on the panel: icon_id in the scanner's list -->
       <Destination>
         <Type …>0</Type>                   <!-- 0 = save to a folder (only value seen) -->
         <Folder …>Documents</Folder>       <!-- relative: below HomeFolder; or an absolute path -->
@@ -101,6 +102,7 @@ Found by comparing the five profiles on this PC with each other and with the sca
 | `Config/Reso` | dpi; 0 = automatic | 0, 300, 600 | sure (scanner list: `auto`, `superfine`, `excellent`) |
 | `Config/ColMode` | 0 = automatic, 1 = colour | 0, 1 | sure for 0/1 (scanner: `auto`, `color`); gray and black/white not seen |
 | `Config/ScanBtnSet` | sides: 0 = both, 1 = front only | 0, 1 | likely: matches `paper_handling` in 5 of 5 profiles, but only one is single-sided; `Binding` changed along with it (1/0) |
+| `ProfileIcon` | icon on the panel: the scanner list's `icon_id` | 2, 7, 12, 15, 24 | sure (equals `icon_id` in 5 of 5) |
 | `Continue` | 1 = continuous feed | 0, 1 | sure (matches `feed` `continuous`/`normal` in 5 of 5) |
 | `Config/Rotate` | 1 = turn pages automatically | 0, 1 | likely |
 | `Config/BlnkSkip` | 1 = remove blank pages | 1 | likely |
@@ -162,6 +164,7 @@ here, consistent with `Reso` 0/300/600).
 | `dpi` | `resolution` (scanner) or `Reso` | 150 → 150, 200 → 300 (Onyxscan has no 200), 300 → 300, 600 → 600, automatic → 300 |
 | `duplex` | `paper_handling` (scanner) or `ScanBtnSet` | `both` / 0 → true, `single` / 1 → false |
 | `auto_rotate` | `Config/Rotate` | 1 → true (likely meaning) |
+| `panel_icon` (per profile) | `ProfileIcon` | the number as is (1 to 99); missing or anything else → 7 (document) |
 | `crop`, `after_button`, `autostart` | – | no safe counterpart; keep |
 
 Not taken over: colour mode (Onyxscan always scans in colour; gray is planned on the PC), blank

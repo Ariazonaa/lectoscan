@@ -23,7 +23,7 @@ use crate::files::{NumberedName, file_name_with, numbered_stems, write_new, writ
 use crate::i18n::{self, Lang, t, tf};
 use crate::messages::net_error;
 use crate::panel;
-use crate::profiles::{Format, Profile, new_id};
+use crate::profiles::{Format, MAX_PANEL_ICON, Profile, new_id};
 use crate::scansnap_profiles::{self, ImportError, Imported, Note};
 use crate::settings::Settings;
 
@@ -527,6 +527,12 @@ impl Core {
         p.name = p.name.trim().to_owned();
         if p.name.is_empty() {
             return Err(t("profiles.name_missing"));
+        }
+        if !(1..=MAX_PANEL_ICON).contains(&p.panel_icon) {
+            return Err(tf(
+                "profiles.icon_range",
+                &[("max", &MAX_PANEL_ICON.to_string())],
+            ));
         }
         if p.name_pattern.trim().is_empty() {
             p.name_pattern = Settings::default().name_pattern;

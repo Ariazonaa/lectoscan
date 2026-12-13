@@ -232,6 +232,68 @@ async fn several_quick_edits_are_written_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The icons of Onyxscan's profiles on the fake panel, in panel order.
+fn panel_icons(h: &FakeHandle) -> Vec<u64> {
+    let list = h.list();
+    let mut own: Vec<&Value> = list["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["user_id"] == "user-1")
+        .collect();
+    own.sort_by_key(|p| p["disp_order"].as_i64().unwrap_or(0));
+    own.iter().map(|p| p["icon_id"].as_u64().unwrap()).collect()
+}
+
+#[tokio::test]
+async fn the_panel_shows_each_profiles_icon_and_a_new_icon_is_written() {
+    let (core, h, dir) = setup("icons", OWN_HOST).await;
+    core.connect().await;
+    assert_eq!(core.sync_panel().await, PanelSync::Written);
+    // document, grey, photo, front side only
+    assert_eq!(panel_icons(&h), [7, 7, 12, 7]);
+    core.connect().await;
+    assert_eq!(core.sync_panel().await, PanelSync::InSync);
+
+    // only the icon changes: that alone is written
+    let mut p = core.settings().profiles[1].clone();
+    p.panel_icon = 24;
+    core.save_profile(p).unwrap();
+    tokio::time::sleep(DELAY + Duration::from_millis(100)).await;
+    assert_eq!(core.sync_panel().await, PanelSync::Written);
+    assert_eq!(writes(&h), 2);
+    assert_eq!(panel_icons(&h), [7, 24, 12, 7]);
+    // the colour of the icons stays as Onyxscan always wrote it
+    let own = h.list()["profiles"].clone();
+    assert!(
+        own.as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["user_id"] == "user-1")
+            .all(|p| p["color_id"] == 2)
+    );
+    // the panel now matches, also after connecting again
+    core.connect().await;
+    assert_eq!(core.sync_panel().await, PanelSync::InSync);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn an_icon_number_outside_1_to_99_is_refused() {
+    let (core, _h, dir) = setup("icon-range", OWN_HOST).await;
+    let before = core.settings();
+    for icon in [0, 100] {
+        let mut p = before.profiles[0].clone();
+        p.panel_icon = icon;
+        assert!(core.save_profile(p).is_err(), "icon {icon}");
+    }
+    assert_eq!(core.settings(), before);
+    let mut p = before.profiles[0].clone();
+    p.panel_icon = 99;
+    assert_eq!(core.save_profile(p).unwrap().profiles[0].panel_icon, 99);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn nothing_is_written_while_another_user_is_selected() {
     let (core, h, dir) = setup("other", "aaaaaaaaaaaaaaaa").await;

@@ -30,7 +30,7 @@ html, body {
 }
 
 input, button, select { font: inherit; color: inherit; }
-input[type=text] { user-select: text; }
+input[type=text], input[type=number] { user-select: text; }
 button { cursor: pointer; }
 button:disabled { opacity: .4; cursor: not-allowed; }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }
@@ -160,6 +160,9 @@ select.input option { background: #000; color: var(--text); }
 .dialog.wide { width: min(940px, 100%); }
 .pe { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 14px 28px; }
 .pecol { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.iconpick { display: flex; gap: 8px; min-width: 0; }
+.iconpick select { flex: 1; min-width: 0; }
+.iconpick .num { flex: 0 0 96px; width: 96px; }
 .pechecks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); column-gap: 28px; }
 .check.off { opacity: .4; cursor: not-allowed; }
 .seg { display: flex; flex-wrap: wrap; gap: 6px; }

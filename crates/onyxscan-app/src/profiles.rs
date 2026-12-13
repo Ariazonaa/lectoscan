@@ -62,6 +62,28 @@ pub struct Profile {
     /// The profile's ID on the scanner's touch panel (32 hex digits), given once and kept when
     /// the profile is renamed or moved (see [`crate::panel::assign_ids`]); empty until then.
     pub panel_id: String,
+    /// The icon the scanner's touch panel shows for the profile: the number ScanSnap Home calls
+    /// `ProfileIcon` (see [`PANEL_ICONS`]), 1 to 99.
+    pub panel_icon: u16,
+}
+
+/// The panel icon of a profile that has none chosen: the document icon.
+pub const DEFAULT_PANEL_ICON: u16 = 7;
+/// The highest panel icon number the profile editor accepts.
+pub const MAX_PANEL_ICON: u16 = 99;
+/// The panel icons with a name in the profile editor (ScanSnap Home's own profiles use them):
+/// document, business card, photo, receipt, magazine.
+pub const PANEL_ICONS: [u16; 5] = [7, 2, 12, 24, 15];
+/// The panel icon of the photo profile among the defaults.
+const PHOTO_PANEL_ICON: u16 = 12;
+
+/// `icon` if it is a panel icon number (1 to [`MAX_PANEL_ICON`]), else the default.
+pub fn usable_panel_icon(icon: u16) -> u16 {
+    if (1..=MAX_PANEL_ICON).contains(&icon) {
+        icon
+    } else {
+        DEFAULT_PANEL_ICON
+    }
 }
 
 impl Default for Profile {
@@ -81,6 +103,7 @@ impl Default for Profile {
             auto_rotate: s.auto_rotate,
             crop: s.crop,
             panel_id: String::new(),
+            panel_icon: DEFAULT_PANEL_ICON,
         }
     }
 }
@@ -115,6 +138,7 @@ impl Profile {
             auto_rotate: s.auto_rotate,
             crop: s.crop,
             panel_id: String::new(),
+            panel_icon: DEFAULT_PANEL_ICON,
         }
     }
 }
@@ -133,7 +157,10 @@ pub fn defaults_from(s: &Settings, names: [&str; 4]) -> Vec<Profile> {
     let mut list = vec![
         base(names[0], 300, ColorMode::Color, true),
         base(names[1], 300, ColorMode::Gray, true),
-        base(names[2], 600, ColorMode::Color, true),
+        Profile {
+            panel_icon: PHOTO_PANEL_ICON,
+            ..base(names[2], 600, ColorMode::Color, true)
+        },
         base(names[3], 300, ColorMode::Color, false),
     ];
     let current = Profile::from_settings(s, "");
@@ -177,6 +204,8 @@ mod tests {
         assert_eq!(list[1].color, ColorMode::Gray);
         assert_eq!(list[2].dpi, 600);
         assert!(!list[3].duplex);
+        let icons: Vec<u16> = list.iter().map(|p| p.panel_icon).collect();
+        assert_eq!(icons, [7, 7, 12, 7], "document, grey, photo, one-sided");
         for p in &list {
             assert_eq!(p.folder, PathBuf::from("/scans"));
             assert_eq!(p.name_pattern, "Post {nr}");
@@ -231,5 +260,18 @@ mod tests {
         assert_eq!(p.color, ColorMode::Gray);
         assert_eq!(p.format, Format::Pdf);
         assert!(p.crop);
+        assert_eq!(p.panel_icon, 7, "no icon yet: the document icon");
+    }
+
+    #[test]
+    fn panel_icons_outside_1_to_99_become_the_default() {
+        assert_eq!(Profile::default().panel_icon, DEFAULT_PANEL_ICON);
+        for icon in [1, 12, 99] {
+            assert_eq!(usable_panel_icon(icon), icon);
+        }
+        for icon in [0, 100, u16::MAX] {
+            assert_eq!(usable_panel_icon(icon), DEFAULT_PANEL_ICON);
+        }
+        assert!(PANEL_ICONS.iter().all(|i| usable_panel_icon(*i) == *i));
     }
 }

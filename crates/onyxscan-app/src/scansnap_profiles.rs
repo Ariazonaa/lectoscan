@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use roxmltree::{Document, Node};
 use serde::Serialize;
 
-use crate::profiles::{ColorMode, Format, Profile, new_id};
+use crate::profiles::{ColorMode, DEFAULT_PANEL_ICON, Format, Profile, new_id, usable_panel_icon};
 
 /// One ScanSnap Home profile as an Onyxscan profile, with what could not be taken over as is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -146,6 +146,11 @@ fn convert(node: Node, home_folder: Option<&Path>) -> Imported {
         Some(name) if !name.is_empty() => p.name = name.to_owned(),
         _ => notes.push(Note::MissingName),
     }
+
+    // the icon on the panel: the same number as `icon_id` in the scanner's list
+    p.panel_icon = text(node, "ProfileIcon")
+        .and_then(|i| i.parse::<u16>().ok())
+        .map_or(DEFAULT_PANEL_ICON, usable_panel_icon);
 
     if let Some(dest) = child(node, "Destination") {
         let kind = text(dest, "Type");
@@ -827,6 +832,33 @@ mod tests {
     #[test]
     fn a_file_without_profiles_gives_an_empty_list() {
         assert!(parse(&file(&[], None), None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_profile_icon_becomes_the_panel_icon() {
+        let icon = |other: &str| one(&[], other, None).profile.panel_icon;
+        assert_eq!(icon(&el("ProfileIcon", "24")), 24);
+        assert_eq!(icon(&el("ProfileIcon", " 12 ")), 12);
+        assert_eq!(icon(""), 7, "missing: the document icon");
+        for broken in ["", "x", "-3", "0", "100", "70000"] {
+            assert_eq!(icon(&el("ProfileIcon", broken)), 7, "{broken:?}");
+        }
+        assert!(one(&[], &el("ProfileIcon", "x"), None).notes.is_empty());
+        // each profile keeps its own
+        let xml = file(
+            &[
+                profile(A, "Dokumente", &[], &el("ProfileIcon", "7")),
+                profile(B, "Visitenkarten", &[], &el("ProfileIcon", "2")),
+                profile(C, "Fotos", &[], &el("ProfileIcon", "12")),
+            ],
+            None,
+        );
+        let icons: Vec<u16> = parse(&xml, None)
+            .unwrap()
+            .iter()
+            .map(|i| i.profile.panel_icon)
+            .collect();
+        assert_eq!(icons, [7, 2, 12]);
     }
 
     #[test]

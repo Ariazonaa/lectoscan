@@ -10,7 +10,7 @@ use onyxscan_proto::users::{
 };
 use serde_json::Value;
 
-use crate::profiles::{ColorMode, Profile};
+use crate::profiles::{ColorMode, Profile, usable_panel_icon};
 use crate::settings::Settings;
 
 /// Gives every profile a panel ID, keeping the ones it has. One profile always carries the
@@ -59,8 +59,9 @@ pub fn wanted(s: &Settings, identity_prof_id: &str) -> Vec<PanelProfile> {
         .profiles
         .iter()
         .filter(|p| !p.panel_id.is_empty())
-        .map(|p| {
-            PanelProfile::new(
+        .map(|p| PanelProfile {
+            icon_id: u32::from(usable_panel_icon(p.panel_icon)),
+            ..PanelProfile::new(
                 &p.panel_id,
                 panel_name(&p.name),
                 p.dpi,
@@ -86,8 +87,8 @@ pub fn selected(list: &Value, host_hex: &str) -> bool {
 }
 
 /// Whether `list` (as 0x0100 returns it) holds exactly `wanted` as Onyxscan's profiles: the same
-/// IDs in the same order (by `disp_order`), and with `values` also the same names, resolution,
-/// colour and sides. Profiles that are not Onyxscan's do not count.
+/// IDs in the same order (by `disp_order`), and with `values` also the same names, icons,
+/// resolution, colour and sides. Profiles that are not Onyxscan's do not count.
 pub fn shows(list: &Value, wanted: &[PanelProfile], identity_prof_id: &str, values: bool) -> bool {
     let Some(all) = list.get("profiles").and_then(Value::as_array) else {
         return false;
@@ -120,6 +121,7 @@ fn same(have: &Value, want: &PanelProfile, values: bool) -> bool {
     let info = have.get("scan_info").and_then(|s| s.get(0));
     let field = |k: &str| info.and_then(|i| i.get(k)).and_then(Value::as_str);
     text(have, "prof_name").as_deref() == Some(want.name.as_str())
+        && have.get("icon_id").and_then(Value::as_u64) == Some(u64::from(want.icon_id))
         && field("resolution").and_then(resolution_dpi) == Some(want.dpi)
         && field("color_mode") == Some(if want.color { "color" } else { "gray" })
         && field("paper_handling") == Some(if want.duplex { "both" } else { "single" })
@@ -206,6 +208,7 @@ mod tests {
         s.profiles[1].dpi = 200;
         s.profiles[2].duplex = false;
         s.profiles[2].name = "  C  ".into();
+        s.profiles[2].panel_icon = 24;
         assign_ids(&mut s.profiles, IDENT);
         s
     }
@@ -221,6 +224,12 @@ mod tests {
             ("B", 200, false)
         );
         assert_eq!((w[2].name.as_str(), w[2].duplex), ("C", false));
+        let icons: Vec<u32> = w.iter().map(|p| p.icon_id).collect();
+        assert_eq!(icons, [7, 7, 24]);
+        assert!(
+            w.iter().all(|p| p.color_id == 2),
+            "the colour stays as it was"
+        );
         let off = Settings {
             panel_profiles: false,
             ..s
@@ -229,8 +238,19 @@ mod tests {
         assert_eq!(w, [PanelProfile::new(IDENT, NAME, 300, true, true)]);
     }
 
+    #[test]
+    fn an_icon_outside_1_to_99_goes_to_the_panel_as_the_document_icon() {
+        let mut s = settings();
+        s.profiles[0].panel_icon = 0;
+        s.profiles[1].panel_icon = 100;
+        s.profiles[2].panel_icon = 99;
+        let icons: Vec<u32> = wanted(&s, IDENT).iter().map(|p| p.icon_id).collect();
+        assert_eq!(icons, [7, 7, 99]);
+    }
+
     fn entry(p: &PanelProfile, order: i64) -> Value {
         json!({"prof_id": p.prof_id, "prof_name": p.name, "user_id": "u", "disp_order": order,
+            "icon_id": p.icon_id, "color_id": p.color_id,
             "scan_info": [{"resolution": onyxscan_proto::users::resolution_name(p.dpi),
                 "color_mode": if p.color { "color" } else { "gray" },
                 "paper_handling": if p.duplex { "both" } else { "single" }}]})
@@ -261,6 +281,11 @@ mod tests {
         let mut gray = w.clone();
         gray[0].color = false;
         assert!(!shows(&good, &gray, IDENT, true));
+        // another icon: the panel has to be written again
+        let mut icon = w.clone();
+        icon[2].icon_id = 12;
+        assert!(!shows(&good, &icon, IDENT, true));
+        assert!(shows(&good, &icon, IDENT, false), "ids only");
         // no profiles at all
         assert!(!shows(&json!({}), &w, IDENT, true));
     }

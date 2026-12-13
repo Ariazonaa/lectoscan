@@ -639,6 +639,39 @@ mod tests {
     }
 
     #[test]
+    fn panel_icons_load_value_by_value() {
+        let d = dir("icon");
+        std::fs::write(
+            d.join("settings.json"),
+            r#"{"profile": "p1", "profiles": [
+                {"id": "p1", "name": "Belege", "panel_icon": 24},
+                {"id": "p2", "name": "Alt"},
+                {"id": "p3", "name": "Kaputt", "panel_icon": "foto", "dpi": 600},
+                {"id": "p4", "name": "Zu gross", "panel_icon": 70000}
+            ]}"#,
+        )
+        .unwrap();
+        let s = Settings::load(&d);
+        let icons: Vec<u16> = s.profiles.iter().map(|p| p.panel_icon).collect();
+        assert_eq!(
+            icons,
+            [24, 7, 7, 7],
+            "missing or unreadable: the document icon"
+        );
+        assert_eq!(
+            s.profiles[2].dpi, 600,
+            "a broken icon costs only that value"
+        );
+        s.save(&d).unwrap();
+        assert_eq!(Settings::load(&d), s);
+        let v: Value =
+            serde_json::from_str(&std::fs::read_to_string(d.join("settings.json")).unwrap())
+                .unwrap();
+        assert_eq!(v["profiles"][0]["panel_icon"], 24);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn missing_or_broken_file_gives_defaults() {
         let dir =
             std::env::temp_dir().join(format!("onyxscan-settings-bad-{}", std::process::id()));
