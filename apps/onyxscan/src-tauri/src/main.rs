@@ -1050,6 +1050,11 @@ fn main() {
         })
         .setup(move |app| {
             tray(app)?;
+            // The installer removes the autostart entry when it replaces an older version (also
+            // on updates); the setting says what the user wants, so put the entry back.
+            if core.settings().autostart {
+                let _ = set_autostart(app.handle(), true);
+            }
             // after an update the window opens and says so, even when started hidden
             let updated = updater::known(app.handle()).updated_from.is_some();
             if !from_autostart || !core.has_identity() || updated {

@@ -5,6 +5,8 @@ release notes, which the app also shows in its update note.
 
 ## Unreleased
 
+- Autostart survives reinstalling and updating: the installer removes the entry when it replaces an
+  older version; Onyxscan puts it back at start when the setting is on.
 - Profiles ("Vorlagen"): named sets of folder, file name, resolution, colour, sides, format and
   processing, chosen at the bottom of the main window; the panel's Scan button uses the one chosen
   last. The settings list, edit, order and delete them, and take over ScanSnap Home's profiles
