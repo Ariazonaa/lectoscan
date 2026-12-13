@@ -1,0 +1,54 @@
+# Checks the PDF writer with outside tools: sample PDFs (colour and grey, with and without text
+# layer, turned pages) must pass veraPDF as PDF/A-2b, and the same pages with a password must open
+# in qpdf with the password only and keep their text. Any violation fails the job.
+name: PDF check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "crates/onyxscan-doc/**"
+      - ".github/workflows/pdfa.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # pinned: a new veraPDF version can bring new rules, so it is updated on purpose
+  VERAPDF_IMAGE: verapdf/cli:v1.30.4@sha256:33c75662a7e35b4984b1debb67b6be92aaa7831137d3b78f555f67662f8e2733
+
+jobs:
+  pdf:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Write the sample PDFs
+        run: |
+          cargo run --locked -p onyxscan-doc --example pdf_samples -- samples
+          cargo run --locked -p onyxscan-doc --example pdf_samples -- locked "Probe 4711"
+          ls -la samples locked
+      - name: veraPDF, PDF/A-2b
+        run: |
+          docker run --rm -v "$PWD/samples:/data" "$VERAPDF_IMAGE" --flavour 2b --format text --recurse /data \
+            | tee verapdf.txt
+          # the exit code alone is not trusted: every file must be listed as passing
+          test "$(grep -c '^PASS ' verapdf.txt)" -eq "$(ls samples/*.pdf | wc -l)"
+          if grep -v '^PASS ' verapdf.txt; then exit 1; fi
+      - name: Password files (qpdf, pdftotext)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qpdf poppler-utils
+          for f in locked/*.pdf; do
+            qpdf --check --password="Probe 4711" "$f"
+            if qpdf --check "$f" 2>/dev/null; then echo "::error::$f opens without password"; exit 1; fi
+            if qpdf --check --password="falsch" "$f" 2>/dev/null; then echo "::error::$f opens with a wrong password"; exit 1; fi
+            qpdf --show-encryption --password="Probe 4711" "$f" | grep -q "R = 6"
+            qpdf --decrypt --password="Probe 4711" "$f" "${f%.pdf}-open.pdf"
+          done
+          # the text layer is still there after decrypting
+          pdftotext locked/locked-colour-text-open.pdf - | grep -q "Rechnung"
+          pdftotext locked/locked-rotated-mixed-open.pdf - | grep -q "Straße"

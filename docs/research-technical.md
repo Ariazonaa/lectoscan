@@ -25,7 +25,7 @@ Apache-2.0 code we copy or link keeps its NOTICE.
 | Orientation | `orient.rs`: Tesseract OSD (`--psm 0`) first, otherwise OCR in all four turns and count plausible words | Fine. Windows OCR has no OSD, so it is the four-reading path (4× the OCR time). |
 | Grey | `page.rs`: colour JPEG → 1-component grey JPEG, quality 80 | No B&W (1 bit), no automatic colour decision, no background whitening. |
 | OCR | `ocr.rs`: Windows.Media.Ocr, or `tesseract` program with TSV, `--psm 3`, confidence filter | Image passed as PGM on stdin: Tesseract gets no resolution (see §3.1). |
-| PDF | `pdf.rs`: PDF 1.4, JPEG embedded unchanged (DCTDecode), `/Rotate`, invisible text in Helvetica/WinAnsi, one `Tz` per word, space after each word | No `/ID`, no XMP, no output intent: not PDF/A. Text limited to Windows-1252 characters. |
+| PDF | `pdf.rs`: PDF 1.7, JPEG embedded unchanged (DCTDecode), `/Rotate`, invisible text in Helvetica/WinAnsi, one `Tz` per word, space after each word; PDF/A-2b by default, or AES-256 with a password (`pdf_crypt.rs`) | PDF/A-2b done (§4.1, veraPDF in CI). Text limited to Windows-1252 characters. |
 
 Embedding the scanner's JPEG without re-encoding is already best practice for quality: every
 re-encode loses detail. The proposals below keep that rule where they can.
@@ -36,7 +36,7 @@ re-encode loses detail. The proposals below keep that rule where they can.
 
 | # | Improvement | Effort | Impact | Section |
 |---|---|---|---|---|
-| 1 | **PDF/A-2b (and 2u) output** in our own writer: sRGB/sGrey output intent (CC0 profile, < 500 bytes), XMP with `pdfaid`, trailer `/ID`; veraPDF check in CI | S–M | High | §4.1 |
+| 1 | **Done (2b):** **PDF/A-2b (and 2u) output** in our own writer: sRGB/sGrey output intent (CC0 profile, < 500 bytes), XMP with `pdfaid`, trailer `/ID`; veraPDF check in CI | S–M | High | §4.1 |
 | 2 | **Tesseract quick wins**: pass `--dpi`, full-resolution input, `tessdata_best` option, Sauvola thresholding as an option, timeout; Windows: tell the user which OCR language packs are missing | S | High | §3.1, §3.2 |
 | 3 | **Background whitening + bleed-through suppression** for grey/colour pages (background estimate, divide, levels) | S–M | High (cleaner pages, smaller JPEGs) | §2.3.1 |
 | 4 | **Auto colour / grey / B&W per page** and a real **1-bit B&W mode** with CCITT G4 (`fax` crate, MIT) | M | High (B&W text pages several times smaller) | §2.3.3, §4.3 |
@@ -308,7 +308,18 @@ engine + model + version in the PDF's XMP (`xmp:CreatorTool` / custom) for later
 
 ## 4. PDF excellence
 
-### 4.1 PDF/A — S–M, High
+### 4.1 PDF/A — S–M, High — done (2b)
+
+**Status (done):** every PDF without password is written as PDF/A-2b: header `%PDF-1.7`, trailer
+`/ID`, `/OutputIntents` with `/S /GTS_PDFA1` and sRGB-v2-micro.icc (CC0, vendored in
+`crates/onyxscan-doc/assets/`), uncompressed XMP with `pdfaid:part=2`, `pdfaid:conformance=B`,
+`dc:title`, `xmp:CreateDate`/`ModifyDate`, `xmp:CreatorTool`, `pdf:Producer`, and an `/Info`
+dictionary with the same values. The alternative per profile is a PDF with a password (standard
+security handler, AES-256, `/V 5 /R 6`, Algorithm 2.B), without any PDF/A objects; the password
+lives in the system's credential store. CI (`.github/workflows/pdfa.yml`) writes sample PDFs with
+the `pdf_samples` example and runs veraPDF 1.30.4 (`--flavour 2b`) and qpdf on them. Still open:
+2u (needs `pdfaid:conformance=U`; the WinAnsi layer already qualifies) and a grey output intent
+for grey-only files (sRGB is valid for DeviceGray too).
 
 Which part: **PDF/A-2b** (ISO 19005-2, based on PDF 1.7) as default, **2u** when every text code
 maps to Unicode (true for our current WinAnsi layer and for a Type0 layer with ToUnicode). PDF/A-1

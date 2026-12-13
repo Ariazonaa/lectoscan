@@ -6,6 +6,7 @@ pub mod ocr;
 pub mod orient;
 pub mod page;
 pub mod pdf;
+mod pdf_crypt;
 
 pub use ocr::{TextLine, TextWord, read_text};
-pub use pdf::{PdfError, PdfPage, write_pdf};
+pub use pdf::{PdfDate, PdfError, PdfMeta, PdfPage, Protection, write_pdf, write_pdf_with};

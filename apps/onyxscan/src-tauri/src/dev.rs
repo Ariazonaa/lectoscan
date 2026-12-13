@@ -173,3 +173,18 @@ pub fn ocr_missing() -> Option<Vec<onyxscan_app::core::MissingOcrLanguage>> {
             .collect(),
     )
 }
+
+/// With the test scanner on, PDF passwords stay in memory: a test build never writes into the
+/// system's credential store. `ONYXSCAN_FAKE_KEYRING_BROKEN=1`: the store is not reachable (as
+/// on Linux without a Secret Service), to see the messages.
+pub fn secret_store() -> Option<std::sync::Arc<dyn onyxscan_app::secrets::SecretStore>> {
+    use onyxscan_app::secrets::MemoryStore;
+    std::env::var_os("ONYXSCAN_FAKE")?;
+    Some(
+        if std::env::var_os("ONYXSCAN_FAKE_KEYRING_BROKEN").is_some() {
+            std::sync::Arc::new(MemoryStore::broken("test: no credential store"))
+        } else {
+            std::sync::Arc::new(MemoryStore::default())
+        },
+    )
+}

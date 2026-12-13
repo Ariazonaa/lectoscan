@@ -14,6 +14,8 @@ Environment for `onyxscan-app.exe`:
   without text recognition, to see the hint on a machine that has them all
 - `ONYXSCAN_FAKE_SSHOME_DIR=<folder>` – programs whose file lies directly in this folder count as
   ScanSnap Home (start e.g. a copy of `ping.exe` named `PfuSshMain.exe` there); never the real one
+- PDF passwords of profiles stay in memory with `ONYXSCAN_FAKE` (never in the system's credential
+  store); `ONYXSCAN_FAKE_KEYRING_BROKEN=1` makes the store unreachable, to see its messages
 - `ONYXSCAN_FAKE_SSHOME_PROFILES=<file>` – "Aus ScanSnap Home übernehmen" reads this
   `PfuSsHome.xml` (made-up profiles) instead of the installed ScanSnap Home's
 

@@ -33,6 +33,8 @@ Website: [ariazonaa.github.io/onyxscan](https://ariazonaa.github.io/onyxscan/)
   the text, blank back sides left out.
 - **Searchable PDFs**: text recognition runs locally (Windows' built-in OCR, Tesseract on Linux);
   the text can be searched and copied.
+- **PDF/A or password**: PDFs are PDF/A-2b for archiving; a profile can save them with a password
+  instead (AES-256, kept in the system's password store).
 - **Check the pages** before saving: reorder, turn, delete, undo.
 - **Quiet in the background**: starts with Windows in the notification area and needs a few MB
   there; reconnects on its own about two seconds after the scanner wakes up.

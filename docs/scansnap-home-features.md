@@ -122,8 +122,8 @@ present in a smaller form, **no** = missing, **n/a** = does not apply (other mod
 | PDF single / multiple | One PDF for all sheets, or a PDF per n sheets / per page / per sheet (max. 1000 pages) | L-Sub `TextFileFormatPdf*`, `TextExplationMaxPageNum` | partly (one PDF; no split) |
 | JPEG | One JPEG per page | L-Sub `TextFileFormatJpeg` | partly (CLI saves JPEGs, app saves PDF) |
 | Searchable PDF | OCR text layer | L-Sub `TextFileFormatSearchable` | yes (Windows OCR / Tesseract) |
-| PDF/A-1b | Archive PDF (no password then) | L-Sub `TextOutputModePDFA_1B`, `TooltipCantSpecifyPassword` | no |
-| PDF password | Fixed or per-scan password | L-Sub `TextPasswordAddPassword`, `TextPasswordUseFixed`, L-Dir `S2OPassword.exe` | no |
+| PDF/A-1b | Archive PDF (no password then) | L-Sub `TextOutputModePDFA_1B`, `TooltipCantSpecifyPassword` | yes (PDF/A-2b, the default for every PDF without password) |
+| PDF password | Fixed or per-scan password | L-Sub `TextPasswordAddPassword`, `TextPasswordUseFixed`, L-Dir `S2OPassword.exe` | partly (fixed password per profile, AES-256, kept in the system's credential store; none per scan) |
 | Word / Excel / PowerPoint | Convert to .docx/.xlsx/.pptx (OmniPage), options: keep layout, colours, pictures, tables, page split | L-Sub `TextFileFormatWord` etc., `OfficeDocument*`, L-Dir `Tungsten\` | no |
 | Business card export | CSV, Unicode CSV, tab text, vCard, Unicode vCard, ContactXML; add to Outlook contacts | L-Main `MenuOutputCard*`, `MenuAddToOutlookAsContact` | no |
 | Receipt export | CSV of receipt/invoice data | L-Main `MenuOutputReceiptCSV` | no |

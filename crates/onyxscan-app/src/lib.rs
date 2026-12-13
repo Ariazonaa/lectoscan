@@ -11,5 +11,6 @@ pub mod panel;
 pub mod profiles;
 pub mod scansnap_home;
 pub mod scansnap_profiles;
+pub mod secrets;
 pub mod settings;
 pub mod update_backup;

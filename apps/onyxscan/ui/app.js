@@ -44,6 +44,7 @@ const ui = {
   updateMsg: '',      // result of the last check or install attempt
   edit: null,         // profile in the editor (a copy; id '' for a new one)
   editIconOther: false, // the editor's panel icon is a number of its own, not a named one
+  editHasPw: false,   // a PDF password is stored for the profile in the editor
   imported: null,     // profiles found in ScanSnap Home, waiting for a choice
 };
 
@@ -74,6 +75,7 @@ function profileInfo(p) {
   const parts = [T('profiles.info', { color: p.color === 'gray' ? T('common.gray') : T('common.color'), dpi: p.dpi })];
   if (!p.duplex) parts.push(T('profiles.info_front'));
   if (p.format === 'jpeg') parts.push(T('profiles.info_jpeg'));
+  else if (p.pdf_protection === 'password') parts.push(T('profiles.info_password'));
   return parts.join(' \u00b7 ');
 }
 function errText(e) { return typeof e === 'string' ? e : (e && e.message) || String(e); }
@@ -665,6 +667,17 @@ function openEditor(p) {
   $('peBlank').checked = p.drop_blank;
   $('peOcr').checked = p.ocr;
   $('peError').hidden = true;
+  // the password is never sent to the window; it only learns whether one is stored
+  $('pePw').value = '';
+  $('pePw2').value = '';
+  ui.editHasPw = false;
+  if (p.id) {
+    invoke('profile_has_password', { id: p.id }).then((has) => {
+      if (ui.edit !== p) return;
+      ui.editHasPw = !!has;
+      renderEditor();
+    }, () => {});
+  }
   renderEditor();
   $('profEdit').hidden = false;
   $('peName').focus();
@@ -705,6 +718,15 @@ function renderEditor() {
   segment($('peColor'), [['color', T('common.color')], ['gray', T('common.gray')]], p.color, (v) => { p.color = v; });
   segment($('peSides'), [[true, T('profiles.duplex')], [false, T('profiles.simplex')]], p.duplex, (v) => { p.duplex = v; });
   segment($('peFormat'), [['pdf', T('profiles.pdf')], ['jpeg', T('profiles.jpeg')]], p.format, (v) => { p.format = v; });
+  // PDF/A or a password, only for PDF (they exclude each other)
+  const locked = p.pdf_protection === 'password';
+  segment($('peProtect'), [['archive', T('profiles.archive')], ['password', T('profiles.with_password')]],
+    locked ? 'password' : 'archive', (v) => { p.pdf_protection = v; });
+  $('peProtectBox').hidden = jpeg;
+  $('pePwBox').hidden = jpeg || !locked;
+  const unchanged = ui.editHasPw ? T('profiles.password_unchanged') : '';
+  $('pePw').placeholder = unchanged;
+  $('pePw2').placeholder = unchanged;
   $('peIcon').value = ui.editIconOther ? 'other' : String(p.panel_icon);
   $('peIconNr').hidden = !ui.editIconOther;
   $('peIconHint').hidden = !ui.editIconOther;
@@ -716,6 +738,8 @@ function renderEditor() {
 
 function closeEditor() {
   ui.edit = null;
+  $('pePw').value = '';
+  $('pePw2').value = '';
   $('profEdit').hidden = true;
 }
 
@@ -732,6 +756,19 @@ async function saveEditor() {
       return;
     }
   }
+  let password = null;
+  if (p.format !== 'jpeg' && p.pdf_protection === 'password') {
+    const pw = $('pePw').value;
+    const problem = pw !== $('pePw2').value ? T('profiles.password_mismatch')
+      : !pw && !ui.editHasPw ? T('profiles.password_missing') : '';
+    if (problem) {
+      $('peError').textContent = problem;
+      $('peError').hidden = false;
+      $('pePw').focus();
+      return;
+    }
+    password = pw || null;
+  }
   const profile = {
     ...p,
     panel_icon: icon,
@@ -743,7 +780,7 @@ async function saveEditor() {
     ocr: $('peOcr').checked,
   };
   try {
-    ui.settings = await invoke('profile_save', { profile });
+    ui.settings = await invoke('profile_save', { profile, password });
   } catch (e) {
     $('peError').textContent = errText(e);
     $('peError').hidden = false;
