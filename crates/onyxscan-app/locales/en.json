@@ -204,6 +204,8 @@
   "settings.scanner.connecting": "Connecting …",
   "settings.scanner.found": "Found: {list}",
   "settings.scanner.none_found": "No scanner found",
+  "settings.scanner.unsupported": "Found, but not supported yet: {list}",
+  "settings.scanner.unknown_model": "unknown ScanSnap ({tag})",
   "settings.button.title": "Scan button on the scanner",
   "settings.files.change": "Change",
   "settings.files.pattern": "File name",

@@ -541,3 +541,16 @@ async fn grey_pages_are_converted_on_the_pc_and_saved_as_grey() {
     assert_eq!(onyxscan_doc::page::jpeg_components(&jpeg), Some(3));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn search_offers_only_ssnr_scanners_and_lists_the_others() {
+    let (core, h, dir) = setup("search-dialects", false).await;
+    assert_eq!(core.search().await, [std::net::Ipv4Addr::LOCALHOST]);
+    h.answer_as(&[onyxscan_net::fake::FakeReply::Ix500]);
+    assert!(core.search().await.is_empty());
+    let all = core.search_all().await;
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert!(!all[0].supported());
+    assert_eq!(all[0].reply.model.as_deref(), Some("ScanSnap iX500"));
+    let _ = std::fs::remove_dir_all(dir);
+}

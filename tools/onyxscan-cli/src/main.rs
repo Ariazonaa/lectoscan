@@ -6,10 +6,12 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use onyxscan_net::Found;
 use onyxscan_net::{
     DEFAULT_POLL, Endpoint, Error, Identity, Page, PairReport, PanelProfile, ScanSettings, Session,
     Step, Trigger, pair, panel_prof_id, selected_profile, wait_for_button, write_profiles,
 };
+use onyxscan_proto::probe::{Discovery, ReplyFormat};
 use onyxscan_proto::scsi::Side;
 
 mod capture;
@@ -84,7 +86,12 @@ enum Command {
     /// Add Onyxscan as a user of its own on the scanner (creates the identity if it is missing)
     Pair,
     /// Search for scanners on the network and list them
-    Find,
+    Find {
+        /// Print every reply of any ScanSnap model with dialect, ports and a redacted hex dump
+        /// (for reporting a model Onyxscan does not support yet)
+        #[arg(long)]
+        all: bool,
+    },
     /// Show users and profiles on the scanner (read only)
     #[command(alias = "liste")]
     Users,
@@ -387,7 +394,7 @@ async fn run(s: &mut Session, cli: &Cli) -> Result<(), Failure> {
             }
         }
         Command::Pair
-        | Command::Find
+        | Command::Find { .. }
         | Command::Users
         | Command::Panel(_)
         | Command::Capture(_) => {
@@ -611,9 +618,30 @@ fn remember_ip(cli: &Cli, ip: Ipv4Addr) {
     );
 }
 
-async fn discover(cli: &Cli) -> Vec<(Ipv4Addr, onyxscan_proto::probe::ProbeReply)> {
-    let targets = onyxscan_net::host::discovery_targets(cli.discovery_port);
-    onyxscan_net::find_scanners(&targets, std::time::Duration::from_secs(2)).await
+/// Where the probes go: `--ip` alone if given, else the broadcast addresses.
+fn discovery_targets(cli: &Cli) -> Vec<std::net::SocketAddr> {
+    match cli.ip {
+        Some(ip) => vec![std::net::SocketAddr::from((ip, cli.discovery_port))],
+        None => onyxscan_net::host::discovery_targets(cli.discovery_port),
+    }
+}
+
+/// How long a search listens for replies.
+const SEARCH_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Scanners on the network, supported ones (`ssNR` ScanSnaps) first.
+async fn discover(cli: &Cli) -> Vec<Found> {
+    onyxscan_net::find_scanners(&discovery_targets(cli), SEARCH_WAIT).await
+}
+
+/// The addresses of the scanners Onyxscan can connect to.
+async fn discover_supported(cli: &Cli) -> Vec<Ipv4Addr> {
+    discover(cli)
+        .await
+        .into_iter()
+        .filter(Found::supported)
+        .map(|f| f.ip)
+        .collect()
 }
 
 /// `--ip`, else the remembered address, else the first scanner found. The flag says whether the
@@ -625,10 +653,10 @@ async fn resolve_ip(cli: &Cli) -> Result<(Ipv4Addr, bool), Failure> {
     if let Some(ip) = remembered_ip(cli) {
         return Ok((ip, true));
     }
-    discover(cli)
+    discover_supported(cli)
         .await
         .first()
-        .map(|(ip, _)| (*ip, false))
+        .map(|ip| (*ip, false))
         .ok_or(Failure::NotFound)
 }
 
@@ -650,9 +678,9 @@ async fn open_session(cli: &Cli, id: Identity) -> Result<Session, Failure> {
             Ok(s)
         }
         Err(e @ (Error::Unreachable(_) | Error::Timeout(_))) if from_memory => {
-            let found = discover(cli).await;
+            let found = discover_supported(cli).await;
             // Nothing new found: the remembered scanner is probably just busy; report that.
-            let Some((new_ip, _)) = found.into_iter().find(|(f, _)| *f != ip) else {
+            let Some(new_ip) = found.into_iter().find(|f| *f != ip) else {
                 return Err(e.into());
             };
             let s = Session::open(endpoint(cli, new_ip), id).await?;
@@ -697,15 +725,111 @@ async fn run_list(cli: &Cli) -> Result<(), Failure> {
     Ok(())
 }
 
-async fn run_find(cli: &Cli) -> Result<(), Failure> {
-    let found = discover(cli).await;
-    if found.is_empty() {
+/// Where owners of other models report what `find --all` prints.
+const REPORT_URL: &str = "https://github.com/Ariazonaa/onyxscan/issues/new?template=scanner.yml";
+
+/// Model and dialect of a reply in words, e.g. `ScanSnap iX500 (VENS, 132-byte reply)`.
+fn describe(r: &Discovery) -> String {
+    let model = r.model.clone().unwrap_or_else(|| "unknown ScanSnap".into());
+    let kind = match r.format {
+        ReplyFormat::Ssnr => "ssNR".to_owned(),
+        ReplyFormat::Vens144 => "VENS, 144-byte reply".to_owned(),
+        ReplyFormat::Vens132 => "VENS, 132-byte reply".to_owned(),
+        ReplyFormat::V2ss => "V2ss, layout unverified".to_owned(),
+        ReplyFormat::Unknown => format!("tag {}, {} bytes", r.tag_text(), r.raw.len()),
+    };
+    format!("{model} ({kind})")
+}
+
+/// Hex dump, 16 bytes per line with the offset in front.
+fn hex_dump(b: &[u8]) -> String {
+    b.chunks(16)
+        .enumerate()
+        .map(|(i, c)| {
+            let hex: Vec<String> = c.iter().map(|x| format!("{x:02x}")).collect();
+            let text: String = c
+                .iter()
+                .map(|&x| {
+                    if x.is_ascii_graphic() || x == b' ' {
+                        char::from(x)
+                    } else {
+                        '.'
+                    }
+                })
+                .collect();
+            format!("    {:04x}  {:<47}  {text}\n", i * 16, hex.join(" "))
+        })
+        .collect()
+}
+
+/// `find --all`: every reply, redacted, and how to report it.
+async fn run_find_all(cli: &Cli) -> Result<(), Failure> {
+    let replies = onyxscan_net::discover(&discovery_targets(cli), SEARCH_WAIT).await;
+    if replies.is_empty() {
         return Err(Failure::NotFound);
     }
-    for (ip, r) in &found {
-        println!("{ip}  {}", r.model);
+    println!("Probes sent: VENS, ssNR, V2ss. Replies: {}", replies.len());
+    for (ip, r) in &replies {
+        println!();
+        println!("{ip}  {}", describe(r));
+        let port = |p: Option<u16>| p.map_or("?".to_owned(), |p| p.to_string());
+        if r.format != ReplyFormat::Unknown {
+            println!(
+                "  scan port {}, control port {}",
+                port(r.scan_port),
+                port(r.control_port)
+            );
+        }
+        if let Some(v) = r.interface_version {
+            println!("  interface version {v}");
+        }
+        if let Some(p) = r.password {
+            println!("  password set: {}", if p { "yes" } else { "no" });
+        }
+        let support = if r.supported() {
+            "supported"
+        } else {
+            "not supported yet"
+        };
+        println!("  Onyxscan: {support}");
+        println!(
+            "  reply ({} bytes; addresses, MAC, host ID and serial number replaced):",
+            r.raw.len()
+        );
+        print!(
+            "{}",
+            hex_dump(&capture::redact::redact_discovery(&r.raw, *ip))
+        );
     }
-    remember_ip(cli, found[0].0);
+    println!();
+    println!(
+        "Another model than the iX1600? Please report it with the form \"Support my scanner\": {REPORT_URL}"
+    );
+    println!(
+        "Paste everything from \"Probes sent\" on; you may leave out the address at the start of each reply."
+    );
+    Ok(())
+}
+
+async fn run_find(cli: &Cli, all: bool) -> Result<(), Failure> {
+    if all {
+        return run_find_all(cli).await;
+    }
+    let found = discover(cli).await;
+    for f in &found {
+        if f.supported() {
+            println!("{}  {}", f.ip, f.reply.model.as_deref().unwrap_or_default());
+        } else {
+            println!("{}  {}: not supported yet", f.ip, describe(&f.reply));
+        }
+    }
+    let Some(first) = found.iter().find(|f| f.supported()) else {
+        if !found.is_empty() {
+            println!("Details for a report: onyxscan find --all");
+        }
+        return Err(Failure::NotFound);
+    };
+    remember_ip(cli, first.ip);
     Ok(())
 }
 
@@ -724,8 +848,8 @@ async fn real_main(cli: &Cli) -> u8 {
             Err(f) => fail(f),
         };
     }
-    if matches!(cli.command, Command::Find) {
-        return match run_find(cli).await {
+    if let Command::Find { all } = cli.command {
+        return match run_find(cli, all).await {
             Ok(()) => 0,
             Err(f) => fail(f),
         };
@@ -761,7 +885,7 @@ async fn real_main(cli: &Cli) -> u8 {
                 result,
                 Err(Failure::Net(Error::Unreachable(_) | Error::Timeout(_)))
             )
-            && let Some((new_ip, _)) = discover(cli).await.into_iter().find(|(f, _)| *f != ip)
+            && let Some(new_ip) = discover_supported(cli).await.into_iter().find(|f| *f != ip)
         {
             ep = endpoint(cli, new_ip);
             result = run_pair(ep, cli).await.0;

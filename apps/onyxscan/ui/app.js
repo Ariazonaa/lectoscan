@@ -1172,9 +1172,15 @@ function wire() {
   };
   $('searchBtn').onclick = async () => {
     $('testText').textContent = T('common.searching');
-    const found = await invoke('search');
-    if (found.length) { $('ip').value = found[0]; $('testText').textContent = T('settings.scanner.found', { list: found.join(', ') }); }
-    else $('testText').textContent = T('settings.scanner.none_found');
+    const { found, other } = await invoke('search');
+    const parts = [];
+    if (found.length) { $('ip').value = found[0]; parts.push(T('settings.scanner.found', { list: found.join(', ') })); }
+    else if (!other.length) parts.push(T('settings.scanner.none_found'));
+    if (other.length) {
+      const list = other.map((o) => `${o.model || T('settings.scanner.unknown_model', { tag: o.tag })} (${o.ip})`).join(', ');
+      parts.push(T('settings.scanner.unsupported', { list }));
+    }
+    $('testText').textContent = parts.join(' · ');
   };
   $('backupSave').onclick = backupSave;
   $('diagSave').onclick = diagSave;

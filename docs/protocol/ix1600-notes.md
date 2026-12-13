@@ -11,7 +11,8 @@ Status: the sections up to "Open" describe ScanSnap Home's traffic; "Result of P
 ## Same as iX1500
 
 - Discovery on UDP 52217 with tag `ssNR`; 144-byte reply with model `ScanSnap iX1600`, scan port
-  53218, control port 53219. `VENS` and `V2ss` probes are sent by ScanSnap Home too.
+  53218, control port 53219. `VENS` and `V2ss` probes are sent by ScanSnap Home too (see
+  "Discovery with all three probes" below).
 - Heartbeat: `ssNR` seq 1 from the host, 12-byte replies `ssNR 8001 0000 …`.
 - No TLS, no encryption anywhere.
 - Control channel: one TCP connection per command, 16-byte greeting first.
@@ -104,6 +105,41 @@ Discovery: after a session ends, or after a client was killed, the scanner ignor
 more than 90 s; the control channel still answers, so discovery must not be required.
 Linux check 2026-12-13 (Raspberry Pi, CLI): still silent 100 s after a session, answered after 5 quiet
 minutes; status and scan from Linux work at once with the known address.
+
+## Discovery with all three probes (2026-12-14)
+
+What ScanSnap Home sends, from our two captures of its start (2026-12-12): a `VENS` probe (flag
+`0x0010`) and right after it, in the same millisecond, an `ssNR` probe (flag `0x0100`), both seq 0,
+port field `0x00ff`, unicast to the scanner's known address; the iX1600 answered only `ssNR`, about
+50 to 290 ms later. No `V2ss` probe is in these two captures. The scansnack iX1500 write-up saw all
+three tags (`V2ss` flag `0x1000`) sent three times, 0.3 s apart, at ScanSnap Home's start, without
+saying the order within a round.
+
+What Onyxscan sends since then (search in the app and `onyxscan find`): per round `VENS`, `ssNR`,
+`V2ss` (same 32-byte layout, only tag and flag differ, everything else byte-identical to ScanSnap
+Home's `ssNR` probe), to every broadcast address (or to `--ip` / the test scanner), three rounds
+0.3 s apart, then it listens until the search time (2 s) is over.
+
+What is parsed (`onyxscan_proto::probe::parse_discovery_reply`): the tag, then
+
+| Reply | Read | Source |
+| --- | --- | --- |
+| `ssNR`, 120+ bytes | product name 104, scan port 20, control port 24 | ours (iX1600), scansnack (iX1500) |
+| `VENS`, 144+ bytes | as `ssNR`, plus password flag 12 (non-zero = set) | ix1300-wifi (iX1300), not seen by us |
+| `VENS`, 132 bytes | as `ssNR`, plus interface version 8 (u16) | scansnack (iX500, iX100), not seen by us |
+| `V2ss`, 120+ bytes | read like `ssNR` | **guess**: no `V2ss` reply has been seen anywhere |
+| anything else | kept as "unknown ScanSnap" with its raw tag and bytes | – |
+
+One scanner answering several probes is listed once, with its most useful reply (`ssNR` ScanSnap
+first). Onyxscan connects only to `ssNR` scanners whose product name starts with `ScanSnap`, as
+before; the others are listed as "not supported yet" (settings, `onyxscan find`).
+`onyxscan find --all` prints every reply with a hex dump in which addresses, MAC, host ID and texts
+such as serial numbers and device names are replaced (same rules as `onyxscan capture redact`).
+
+Unverified until tested on the device: whether the iX1600 still answers `ssNR` exactly as before
+when it also gets `VENS` and `V2ss` (ScanSnap Home sends it `VENS` too, so that part is likely),
+whether it ever answers `V2ss` itself, and whether three rounds instead of one change anything
+(e.g. in the quiet time after a session).
 
 ## Pairing as our own user (2026-12-12) — works
 

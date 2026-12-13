@@ -1,4 +1,10 @@
 //! Discovery probe and its reply.
+//!
+//! ScanSnap Home looks for scanners with three probes on UDP 52217, one per network dialect:
+//! `VENS` (iX1300, iX500, iX100), `ssNR` (iX1500, iX1600) and `V2ss` (model unknown). They share
+//! one 32-byte layout and differ in the tag and a flag word. Facts on the `VENS` replies come from
+//! the write-ups of scansnack (iX500, MIT) and ix1300-wifi (iX1300, MIT); see
+//! `docs/scanners-scansnap-wifi.md`.
 
 use std::net::Ipv4Addr;
 
@@ -8,17 +14,77 @@ use crate::frame::MAGIC;
 pub const PROBE_LEN: usize = 32;
 /// Length of a full probe reply.
 pub const PROBE_REPLY_LEN: usize = 144;
+/// Length of the older `VENS` reply (iX500, iX100).
+pub const VENS_OLD_REPLY_LEN: usize = 132;
 
-/// Builds the 32-byte discovery probe (also used as heartbeat with seq 1).
-pub fn probe(host_ip: Ipv4Addr, host_mac: [u8; 6], seq: u32) -> [u8; 32] {
+/// A network dialect of the ScanSnap protocol, named by the tag its datagrams start with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Dialect {
+    /// `ssNR`: iX1500, iX1600.
+    Ssnr,
+    /// `VENS`: iX1300 (newer layout), iX500 and iX100 (older layout).
+    Vens,
+    /// `V2ss`: sent by ScanSnap Home; which model answers it is unknown.
+    V2ss,
+}
+
+impl Dialect {
+    /// The probes in the order ScanSnap Home sends them.
+    pub const ALL: [Dialect; 3] = [Dialect::Vens, Dialect::Ssnr, Dialect::V2ss];
+
+    /// The tag at the start of the dialect's datagrams.
+    pub fn magic(self) -> [u8; 4] {
+        match self {
+            Dialect::Ssnr => MAGIC,
+            Dialect::Vens => *b"VENS",
+            Dialect::V2ss => *b"V2ss",
+        }
+    }
+
+    /// The flag word at offset 24 of the dialect's probe (the interface version for `VENS`).
+    pub fn probe_flag(self) -> u16 {
+        match self {
+            Dialect::Vens => 0x0010,
+            Dialect::Ssnr => 0x0100,
+            Dialect::V2ss => 0x1000,
+        }
+    }
+
+    /// The dialect a datagram starting with `tag` belongs to.
+    pub fn from_magic(tag: &[u8]) -> Option<Dialect> {
+        Dialect::ALL
+            .into_iter()
+            .find(|d| tag.get(..4) == Some(&d.magic()[..]))
+    }
+
+    /// The tag as text, e.g. `ssNR`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Dialect::Ssnr => "ssNR",
+            Dialect::Vens => "VENS",
+            Dialect::V2ss => "V2ss",
+        }
+    }
+}
+
+/// Builds the 32-byte discovery probe of `dialect`.
+///
+/// Byte-identical to ScanSnap Home's: host IP at 8, host MAC at 12, port field `0x00ff` at 22,
+/// the dialect's flag at 24.
+pub fn probe_for(dialect: Dialect, host_ip: Ipv4Addr, host_mac: [u8; 6], seq: u32) -> [u8; 32] {
     let mut b = [0u8; 32];
-    b[0..4].copy_from_slice(&MAGIC);
+    b[0..4].copy_from_slice(&dialect.magic());
     b[4..8].copy_from_slice(&seq.to_be_bytes());
     b[8..12].copy_from_slice(&host_ip.octets());
     b[12..18].copy_from_slice(&host_mac);
     b[22..24].copy_from_slice(&[0x00, 0xff]);
-    b[24..26].copy_from_slice(&[0x01, 0x00]);
+    b[24..26].copy_from_slice(&dialect.probe_flag().to_be_bytes());
     b
+}
+
+/// Builds the 32-byte `ssNR` discovery probe (also used as heartbeat with seq 1).
+pub fn probe(host_ip: Ipv4Addr, host_mac: [u8; 6], seq: u32) -> [u8; 32] {
+    probe_for(Dialect::Ssnr, host_ip, host_mac, seq)
 }
 
 /// What a scanner announces in answer to a probe.
@@ -32,21 +98,156 @@ pub struct ProbeReply {
     pub control_port: u16,
 }
 
-/// Parses a probe reply; `None` if too short or the magic is wrong.
+/// Parses an `ssNR` probe reply; `None` if too short or the magic is wrong.
 pub fn parse_probe_reply(b: &[u8]) -> Option<ProbeReply> {
     if b.len() < 120 || b[0..4] != MAGIC {
         return None;
     }
-    let port = |o: usize| u16::try_from(u32::from_be_bytes(b[o..o + 4].try_into().ok()?)).ok();
-    let raw = &b[104..120];
+    Some(ProbeReply {
+        model: text_at(b, 104, 16)?,
+        scan_port: port_at(b, 20)?,
+        control_port: port_at(b, 24)?,
+    })
+}
+
+/// The layout of a discovery reply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplyFormat {
+    /// `ssNR`, 144 bytes (iX1500, iX1600).
+    Ssnr,
+    /// `VENS`, 144 bytes with serial number and password flag (iX1300).
+    Vens144,
+    /// `VENS`, 132 bytes with interface version; the serial only inside the device name (iX500,
+    /// iX100).
+    Vens132,
+    /// `V2ss`, read as if it had the 144-byte layout of the others (unverified: no `V2ss` reply
+    /// has been seen yet).
+    V2ss,
+    /// Unknown tag, or a known tag with a length no layout fits.
+    Unknown,
+}
+
+impl ReplyFormat {
+    /// Rank when one scanner answers several probes: the reply Onyxscan can use first.
+    fn rank(self) -> u8 {
+        match self {
+            ReplyFormat::Ssnr => 0,
+            ReplyFormat::Vens144 => 1,
+            ReplyFormat::Vens132 => 2,
+            ReplyFormat::V2ss => 3,
+            ReplyFormat::Unknown => 4,
+        }
+    }
+}
+
+/// A discovery reply of any dialect, parsed as far as its layout is known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Discovery {
+    /// The first four bytes as received (the dialect tag).
+    pub tag: [u8; 4],
+    /// The layout the reply was read with.
+    pub format: ReplyFormat,
+    /// Product name, e.g. `ScanSnap iX1600` (`None` for unknown replies).
+    pub model: Option<String>,
+    /// TCP port of the scan channel.
+    pub scan_port: Option<u16>,
+    /// TCP port of the control channel.
+    pub control_port: Option<u16>,
+    /// Interface version (older `VENS` reply: 6 or 4).
+    pub interface_version: Option<u16>,
+    /// Whether the scanner asks for a password (newer `VENS` reply).
+    pub password: Option<bool>,
+    /// The reply as received.
+    pub raw: Vec<u8>,
+}
+
+impl Discovery {
+    /// The dialect named by the tag, `None` for an unknown tag.
+    pub fn dialect(&self) -> Option<Dialect> {
+        Dialect::from_magic(&self.tag)
+    }
+
+    /// The tag as text (non-printable bytes as `.`).
+    pub fn tag_text(&self) -> String {
+        self.tag
+            .iter()
+            .map(|&c| {
+                if c.is_ascii_graphic() {
+                    char::from(c)
+                } else {
+                    '.'
+                }
+            })
+            .collect()
+    }
+
+    /// Whether Onyxscan can connect to this scanner: an `ssNR` ScanSnap.
+    pub fn supported(&self) -> bool {
+        self.format == ReplyFormat::Ssnr
+            && self
+                .model
+                .as_deref()
+                .is_some_and(|m| m.starts_with("ScanSnap"))
+    }
+
+    /// Whether `self` should stand for the scanner rather than `other` (both from one address).
+    pub fn better_than(&self, other: &Discovery) -> bool {
+        (!self.supported(), self.format.rank()) < (!other.supported(), other.format.rank())
+    }
+}
+
+/// A big-endian u32 port field at `o` that fits a TCP port.
+fn port_at(b: &[u8], o: usize) -> Option<u16> {
+    let v = u32::from_be_bytes(b.get(o..o + 4)?.try_into().ok()?);
+    u16::try_from(v).ok()
+}
+
+/// A text field padded with NUL or spaces; `None` if the field is missing.
+fn text_at(b: &[u8], o: usize, len: usize) -> Option<String> {
+    let raw = b.get(o..o + len)?;
     let end = raw
         .iter()
         .rposition(|&c| c != 0 && c != b' ')
         .map_or(0, |i| i + 1);
-    Some(ProbeReply {
-        model: String::from_utf8_lossy(&raw[..end]).into_owned(),
-        scan_port: port(20)?,
-        control_port: port(24)?,
+    Some(String::from_utf8_lossy(&raw[..end]).into_owned())
+}
+
+/// Parses a discovery reply of any dialect; `None` only for datagrams shorter than a tag.
+///
+/// Layouts (offsets in bytes, big endian):
+/// - all known ones: scanner IP 16, scan port 20 (u32), control port 24 (u32), MAC 28, device
+///   name 40 (64 bytes), product name 104 (16 bytes), registered host IP 120, host ID 124
+/// - `ssNR` and newer `VENS` (144 bytes): serial number at 132; newer `VENS`: password flag 12
+/// - older `VENS` (132 bytes): interface version 8 (u16), device type 10 (u16)
+pub fn parse_discovery_reply(b: &[u8]) -> Option<Discovery> {
+    let tag: [u8; 4] = b.get(..4)?.try_into().ok()?;
+    let format = match Dialect::from_magic(&tag) {
+        Some(Dialect::Ssnr) if b.len() >= 120 => ReplyFormat::Ssnr,
+        Some(Dialect::Vens) if b.len() >= PROBE_REPLY_LEN => ReplyFormat::Vens144,
+        Some(Dialect::Vens) if b.len() >= VENS_OLD_REPLY_LEN => ReplyFormat::Vens132,
+        Some(Dialect::V2ss) if b.len() >= 120 => ReplyFormat::V2ss,
+        _ => ReplyFormat::Unknown,
+    };
+    let known = format != ReplyFormat::Unknown;
+    let model = if known { text_at(b, 104, 16) } else { None };
+    let (scan_port, control_port) = if known {
+        (port_at(b, 20), port_at(b, 24))
+    } else {
+        (None, None)
+    };
+    let interface_version = (format == ReplyFormat::Vens132)
+        .then(|| u16::from_be_bytes([b[8], b[9]]))
+        .filter(|&v| v != 0);
+    let password = (format == ReplyFormat::Vens144).then(|| b[12..16] != [0; 4]);
+    Some(Discovery {
+        tag,
+        format,
+        model: model.filter(|m| !m.is_empty()),
+        scan_port,
+        control_port,
+        interface_version,
+        password,
+        raw: b.to_vec(),
     })
 }
 
@@ -66,6 +267,27 @@ mod tests {
         assert!(p[26..].iter().all(|&x| x == 0));
     }
 
+    #[test]
+    fn probes_of_all_dialects_differ_only_in_tag_and_flag() {
+        let ip = Ipv4Addr::new(192, 0, 2, 7);
+        let ssnr = probe(ip, [0; 6], 0);
+        let vens = probe_for(Dialect::Vens, ip, [0; 6], 0);
+        let v2ss = probe_for(Dialect::V2ss, ip, [0; 6], 0);
+        assert_eq!(&vens[0..4], b"VENS");
+        assert_eq!(vens[24..26], [0x00, 0x10]);
+        assert_eq!(&v2ss[0..4], b"V2ss");
+        assert_eq!(v2ss[24..26], [0x10, 0x00]);
+        for p in [vens, v2ss] {
+            assert_eq!(p[4..24], ssnr[4..24]);
+            assert_eq!(p[26..], ssnr[26..]);
+        }
+        assert_eq!(
+            Dialect::ALL.map(Dialect::name),
+            ["VENS", "ssNR", "V2ss"],
+            "ScanSnap Home's order"
+        );
+    }
+
     fn reply() -> Vec<u8> {
         let mut r = vec![0u8; 144];
         r[0..4].copy_from_slice(b"ssNR");
@@ -73,6 +295,40 @@ mod tests {
         r[20..24].copy_from_slice(&53218u32.to_be_bytes());
         r[24..28].copy_from_slice(&53219u32.to_be_bytes());
         r[104..119].copy_from_slice(b"ScanSnap iX1600");
+        r
+    }
+
+    /// Newer `VENS` reply (iX1300 layout), made up.
+    fn vens144(password: bool) -> Vec<u8> {
+        let mut r = vec![0u8; 144];
+        r[0..4].copy_from_slice(b"VENS");
+        if password {
+            r[12..16].copy_from_slice(&1u32.to_be_bytes());
+        }
+        r[16..20].copy_from_slice(&[192, 0, 2, 51]);
+        r[20..24].copy_from_slice(&53218u32.to_be_bytes());
+        r[24..28].copy_from_slice(&53219u32.to_be_bytes());
+        r[28..34].copy_from_slice(&[0x02, 0, 0, 0, 0, 0x13]);
+        r[40..57].copy_from_slice(b"iX1300-TEST000013");
+        r[104..119].copy_from_slice(b"ScanSnap iX1300");
+        r[132..144].copy_from_slice(b"TEST00000013");
+        r
+    }
+
+    /// Older `VENS` reply (iX500 layout), made up: 132 bytes, name padded with spaces.
+    fn vens132() -> Vec<u8> {
+        let mut r = vec![0u8; 132];
+        r[0..4].copy_from_slice(b"VENS");
+        r[8..10].copy_from_slice(&6u16.to_be_bytes());
+        r[10..12].copy_from_slice(&0x30u16.to_be_bytes());
+        r[12..16].copy_from_slice(&[0xff; 4]);
+        r[16..20].copy_from_slice(&[192, 0, 2, 52]);
+        r[20..24].copy_from_slice(&53218u32.to_be_bytes());
+        r[24..28].copy_from_slice(&53219u32.to_be_bytes());
+        r[28..34].copy_from_slice(&[0x02, 0, 0, 0, 0, 0x05]);
+        r[36..40].copy_from_slice(&4u32.to_be_bytes());
+        r[40..56].copy_from_slice(b"iX500-TEST000005");
+        r[104..120].copy_from_slice(b"ScanSnap iX500  ");
         r
     }
 
@@ -103,5 +359,101 @@ mod tests {
         let mut r = reply();
         r[0] = b'x';
         assert!(parse_probe_reply(&r).is_none());
+    }
+
+    #[test]
+    fn discovery_reads_the_ssnr_reply() {
+        let d = parse_discovery_reply(&reply()).unwrap();
+        assert_eq!(d.dialect(), Some(Dialect::Ssnr));
+        assert_eq!(d.format, ReplyFormat::Ssnr);
+        assert_eq!(d.model.as_deref(), Some("ScanSnap iX1600"));
+        assert_eq!((d.scan_port, d.control_port), (Some(53218), Some(53219)));
+        assert_eq!((d.interface_version, d.password), (None, None));
+        assert_eq!(d.raw, reply());
+        assert!(d.supported());
+    }
+
+    #[test]
+    fn discovery_reads_the_newer_vens_reply() {
+        let d = parse_discovery_reply(&vens144(true)).unwrap();
+        assert_eq!(d.dialect(), Some(Dialect::Vens));
+        assert_eq!(d.format, ReplyFormat::Vens144);
+        assert_eq!(d.model.as_deref(), Some("ScanSnap iX1300"));
+        assert_eq!((d.scan_port, d.control_port), (Some(53218), Some(53219)));
+        assert_eq!(d.password, Some(true));
+        assert_eq!(d.interface_version, None);
+        assert!(!d.supported());
+        let d = parse_discovery_reply(&vens144(false)).unwrap();
+        assert_eq!(d.password, Some(false));
+    }
+
+    #[test]
+    fn discovery_reads_the_older_vens_reply() {
+        let d = parse_discovery_reply(&vens132()).unwrap();
+        assert_eq!(d.format, ReplyFormat::Vens132);
+        assert_eq!(d.model.as_deref(), Some("ScanSnap iX500"));
+        assert_eq!((d.scan_port, d.control_port), (Some(53218), Some(53219)));
+        assert_eq!(d.interface_version, Some(6));
+        assert_eq!(d.password, None);
+        assert!(!d.supported());
+    }
+
+    #[test]
+    fn discovery_reads_v2ss_like_the_others() {
+        let mut r = reply();
+        r[0..4].copy_from_slice(b"V2ss");
+        r[104..119].copy_from_slice(b"ScanSnap iX2500");
+        let d = parse_discovery_reply(&r).unwrap();
+        assert_eq!(d.dialect(), Some(Dialect::V2ss));
+        assert_eq!(d.format, ReplyFormat::V2ss);
+        assert_eq!(d.model.as_deref(), Some("ScanSnap iX2500"));
+        assert_eq!(d.scan_port, Some(53218));
+        assert!(!d.supported());
+    }
+
+    #[test]
+    fn unknown_replies_are_kept_with_their_tag() {
+        let mut r = vec![0u8; 40];
+        r[0..4].copy_from_slice(b"XyZ\x01");
+        let d = parse_discovery_reply(&r).unwrap();
+        assert_eq!(d.format, ReplyFormat::Unknown);
+        assert_eq!(d.dialect(), None);
+        assert_eq!(&d.tag, b"XyZ\x01");
+        assert_eq!(d.tag_text(), "XyZ.");
+        assert_eq!((d.model.clone(), d.scan_port), (None, None));
+        assert_eq!(d.raw.len(), 40);
+        // a known tag that fits no layout (e.g. a short ssNR datagram) is unknown too
+        let d = parse_discovery_reply(&reply()[..18]).unwrap();
+        assert_eq!(d.format, ReplyFormat::Unknown);
+        assert_eq!(d.dialect(), Some(Dialect::Ssnr));
+        assert!(!d.supported());
+        assert!(parse_discovery_reply(b"ssN").is_none());
+    }
+
+    #[test]
+    fn an_ssnr_reply_naming_no_scansnap_is_not_supported() {
+        let mut r = reply();
+        r[104..120].fill(0);
+        let d = parse_discovery_reply(&r).unwrap();
+        assert_eq!(d.model, None);
+        assert!(!d.supported());
+    }
+
+    #[test]
+    fn ports_that_do_not_fit_are_none() {
+        let mut r = vens144(false);
+        r[20..24].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        assert_eq!(parse_discovery_reply(&r).unwrap().scan_port, None);
+    }
+
+    #[test]
+    fn the_usable_reply_wins() {
+        let ssnr = parse_discovery_reply(&reply()).unwrap();
+        let vens = parse_discovery_reply(&vens144(false)).unwrap();
+        let old = parse_discovery_reply(&vens132()).unwrap();
+        let unknown = parse_discovery_reply(b"XXXX").unwrap();
+        assert!(ssnr.better_than(&vens) && !vens.better_than(&ssnr));
+        assert!(vens.better_than(&old) && old.better_than(&unknown));
+        assert!(!ssnr.better_than(&ssnr));
     }
 }

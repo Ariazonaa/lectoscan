@@ -715,6 +715,31 @@ fn learn_datagram(data: &[u8], from_discovery_port: bool, secrets: &mut Secrets)
     }
 }
 
+/// A copy of one discovery reply that is safe to post, for `onyxscan find --all`: the sender's
+/// address and, at the places every known layout uses, the scanner's address and MAC, the
+/// registered host's address and ID are replaced, then texts like serial numbers and device names
+/// (same rules as for captures). Replacements keep the length; the tag stays.
+pub fn redact_discovery(reply: &[u8], sender: Ipv4Addr) -> Vec<u8> {
+    let mut secrets = Secrets::default();
+    let mut sum = Summary::default();
+    secrets.ip(sender.octets());
+    for o in [16, 120] {
+        if let Some(ip) = reply
+            .get(o..o + 4)
+            .and_then(|b| <[u8; 4]>::try_from(b).ok())
+        {
+            secrets.ip(ip);
+        }
+    }
+    if let Some(m) = reply.get(28..34).and_then(|b| <[u8; 6]>::try_from(b).ok()) {
+        secrets.mac(m);
+    }
+    learn_datagram(reply, true, &mut secrets);
+    let mut out = reply.to_vec();
+    datagram(&mut out, &mut secrets, &mut sum);
+    out
+}
+
 fn learn_control(to: &[u8], secrets: &mut Secrets) {
     for span in frame_spans(to).0 {
         let f = &to[span];
@@ -1138,5 +1163,46 @@ mod tests {
         let mut img = b"RAW image bytes".to_vec();
         blank_image(&mut img);
         assert!(img.iter().all(|&b| b == 0));
+    }
+
+    fn contains(hay: &[u8], needle: &[u8]) -> bool {
+        hay.windows(needle.len()).any(|w| w == needle)
+    }
+
+    #[test]
+    fn discovery_reply_loses_addresses_mac_host_id_and_serial() {
+        // made-up older VENS reply (132 bytes)
+        let mut r = vec![0u8; 132];
+        r[0..4].copy_from_slice(b"VENS");
+        r[8..10].copy_from_slice(&6u16.to_be_bytes());
+        r[16..20].copy_from_slice(&[10, 9, 8, 7]);
+        r[20..24].copy_from_slice(&53218u32.to_be_bytes());
+        r[24..28].copy_from_slice(&53219u32.to_be_bytes());
+        r[28..34].copy_from_slice(&[0x00, 0x11, 0x22, 0x33, 0x44, 0x55]);
+        r[40..56].copy_from_slice(b"iX500-A1BC234567");
+        r[104..120].copy_from_slice(b"ScanSnap iX500  ");
+        r[120..124].copy_from_slice(&[10, 9, 8, 6]);
+        r[124..132].copy_from_slice(&[0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0xf6, 0x07, 0x18]);
+        let out = redact_discovery(&r, Ipv4Addr::new(10, 9, 8, 7));
+        assert_eq!(out.len(), r.len());
+        assert_eq!(&out[0..16], &r[0..16], "tag and interface version stay");
+        assert_eq!(&out[20..28], &r[20..28], "ports stay");
+        assert_eq!(&out[104..120], &r[104..120], "the model stays");
+        assert!(!contains(&out, &[10, 9, 8, 7]) && !contains(&out, &[10, 9, 8, 6]));
+        assert!(!contains(&out, &r[28..34]), "MAC");
+        assert!(!contains(&out, &r[124..132]), "host ID");
+        assert!(!contains(&out, b"A1BC234567"), "serial in the device name");
+        assert_eq!(&out[16..19], &[192, 0, 2], "documentation addresses");
+    }
+
+    #[test]
+    fn unknown_discovery_reply_keeps_its_tag_and_loses_the_sender_address() {
+        let mut r = b"Q9zz".to_vec();
+        r.extend_from_slice(&[192, 168, 77, 3]);
+        r.extend_from_slice(b" SERIAL0123456789 ");
+        let out = redact_discovery(&r, Ipv4Addr::new(192, 168, 77, 3));
+        assert_eq!(&out[..4], b"Q9zz");
+        assert!(!contains(&out, &[192, 168, 77, 3]));
+        assert!(!contains(&out, b"SERIAL0123456789"));
     }
 }

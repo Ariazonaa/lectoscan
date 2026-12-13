@@ -10,6 +10,12 @@ ScanSnap iX1600, from the PC and from the panel's Scan button: own pairing on th
 cropping and straightening, automatic turning, searchable PDFs, blank page removal, grey conversion,
 installer for Windows and packages for Linux. Added since the first internal build:
 
+- The search sends all three ScanSnap discovery probes (`VENS`, `ssNR`, `V2ss`, as ScanSnap Home
+  does) instead of only `ssNR`. Other ScanSnap models that answer (for example iX1300, iX500, iX100)
+  are now listed in the settings' search as "not supported yet" instead of not at all; Onyxscan
+  still connects only to the iX1600 (and other `ssNR` models). New `onyxscan find --all` prints every
+  reply with model, dialect, ports and a hex dump without addresses, MAC or serial number, for
+  reporting another model; `onyxscan find` with `--ip` asks only that address.
 - Without a tray icon (Linux), closing the window during a running scan asks first as well.
 - Linux without a notification area (for example GNOME without the AppIndicator extension):
   closing the main window while scanned pages are not saved yet now asks first ("Quit anyway?")
