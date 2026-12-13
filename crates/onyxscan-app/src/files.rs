@@ -7,6 +7,18 @@ use std::path::{Path, PathBuf};
 /// from 1 for which no `<name>.pdf` exists in `dir` yet. Characters Windows does not allow become
 /// `_`; an empty result becomes `Scan`. `now` is (year, month, day, hour, minute).
 pub fn file_name(pattern: &str, now: (i32, u8, u8, u8, u8), dir: &Path) -> String {
+    file_name_with(pattern, now, |name| {
+        dir.join(format!("{name}.pdf")).exists()
+    })
+}
+
+/// Like [`file_name`], with `taken` telling whether a name is in use already (`{nr}` counts on
+/// past it): for JPEG files, whose names differ from the PDF's.
+pub fn file_name_with(
+    pattern: &str,
+    now: (i32, u8, u8, u8, u8),
+    taken: impl Fn(&str) -> bool,
+) -> String {
     let (y, mo, d, h, mi) = now;
     let date = format!("{y:04}-{mo:02}-{d:02}");
     let time = format!("{h:02}-{mi:02}");
@@ -34,7 +46,7 @@ pub fn file_name(pattern: &str, now: (i32, u8, u8, u8, u8), dir: &Path) -> Strin
     }
     (1..10_000)
         .map(|n| clean(&base.replace("{nr}", &n.to_string())))
-        .find(|name| !dir.join(format!("{name}.pdf")).exists())
+        .find(|name| !taken(name))
         .unwrap_or_else(|| clean(&base.replace("{nr}", "x")))
 }
 

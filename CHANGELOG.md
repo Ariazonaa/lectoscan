@@ -5,6 +5,12 @@ release notes, which the app also shows in its update note.
 
 ## Unreleased
 
+- Profiles ("Vorlagen"): named sets of folder, file name, resolution, colour, sides, format and
+  processing, chosen at the bottom of the main window; the panel's Scan button uses the one chosen
+  last. The settings list, edit, order and delete them, and take over ScanSnap Home's profiles
+  (read only, with what differs shown before taking them over). Profiles can save JPEG, one image
+  per page. On updating, the four former quick choices become the first profiles, with the folder
+  and file name in use.
 - English user interface. Onyxscan follows the system's language (German on a German system,
   English otherwise); the settings can fix it to Deutsch or English, and the windows switch at
   once. The installer speaks English or German too. File name patterns also accept `{date}` and

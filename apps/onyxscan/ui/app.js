@@ -9,12 +9,6 @@ const PAGE_BASE = navigator.userAgent.includes('Windows') ? 'http://page.localho
 const pageUrl = (id) => PAGE_BASE + id;
 
 // built when drawn: the texts follow the language
-const profiles = () => [
-  { name: T('profile.document'), info: T('profile.document_info'), dpi: 300, duplex: true, color: true },
-  { name: T('profile.gray'), info: T('profile.gray_info'), dpi: 300, duplex: true, color: false },
-  { name: T('profile.photo'), info: T('profile.photo_info'), dpi: 600, duplex: true, color: true },
-  { name: T('profile.simplex'), info: T('profile.simplex_info'), dpi: 300, duplex: false, color: true },
-];
 const modes = () => [
   { value: 'small_window', name: T('mode.small_window'), info: T('mode.small_window_info') },
   { value: 'save_directly', name: T('mode.save_directly'), info: T('mode.save_directly_info') },
@@ -48,6 +42,8 @@ const ui = {
   updateBusy: false,  // downloading and installing
   updateProgress: null, // { done, total } of the download
   updateMsg: '',      // result of the last check or install attempt
+  edit: null,         // profile in the editor (a copy; id '' for a new one)
+  imported: null,     // profiles found in ScanSnap Home, waiting for a choice
 };
 
 // ---------- helpers ----------
@@ -64,6 +60,21 @@ function goneSet() {
   return gone;
 }
 function rot(r) { return ((r % 360) + 360) % 360; }
+
+// The active profile (its values are mirrored in the settings' scan values).
+function activeProfile() {
+  const s = ui.settings;
+  return s && (s.profiles || []).find((p) => p.id === s.profile);
+}
+const isJpeg = () => { const p = activeProfile(); return !!p && p.format === 'jpeg'; };
+
+// The short line under a profile's name: colour and resolution, then what is special.
+function profileInfo(p) {
+  const parts = [T('profiles.info', { color: p.color === 'gray' ? T('common.gray') : T('common.color'), dpi: p.dpi })];
+  if (!p.duplex) parts.push(T('profiles.info_front'));
+  if (p.format === 'jpeg') parts.push(T('profiles.info_jpeg'));
+  return parts.join(' \u00b7 ');
+}
 function errText(e) { return typeof e === 'string' ? e : (e && e.message) || String(e); }
 
 async function refreshName(force) {
@@ -122,22 +133,42 @@ function renderStatus() {
     : c.state === 'searching' ? '#52525b' : 'var(--bad)';
 }
 
+let drawnProfiles = '';
 function renderProfiles() {
   const box = $('profiles');
-  box.replaceChildren();
   const s = ui.settings;
-  for (const p of profiles()) {
+  const list = (s && s.profiles) || [];
+  // redrawn only when something changed: keeps the scroll position and the focus
+  const key = JSON.stringify([s && s.profile, list.map((p) => [p.id, p.name, profileInfo(p)]), I18N.lang]);
+  if (key === drawnProfiles) return;
+  drawnProfiles = key;
+  box.replaceChildren();
+  for (const p of list) {
     const b = document.createElement('button');
     b.type = 'button';
-    const on = s && s.dpi === p.dpi && s.duplex === p.duplex && s.color === p.color;
+    const on = p.id === s.profile;
     b.className = 'prof' + (on ? ' on' : '');
-    b.setAttribute('aria-pressed', b.classList.contains('on'));
+    b.setAttribute('aria-pressed', String(on));
     b.innerHTML = '<b></b><small></small>';
     b.querySelector('b').textContent = p.name;
-    b.querySelector('small').textContent = p.info;
-    b.onclick = () => saveSettings({ dpi: p.dpi, duplex: p.duplex, color: p.color });
+    b.querySelector('small').textContent = profileInfo(p);
+    b.onclick = () => selectProfile(p.id);
     box.append(b);
+    if (on) requestAnimationFrame(() => b.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
   }
+}
+
+async function selectProfile(id) {
+  if (ui.settings && ui.settings.profile === id) return;
+  try {
+    ui.settings = await invoke('profile_select', { id });
+  } catch (e) {
+    ui.banner = errText(e);
+  }
+  // the name pattern and folder may differ: a fresh suggestion unless the name was typed
+  await refreshName(false);
+  render();
+  renderSettings();
 }
 
 function renderStrip(gone) {
@@ -281,9 +312,11 @@ function render() {
     : gone.size ? T('file.blank_dropped', { pages: plural(kept), n: gone.size }) : plural(kept);
   $('dropBlank').checked = !!(ui.settings && ui.settings.drop_blank);
   $('saveBtn').disabled = !kept || scanning || ui.saving || !$('name').value.trim();
-  $('saveBtn').textContent = ui.savingLong ? (ui.settings.ocr ? T('file.reading_text') : T('file.saving')) : T('file.save');
-  $('ocrMain').checked = !!(ui.settings && ui.settings.ocr);
-  $('ocrMain').disabled = ui.saving;
+  const jpeg = isJpeg();
+  $('saveBtn').textContent = ui.savingLong ? (ui.settings.ocr && !jpeg ? T('file.reading_text') : T('file.saving'))
+    : jpeg ? T('file.save_jpeg') : T('file.save');
+  $('ocrMain').checked = !!(ui.settings && ui.settings.ocr) && !jpeg;
+  $('ocrMain').disabled = ui.saving || jpeg;
 }
 
 // ---------- target folder ----------
@@ -410,7 +443,8 @@ async function saveSettings(patch) {
   const next = { ...ui.settings, ...patch };
   try {
     await invoke('settings_set', { settings: next });
-    ui.settings = next;
+    // the scan values went into the active profile too
+    ui.settings = await invoke('settings_get');
     note(T('settings.saved'));
   } catch (e) {
     note(errText(e), true);
@@ -428,7 +462,7 @@ function note(text, bad) {
 }
 
 // the file name a pattern gives now; the German and English placeholder names both work
-function example(pattern) {
+function example(pattern, ext) {
   const d = new Date();
   const pad = (x) => String(x).padStart(2, '0');
   const date = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -436,7 +470,7 @@ function example(pattern) {
   return (pattern || '')
     .replaceAll('{datum}', date).replaceAll('{date}', date)
     .replaceAll('{zeit}', time).replaceAll('{time}', time)
-    .replaceAll('{nr}', '1') + '.pdf';
+    .replaceAll('{nr}', '1') + '.' + (ext || 'pdf');
 }
 
 // the hint under the file name field, with the placeholder names of the current language
@@ -516,16 +550,8 @@ function renderSettings() {
   const s = ui.settings;
   if (!s) return;
   $('updateCheck').checked = s.update_check;
-  $('setFolder').textContent = s.folder;
-  $('setFolder').title = s.folder;
-  if (document.activeElement !== $('pattern')) $('pattern').value = s.name_pattern;
-  $('patternExample').textContent = T('settings.files.pattern_example', { name: example($('pattern').value) });
   $('autostart').checked = s.autostart;
-  $('crop').checked = s.crop;
-  $('autoRotate').checked = s.auto_rotate;
-  $('setDropBlank').checked = s.drop_blank;
-  $('ocr').checked = s.ocr;
-  $('patternHint').textContent = patternHint();
+  renderProfileList();
   if (document.activeElement !== $('language')) $('language').value = s.language || 'auto';
   const box = $('modes');
   box.replaceChildren();
@@ -540,6 +566,220 @@ function renderSettings() {
     l.querySelector('small').textContent = m.info;
     box.append(l);
   }
+}
+
+// ---------- profiles in the settings ----------
+
+function renderProfileList() {
+  const s = ui.settings;
+  const box = $('profileList');
+  box.replaceChildren();
+  const list = s.profiles || [];
+  list.forEach((p, i) => {
+    const row = document.createElement('div');
+    row.className = 'prow' + (p.id === s.profile ? ' on' : '');
+    row.innerHTML = '<span class="pname"><strong></strong><small></small></span>';
+    row.querySelector('strong').textContent = p.name;
+    if (p.id === s.profile) {
+      const tag = document.createElement('span');
+      tag.className = 'tag';
+      tag.textContent = T('profiles.active');
+      row.querySelector('strong').append(tag);
+    }
+    row.querySelector('small').textContent = profileInfo(p) + '  \u2014  ' + p.folder;
+    row.querySelector('small').title = p.folder;
+    const button = (text, cls, label, onclick, disabled) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'pill ghost' + (cls ? ' ' + cls : '');
+      b.textContent = text;
+      if (label) { b.setAttribute('aria-label', label); b.title = label; }
+      b.disabled = !!disabled;
+      b.onclick = onclick;
+      row.append(b);
+    };
+    button('\u2191', 'arrow', T('profiles.up'), () => profileCall('profile_move', { id: p.id, up: true }), i === 0);
+    button('\u2193', 'arrow', T('profiles.down'), () => profileCall('profile_move', { id: p.id, up: false }), i === list.length - 1);
+    button(T('profiles.edit'), '', '', () => openEditor({ ...p }));
+    button(T('profiles.delete'), '', '', () => profileCall('profile_delete', { id: p.id }), list.length < 2);
+    box.append(row);
+  });
+}
+
+// runs a profile command that returns the new settings
+async function profileCall(cmd, args) {
+  try {
+    ui.settings = await invoke(cmd, args);
+    note(T('settings.saved'));
+  } catch (e) {
+    note(errText(e), true);
+  }
+  await refreshName(false);
+  renderSettings();
+  render();
+}
+
+// --- editor ---
+
+function openEditor(p) {
+  ui.edit = p;
+  $('peTitle').textContent = p.id ? T('profiles.edit_title') : T('profiles.new');
+  $('peName').value = p.name;
+  $('pePattern').value = p.name_pattern;
+  $('peCrop').checked = p.crop;
+  $('peRotate').checked = p.auto_rotate;
+  $('peBlank').checked = p.drop_blank;
+  $('peOcr').checked = p.ocr;
+  $('peError').hidden = true;
+  renderEditor();
+  $('profEdit').hidden = false;
+  $('peName').focus();
+}
+
+function segment(box, options, value, pick) {
+  box.replaceChildren();
+  for (const [v, text] of options) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = text;
+    b.className = v === value ? 'on' : '';
+    b.setAttribute('aria-pressed', String(v === value));
+    b.onclick = () => { pick(v); renderEditor(); };
+    box.append(b);
+  }
+}
+
+function renderEditor() {
+  const p = ui.edit;
+  if (!p) return;
+  $('peFolder').textContent = p.folder;
+  $('peFolder').title = p.folder;
+  const jpeg = p.format === 'jpeg';
+  $('peExample').textContent = T('settings.files.pattern_example', { name: example($('pePattern').value, jpeg ? 'jpg' : 'pdf') });
+  $('peHint').textContent = patternHint();
+  segment($('peDpi'), [150, 300, 600].map((d) => [d, T('profiles.dpi', { dpi: d })]), p.dpi, (v) => { p.dpi = v; });
+  segment($('peColor'), [['color', T('common.color')], ['gray', T('common.gray')]], p.color, (v) => { p.color = v; });
+  segment($('peSides'), [[true, T('profiles.duplex')], [false, T('profiles.simplex')]], p.duplex, (v) => { p.duplex = v; });
+  segment($('peFormat'), [['pdf', T('profiles.pdf')], ['jpeg', T('profiles.jpeg')]], p.format, (v) => { p.format = v; });
+  // a JPEG has no text layer: the switch keeps its value for when the profile saves PDF again
+  $('peOcr').disabled = jpeg;
+  $('peOcrRow').classList.toggle('off', jpeg);
+  $('peOcrHint').hidden = !jpeg;
+}
+
+function closeEditor() {
+  ui.edit = null;
+  $('profEdit').hidden = true;
+}
+
+async function saveEditor() {
+  const p = ui.edit;
+  if (!p) return;
+  const profile = {
+    ...p,
+    name: $('peName').value.trim(),
+    name_pattern: $('pePattern').value.trim() || DEFAULT_PATTERN,
+    crop: $('peCrop').checked,
+    auto_rotate: $('peRotate').checked,
+    drop_blank: $('peBlank').checked,
+    ocr: $('peOcr').checked,
+  };
+  try {
+    ui.settings = await invoke('profile_save', { profile });
+  } catch (e) {
+    $('peError').textContent = errText(e);
+    $('peError').hidden = false;
+    return;
+  }
+  closeEditor();
+  note(T('settings.saved'));
+  await refreshName(false);
+  renderSettings();
+  render();
+}
+
+// --- import from ScanSnap Home ---
+
+const yesNo = (b) => (b ? T('import.yes') : T('import.no'));
+
+async function importRead() {
+  const msg = $('importMsg');
+  msg.classList.remove('err');
+  msg.textContent = T('import.reading');
+  $('importBtn').disabled = true;
+  let found;
+  try {
+    found = await invoke('import_read');
+  } catch (e) {
+    msg.textContent = errText(e);
+    msg.classList.add('err');
+    return;
+  } finally {
+    $('importBtn').disabled = false;
+  }
+  if (!found.length) { msg.textContent = T('import.none'); msg.classList.add('err'); return; }
+  msg.textContent = '';
+  ui.imported = found;
+  const body = $('imBody');
+  body.replaceChildren();
+  for (const { profile: p, notes } of found) {
+    const tr = document.createElement('tr');
+    const cells = [
+      p.name || T('import.no_name'),
+      p.folder,
+      T('profiles.dpi', { dpi: p.dpi }),
+      p.color === 'gray' ? T('common.gray') : T('common.color'),
+      p.duplex ? T('profiles.duplex') : T('profiles.simplex'),
+      p.format === 'jpeg' ? T('profiles.info_jpeg') : T('profiles.pdf'),
+      p.format === 'jpeg' ? '\u2013' : yesNo(p.ocr),
+    ];
+    cells.forEach((text, i) => {
+      const td = document.createElement('td');
+      td.textContent = text;
+      if (i === 0) td.className = 'pname';
+      if (i === 1) td.className = 'path';
+      tr.append(td);
+    });
+    body.append(tr);
+    if (notes.length) {
+      const nr = document.createElement('tr');
+      nr.className = 'notes';
+      const td = document.createElement('td');
+      td.colSpan = cells.length;
+      const ul = document.createElement('ul');
+      for (const n of notes) { const li = document.createElement('li'); li.textContent = n; ul.append(li); }
+      td.append(ul);
+      nr.append(td);
+      body.append(nr);
+    } else {
+      tr.className = 'last';
+    }
+  }
+  $('imError').hidden = true;
+  $('importDlg').hidden = false;
+  $('imReplace').focus();
+}
+
+function closeImport() {
+  ui.imported = null;
+  $('importDlg').hidden = true;
+}
+
+async function importApply(replace) {
+  if (!ui.imported) return;
+  const profiles = ui.imported.map((i) => i.profile);
+  try {
+    ui.settings = await invoke('import_apply', { profiles, replace });
+  } catch (e) {
+    $('imError').textContent = errText(e);
+    $('imError').hidden = false;
+    return;
+  }
+  closeImport();
+  note(replace ? T('import.done_replaced', { n: profiles.length }) : T('import.done_added', { n: profiles.length }));
+  await refreshName(false);
+  renderSettings();
+  render();
 }
 
 async function openSettings() {
@@ -796,10 +1036,6 @@ function wire() {
   $('name').oninput = () => { ui.nameTouched = true; render(); };
   $('name').onkeydown = (e) => { if (e.key === 'Enter') save(); };
   $('saveBtn').onclick = save;
-  $('setFolderBtn').onclick = async () => {
-    const f = await invoke('pick_folder');
-    if (f) await saveSettings({ folder: f });
-  };
   $('folder').onchange = async () => {
     const v = $('folder').value;
     if (v === OTHER_FOLDER) {
@@ -827,13 +1063,7 @@ function wire() {
   // settings
   $('toSettings').onclick = openSettings;
   $('back').onclick = () => { ui.view = 'main'; render(); };
-  $('pattern').oninput = () => { $('patternExample').textContent = T('settings.files.pattern_example', { name: example($('pattern').value) }); };
-  $('pattern').onchange = () => saveSettings({ name_pattern: $('pattern').value.trim() || DEFAULT_PATTERN }).then(() => refreshName(false));
   $('autostart').onchange = () => saveSettings({ autostart: $('autostart').checked });
-  $('crop').onchange = () => saveSettings({ crop: $('crop').checked });
-  $('autoRotate').onchange = () => saveSettings({ auto_rotate: $('autoRotate').checked });
-  $('setDropBlank').onchange = () => saveSettings({ drop_blank: $('setDropBlank').checked });
-  $('ocr').onchange = () => saveSettings({ ocr: $('ocr').checked });
   $('ocrMain').onchange = () => saveSettings({ ocr: $('ocrMain').checked });
   $('language').onchange = () => {
     // the window reloads in the new language: come back to the settings
@@ -865,6 +1095,25 @@ function wire() {
   $('rsOk').onclick = () => { if (ui.restore) backupImport(ui.restore.path, $('rsReplace').checked && !$('rsReplaceRow').hidden); };
   $('rsCancel').onclick = closeRestore;
   $('restore').onkeydown = (e) => { if (e.key === 'Escape') closeRestore(); };
+  // profiles
+  $('profileNew').onclick = () => {
+    const a = activeProfile() || {};
+    openEditor({ ...a, id: '', name: T('profiles.copy_name', { name: a.name || '' }).trim() });
+  };
+  $('peFolderBtn').onclick = async () => {
+    const f = await invoke('pick_folder');
+    if (f && ui.edit) { ui.edit.folder = f; renderEditor(); }
+  };
+  $('pePattern').oninput = renderEditor;
+  $('peSave').onclick = saveEditor;
+  $('peCancel').onclick = closeEditor;
+  $('peName').onkeydown = (e) => { if (e.key === 'Enter') saveEditor(); };
+  $('profEdit').onkeydown = (e) => { if (e.key === 'Escape') closeEditor(); };
+  $('importBtn').onclick = importRead;
+  $('imReplace').onclick = () => importApply(true);
+  $('imAdd').onclick = () => importApply(false);
+  $('imCancel').onclick = closeImport;
+  $('importDlg').onkeydown = (e) => { if (e.key === 'Escape') closeImport(); };
   $('repair').onclick = () => { ui.view = 'setup'; setupStep(1, setupStart()); render(); };
 
   // setup

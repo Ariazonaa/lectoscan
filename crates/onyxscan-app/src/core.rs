@@ -16,9 +16,11 @@ use onyxscan_proto::scsi::Side;
 use serde::Serialize;
 
 use crate::backup::{self, BackupFile, BackupInfo, IdentityPlan, ImportOutcome, ScannerEntry};
-use crate::files::{file_name, write_unique};
-use crate::i18n::{t, tf};
+use crate::files::{file_name_with, numbered_stems, write_unique};
+use crate::i18n::{self, Lang, t, tf};
 use crate::messages::net_error;
+use crate::profiles::{Format, Profile, new_id};
+use crate::scansnap_profiles::{self, ImportError, Imported, Note};
 use crate::settings::Settings;
 
 /// Where the app keeps its files (`settings.json`, `identity.json`, `scanner.json`, `backups/`).
@@ -153,6 +155,15 @@ pub struct Core {
     next_id: AtomicU64,
     /// When the network was last searched for a scanner that moved to another address.
     last_search: Mutex<Option<Instant>>,
+    /// ScanSnap Home profile file to import instead of the installed one (tests).
+    scansnap_file: Option<PathBuf>,
+}
+
+/// A ScanSnap Home profile offered for import, with what differs as text in the active language.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ImportView {
+    pub profile: Profile,
+    pub notes: Vec<String>,
 }
 
 /// How many recently used folders are offered.
@@ -195,7 +206,16 @@ impl Core {
     }
 
     fn build(dirs: AppDirs, fixed: Option<Endpoint>) -> Core {
-        let settings = Settings::load(&dirs.base);
+        let mut settings = Settings::load(&dirs.base);
+        if settings.ensure_profiles(
+            default_names(settings.language.resolve())
+                .each_ref()
+                .map(String::as_str),
+        ) && dirs.base.join("settings.json").is_file()
+        {
+            // an update from a version without profiles: keep the ids from now on
+            let _ = settings.save(&dirs.base);
+        }
         Core {
             dirs,
             fixed,
@@ -206,7 +226,15 @@ impl Core {
             pages: Mutex::new(BTreeMap::new()),
             next_id: AtomicU64::new(1),
             last_search: Mutex::new(None),
+            scansnap_file: None,
         }
+    }
+
+    /// Imports ScanSnap Home profiles from `file` instead of the installed ScanSnap Home (tests;
+    /// the file is only read).
+    pub fn with_scansnap_file(mut self, file: PathBuf) -> Core {
+        self.scansnap_file = Some(file);
+        self
     }
 
     /// The current settings.
@@ -246,13 +274,168 @@ impl Core {
             .clone()
     }
 
-    /// Checks and stores new settings.
-    pub fn set_settings(&self, s: Settings) -> Result<(), String> {
+    /// Checks and stores new settings. The scan values go into the active profile; settings
+    /// without profiles (an older backup) keep the current profiles.
+    pub fn set_settings(&self, mut s: Settings) -> Result<(), String> {
+        if s.profiles.is_empty() {
+            let now = self.settings();
+            s.profiles = now.profiles;
+            s.profile = now.profile;
+        }
+        if s.active().is_none() {
+            // keep the scan values, put them into the first profile
+            if let Some(first) = s.profiles.first() {
+                s.profile = first.id.clone();
+            }
+        }
+        s.sync_active();
+        self.store_settings(s)
+    }
+
+    fn store_settings(&self, s: Settings) -> Result<(), String> {
         check_settings(&s)?;
         s.save(&self.dirs.base)
             .map_err(|e| tf("error.settings_not_saved", &[("error", &e.to_string())]))?;
         *self.settings.lock().unwrap_or_else(|p| p.into_inner()) = s;
         Ok(())
+    }
+
+    /// Changes the settings with `f` and stores them; returns them.
+    fn change(
+        &self,
+        f: impl FnOnce(&mut Settings) -> Result<(), String>,
+    ) -> Result<Settings, String> {
+        let mut s = self.settings();
+        f(&mut s)?;
+        self.store_settings(s.clone())?;
+        Ok(s)
+    }
+
+    /// Makes the profile `id` the active one (the next scan and the panel's Scan button use it).
+    pub fn select_profile(&self, id: &str) -> Result<Settings, String> {
+        self.change(|s| {
+            if s.select(id) {
+                Ok(())
+            } else {
+                Err(t("profiles.gone"))
+            }
+        })
+    }
+
+    /// Stores `p`: replaces the profile with its id, or adds it at the end (with a new id) when
+    /// there is none. The active profile's changes reach the scan values at once.
+    pub fn save_profile(&self, mut p: Profile) -> Result<Settings, String> {
+        p.name = p.name.trim().to_owned();
+        if p.name.is_empty() {
+            return Err(t("profiles.name_missing"));
+        }
+        if p.name_pattern.trim().is_empty() {
+            p.name_pattern = Settings::default().name_pattern;
+        }
+        self.change(|s| {
+            match s
+                .profiles
+                .iter_mut()
+                .find(|q| !p.id.is_empty() && q.id == p.id)
+            {
+                Some(q) => *q = p.clone(),
+                None => {
+                    p.id = new_id();
+                    s.profiles.push(p.clone());
+                }
+            }
+            if s.profile == p.id {
+                s.select(&p.id);
+            }
+            Ok(())
+        })
+    }
+
+    /// Deletes the profile `id`; the last one is never deleted. When the active one goes, the
+    /// first becomes active.
+    pub fn delete_profile(&self, id: &str) -> Result<Settings, String> {
+        self.change(|s| {
+            if s.profiles.len() <= 1 {
+                return Err(t("profiles.last"));
+            }
+            let before = s.profiles.len();
+            s.profiles.retain(|p| p.id != id);
+            if s.profiles.len() == before {
+                return Err(t("profiles.gone"));
+            }
+            if s.active().is_none() {
+                let first = s.profiles[0].id.clone();
+                s.select(&first);
+            }
+            Ok(())
+        })
+    }
+
+    /// Moves the profile `id` one place up (`up`) or down; at the edge nothing changes.
+    pub fn move_profile(&self, id: &str, up: bool) -> Result<Settings, String> {
+        self.change(|s| {
+            let i = s
+                .profiles
+                .iter()
+                .position(|p| p.id == id)
+                .ok_or_else(|| t("profiles.gone"))?;
+            let j = if up { i.checked_sub(1) } else { Some(i + 1) };
+            if let Some(j) = j.filter(|j| *j < s.profiles.len()) {
+                s.profiles.swap(i, j);
+            }
+            Ok(())
+        })
+    }
+
+    /// Reads ScanSnap Home's profiles (only reads) and tells for each what differs, in the
+    /// active language.
+    pub fn read_scansnap_profiles(&self) -> Result<Vec<ImportView>, String> {
+        let found = match &self.scansnap_file {
+            Some(path) => std::fs::read_to_string(path)
+                .map_err(|source| ImportError::Read {
+                    path: path.clone(),
+                    source,
+                })
+                .and_then(|xml| scansnap_profiles::parse(&xml, None)),
+            None => scansnap_profiles::read_installed(),
+        };
+        // folders the import could not place lie below the built-in default folder: put them
+        // below the folder in use instead
+        let found =
+            found.map(|list| rebase(list, &Profile::default().folder, &self.settings().folder));
+        import_views(i18n::language(), found)
+    }
+
+    /// Takes over imported profiles: with `replace` they replace all profiles and the first
+    /// becomes active, else they are added after the existing ones. Every profile gets a new id.
+    pub fn apply_import(&self, profiles: Vec<Profile>, replace: bool) -> Result<Settings, String> {
+        if profiles.is_empty() {
+            return Err(t("import.none"));
+        }
+        let fallback = Settings::default().name_pattern;
+        let list: Vec<Profile> = profiles
+            .into_iter()
+            .map(|mut p| {
+                p.id = new_id();
+                if p.name.trim().is_empty() {
+                    p.name = t("import.no_name");
+                }
+                if p.name_pattern.trim().is_empty() {
+                    p.name_pattern = fallback.clone();
+                }
+                p
+            })
+            .collect();
+        self.change(|s| {
+            if replace {
+                let first = list[0].id.clone();
+                s.profiles = list;
+                s.select(&first);
+            } else {
+                s.profiles.extend(list);
+            }
+            Ok(())
+        })
     }
 
     /// Whether this PC has an identity (is paired).
@@ -520,20 +703,27 @@ impl Core {
         }
     }
 
-    /// The file name the next PDF would get (`name` empty → from the pattern).
+    /// The file name the next scan would get (`name` empty → from the pattern); `{nr}` counts
+    /// past the files of the active profile's format already in its folder.
     pub fn suggested_name(&self) -> String {
         let s = self.settings();
         let t = now_local();
-        file_name(
-            &s.name_pattern,
-            (t.year(), t.month().into(), t.day(), t.hour(), t.minute()),
-            &s.folder,
-        )
+        let now = (t.year(), t.month().into(), t.day(), t.hour(), t.minute());
+        let dir = &s.folder;
+        match s.format() {
+            Format::Pdf => file_name_with(&s.name_pattern, now, |n| {
+                dir.join(format!("{n}.pdf")).exists()
+            }),
+            Format::Jpeg => file_name_with(&s.name_pattern, now, |n| {
+                dir.join(format!("{n}.jpg")).exists() || dir.join(format!("{n}_01.jpg")).exists()
+            }),
+        }
     }
 
-    /// Writes the pages in `order` (id, clockwise rotation) as one PDF into the default folder.
-    /// With text recognition switched on, each page gets an invisible text layer (read off the
-    /// async threads, as turned for the PDF); pages that cannot be read, or a system without
+    /// Writes the pages in `order` (id, clockwise rotation) into the active profile's folder, as
+    /// its format says: one PDF, or one JPEG per page (see [`save_pdf_in`](Self::save_pdf_in)).
+    /// With text recognition switched on, each PDF page gets an invisible text layer (read off
+    /// the async threads, as turned for the PDF); pages that cannot be read, or a system without
     /// text recognition, give pages without text. Never overwrites; on failure the pages stay
     /// so saving can be retried.
     pub async fn save_pdf(
@@ -546,7 +736,8 @@ impl Core {
     }
 
     /// Like [`save_pdf`](Self::save_pdf) into `folder`; the folder is then remembered among the
-    /// last used ones.
+    /// last used ones. JPEG: one file per page in `order`, named by
+    /// [`numbered_stems`](crate::files::numbered_stems); returns the first file.
     pub async fn save_pdf_in(
         &self,
         order: &[(u64, u16)],
@@ -557,8 +748,13 @@ impl Core {
             Some(n) => n.to_owned(),
             None => self.suggested_name(),
         };
+        let format = self.settings().format();
+        let ext = match format {
+            Format::Pdf => "pdf",
+            Format::Jpeg => "jpg",
+        };
         let name = name
-            .strip_suffix(".pdf")
+            .strip_suffix(&format!(".{ext}"))
             .unwrap_or(&name)
             .replace(['<', '>', ':', '"', '/', '\\', '|', '?', '*'], "_");
         let pages: Vec<(StoredPage, u16)> = {
@@ -572,12 +768,28 @@ impl Core {
                 })
                 .collect::<Result<_, _>>()?
         };
-        let ocr = self.settings().ocr;
-        let bytes = tokio::task::spawn_blocking(move || build_pdf(&pages, ocr))
-            .await
-            .map_err(|e| tf("error.pdf_failed", &[("error", &e.to_string())]))??;
-        let path =
-            write_unique(folder, &name, "pdf", &bytes).map_err(|e| save_error(folder, &e))?;
+        let path = match format {
+            Format::Pdf => {
+                let ocr = self.settings().ocr;
+                let bytes = tokio::task::spawn_blocking(move || build_pdf(&pages, ocr))
+                    .await
+                    .map_err(|e| tf("error.pdf_failed", &[("error", &e.to_string())]))??;
+                write_unique(folder, &name, "pdf", &bytes).map_err(|e| save_error(folder, &e))?
+            }
+            Format::Jpeg => {
+                let files = tokio::task::spawn_blocking(move || build_jpegs(&pages))
+                    .await
+                    .map_err(|e| tf("error.jpeg_failed", &[("error", &e.to_string())]))??;
+                let stems = numbered_stems(&name, files.len());
+                let mut first = None;
+                for (stem, bytes) in stems.iter().zip(&files) {
+                    let path = write_unique(folder, stem, "jpg", bytes)
+                        .map_err(|e| save_error(folder, &e))?;
+                    first.get_or_insert(path);
+                }
+                first.ok_or_else(|| t("error.page_gone"))?
+            }
+        };
         self.remember_folder(folder);
         Ok(path)
     }
@@ -815,10 +1027,105 @@ fn selected_without_profile(list: &serde_json::Value, host_hex: &str) -> bool {
 
 /// Settings the app can work with (the scanner knows 150, 300 and 600 dpi).
 fn check_settings(s: &Settings) -> Result<(), String> {
-    if !matches!(s.dpi, 150 | 300 | 600) {
-        return Err(tf("error.dpi", &[("dpi", &s.dpi.to_string())]));
+    for dpi in std::iter::once(s.dpi).chain(s.profiles.iter().map(|p| p.dpi)) {
+        if !matches!(dpi, 150 | 300 | 600) {
+            return Err(tf("error.dpi", &[("dpi", &dpi.to_string())]));
+        }
     }
     Ok(())
+}
+
+/// The names of the first profiles in `lang` (see [`crate::profiles::defaults_from`]).
+pub fn default_names(lang: Lang) -> [String; 4] {
+    [
+        i18n::text(lang, "profile.document"),
+        i18n::text(lang, "profile.gray"),
+        i18n::text(lang, "profile.photo"),
+        i18n::text(lang, "profile.simplex"),
+    ]
+}
+
+/// Moves the folders the import placed below the default folder `from` (it found no folder of
+/// its own for them) to the same place below `to`. Folders from ScanSnap Home stay as they are.
+fn rebase(mut list: Vec<Imported>, from: &Path, to: &Path) -> Vec<Imported> {
+    for i in &mut list {
+        let placed = i
+            .notes
+            .iter()
+            .any(|n| matches!(n, Note::HomeFolderUnknown | Note::DestinationNotFolder));
+        if !placed {
+            continue;
+        }
+        if let Ok(rest) = i.profile.folder.strip_prefix(from) {
+            i.profile.folder = to.join(rest);
+        }
+    }
+    list
+}
+
+/// ScanSnap Home's profiles as offered for import, with their notes in `lang`, or why they could
+/// not be read.
+pub fn import_views(
+    lang: Lang,
+    found: Result<Vec<Imported>, ImportError>,
+) -> Result<Vec<ImportView>, String> {
+    match found {
+        Ok(list) => Ok(list
+            .into_iter()
+            .map(|i| ImportView {
+                notes: i.notes.iter().map(|n| note_text(lang, n)).collect(),
+                profile: i.profile,
+            })
+            .collect()),
+        Err(ImportError::NotInstalled) => Err(i18n::text(lang, "import.not_found")),
+        Err(ImportError::Read { path, source }) => Err(i18n::text_f(
+            lang,
+            "import.unreadable",
+            &[
+                ("path", &path.display().to_string()),
+                ("error", &source.to_string()),
+            ],
+        )),
+        Err(e) => Err(i18n::text_f(
+            lang,
+            "import.broken",
+            &[("error", &e.to_string())],
+        )),
+    }
+}
+
+/// What differs from ScanSnap Home, as a sentence in `lang`.
+pub fn note_text(lang: Lang, note: &Note) -> String {
+    use crate::i18n::{text, text_f};
+    match note {
+        Note::MissingName => text(lang, "import.note.missing_name"),
+        Note::AutoColorAsColor => text(lang, "import.note.auto_color_as_color"),
+        Note::GrayUnverified => text(lang, "import.note.gray_unverified"),
+        Note::BlackWhiteAsGray => text(lang, "import.note.black_white_as_gray"),
+        Note::UnknownColorMode { code } => {
+            text_f(lang, "import.note.unknown_color_mode", &[("code", code)])
+        }
+        Note::AutoResolution => text(lang, "import.note.auto_resolution"),
+        Note::ResolutionRounded { from, to } => text_f(
+            lang,
+            "import.note.resolution_rounded",
+            &[("from", &from.to_string()), ("to", &to.to_string())],
+        ),
+        Note::CardOrReceipt { doc_type } => {
+            if doc_type == "card" {
+                text(lang, "import.note.card")
+            } else {
+                text(lang, "import.note.receipt")
+            }
+        }
+        Note::DestinationNotFolder => text(lang, "import.note.destination_not_folder"),
+        Note::HomeFolderUnknown => text(lang, "import.note.home_folder_unknown"),
+        Note::AutomaticFileName => text(lang, "import.note.automatic_file_name"),
+        Note::FileNameApproximate => text(lang, "import.note.file_name_approximate"),
+        Note::UnknownFormat { code } => {
+            text_f(lang, "import.note.unknown_format", &[("code", code)])
+        }
+    }
 }
 
 /// A plain message for a failed save into `folder`.
@@ -867,6 +1174,17 @@ fn build_pdf(pages: &[(StoredPage, u16)], ocr: bool) -> Result<Vec<u8>, String> 
         })
         .collect();
     write_pdf(&pdf_pages).map_err(|e| tf("error.pdf_failed", &[("error", &e.to_string())]))
+}
+
+/// Each page as a JPEG turned upright (unturned pages are written as scanned).
+fn build_jpegs(pages: &[(StoredPage, u16)]) -> Result<Vec<Vec<u8>>, String> {
+    pages
+        .iter()
+        .map(|(p, turn)| {
+            onyxscan_doc::page::turned_jpeg(&p.jpeg, *turn)
+                .map_err(|e| tf("error.jpeg_failed", &[("error", &e.to_string())]))
+        })
+        .collect()
 }
 
 /// The text of each page as turned for the PDF, one thread per processor core (at most four:

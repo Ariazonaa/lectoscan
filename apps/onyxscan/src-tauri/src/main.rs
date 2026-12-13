@@ -21,9 +21,10 @@ use std::time::Duration;
 
 use onyxscan_app::backup::{BackupInfo, ImportOutcome};
 use onyxscan_app::core::{
-    AppDirs, Connection, Core, PairOutcome, ScanResult, connection_message, save_order,
+    AppDirs, Connection, Core, ImportView, PairOutcome, ScanResult, connection_message, save_order,
 };
 use onyxscan_app::i18n::{self as texts, t, tf};
+use onyxscan_app::profiles::{Format, Profile};
 use onyxscan_app::scansnap_home;
 use onyxscan_app::settings::{AfterButton, Language, Settings};
 use onyxscan_net::Trigger;
@@ -64,6 +65,9 @@ struct QuickView {
     result: ScanResult,
     name: String,
     folder: String,
+    /// Name of the profile the scan was made with (its folder and format are used for saving).
+    profile: String,
+    format: Format,
     /// Path of the saved PDF when the button is set to save directly.
     saved: Option<String>,
     /// Saving runs: closing the window then must not hand the pages to the main window.
@@ -257,6 +261,8 @@ async fn on_button(app: &AppHandle) {
             let view = QuickView {
                 name: core.suggested_name(),
                 folder: s.folder.display().to_string(),
+                profile: s.active().map(|p| p.name.clone()).unwrap_or_default(),
+                format: s.format(),
                 result,
                 saved,
                 saving: false,
@@ -362,6 +368,49 @@ fn settings_set(app: AppHandle, st: State<'_, AppState>, settings: Settings) -> 
     st.core.set_settings(settings)?;
     apply_language(&app, language);
     set_autostart(&app, want)
+}
+
+/// Makes the profile `id` the active one; returns the settings.
+#[tauri::command]
+fn profile_select(st: State<'_, AppState>, id: String) -> Result<Settings, String> {
+    st.core.select_profile(&id)
+}
+
+/// Stores a profile (a new one when its id is empty or unknown); returns the settings.
+#[tauri::command]
+fn profile_save(st: State<'_, AppState>, profile: Profile) -> Result<Settings, String> {
+    st.core.save_profile(profile)
+}
+
+/// Deletes a profile (never the last one); returns the settings.
+#[tauri::command]
+fn profile_delete(st: State<'_, AppState>, id: String) -> Result<Settings, String> {
+    st.core.delete_profile(&id)
+}
+
+/// Moves a profile one place up or down; returns the settings.
+#[tauri::command]
+fn profile_move(st: State<'_, AppState>, id: String, up: bool) -> Result<Settings, String> {
+    st.core.move_profile(&id, up)
+}
+
+/// ScanSnap Home's profiles with what differs (read only, ScanSnap Home's files stay as they are).
+#[tauri::command]
+async fn import_read(st: State<'_, AppState>) -> Result<Vec<ImportView>, String> {
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.read_scansnap_profiles())
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Takes over the confirmed profiles: replacing all or adding to them; returns the settings.
+#[tauri::command]
+fn import_apply(
+    st: State<'_, AppState>,
+    profiles: Vec<Profile>,
+    replace: bool,
+) -> Result<Settings, String> {
+    st.core.apply_import(profiles, replace)
 }
 
 /// The window texts in the active language.
@@ -955,12 +1004,18 @@ fn main() {
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default();
     #[cfg(feature = "fake")]
-    let core = match dev::start() {
-        Some((ep, d)) => {
-            builder = builder.manage(d);
-            Arc::new(Core::with_endpoint(AppDirs::standard(), ep))
+    let core = {
+        let core = match dev::start() {
+            Some((ep, d)) => {
+                builder = builder.manage(d);
+                Core::with_endpoint(AppDirs::standard(), ep)
+            }
+            None => Core::new(AppDirs::standard()),
+        };
+        match dev::scansnap_profiles_file() {
+            Some(file) => Arc::new(core.with_scansnap_file(file)),
+            None => Arc::new(core),
         }
-        None => Arc::new(Core::new(AppDirs::standard())),
     };
     #[cfg(not(feature = "fake"))]
     let core = Arc::new(Core::new(AppDirs::standard()));
@@ -1034,6 +1089,12 @@ fn main() {
             suggested_name,
             settings_get,
             settings_set,
+            profile_select,
+            profile_save,
+            profile_delete,
+            profile_move,
+            import_read,
+            import_apply,
             i18n,
             scanner_ip,
             set_scanner_ip,

@@ -65,6 +65,15 @@ fn custom(dir: &Path) -> Settings {
     }
 }
 
+/// The settings without the profiles (whose ids differ per PC).
+fn flat(s: &Settings) -> Settings {
+    Settings {
+        profiles: Vec::new(),
+        profile: String::new(),
+        ..s.clone()
+    }
+}
+
 fn identity_of(core_dir: &Path) -> Identity {
     Identity::load(core_dir.join("app").join("identity.json")).unwrap()
 }
@@ -93,7 +102,9 @@ fn backup_moves_identity_settings_and_address_to_a_new_pc() {
     let info = new.read_backup(&file).unwrap();
     assert_eq!(info.kind, "sicherung");
     assert_eq!(info.identity, IdentityPlan::Take);
-    assert_eq!(info.settings.as_ref(), Some(&custom(&old_dir)));
+    // the backup carries the profiles too
+    assert_eq!(info.settings.as_ref(), Some(&old.settings()));
+    assert_eq!(info.settings.as_ref().map(flat), Some(custom(&old_dir)));
     assert!(info.settings_differ);
     assert!(!info.folder_missing);
     assert!(info.scanner);
@@ -104,13 +115,13 @@ fn backup_moves_identity_settings_and_address_to_a_new_pc() {
     assert!(done.scanner_set);
     assert!(new.has_identity());
     assert_eq!(identity_of(&new_dir), identity_of(&old_dir));
-    assert_eq!(new.settings(), custom(&old_dir));
+    assert_eq!(new.settings(), old.settings());
     assert_eq!(new.scanner_ip(), Some(Ipv4Addr::new(192, 0, 2, 7)));
     // also after a restart
     let again = Core::new(AppDirs {
         base: new_dir.join("app"),
     });
-    assert_eq!(again.settings(), custom(&old_dir));
+    assert_eq!(again.settings(), old.settings());
     let _ = std::fs::remove_dir_all(&old_dir);
     let _ = std::fs::remove_dir_all(&new_dir);
 }
@@ -175,7 +186,7 @@ fn settings_are_only_replaced_when_confirmed() {
         !done.scanner_set,
         "a remembered address stays without confirmation"
     );
-    assert_eq!(new.settings(), mine);
+    assert_eq!(flat(&new.settings()), mine);
     assert_eq!(new.scanner_ip(), Some(Ipv4Addr::new(192, 0, 2, 9)));
 
     // without a remembered address the backup's one is taken anyway

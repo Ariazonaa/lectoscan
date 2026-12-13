@@ -93,8 +93,12 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .tools .keep { min-width: 140px; }
 .frame img.gone { opacity: .35; }
 
-.bar { align-self: center; max-width: 100%; padding: 8px; border: 1px solid var(--line2); border-radius: 34px; background: var(--panel); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; flex: none; }
-.prof { min-height: 52px; padding: 4px 18px; border: 0; border-radius: 26px; background: transparent; color: var(--muted); display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.bar { align-self: center; max-width: 100%; min-width: 0; padding: 8px; border: 1px solid var(--line2); border-radius: 34px; background: var(--panel); display: flex; justify-content: center; align-items: center; gap: 6px; flex: none; }
+.bar .primary { flex: none; }
+/* many profiles: the row scrolls sideways instead of pushing the page */
+.profiles { min-width: 0; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--field) transparent; border-radius: 26px; }
+.prof { flex: none; min-height: 52px; padding: 4px 18px; border: 0; border-radius: 26px; background: transparent; color: var(--muted); display: flex; flex-direction: column; align-items: center; justify-content: center; white-space: nowrap; }
+.prof:hover { color: #ffffff; }
 .prof b { font-weight: 500; }
 .prof small { font-size: 13px; color: var(--muted); }
 .prof.on { background: var(--line); color: #ffffff; }
@@ -139,6 +143,37 @@ select.input option { background: #000; color: var(--text); }
 .check { min-height: 44px; display: flex; align-items: center; gap: 12px; cursor: pointer; }
 .note { margin-top: 8px; font-size: 13px; color: var(--muted); min-height: 18px; }
 .err { color: var(--bad); overflow-wrap: anywhere; }
+
+/* profiles */
+.grid .wide { grid-column: 1 / -1; }
+.plist { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.prow { min-height: 56px; padding: 6px 8px 6px 16px; border: 1px solid var(--line2); border-radius: 16px; display: flex; align-items: center; gap: 8px; }
+.prow.on { border-color: var(--accent); }
+.prow .pname { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.prow .pname strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prow .pname small { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prow .tag { margin-left: 8px; font-size: 12px; font-weight: 500; color: #c7d7ff; }
+.prow .pill { min-height: 40px; padding: 0 14px; }
+.prow .arrow { min-width: 40px; padding: 0; font-size: 16px; }
+.dialog.wide { width: min(940px, 100%); }
+.pe { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 14px 28px; }
+.pecol { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.pechecks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); column-gap: 28px; }
+.check.off { opacity: .4; cursor: not-allowed; }
+.seg { display: flex; flex-wrap: wrap; gap: 6px; }
+.seg button { min-height: 40px; padding: 0 16px; border: 1px solid var(--line2); border-radius: 20px; background: transparent; color: var(--muted); }
+.seg button:hover { color: #ffffff; }
+.seg button.on { border-color: var(--accent); color: #ffffff; }
+.tablewrap { overflow: auto; max-height: 52vh; border: 1px solid var(--line); border-radius: 16px; }
+.itable { width: 100%; border-collapse: collapse; font-size: 13px; }
+.itable th { position: sticky; top: 0; background: var(--card); text-align: left; font-weight: 500; color: var(--muted); padding: 10px 12px; border-bottom: 1px solid var(--line2); }
+.itable td { padding: 10px 12px 4px; vertical-align: top; white-space: nowrap; }
+.itable td.pname { font-weight: 600; font-size: 14px; white-space: normal; min-width: 120px; }
+.itable td.path { white-space: normal; overflow-wrap: anywhere; min-width: 200px; }
+.itable tr.notes td { white-space: normal; }
+.itable tr.notes td { padding: 0 12px 10px; color: var(--dim); border-bottom: 1px solid var(--line); }
+.itable tr.notes ul { margin: 0; padding-left: 18px; }
+.itable tr.last td { padding-bottom: 10px; border-bottom: 1px solid var(--line); }
 
 /* setup */
 .setup { display: flex; align-items: center; justify-content: center; padding: 24px; }
