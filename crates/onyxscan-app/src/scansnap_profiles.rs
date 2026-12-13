@@ -37,7 +37,7 @@ pub enum Note {
     UnknownColorMode { code: String },
     /// ScanSnap Home picks the resolution itself; the profile uses 300 dpi.
     AutoResolution,
-    /// A resolution Onyxscan does not offer, rounded to the nearest of 150, 300 and 600 dpi.
+    /// A resolution Onyxscan does not offer, rounded up to the next of 150, 300 and 600 dpi.
     ResolutionRounded { from: u32, to: u16 },
     /// Reading cards or receipts (`doc_type` is `card` or `receipt`) is not available; the
     /// profile scans plain pages.
@@ -276,12 +276,13 @@ fn convert(node: Node, home_folder: Option<&Path>) -> Imported {
     Imported { profile: p, notes }
 }
 
-/// The nearest resolution Onyxscan offers; halfway rounds up.
+/// The next resolution Onyxscan offers at or above `dpi` (never less sharp than in ScanSnap
+/// Home), at most 600.
 fn nearest_dpi(dpi: u32) -> u16 {
-    [600u16, 300, 150]
+    [150u16, 300, 600]
         .into_iter()
-        .min_by_key(|&d| dpi.abs_diff(u32::from(d)))
-        .unwrap_or(300)
+        .find(|&d| u32::from(d) >= dpi)
+        .unwrap_or(600)
 }
 
 /// Whether a folder from the profile file is absolute: a drive (`D:\`), a network path
@@ -626,18 +627,18 @@ mod tests {
         assert_eq!(dpi("300"), (300, vec![]));
         assert_eq!(dpi("600"), (600, vec![]));
         assert_eq!(dpi("0"), (300, vec![Note::AutoResolution]));
+        // rounded up: never less sharp than in ScanSnap Home
         assert_eq!(
             dpi("200"),
-            (150, vec![Note::ResolutionRounded { from: 200, to: 150 }])
+            (300, vec![Note::ResolutionRounded { from: 200, to: 300 }])
         );
         assert_eq!(
             dpi("400"),
-            (300, vec![Note::ResolutionRounded { from: 400, to: 300 }])
+            (600, vec![Note::ResolutionRounded { from: 400, to: 600 }])
         );
-        // halfway rounds up
         assert_eq!(
-            dpi("450"),
-            (600, vec![Note::ResolutionRounded { from: 450, to: 600 }])
+            dpi("100"),
+            (150, vec![Note::ResolutionRounded { from: 100, to: 150 }])
         );
         assert_eq!(
             dpi("1200"),
@@ -829,8 +830,8 @@ mod tests {
 
     #[test]
     fn notes_carry_their_kind_for_the_user_interface() {
-        let json = serde_json::to_string(&Note::ResolutionRounded { from: 200, to: 150 }).unwrap();
-        assert_eq!(json, r#"{"kind":"resolution_rounded","from":200,"to":150}"#);
+        let json = serde_json::to_string(&Note::ResolutionRounded { from: 200, to: 300 }).unwrap();
+        assert_eq!(json, r#"{"kind":"resolution_rounded","from":200,"to":300}"#);
         let json = serde_json::to_string(&Note::AutoColorAsColor).unwrap();
         assert_eq!(json, r#"{"kind":"auto_color_as_color"}"#);
     }
