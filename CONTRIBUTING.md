@@ -9,7 +9,8 @@ used.
 ## Ways to help
 
 - **Report a bug** — open an issue with what you did, what you expected, what happened, your
-  scanner model and firmware, Onyxscan version and operating system.
+  scanner model and firmware, Onyxscan version and operating system. Attach the diagnostics file
+  (Settings, "Save diagnostics"): it holds these and the app's log, without private data.
 - **Test with your scanner** — especially models other than the iX1600 (see below).
 - **Translate** the user interface — one language file per language, sent as a pull request.
 - **Code, tests, documentation** — look for issues labelled `good first issue` if you are new.

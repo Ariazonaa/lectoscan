@@ -24,6 +24,7 @@ use onyxscan_app::core::{
     AppDirs, Connection, Core, ImportView, MissingOcrLanguage, PairOutcome, ScanResult,
     connection_message, missing_ocr_languages, save_order,
 };
+use onyxscan_app::diag::{self, Environment, Log};
 use onyxscan_app::i18n::{self as texts, t, tf};
 use onyxscan_app::profiles::{Format, Profile};
 use onyxscan_app::scansnap_home;
@@ -67,14 +68,33 @@ struct QuickView {
     result: ScanResult,
     name: String,
     folder: String,
-    /// Name of the profile the scan was made with (its folder and format are used for saving).
+    /// Name of the profile the scan was made with (its folder, name pattern, format and
+    /// processing are used for saving, whatever the main window chooses meanwhile).
     profile: String,
     format: Format,
+    /// The profile's text recognition (PDF only).
+    ocr: bool,
+    /// The profile leaves blank pages out.
+    drop_blank: bool,
+    /// Set when the scan's profile was deleted: saving uses the active one and says so.
+    note: Option<String>,
     /// Path of the saved PDF when the button is set to save directly.
     saved: Option<String>,
     /// Saving runs: closing the window then must not hand the pages to the main window.
     #[serde(skip)]
     saving: bool,
+}
+
+impl QuickView {
+    /// Shows the profile `p` the pages are saved with; `gone`: the scan's own was deleted.
+    fn show_profile(&mut self, p: &Profile, gone: bool) {
+        self.profile = p.name.clone();
+        self.folder = p.folder.display().to_string();
+        self.format = p.format;
+        self.ocr = p.ocr;
+        self.drop_blank = p.drop_blank;
+        self.note = gone.then(|| tf("quick.profile_gone", &[("profile", &p.name)]));
+    }
 }
 
 struct AppState {
@@ -240,6 +260,9 @@ async fn on_button(app: &AppHandle) {
             show_main(app);
         }
         AfterButton::SmallWindow | AfterButton::SaveDirectly => {
+            // the profile the scan was made with, even when the main window chose another one
+            // meanwhile; the active one only when it was deleted
+            let (profile, gone) = core.bound_profile(&result.profile);
             let mut saved = None;
             let mut result = result;
             if s.after_button == AfterButton::SaveDirectly
@@ -247,9 +270,9 @@ async fn on_button(app: &AppHandle) {
                 && !result.pages.is_empty()
             {
                 // blank back sides stay out, as in the windows
-                let order = save_order(&result.pages, s.drop_blank);
+                let order = save_order(&result.pages, profile.drop_blank);
                 set_saving(app, true);
-                let saved_to = core.save_pdf(&order, None).await;
+                let saved_to = core.save_as(&order, None, &profile).await;
                 set_saving(app, false);
                 match saved_to {
                     Ok(path) => {
@@ -260,15 +283,19 @@ async fn on_button(app: &AppHandle) {
                     Err(e) => result.error = Some(e),
                 }
             }
-            let view = QuickView {
-                name: core.suggested_name(),
-                folder: s.folder.display().to_string(),
-                profile: s.active().map(|p| p.name.clone()).unwrap_or_default(),
-                format: s.format(),
+            let mut view = QuickView {
+                name: core.suggested_name_for(&profile),
+                folder: String::new(),
+                profile: String::new(),
+                format: profile.format,
+                ocr: profile.ocr,
+                drop_blank: profile.drop_blank,
+                note: None,
                 result,
                 saved,
                 saving: false,
             };
+            view.show_profile(&profile, gone);
             // A second button scan while the small window is open: keep the earlier pages too.
             {
                 let st = app.state::<AppState>();
@@ -703,6 +730,50 @@ async fn backup_import(
     Ok(done)
 }
 
+/// The web view the windows run in, for the diagnostics.
+fn webview_name() -> Option<String> {
+    let v = tauri::webview_version().ok()?;
+    let engine = if cfg!(windows) {
+        "WebView2"
+    } else {
+        "WebKitGTK"
+    };
+    Some(format!("{engine} {v}"))
+}
+
+/// Asks where to store the diagnostics (version, system, scanner, settings without folders
+/// and identity, the redacted log) and writes them. `None` if the dialog was cancelled.
+#[tauri::command]
+async fn diag_save(
+    app: AppHandle,
+    st: State<'_, AppState>,
+    path: Option<String>,
+) -> Result<Option<String>, String> {
+    let path = match test_path(path) {
+        Some(p) => p,
+        None => {
+            let picked = app
+                .dialog()
+                .file()
+                .set_title(t("dialog.diag_save"))
+                .set_file_name(tf("dialog.diag_file_name", &[("date", &diag::today())]))
+                .add_filter(t("dialog.diag_filter"), &["txt"])
+                .blocking_save_file();
+            let Some(file) = picked else { return Ok(None) };
+            file.into_path().map_err(|e| e.to_string())?
+        }
+    };
+    let env = Environment {
+        os: diag::os_description(),
+        webview: webview_name(),
+    };
+    let text = st.core.diagnostics(&env);
+    std::fs::write(&path, text)
+        .map_err(|e| tf("diag.not_written", &[("error", &e.to_string())]))?;
+    st.core.log().info("diagnostics saved");
+    Ok(Some(path.display().to_string()))
+}
+
 /// Asks for a folder. `None` if cancelled.
 #[tauri::command]
 async fn pick_folder(app: AppHandle) -> Result<Option<String>, String> {
@@ -716,15 +787,31 @@ async fn pick_folder(app: AppHandle) -> Result<Option<String>, String> {
         .map(|p| p.display().to_string()))
 }
 
+/// The small window's pages with the profile they are saved with, as it stands now (it may have
+/// been edited or deleted since the scan).
 #[tauri::command]
 fn quick_get(st: State<'_, AppState>) -> Option<QuickView> {
-    lock(&st.quick).clone()
+    let mut q = lock(&st.quick).clone()?;
+    if q.saved.is_none() {
+        let (p, gone) = st.core.bound_profile(&q.result.profile);
+        q.show_profile(&p, gone);
+    }
+    Some(q)
 }
 
-/// Saves the pages of the small window as one PDF (without blank pages, if so set).
+/// Where the small window saved, and why with another profile than the scan's, if so.
+#[derive(Serialize)]
+struct QuickSaved {
+    path: String,
+    note: Option<String>,
+}
+
+/// Saves the pages of the small window with the profile of their scan: its folder, name
+/// pattern, format and processing (without blank pages, if so set). When that profile was
+/// deleted, with the active one, and the answer says so.
 #[tauri::command]
-async fn quick_save(st: State<'_, AppState>, name: String) -> Result<String, String> {
-    let (order, ids) = {
+async fn quick_save(st: State<'_, AppState>, name: String) -> Result<QuickSaved, String> {
+    let (order, ids, profile, gone) = {
         let mut q = lock(&st.quick);
         let Some(view) = q.as_mut() else {
             return Err(t("quick.nothing_to_save"));
@@ -733,12 +820,18 @@ async fn quick_save(st: State<'_, AppState>, name: String) -> Result<String, Str
             return Err(t("quick.already_saving"));
         }
         view.saving = true;
-        let order = save_order(&view.result.pages, st.core.settings().drop_blank);
+        let (profile, gone) = st.core.bound_profile(&view.result.profile);
+        let order = save_order(&view.result.pages, profile.drop_blank);
         // blank pages left out are discarded with the rest
         let ids: Vec<u64> = view.result.pages.iter().map(|p| p.id).collect();
-        (order, ids)
+        (order, ids, profile, gone)
     };
-    let saved = st.core.save_pdf(&order, Some(&name)).await;
+    if gone {
+        st.core
+            .log()
+            .warn("small window: the scan's profile was deleted, saving with the active one");
+    }
+    let saved = st.core.save_as(&order, Some(&name), &profile).await;
     let mut q = lock(&st.quick);
     if let Some(view) = q.as_mut() {
         view.saving = false;
@@ -749,7 +842,10 @@ async fn quick_save(st: State<'_, AppState>, name: String) -> Result<String, Str
     if let Some(view) = q.as_mut() {
         view.saved = Some(shown.clone());
     }
-    Ok(shown)
+    Ok(QuickSaved {
+        path: shown,
+        note: gone.then(|| tf("quick.saved_with", &[("profile", &profile.name)])),
+    })
 }
 
 /// Hands the pages to the main window for checking.
@@ -826,10 +922,23 @@ fn update_known(app: AppHandle) -> UpdateInfo {
     updater::known(&app)
 }
 
+/// Writes the result of looking for an update into the log.
+fn log_update_check(log: &Log, r: &Result<UpdateInfo, String>) {
+    match r {
+        Ok(UpdateInfo {
+            version: Some(v), ..
+        }) => log.info(format!("update check: version {v} is available")),
+        Ok(_) => log.info("update check: up to date"),
+        Err(e) => log.warn(format!("update check failed: {e}")),
+    }
+}
+
 /// Asks the server now.
 #[tauri::command]
 async fn update_check(app: AppHandle) -> Result<UpdateInfo, String> {
-    let info = updater::check(&app).await?;
+    let r = updater::check(&app).await;
+    log_update_check(app.state::<AppState>().core.log(), &r);
+    let info = r?;
     if info.version.is_some() {
         announce_update(&app, &info);
     }
@@ -842,9 +951,13 @@ async fn update_install(app: AppHandle) -> Result<(), String> {
     update_blocked(&app)?;
     let core = app.state::<AppState>().core.clone();
     let again = app.clone();
-    updater::install(
+    core.log().info("update: downloading");
+    let done = updater::install(
         &app,
         |version| {
+            core.log().info(format!(
+                "update: replacing version {version}, files backed up"
+            ));
             core.backup_before_update(version)?;
             core.mark_update(version)
         },
@@ -853,7 +966,11 @@ async fn update_install(app: AppHandle) -> Result<(), String> {
         },
         move || update_blocked(&again),
     )
-    .await
+    .await;
+    if let Err(e) = &done {
+        core.log().error(format!("update failed: {e}"));
+    }
+    done
 }
 
 /// The window has shown that Onyxscan was updated.
@@ -1063,6 +1180,18 @@ fn main() {
     };
     #[cfg(not(feature = "fake"))]
     let core = Arc::new(Core::new(AppDirs::standard()));
+    diag::install_panic_hook(core.log().clone());
+    core.log().info(format!(
+        "Onyxscan {} started{}{} on {}",
+        env!("CARGO_PKG_VERSION"),
+        if from_autostart { " by autostart" } else { "" },
+        if cfg!(feature = "fake") {
+            " (build with the test scanner)"
+        } else {
+            ""
+        },
+        diag::os_description()
+    ));
     texts::set_language(core.settings().language.resolve());
     builder
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -1108,6 +1237,7 @@ fn main() {
             updater::check_in_background(
                 app.handle().clone(),
                 |app| app.state::<AppState>().core.settings().update_check,
+                |app, r| log_update_check(app.state::<AppState>().core.log(), r),
                 announce_update,
             );
             Ok(())
@@ -1163,6 +1293,7 @@ fn main() {
             backup_save,
             backup_pick,
             backup_import,
+            diag_save,
             pick_folder,
             quick_get,
             quick_save,

@@ -10,7 +10,7 @@ use onyxscan_proto::control::{
 };
 use onyxscan_proto::frame::client_frame;
 use onyxscan_proto::probe::probe;
-use onyxscan_proto::scsi::{Sense, Side, cdb, parse_sense};
+use onyxscan_proto::scsi::{Inquiry, Sense, Side, cdb, parse_inquiry, parse_sense};
 use onyxscan_proto::{ScanSettings, Status};
 use tokio::net::UdpSocket;
 use tokio::task::JoinHandle;
@@ -73,6 +73,8 @@ pub struct Session {
     /// `None` while a reconnect is under way or has failed.
     ch: Option<ScanChannel>,
     job_open: bool,
+    /// Model and firmware from the INQUIRY answer, if the scanner gave them.
+    device: Option<Inquiry>,
     _heartbeat: Heartbeat,
 }
 
@@ -153,13 +155,14 @@ pub(crate) async fn ctl_within(
     control(ep, &client_frame(cmd, body, mac, extra), limit).await
 }
 
-async fn init_channel(ch: &mut ScanChannel) -> Result<(), Error> {
-    ch.cmd(&cdb::inquiry(), 0x60, &[], CMD_T).await?;
+/// Initialises the scan channel; returns what the scanner named itself in the INQUIRY answer.
+async fn init_channel(ch: &mut ScanChannel) -> Result<Option<Inquiry>, Error> {
+    let inquiry = ch.cmd(&cdb::inquiry(), 0x60, &[], CMD_T).await?;
     ch.cmd(&cdb::e7(), 0x0C, &[], CMD_T).await?;
     ch.cmd(&cdb::vpd_f0(), 0x8B, &[], CMD_T).await?;
     ch.cmd(&cdb::status(0x30), 0x30, &[], CMD_T).await?;
     ch.cmd(&cdb::status(0x20), 0x20, &[], CMD_T).await?;
-    Ok(())
+    Ok(parse_inquiry(&inquiry.data))
 }
 
 impl Session {
@@ -214,7 +217,7 @@ impl Session {
             _ => return Err(Error::Busy),
         }
         let mut ch = ScanChannel::connect(&ep, mac, host_ip).await?;
-        init_channel(&mut ch).await?;
+        let device = init_channel(&mut ch).await?;
         ctl(&ep, mac, CMD_NAME, &[], zero).await?;
         let _ = ctl(&ep, mac, CMD_REGISTER, &register(), zero).await; // failure is not fatal
         ctl(&ep, mac, CMD_JSON, &sub(SUB_ANNOUNCE, Some(&json)), zero).await?;
@@ -227,6 +230,7 @@ impl Session {
             host_ip,
             ch: Some(ch),
             job_open: false,
+            device,
             _heartbeat: heartbeat,
         })
     }
@@ -238,6 +242,11 @@ impl Session {
             self.close_job().await?;
         }
         Ok(())
+    }
+
+    /// Model and firmware as the scanner named them when the scan channel was set up.
+    pub fn device(&self) -> Option<&Inquiry> {
+        self.device.as_ref()
     }
 
     /// Polls the scanner's status (C2).
@@ -279,7 +288,9 @@ impl Session {
         // Close the old socket first: the scanner may refuse a second scan connection.
         self.ch = None;
         let mut ch = ScanChannel::connect(&self.ep, self.id.host_mac, self.host_ip).await?;
-        init_channel(&mut ch).await?;
+        if let Some(device) = init_channel(&mut ch).await? {
+            self.device = Some(device);
+        }
         self.ch = Some(ch);
         Ok(())
     }

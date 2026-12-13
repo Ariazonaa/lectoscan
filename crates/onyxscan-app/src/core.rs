@@ -11,11 +11,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use onyxscan_doc::{PdfPage, TextLine, write_pdf};
-use onyxscan_net::{Endpoint, Error, Identity, Page, ScanSettings, Session, Trigger};
+use onyxscan_net::{Endpoint, Error, Identity, Inquiry, Page, ScanSettings, Session, Trigger};
 use onyxscan_proto::scsi::Side;
 use serde::Serialize;
 
 use crate::backup::{self, BackupFile, BackupInfo, IdentityPlan, ImportOutcome, ScannerEntry};
+use crate::diag::{self, Environment, Log, folder_name};
 use crate::files::{NumberedName, file_name_with, numbered_stems, write_new, write_unique};
 use crate::i18n::{self, Lang, t, tf};
 use crate::messages::net_error;
@@ -136,6 +137,9 @@ pub struct ScanResult {
     pub pages: Vec<PageInfo>,
     /// Error message if the scan failed or stopped (pages may still be there).
     pub error: Option<String>,
+    /// Id of the profile whose values the scan used (the active one when it started); saving
+    /// a button scan uses it even when another profile is chosen meanwhile.
+    pub profile: String,
 }
 
 /// Result of pairing.
@@ -179,6 +183,12 @@ pub struct Core {
     last_search: Mutex<Option<Instant>>,
     /// ScanSnap Home profile file to import instead of the installed one (tests).
     scansnap_file: Option<PathBuf>,
+    /// What happened, redacted (see [`crate::diag`]).
+    log: Arc<Log>,
+    /// Model and firmware of the scanner, once a session told them.
+    device: Mutex<Option<Inquiry>>,
+    /// The connection state seen last, to log changes only.
+    last_conn: Mutex<Option<Connection>>,
 }
 
 /// A ScanSnap Home profile offered for import, with what differs as text in the active language.
@@ -216,6 +226,70 @@ fn now_local() -> time::OffsetDateTime {
     time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc())
 }
 
+/// Where and how a save writes: the active profile's values or another profile's.
+#[derive(Debug, Clone)]
+struct Target {
+    folder: PathBuf,
+    name_pattern: String,
+    format: Format,
+    ocr: bool,
+}
+
+impl Target {
+    /// The scan values, which mirror the active profile.
+    fn active(s: &Settings) -> Target {
+        Target {
+            folder: s.folder.clone(),
+            name_pattern: s.name_pattern.clone(),
+            format: s.format(),
+            ocr: s.ocr,
+        }
+    }
+
+    fn of(p: &Profile) -> Target {
+        Target {
+            folder: p.folder.clone(),
+            name_pattern: p.name_pattern.clone(),
+            format: p.format,
+            ocr: p.ocr,
+        }
+    }
+}
+
+/// Registers every folder of the settings with the log, so none is ever written.
+fn protect_folders(log: &Log, s: &Settings) {
+    log.protect_path(&s.folder);
+    for p in &s.profiles {
+        log.protect_path(&p.folder);
+    }
+    for f in &s.recent_folders {
+        log.protect_path(f);
+    }
+}
+
+/// A connection state for the log (English, with the message of a failure).
+fn connection_log(c: &Connection) -> String {
+    match c {
+        Connection::Connected => "connected".to_owned(),
+        Connection::ProfileMissing => {
+            "connected, but Onyxscan has no profile on the panel".to_owned()
+        }
+        Connection::NotPaired => "not paired".to_owned(),
+        Connection::NotSelected => "Onyxscan is not selected on the panel".to_owned(),
+        Connection::Busy => "the scanner is busy with another program".to_owned(),
+        Connection::NotFound => "no scanner found or it does not answer".to_owned(),
+        Connection::Failed(m) => format!("failed: {m}"),
+    }
+}
+
+/// Which profile is active, by place: names are the user's own and stay out of the log.
+fn profile_place(s: &Settings) -> String {
+    match s.profiles.iter().position(|p| p.id == s.profile) {
+        Some(i) => format!("profile {} of {}", i + 1, s.profiles.len()),
+        None => "no profile".to_owned(),
+    }
+}
+
 impl Core {
     /// A core that searches the scanner on the network.
     pub fn new(dirs: AppDirs) -> Core {
@@ -238,6 +312,12 @@ impl Core {
             // an update from a version without profiles: keep the ids from now on
             let _ = settings.save(&dirs.base);
         }
+        let log = Arc::new(Log::new(dirs.base.join("logs")));
+        log.protect_path(&dirs.base);
+        protect_folders(&log, &settings);
+        if let Ok(text) = std::fs::read_to_string(dirs.identity()) {
+            log.protect_identity(&text);
+        }
         Core {
             dirs,
             fixed,
@@ -249,7 +329,15 @@ impl Core {
             next_id: AtomicU64::new(1),
             last_search: Mutex::new(None),
             scansnap_file: None,
+            log,
+            device: Mutex::new(None),
+            last_conn: Mutex::new(None),
         }
+    }
+
+    /// The app's log (see [`crate::diag`]).
+    pub fn log(&self) -> &Arc<Log> {
+        &self.log
     }
 
     /// Imports ScanSnap Home profiles from `file` instead of the installed ScanSnap Home (tests;
@@ -316,6 +404,7 @@ impl Core {
 
     fn store_settings(&self, s: Settings) -> Result<(), String> {
         check_settings(&s)?;
+        protect_folders(&self.log, &s);
         s.save(&self.dirs.base)
             .map_err(|e| tf("error.settings_not_saved", &[("error", &e.to_string())]))?;
         *self.settings.lock().unwrap_or_else(|p| p.into_inner()) = s;
@@ -577,6 +666,15 @@ impl Core {
         if self.fixed.is_none() {
             let _ = self.set_scanner_ip(ip);
         }
+        if let Some(d) = s.device() {
+            self.log.info(format!(
+                "session opened: {} {}, firmware {}",
+                d.vendor, d.product, d.revision
+            ));
+            *self.device.lock().unwrap_or_else(|p| p.into_inner()) = Some(d.clone());
+        } else {
+            self.log.info("session opened (the scanner named no model)");
+        }
         *slot = Some(s);
         let missing = profile_missing(self.endpoint(ip), id).await;
         self.profile_missing.store(missing, Ordering::SeqCst);
@@ -598,7 +696,32 @@ impl Core {
             return Connection::Connected;
         }
         let mut slot = self.session.lock().await;
-        self.open_into(&mut slot).await
+        let c = self.open_into(&mut slot).await;
+        self.note_connection(&c);
+        c
+    }
+
+    /// Logs a connection state when it differs from the one seen last.
+    fn note_connection(&self, c: &Connection) {
+        let mut last = self.last_conn.lock().unwrap_or_else(|p| p.into_inner());
+        if last.as_ref() == Some(c) {
+            return;
+        }
+        *last = Some(c.clone());
+        drop(last);
+        let line = format!("connection: {}", connection_log(c));
+        match c {
+            Connection::Connected => self.log.info(line),
+            _ => self.log.warn(line),
+        }
+    }
+
+    /// The connection state seen last (`None` before the first try).
+    pub fn last_connection(&self) -> Option<Connection> {
+        self.last_conn
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
     }
 
     /// One status poll: `Ok(true)` if the panel's Scan button was pressed. Returns `Ok(false)`
@@ -618,6 +741,8 @@ impl Core {
             Ok(st) => Ok(st.button_requested()),
             Err(e) => {
                 *slot = None;
+                self.log
+                    .warn(format!("status poll failed, connecting again: {e}"));
                 Err(net_error(&e))
             }
         }
@@ -631,21 +756,38 @@ impl Core {
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .is_err()
         {
+            self.log.warn("scan refused: another scan runs");
             return ScanResult {
                 pages: Vec::new(),
                 error: Some(t("error.scan_running")),
+                profile: self.settings().profile,
             };
         }
         let _flag = ScanFlag(&self.scanning);
         let mut slot = self.session.lock().await;
         let state = self.open_into(&mut slot).await;
+        self.note_connection(&state);
         let Some(session) = slot.as_mut() else {
+            self.log
+                .warn(format!("scan not started: {}", connection_log(&state)));
             return ScanResult {
                 pages: Vec::new(),
                 error: Some(connection_message(&state)),
+                profile: self.settings().profile,
             };
         };
         let s = self.settings();
+        self.log.info(format!(
+            "scan started ({}): {}, {} dpi, {}, {}",
+            match trigger {
+                Trigger::Button => "panel button",
+                Trigger::Pc => "from the PC",
+            },
+            profile_place(&s),
+            s.dpi,
+            if s.color { "colour" } else { "grey" },
+            if s.duplex { "both sides" } else { "front only" },
+        ));
         // the scanner sends colour either way; grey is made in `prepare`
         let settings = ScanSettings {
             color: s.color,
@@ -654,8 +796,13 @@ impl Core {
         };
         let (pages, error) = match session.scan(settings, trigger).await {
             Ok(pages) => (pages, None),
-            Err(Error::Partial { pages, cause }) => (pages, Some(net_error(&cause))),
+            Err(Error::Partial { pages, cause }) => {
+                self.log
+                    .warn(format!("scan stopped after {} pages: {cause}", pages.len()));
+                (pages, Some(net_error(&cause)))
+            }
             Err(e) => {
+                self.log.error(format!("scan failed: {e}"));
                 if matches!(e, Error::Unreachable(_) | Error::Timeout(_)) {
                     *slot = None;
                 }
@@ -673,9 +820,16 @@ impl Core {
             },
         )
         .await;
+        let pages = self.store(pages, settings.dpi);
+        self.log.info(format!(
+            "scan finished: {} pages, {} of them blank",
+            pages.len(),
+            pages.iter().filter(|p| p.blank).count()
+        ));
         ScanResult {
-            pages: self.store(pages, settings.dpi),
+            pages,
             error,
+            profile: s.profile,
         }
     }
 
@@ -733,18 +887,41 @@ impl Core {
     /// The file name the next scan would get (`name` empty → from the pattern); `{nr}` counts
     /// past the files of the active profile's format already in its folder.
     pub fn suggested_name(&self) -> String {
-        let s = self.settings();
+        self.suggested_in(&Target::active(&self.settings()))
+    }
+
+    /// Like [`suggested_name`](Self::suggested_name) with the profile `p`'s folder, pattern and
+    /// format.
+    pub fn suggested_name_for(&self, p: &Profile) -> String {
+        self.suggested_in(&Target::of(p))
+    }
+
+    fn suggested_in(&self, target: &Target) -> String {
         let t = now_local();
         let now = (t.year(), t.month().into(), t.day(), t.hour(), t.minute());
-        let dir = &s.folder;
-        match s.format() {
-            Format::Pdf => file_name_with(&s.name_pattern, now, |n| {
+        let dir = &target.folder;
+        match target.format {
+            Format::Pdf => file_name_with(&target.name_pattern, now, |n| {
                 dir.join(format!("{n}.pdf")).exists()
             }),
-            Format::Jpeg => file_name_with(&s.name_pattern, now, |n| {
+            Format::Jpeg => file_name_with(&target.name_pattern, now, |n| {
                 dir.join(format!("{n}.jpg")).exists() || dir.join(format!("{n}_01.jpg")).exists()
             }),
         }
+    }
+
+    /// The profile `id` and `false`; when it no longer exists, the active one and `true` (the
+    /// caller says so).
+    pub fn bound_profile(&self, id: &str) -> (Profile, bool) {
+        let s = self.settings();
+        if let Some(p) = s.profiles.iter().find(|p| p.id == id) {
+            return (p.clone(), false);
+        }
+        let active = s
+            .active()
+            .cloned()
+            .unwrap_or_else(|| Profile::from_settings(&s, ""));
+        (active, true)
     }
 
     /// Writes the pages in `order` (id, clockwise rotation) into the active profile's folder, as
@@ -758,8 +935,9 @@ impl Core {
         order: &[(u64, u16)],
         name: Option<&str>,
     ) -> Result<PathBuf, String> {
-        let folder = self.settings().folder;
-        self.save_pdf_in(order, name, &folder).await
+        let target = Target::active(&self.settings());
+        let folder = target.folder.clone();
+        self.save_into(order, name, &folder, target).await
     }
 
     /// Like [`save_pdf`](Self::save_pdf) into `folder`; the folder is then remembered among the
@@ -772,11 +950,70 @@ impl Core {
         name: Option<&str>,
         folder: &Path,
     ) -> Result<PathBuf, String> {
+        self.save_into(order, name, folder, Target::active(&self.settings()))
+            .await
+    }
+
+    /// Like [`save_pdf`](Self::save_pdf) with the profile `p`'s folder, file name pattern,
+    /// format and text recognition instead of the active profile's: a button scan saves with
+    /// the profile it was made with.
+    pub async fn save_as(
+        &self,
+        order: &[(u64, u16)],
+        name: Option<&str>,
+        p: &Profile,
+    ) -> Result<PathBuf, String> {
+        self.save_into(order, name, &p.folder, Target::of(p)).await
+    }
+
+    async fn save_into(
+        &self,
+        order: &[(u64, u16)],
+        name: Option<&str>,
+        folder: &Path,
+        target: Target,
+    ) -> Result<PathBuf, String> {
+        let what = format!(
+            "{} pages as {}{}",
+            order.len(),
+            match target.format {
+                Format::Pdf => "PDF",
+                Format::Jpeg => "JPEG",
+            },
+            if target.format == Format::Pdf && target.ocr {
+                " with text recognition"
+            } else {
+                ""
+            }
+        );
+        match self.write_files(order, name, folder, &target).await {
+            Ok(path) => {
+                self.log.info(format!(
+                    "saved {what} into folder \"{}\"",
+                    folder_name(folder)
+                ));
+                self.remember_folder(folder);
+                Ok(path)
+            }
+            Err(e) => {
+                self.log.error(format!("saving {what} failed: {e}"));
+                Err(e)
+            }
+        }
+    }
+
+    async fn write_files(
+        &self,
+        order: &[(u64, u16)],
+        name: Option<&str>,
+        folder: &Path,
+        target: &Target,
+    ) -> Result<PathBuf, String> {
         let name = match name.map(str::trim).filter(|n| !n.is_empty()) {
             Some(n) => n.to_owned(),
-            None => self.suggested_name(),
+            None => self.suggested_in(target),
         };
-        let format = self.settings().format();
+        let format = target.format;
         let ext = match format {
             Format::Pdf => "pdf",
             Format::Jpeg => "jpg",
@@ -798,8 +1035,9 @@ impl Core {
         };
         let path = match format {
             Format::Pdf => {
-                let ocr = self.settings().ocr;
-                let bytes = tokio::task::spawn_blocking(move || build_pdf(&pages, ocr))
+                let ocr = target.ocr;
+                let log = self.log.clone();
+                let bytes = tokio::task::spawn_blocking(move || build_pdf(&pages, ocr, &log))
                     .await
                     .map_err(|e| tf("error.pdf_failed", &[("error", &e.to_string())]))??;
                 write_unique(folder, &name, "pdf", &bytes).map_err(|e| save_error(folder, &e))?
@@ -808,9 +1046,9 @@ impl Core {
                 let files = tokio::task::spawn_blocking(move || build_jpegs(&pages))
                     .await
                     .map_err(|e| tf("error.jpeg_failed", &[("error", &e.to_string())]))??;
-                let pattern = self.settings().name_pattern;
+                let pattern = &target.name_pattern;
                 let numbered = (files.len() > 1)
-                    .then(|| NumberedName::parse(&pattern, &name))
+                    .then(|| NumberedName::parse(pattern, &name))
                     .flatten();
                 let mut first = None;
                 match numbered {
@@ -845,7 +1083,6 @@ impl Core {
                 first.ok_or_else(|| t("error.page_gone"))?
             }
         };
-        self.remember_folder(folder);
         Ok(path)
     }
 
@@ -863,6 +1100,18 @@ impl Core {
     /// user list in `backups/`, then adds Onyxscan. The profile is written only once Onyxscan is
     /// selected on the panel; then pair again.
     pub async fn pair(&self) -> Result<PairOutcome, String> {
+        let done = self.pair_now().await;
+        match &done {
+            Ok(o) if o.profile_written => self.log.info("paired, profile written"),
+            Ok(_) => self
+                .log
+                .info("paired, profile waits until Onyxscan is selected"),
+            Err(e) => self.log.error(format!("pairing failed: {e}")),
+        }
+        done
+    }
+
+    async fn pair_now(&self) -> Result<PairOutcome, String> {
         if self.scanning.load(Ordering::SeqCst) {
             return Err(t("error.scan_running"));
         }
@@ -885,6 +1134,9 @@ impl Core {
             std::fs::create_dir_all(&self.dirs.base).map_err(|e| e.to_string())?;
             id.save_new(self.dirs.identity())
                 .map_err(|e| net_error(&e))?;
+            if let Ok(text) = std::fs::read_to_string(self.dirs.identity()) {
+                self.log.protect_identity(&text);
+            }
             id
         };
         let backups = self.dirs.base.join("backups");
@@ -1028,6 +1280,9 @@ impl Core {
             std::fs::create_dir_all(&self.dirs.base).map_err(|e| e.to_string())?;
             id.save_new(self.dirs.identity())
                 .map_err(|e| net_error(&e))?;
+            if let Ok(text) = std::fs::read_to_string(self.dirs.identity()) {
+                self.log.protect_identity(&text);
+            }
         }
         let settings_replaced = settings.is_some();
         if let Some(s) = settings {
@@ -1044,6 +1299,102 @@ impl Core {
             settings_replaced,
             scanner_set: scanner.is_some(),
         })
+    }
+
+    /// The diagnostics file's text for a bug report: version, system, language, scanner, the
+    /// connection, settings without folders and identity, and the redacted log (see
+    /// [`crate::diag`]).
+    pub fn diagnostics(&self, env: &Environment) -> String {
+        let s = self.settings();
+        let device = self
+            .device
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let on = |b: bool| if b { "on" } else { "off" };
+        let yes = |b: bool| if b { "yes" } else { "no" };
+        let head = [
+            ("Onyxscan", env!("CARGO_PKG_VERSION").to_owned()),
+            ("System", env.os.clone()),
+            (
+                "Web view",
+                env.webview.clone().unwrap_or_else(|| "unknown".to_owned()),
+            ),
+            (
+                "Language",
+                format!(
+                    "{} (setting: {})",
+                    i18n::language().code(),
+                    match s.language {
+                        crate::settings::Language::Auto => "as the system",
+                        crate::settings::Language::De => "de",
+                        crate::settings::Language::En => "en",
+                    }
+                ),
+            ),
+            (
+                "Scanner",
+                match &device {
+                    Some(d) => format!("{} {}, firmware {}", d.vendor, d.product, d.revision),
+                    None => "not known (no connection since the start)".to_owned(),
+                },
+            ),
+            ("Paired", yes(self.has_identity()).to_owned()),
+            (
+                "Connection",
+                match self.last_connection() {
+                    Some(c) => connection_log(&c),
+                    None => "not tried yet".to_owned(),
+                },
+            ),
+            (
+                "Scan running",
+                yes(self.scanning.load(Ordering::SeqCst)).to_owned(),
+            ),
+            ("Pages held", self.held_pages().to_string()),
+        ];
+        let mut settings = vec![
+            format!(
+                "Scan button: {}",
+                match s.after_button {
+                    crate::settings::AfterButton::SmallWindow => "small window",
+                    crate::settings::AfterButton::SaveDirectly => "save at once",
+                    crate::settings::AfterButton::MainWindow => "main window",
+                }
+            ),
+            format!("Autostart: {}", on(s.autostart)),
+            format!("Look for updates: {}", on(s.update_check)),
+            format!(
+                "Scanner address set: {}",
+                yes(self.remembered_ip().is_some())
+            ),
+            format!(
+                "Profiles: {}, active: {}",
+                s.profiles.len(),
+                profile_place(&s)
+            ),
+        ];
+        for (i, p) in s.profiles.iter().enumerate() {
+            settings.push(format!(
+                "  {}: {} dpi, {}, {}, {}, text recognition {}, drop blank pages {}, turn {}, crop {}",
+                i + 1,
+                p.dpi,
+                match p.color {
+                    crate::profiles::ColorMode::Color => "colour",
+                    crate::profiles::ColorMode::Gray => "grey",
+                },
+                if p.duplex { "both sides" } else { "front only" },
+                match p.format {
+                    Format::Pdf => "PDF",
+                    Format::Jpeg => "JPEG",
+                },
+                on(p.ocr),
+                on(p.drop_blank),
+                on(p.auto_rotate),
+                on(p.crop),
+            ));
+        }
+        diag::report(&self.log, &head, &[("Settings", settings)])
     }
 
     /// Closes the session (releases an open scan job), at most 15 s.
@@ -1210,9 +1561,9 @@ fn save_error(folder: &Path, e: &std::io::Error) -> String {
 
 /// The PDF of `pages` (page, clockwise turn); with `ocr` each page's text is read first, several
 /// pages side by side.
-fn build_pdf(pages: &[(StoredPage, u16)], ocr: bool) -> Result<Vec<u8>, String> {
+fn build_pdf(pages: &[(StoredPage, u16)], ocr: bool, log: &Log) -> Result<Vec<u8>, String> {
     let texts: Vec<Vec<TextLine>> = if ocr {
-        read_texts(pages)
+        read_texts(pages, log)
     } else {
         vec![Vec::new(); pages.len()]
     };
@@ -1243,8 +1594,8 @@ fn build_jpegs(pages: &[(StoredPage, u16)]) -> Result<Vec<Vec<u8>>, String> {
 }
 
 /// The text of each page as turned for the PDF, one thread per processor core (at most four:
-/// each reading holds the decoded page). A page that cannot be read has no text.
-fn read_texts(pages: &[(StoredPage, u16)]) -> Vec<Vec<TextLine>> {
+/// each reading holds the decoded page). A page that cannot be read has no text; `log` says why.
+fn read_texts(pages: &[(StoredPage, u16)], log: &Log) -> Vec<Vec<TextLine>> {
     let threads = std::thread::available_parallelism()
         .map_or(1, |n| n.get())
         .clamp(1, 4);
@@ -1258,7 +1609,18 @@ fn read_texts(pages: &[(StoredPage, u16)]) -> Vec<Vec<TextLine>> {
                 })
                 .collect();
             for job in jobs {
-                let text = job.join().ok().and_then(Result::ok).flatten();
+                let page = out.len() + 1;
+                let text = match job.join() {
+                    Ok(Ok(text)) => text,
+                    Ok(Err(e)) => {
+                        log.warn(format!("text recognition, page {page}: {e}"));
+                        None
+                    }
+                    Err(_) => {
+                        log.error(format!("text recognition crashed on page {page}"));
+                        None
+                    }
+                };
                 out.push(text.unwrap_or_default());
             }
         });

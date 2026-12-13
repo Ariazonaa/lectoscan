@@ -10,28 +10,33 @@ let saveText = '';
 
 function plural(n) { return n === 1 ? T('pages.one') : T('pages.many', { n }); }
 
-function showDone(path) {
+// `note`: saved with the active profile because the scan's own was deleted
+function showDone(path, note) {
   savedPath = path;
   $('open').hidden = true;
   $('done').hidden = false;
   $('head').textContent = 'Onyxscan';
   $('doneText').textContent = path;
+  $('doneNote').hidden = !note;
+  $('doneNote').textContent = note || '';
   $('close').focus();
 }
 
 async function load() {
   const q = await invoke('quick_get');
   if (!q) { invoke('quick_close'); return; }
-  const s = await invoke('settings_get');
-  // saving uses the profile's folder and format (JPEG: no text recognition)
-  ocrOn = s.ocr && q.format !== 'jpeg';
+  // saving uses the scan's profile: its folder, format and processing (JPEG: no text
+  // recognition), even when the main window chose another one meanwhile
+  ocrOn = q.ocr && q.format !== 'jpeg';
   $('profile').textContent = q.profile;
   saveText = q.format === 'jpeg' ? T('file.save_jpeg') : T('quick.save');
   $('save').textContent = saveText;
-  if (q.saved) { showDone(q.saved); return; }
+  if (q.saved) { showDone(q.saved, q.note); return; }
+  $('note').hidden = !q.note;
+  $('note').textContent = q.note || '';
   const all = q.result.pages;
   // blank pages are left out of the PDF (as in the main window), unless every page is blank
-  const blank = s.drop_blank ? all.filter((p) => p.blank).length : 0;
+  const blank = q.drop_blank ? all.filter((p) => p.blank).length : 0;
   const pages = blank && blank < all.length ? all.filter((p) => !p.blank) : all;
   const gone = all.length - pages.length;
   $('open').hidden = false;
@@ -74,7 +79,8 @@ async function save() {
   // reading the text takes a moment per page: say so, but not for quick saves
   const slow = setTimeout(() => { $('save').textContent = ocrOn ? T('file.reading_text') : T('file.saving'); }, 300);
   try {
-    showDone(await invoke('quick_save', { name }));
+    const r = await invoke('quick_save', { name });
+    showDone(r.path, r.note);
   } catch (e) {
     $('error').textContent = String(e);
     $('error').hidden = false;

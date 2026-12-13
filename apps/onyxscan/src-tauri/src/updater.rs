@@ -138,21 +138,26 @@ pub fn forget_updated(app: &AppHandle) {
     *lock(&app.state::<UpdateState>().updated_from) = None;
 }
 
-/// Looks shortly after starting and then once a day while `enabled()` says so; calls `found`
-/// when a newer version turns up. Failures stay quiet: the next look tries again.
+/// Looks shortly after starting and then once a day while `enabled()` says so; hands every
+/// result to `report` (the log) and calls `found` when a newer version turns up. Failures stay
+/// quiet in the window: the next look tries again.
 pub fn check_in_background(
     app: AppHandle,
     enabled: impl Fn(&AppHandle) -> bool + Send + 'static,
+    report: impl Fn(&AppHandle, &Result<UpdateInfo, String>) + Send + 'static,
     found: impl Fn(&AppHandle, &UpdateInfo) + Send + 'static,
 ) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(FIRST_CHECK).await;
         loop {
-            if enabled(&app)
-                && let Ok(info) = check(&app).await
-                && info.version.is_some()
-            {
-                found(&app, &info);
+            if enabled(&app) {
+                let r = check(&app).await;
+                report(&app, &r);
+                if let Ok(info) = &r
+                    && info.version.is_some()
+                {
+                    found(&app, info);
+                }
             }
             tokio::time::sleep(INTERVAL).await;
         }

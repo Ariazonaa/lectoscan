@@ -102,6 +102,42 @@ pub fn parse_sense(data: &[u8]) -> Option<Sense> {
     })
 }
 
+/// What the scanner names itself in its INQUIRY answer (standard layout, text fields trimmed).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Inquiry {
+    /// Vendor (bytes 8..16).
+    pub vendor: String,
+    /// Product, the model (bytes 16..32).
+    pub product: String,
+    /// Product revision, the firmware version (bytes 32..36).
+    pub revision: String,
+}
+
+/// Parses standard INQUIRY data; `None` below 36 bytes or when the product field is empty.
+/// Only the three name fields are read: the vendor-specific rest may hold the serial number.
+pub fn parse_inquiry(data: &[u8]) -> Option<Inquiry> {
+    if data.len() < 36 {
+        return None;
+    }
+    let field = |r: std::ops::Range<usize>| -> String {
+        data[r]
+            .iter()
+            .map(|&b| if b.is_ascii_graphic() { b as char } else { ' ' })
+            .collect::<String>()
+            .trim()
+            .to_owned()
+    };
+    let product = field(16..32);
+    if product.is_empty() {
+        return None;
+    }
+    Some(Inquiry {
+        vendor: field(8..16),
+        product,
+        revision: field(32..36),
+    })
+}
+
 /// Command descriptor blocks, exactly as the scanner expects them.
 pub mod cdb {
     use super::Side;
@@ -175,6 +211,24 @@ pub mod cdb {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inquiry_names_model_and_firmware_only() {
+        let mut d = vec![0u8; 0x60];
+        d[8..16].copy_from_slice(b"VENDOR  ");
+        d[16..32].copy_from_slice(b"Model X1        ");
+        d[32..36].copy_from_slice(b"1A00");
+        d[36..44].copy_from_slice(b"SERIAL01");
+        let i = parse_inquiry(&d).unwrap();
+        assert_eq!(i.vendor, "VENDOR");
+        assert_eq!(i.product, "Model X1");
+        assert_eq!(i.revision, "1A00");
+        assert!(parse_inquiry(&d[..35]).is_none());
+        assert!(
+            parse_inquiry(&[0u8; 36]).is_none(),
+            "an empty answer names nothing"
+        );
+    }
 
     fn hex(s: &str) -> Vec<u8> {
         (0..s.len() / 2)
