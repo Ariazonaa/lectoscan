@@ -64,7 +64,8 @@ Onyxscan on GitHub, installable and updatable by anyone.
 
 - New public repository without the private history; release pipeline on GitHub Actions
   (Windows, Linux), SBOM, `cargo-deny`, signed updates via the Tauri updater and GitHub Releases.
-- Windows code signing (SignPath Foundation for open source, or Certum) against SmartScreen.
+- Windows code signing is optional and may never come: until then the README explains the SmartScreen
+  warning for unsigned software and how to install anyway.
 - Distribution: winget, AUR, Flathub; later the Microsoft Store.
 - PDF/A-2b (validated with veraPDF in CI); redaction tool for captures; issue labels.
 
