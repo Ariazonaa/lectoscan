@@ -11,6 +11,8 @@ Environment for `onyxscan-app.exe`:
 - `APPDATA=<folder>` – keep settings and identity away from the real ones
 - `ONYXSCAN_FAKE_SSHOME_DIR=<folder>` – programs whose file lies directly in this folder count as
   ScanSnap Home (start e.g. a copy of `ping.exe` named `PfuSshMain.exe` there); never the real one
+- `ONYXSCAN_FAKE_SSHOME_PROFILES=<file>` – "Aus ScanSnap Home übernehmen" reads this
+  `PfuSsHome.xml` (made-up profiles) instead of the installed ScanSnap Home's
 
 A running Onyxscan (the installed one) takes over every further start (single instance, by the
 app identifier). To test next to it, build the test app with its own identifier and target folder:

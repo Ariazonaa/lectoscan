@@ -76,7 +76,12 @@ UTF-8 with BOM. Root `ProfileRoot`; most setting elements carry the attributes
     <Device>
       <DeviceSerialNo>…</DeviceSerialNo>
       <DeviceName>…</DeviceName>
-      <Profiles>…</Profiles>               <!-- ProfileIDs of this device, in panel order -->
+      <IsUseHomeProfileOrder>0</IsUseHomeProfileOrder>
+      <Profiles>                           <!-- this device's profiles, in panel order -->
+        <Selected>…32 hex…</Selected>      <!-- the profile chosen last -->
+        <Profile>…32 hex…1</Profile>       <!-- ProfileID plus one digit (seen: 1; meaning unknown) -->
+        …
+      </Profiles>
     </Device>
     <ProfileSynchronizeMode>0</ProfileSynchronizeMode>
   </Devices>

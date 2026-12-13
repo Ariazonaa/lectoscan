@@ -2,10 +2,12 @@
 
 use std::path::{Path, PathBuf};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::i18n::{self, Lang};
+use crate::profiles::{ColorMode, Format, Profile, defaults_from};
 
 /// What happens when the Scan button on the panel is pressed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,6 +46,11 @@ impl Language {
 }
 
 /// Everything the user can set.
+///
+/// The scan and save values (`folder` to `drop_blank`) always mirror the active profile: what
+/// scans and saves reads them, and an older Onyxscan (which knows no profiles) still finds the
+/// values in use. [`Settings::select`] copies a profile into them, [`Settings::sync_active`]
+/// copies them back into the active profile.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -77,6 +84,11 @@ pub struct Settings {
     pub update_check: bool,
     /// Language of the window and messages.
     pub language: Language,
+    /// Scan profiles in the order shown (see [`crate::profiles`]); empty only in files written
+    /// before profiles existed, filled by [`Settings::ensure_profiles`].
+    pub profiles: Vec<Profile>,
+    /// Id of the active profile: chosen last in the main window, used by the panel's Scan button.
+    pub profile: String,
 }
 
 impl Default for Settings {
@@ -106,6 +118,8 @@ impl Default for Settings {
             drop_blank: true,
             update_check: true,
             language: Language::Auto,
+            profiles: Vec::new(),
+            profile: String::new(),
         }
     }
 }
@@ -119,55 +133,191 @@ fn read_object(dir: &Path) -> Option<Map<String, Value>> {
     }
 }
 
-fn as_object(s: &Settings) -> Map<String, Value> {
-    match serde_json::to_value(s) {
+fn as_object<T: Serialize>(v: &T) -> Map<String, Value> {
+    match serde_json::to_value(v) {
         Ok(Value::Object(m)) => m,
         _ => Map::new(),
     }
 }
 
-/// Whether `value` is a valid `key` for this version: put into `base` it still reads as settings.
-fn readable(base: &Map<String, Value>, key: &str, value: &Value) -> bool {
+/// Whether `value` is a valid `key` of a `T`: put into `base` it still reads as a `T`.
+fn readable<T: DeserializeOwned>(base: &Map<String, Value>, key: &str, value: &Value) -> bool {
     let mut trial = base.clone();
     trial.insert(key.to_owned(), value.clone());
-    serde_json::from_value::<Settings>(Value::Object(trial)).is_ok()
+    serde_json::from_value::<T>(Value::Object(trial)).is_ok()
+}
+
+/// `file` read value by value into a `T`: what cannot be read keeps the default.
+fn read_values<T: DeserializeOwned + Serialize + Default>(file: &Map<String, Value>) -> T {
+    let mut merged = as_object(&T::default());
+    for (key, value) in file {
+        if merged.contains_key(key) && readable::<T>(&merged, key, value) {
+            merged.insert(key.clone(), value.clone());
+        }
+    }
+    serde_json::from_value(Value::Object(merged)).unwrap_or_default()
+}
+
+/// Writes `ours` over `out`, keeping keys `out` has and `T` does not know, and values `T` could
+/// not read that were not changed (ours is still the default).
+fn write_values<T: DeserializeOwned + Serialize + Default>(
+    out: &mut Map<String, Value>,
+    ours: &Map<String, Value>,
+) {
+    let defaults = as_object(&T::default());
+    for (key, value) in ours {
+        let keep_newer = out.get(key).is_some_and(|old| {
+            !readable::<T>(&defaults, key, old) && defaults.get(key) == Some(value)
+        });
+        if !keep_newer {
+            out.insert(key.clone(), value.clone());
+        }
+    }
+}
+
+/// Profiles from the file, each read value by value (a profile of a newer version keeps what
+/// this version can read). Entries that are no object are skipped.
+fn read_profiles(value: &Value) -> Vec<Profile> {
+    value
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(Value::as_object)
+                .map(read_values::<Profile>)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Our profiles for the file: each written over the stored profile with the same id, so values a
+/// newer version added to a profile survive.
+fn write_profiles(old: Option<&Value>, ours: &[Profile]) -> Value {
+    let stored: Vec<&Map<String, Value>> = old
+        .and_then(Value::as_array)
+        .map(|l| l.iter().filter_map(Value::as_object).collect())
+        .unwrap_or_default();
+    Value::Array(
+        ours.iter()
+            .map(|p| {
+                let mut out = stored
+                    .iter()
+                    .find(|o| o.get("id").and_then(Value::as_str) == Some(p.id.as_str()))
+                    .map(|o| (*o).clone())
+                    .unwrap_or_default();
+                write_values::<Profile>(&mut out, &as_object(p));
+                Value::Object(out)
+            })
+            .collect(),
+    )
 }
 
 impl Settings {
     /// Reads `settings.json` from `dir`, value by value: what this version cannot read (a choice
     /// added by a newer version, a broken value) keeps its default, everything else is kept. A
     /// missing or broken file gives the defaults. An update must never lose the user's settings.
+    ///
+    /// The scan values win over the active profile: an older version may have changed them
+    /// after a downgrade, and it knows nothing of profiles.
     pub fn load(dir: &Path) -> Settings {
-        let Some(file) = read_object(dir) else {
+        let Some(mut file) = read_object(dir) else {
             return Settings::default();
         };
-        let mut merged = as_object(&Settings::default());
-        for (key, value) in file {
-            if merged.contains_key(&key) && readable(&merged, &key, &value) {
-                merged.insert(key, value);
-            }
+        let profiles = file.remove("profiles").map(|v| read_profiles(&v));
+        let mut s: Settings = read_values(&file);
+        if let Some(list) = profiles {
+            s.profiles = list;
         }
-        serde_json::from_value(Value::Object(merged)).unwrap_or_default()
+        if s.active().is_some() {
+            s.sync_active();
+        } else if let Some(first) = s.profiles.first().map(|p| p.id.clone()) {
+            s.select(&first);
+        }
+        s
     }
 
     /// Writes `settings.json` into `dir` (creates it). What a newer version stored stays: keys
     /// this version does not know, and values it could not read and the user has not changed.
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
-        let ours = as_object(self);
-        let defaults = as_object(&Settings::default());
+        let mut ours = as_object(self);
+        ours.remove("profiles");
         let mut out = read_object(dir).unwrap_or_default();
-        for (key, value) in &ours {
-            let keep_newer = out.get(key).is_some_and(|old| {
-                !readable(&defaults, key, old) && defaults.get(key) == Some(value)
-            });
-            if !keep_newer {
-                out.insert(key.clone(), value.clone());
-            }
-        }
+        write_values::<Settings>(&mut out, &ours);
+        let profiles = write_profiles(out.get("profiles"), &self.profiles);
+        out.insert("profiles".to_owned(), profiles);
         let json =
             serde_json::to_string_pretty(&Value::Object(out)).map_err(std::io::Error::other)?;
         std::fs::write(dir.join("settings.json"), json)
+    }
+
+    /// The active profile (`None` only while there are no profiles).
+    pub fn active(&self) -> Option<&Profile> {
+        self.profiles.iter().find(|p| p.id == self.profile)
+    }
+
+    /// What scans are saved as: the active profile's format, PDF without profiles.
+    pub fn format(&self) -> Format {
+        self.active().map_or(Format::Pdf, |p| p.format)
+    }
+
+    /// Fills an empty profile list with the former quick choices (see [`defaults_from`];
+    /// `names` in the user's language) and makes sure one is active: an active id that names no
+    /// profile becomes the first one. Returns whether the list was empty.
+    pub fn ensure_profiles(&mut self, names: [&str; 4]) -> bool {
+        let empty = self.profiles.is_empty();
+        if empty {
+            self.profiles = defaults_from(self, names);
+        }
+        if empty || self.active().is_none() {
+            // the first default matches the scan values; selecting makes the mirror exact
+            let first = self
+                .profiles
+                .first()
+                .map(|p| p.id.clone())
+                .unwrap_or_default();
+            self.select(&first);
+        }
+        empty
+    }
+
+    /// Makes the profile `id` the active one and copies it into the scan values. `false` (and
+    /// nothing changes) if there is no such profile.
+    pub fn select(&mut self, id: &str) -> bool {
+        let Some(p) = self.profiles.iter().find(|p| p.id == id).cloned() else {
+            return false;
+        };
+        self.profile = p.id;
+        self.folder = p.folder;
+        self.name_pattern = p.name_pattern;
+        self.dpi = p.dpi;
+        self.color = p.color == ColorMode::Color;
+        self.duplex = p.duplex;
+        self.ocr = p.ocr;
+        self.drop_blank = p.drop_blank;
+        self.auto_rotate = p.auto_rotate;
+        self.crop = p.crop;
+        true
+    }
+
+    /// Copies the scan values back into the active profile (after they were changed directly,
+    /// e.g. the switches beside the document). The format stays the profile's own.
+    pub fn sync_active(&mut self) {
+        let s = self.clone();
+        if let Some(p) = self.profiles.iter_mut().find(|p| p.id == s.profile) {
+            p.folder = s.folder;
+            p.name_pattern = s.name_pattern;
+            p.dpi = s.dpi;
+            p.color = if s.color {
+                ColorMode::Color
+            } else {
+                ColorMode::Gray
+            };
+            p.duplex = s.duplex;
+            p.ocr = s.ocr;
+            p.drop_blank = s.drop_blank;
+            p.auto_rotate = s.auto_rotate;
+            p.crop = s.crop;
+        }
     }
 }
 
@@ -315,6 +465,141 @@ mod tests {
         s.save(&dir).unwrap();
         assert_eq!(Settings::load(&dir), s);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    const NAMES: [&str; 4] = ["Dokument", "Grau", "Foto", "Einseitig"];
+
+    #[test]
+    fn settings_of_0_1_0_get_the_four_default_profiles() {
+        let d = dir("v010profiles");
+        std::fs::write(
+            d.join("settings.json"),
+            r#"{"folder": "D:\\Scans", "name_pattern": "{datum} Brief {nr}", "dpi": 300,
+                "color": false, "duplex": true, "crop": false, "auto_rotate": false,
+                "ocr": false, "drop_blank": false}"#,
+        )
+        .unwrap();
+        let mut s = Settings::load(&d);
+        let flat = s.clone();
+        assert!(s.ensure_profiles(NAMES));
+        let names: Vec<&str> = s.profiles.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Grau", "Dokument", "Foto", "Einseitig"]);
+        // the active one is the grey one the user scanned with, and the flat values stay
+        let active = s.active().unwrap();
+        assert_eq!(active.name, "Grau");
+        assert_eq!(active.folder, PathBuf::from(r"D:\Scans"));
+        assert_eq!(active.name_pattern, "{datum} Brief {nr}");
+        assert!(!active.ocr && !active.crop && !active.auto_rotate && !active.drop_blank);
+        let unchanged = Settings {
+            profiles: s.profiles.clone(),
+            profile: s.profile.clone(),
+            ..flat
+        };
+        assert_eq!(s, unchanged);
+        // a second call changes nothing
+        assert!(!s.ensure_profiles(NAMES));
+        assert_eq!(s, unchanged);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn profiles_and_the_active_one_survive_a_round_trip() {
+        let d = dir("profiles");
+        let mut s = Settings::default();
+        s.ensure_profiles(NAMES);
+        let photo = s.profiles[2].id.clone();
+        assert!(s.select(&photo));
+        s.profiles[2].format = Format::Jpeg;
+        s.save(&d).unwrap();
+        let back = Settings::load(&d);
+        assert_eq!(back, s);
+        assert_eq!(back.profile, photo);
+        assert_eq!(back.dpi, 600);
+        assert_eq!(back.format(), Format::Jpeg);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn select_copies_and_sync_active_writes_back() {
+        let mut s = Settings::default();
+        s.ensure_profiles(NAMES);
+        let grey = s.profiles[1].id.clone();
+        assert!(s.select(&grey));
+        assert_eq!(s.profile, grey);
+        assert!(!s.color);
+        assert_eq!(s.dpi, 300);
+        assert!(!s.select("no-such-id"));
+        assert_eq!(s.profile, grey);
+        // a switch beside the document changes the scan value: it goes into the active profile
+        s.ocr = false;
+        s.folder = PathBuf::from("/elsewhere");
+        s.sync_active();
+        let p = s.active().unwrap();
+        assert!(!p.ocr);
+        assert_eq!(p.folder, PathBuf::from("/elsewhere"));
+        // only the active one
+        assert!(s.profiles[0].ocr);
+    }
+
+    #[test]
+    fn scan_values_changed_by_an_older_version_win_over_the_active_profile() {
+        // after a downgrade the older version changed `dpi` and kept the profile keys
+        let d = dir("downgrade");
+        let mut s = Settings::default();
+        s.ensure_profiles(NAMES);
+        s.save(&d).unwrap();
+        let mut v: Value =
+            serde_json::from_str(&std::fs::read_to_string(d.join("settings.json")).unwrap())
+                .unwrap();
+        v["dpi"] = 150.into();
+        std::fs::write(d.join("settings.json"), v.to_string()).unwrap();
+        let back = Settings::load(&d);
+        assert_eq!(back.dpi, 150);
+        assert_eq!(back.active().unwrap().dpi, 150);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_active_id_without_profile_selects_the_first() {
+        let mut s = Settings::default();
+        s.ensure_profiles(NAMES);
+        s.profile = "gone".into();
+        s.dpi = 150;
+        s.ensure_profiles(NAMES);
+        assert_eq!(s.profile, s.profiles[0].id);
+        assert_eq!(s.dpi, 300);
+    }
+
+    #[test]
+    fn a_profile_of_a_newer_version_is_kept_with_its_new_values() {
+        let d = dir("newerprofile");
+        std::fs::write(
+            d.join("settings.json"),
+            r#"{"dpi": 150, "profile": "p2", "profiles": [
+                {"id": "p1", "name": "Brief", "dpi": 300},
+                {"id": "p2", "name": "Fax", "dpi": 150, "format": "tiff", "staple": true}
+            ]}"#,
+        )
+        .unwrap();
+        let mut s = Settings::load(&d);
+        assert_eq!(s.profiles.len(), 2);
+        assert_eq!(s.profile, "p2");
+        let fax = s.active().unwrap();
+        assert_eq!((fax.name.as_str(), fax.dpi), ("Fax", 150));
+        // a format this version does not know: PDF here, but kept in the file
+        assert_eq!(fax.format, Format::Pdf);
+        assert_eq!(s.dpi, 150);
+        s.ocr = false;
+        s.sync_active();
+        s.save(&d).unwrap();
+        let v: Value =
+            serde_json::from_str(&std::fs::read_to_string(d.join("settings.json")).unwrap())
+                .unwrap();
+        assert_eq!(v["profiles"][1]["staple"], true);
+        assert_eq!(v["profiles"][1]["format"], "tiff");
+        assert_eq!(v["profiles"][1]["ocr"], false);
+        assert_eq!(v["profiles"][0]["name"], "Brief");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

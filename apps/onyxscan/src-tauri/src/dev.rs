@@ -30,6 +30,13 @@ pub fn scansnap_home_dir() -> Option<PathBuf> {
     std::env::var_os("ONYXSCAN_FAKE_SSHOME_DIR").map(PathBuf::from)
 }
 
+/// `ONYXSCAN_FAKE_SSHOME_PROFILES`: a ScanSnap Home profile file (`PfuSsHome.xml`) the import
+/// reads instead of the installed ScanSnap Home's (only with the test scanner on).
+pub fn scansnap_profiles_file() -> Option<PathBuf> {
+    std::env::var_os("ONYXSCAN_FAKE")?;
+    std::env::var_os("ONYXSCAN_FAKE_SSHOME_PROFILES").map(PathBuf::from)
+}
+
 fn own_host() -> Result<String, String> {
     let path = onyxscan_app::core::AppDirs::standard()
         .base

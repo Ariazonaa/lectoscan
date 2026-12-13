@@ -6,6 +6,7 @@ const $ = (id) => document.getElementById(id);
 
 let savedPath = '';
 let ocrOn = true;
+let saveText = '';
 
 function plural(n) { return n === 1 ? T('pages.one') : T('pages.many', { n }); }
 
@@ -22,9 +23,11 @@ async function load() {
   const q = await invoke('quick_get');
   if (!q) { invoke('quick_close'); return; }
   const s = await invoke('settings_get');
-  ocrOn = s.ocr;
-  const color = s.color === false ? T('common.gray') : T('common.color');
-  $('profile').textContent = s.duplex ? T('quick.profile', { color, dpi: s.dpi }) : T('quick.profile_front', { color, dpi: s.dpi });
+  // saving uses the profile's folder and format (JPEG: no text recognition)
+  ocrOn = s.ocr && q.format !== 'jpeg';
+  $('profile').textContent = q.profile;
+  saveText = q.format === 'jpeg' ? T('file.save_jpeg') : T('quick.save');
+  $('save').textContent = saveText;
   if (q.saved) { showDone(q.saved); return; }
   const all = q.result.pages;
   // blank pages are left out of the PDF (as in the main window), unless every page is blank
@@ -77,7 +80,7 @@ async function save() {
     $('error').hidden = false;
   } finally {
     clearTimeout(slow);
-    $('save').textContent = T('quick.save');
+    $('save').textContent = saveText;
     for (const b of ['save', 'review', 'drop']) $(b).disabled = false;
   }
 }

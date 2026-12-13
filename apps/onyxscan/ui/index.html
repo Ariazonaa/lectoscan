@@ -82,7 +82,7 @@
         <div class="strip" id="strip" hidden></div>
 
         <div class="bar">
-          <div class="row" id="profiles"></div>
+          <div class="profiles" id="profiles" role="group" data-i18n-aria="profiles.choose"></div>
           <button type="button" class="primary" id="scanBtn" data-i18n="scan.start"></button>
         </div>
       </main>
@@ -134,22 +134,15 @@
         <div id="modes"></div>
       </section>
 
-      <section class="card">
-        <h2 data-i18n="settings.files.title"></h2>
-        <div class="field">
-          <span data-i18n="settings.files.folder"></span>
-          <div class="folder"><span id="setFolder"></span><button type="button" class="pill ghost" id="setFolderBtn" data-i18n="settings.files.change"></button></div>
+      <section class="card wide">
+        <h2 data-i18n="profiles.title"></h2>
+        <div class="hint" data-i18n="profiles.hint"></div>
+        <div class="plist" id="profileList"></div>
+        <div class="line" style="margin-top:14px">
+          <button type="button" class="white" id="profileNew" data-i18n="profiles.new"></button>
+          <button type="button" class="outline" id="importBtn" data-i18n="import.button"></button>
+          <span class="muted" id="importMsg"></span>
         </div>
-        <label class="field">
-          <span data-i18n="settings.files.pattern"></span>
-          <input class="input" type="text" id="pattern" spellcheck="false">
-          <span class="hint" id="patternExample"></span>
-          <span class="hint" id="patternHint"></span>
-        </label>
-        <label class="check" style="margin-top:10px"><input type="checkbox" id="crop"><span data-i18n="settings.files.crop"></span></label>
-        <label class="check"><input type="checkbox" id="autoRotate"><span data-i18n="settings.files.rotate"></span></label>
-        <label class="check"><input type="checkbox" id="setDropBlank"><span data-i18n="settings.files.drop_blank"></span></label>
-        <label class="check"><input type="checkbox" id="ocr"><span data-i18n="settings.files.ocr"></span></label>
       </section>
 
       <section class="card">
@@ -216,6 +209,75 @@
     <div class="line">
       <button type="button" class="white" id="rsOk" data-i18n="restore.ok"></button>
       <button type="button" class="outline" id="rsCancel" data-i18n="common.cancel"></button>
+    </div>
+  </div>
+</div>
+<!-- profile editor -->
+<div class="overlay" id="profEdit" hidden>
+  <div class="card dialog wide" role="dialog" aria-modal="true" aria-labelledby="peTitle">
+    <h2 id="peTitle"></h2>
+    <div class="pe">
+      <div class="pecol">
+        <label class="field">
+          <span data-i18n="file.name"></span>
+          <input class="input" type="text" id="peName" spellcheck="false">
+        </label>
+        <div class="field">
+          <span data-i18n="file.folder"></span>
+          <div class="folder"><span id="peFolder"></span><button type="button" class="pill ghost" id="peFolderBtn" data-i18n="settings.files.change"></button></div>
+        </div>
+        <label class="field">
+          <span data-i18n="settings.files.pattern"></span>
+          <input class="input" type="text" id="pePattern" spellcheck="false">
+          <span class="hint" id="peExample"></span>
+          <span class="hint" id="peHint"></span>
+        </label>
+      </div>
+      <div class="pecol">
+        <div class="field"><span data-i18n="profiles.resolution"></span><div class="seg" id="peDpi"></div></div>
+        <div class="field"><span data-i18n="profiles.color_mode"></span><div class="seg" id="peColor"></div></div>
+        <div class="field"><span data-i18n="profiles.sides"></span><div class="seg" id="peSides"></div></div>
+        <div class="field"><span data-i18n="profiles.format"></span><div class="seg" id="peFormat"></div></div>
+      </div>
+    </div>
+    <div class="pechecks">
+      <label class="check"><input type="checkbox" id="peCrop"><span data-i18n="settings.files.crop"></span></label>
+      <label class="check"><input type="checkbox" id="peRotate"><span data-i18n="settings.files.rotate"></span></label>
+      <label class="check"><input type="checkbox" id="peBlank"><span data-i18n="settings.files.drop_blank"></span></label>
+      <label class="check" id="peOcrRow"><input type="checkbox" id="peOcr"><span data-i18n="settings.files.ocr"></span></label>
+    </div>
+    <div class="hint" id="peOcrHint" hidden data-i18n="profiles.ocr_jpeg"></div>
+    <div class="err" id="peError" hidden></div>
+    <div class="line">
+      <button type="button" class="white" id="peSave" data-i18n="profiles.save"></button>
+      <button type="button" class="outline" id="peCancel" data-i18n="common.cancel"></button>
+    </div>
+  </div>
+</div>
+<!-- import from ScanSnap Home: shows what was found and what differs, takes over on a click -->
+<div class="overlay" id="importDlg" hidden>
+  <div class="card dialog wide" role="dialog" aria-modal="true" aria-labelledby="imTitle">
+    <h2 id="imTitle" data-i18n="import.title"></h2>
+    <div class="hint" data-i18n="import.intro"></div>
+    <div class="tablewrap">
+      <table class="itable">
+        <thead><tr>
+          <th data-i18n="import.col.name"></th>
+          <th data-i18n="import.col.folder"></th>
+          <th data-i18n="import.col.resolution"></th>
+          <th data-i18n="import.col.color"></th>
+          <th data-i18n="import.col.sides"></th>
+          <th data-i18n="import.col.format"></th>
+          <th data-i18n="import.col.text"></th>
+        </tr></thead>
+        <tbody id="imBody"></tbody>
+      </table>
+    </div>
+    <div class="err" id="imError" hidden></div>
+    <div class="line">
+      <button type="button" class="white" id="imReplace" data-i18n="import.replace"></button>
+      <button type="button" class="outline" id="imAdd" data-i18n="import.add"></button>
+      <button type="button" class="outline" id="imCancel" data-i18n="common.cancel"></button>
     </div>
   </div>
 </div>
