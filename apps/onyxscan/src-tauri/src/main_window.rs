@@ -90,6 +90,7 @@ mod tests {
         ScanResult {
             pages: Vec::new(),
             error: Some(format!("scan {n}")),
+            profile: String::new(),
         }
     }
 

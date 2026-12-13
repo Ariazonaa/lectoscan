@@ -729,6 +729,14 @@ fn scsi(st: &mut State, cdb: &[u8], in_len: usize) -> Option<(u32, Vec<u8>)> {
             st.pending_sense = Some(EOM_SENSE.to_vec());
             (2, d)
         }
+        // standard INQUIRY: made-up vendor and firmware, the model the app is written for
+        0x12 if cdb.get(1) == Some(&0) => {
+            let mut d = vec![0u8; in_len.max(36)];
+            d[8..16].copy_from_slice(b"FAKE    ");
+            d[16..32].copy_from_slice(b"ScanSnap iX1600 ");
+            d[32..36].copy_from_slice(b"0T00");
+            (0, d)
+        }
         0x03 => (0, st.pending_sense.take().unwrap_or_else(|| vec![0; 18])),
         0xD5 => (0, vec![0; 8]),
         0xD6 => {

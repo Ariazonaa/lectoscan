@@ -13,6 +13,13 @@ body:
       description: What you did, what you expected, what happened instead
     validations:
       required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics / Diagnose
+      description: |
+        In Onyxscan open Settings > Report a problem > Save diagnostics (Einstellungen > Fehler melden > Diagnose speichern) right after the problem, then drag the file into this field. It holds the version, system, scanner model, settings and the log, with addresses, IDs, names and folders already replaced.
+      placeholder: Drag onyxscan-diagnostics-....txt / onyxscan-diagnose-....txt here
   - type: input
     id: scanner
     attributes:

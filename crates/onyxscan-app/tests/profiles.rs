@@ -450,3 +450,79 @@ fn settings_written_now_still_load_in_the_shape_older_versions_know() {
     assert_eq!(Settings::load(&dir).dpi, 600);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Two profiles with their own folder, name and format; returns their ids (A first, active).
+fn two_profiles(core: &Core, dir: &Path) -> (String, String) {
+    let base = core.settings().active().unwrap().clone();
+    let a = Profile {
+        id: String::new(),
+        name: "A".into(),
+        folder: dir.join("a"),
+        name_pattern: "Alpha {nr}".into(),
+        format: Format::Pdf,
+        ocr: false,
+        drop_blank: true,
+        ..base.clone()
+    };
+    let b = Profile {
+        id: String::new(),
+        name: "B".into(),
+        folder: dir.join("b"),
+        name_pattern: "Beta {nr}".into(),
+        format: Format::Jpeg,
+        drop_blank: false,
+        ..base
+    };
+    core.save_profile(a).unwrap();
+    let s = core.save_profile(b).unwrap();
+    let id = |name: &str| {
+        s.profiles
+            .iter()
+            .find(|p| p.name == name)
+            .map(|p| p.id.clone())
+            .unwrap()
+    };
+    let (a, b) = (id("A"), id("B"));
+    core.select_profile(&a).unwrap();
+    (a, b)
+}
+
+#[tokio::test]
+async fn a_scan_bound_to_a_profile_saves_with_it_after_switching() {
+    let (core, _h, dir) = setup("bound").await;
+    let (a, b) = two_profiles(&core, &dir);
+    let r = core.scan(Trigger::Button).await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    assert_eq!(r.profile, a, "the scan names the profile it was made with");
+    // the main window switches to B before the small window saves
+    core.select_profile(&b).unwrap();
+    let (p, gone) = core.bound_profile(&r.profile);
+    assert!(!gone);
+    assert_eq!(p.id, a);
+    assert!(p.drop_blank);
+    assert_eq!(core.suggested_name_for(&p), "Alpha 1");
+    let order: Vec<(u64, u16)> = r.pages.iter().map(|p| (p.id, 0)).collect();
+    let path = core.save_as(&order, None, &p).await.unwrap();
+    assert_eq!(path, dir.join("a").join("Alpha 1.pdf"));
+    assert!(!dir.join("b").exists(), "nothing lands in B's folder");
+    // B stays the active profile
+    assert_eq!(core.settings().profile, b);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_deleted_profile_falls_back_to_the_active_one() {
+    let (core, _h, dir) = setup("bound-gone").await;
+    let (a, b) = two_profiles(&core, &dir);
+    let r = core.scan(Trigger::Button).await;
+    assert_eq!(r.profile, a);
+    core.select_profile(&b).unwrap();
+    core.delete_profile(&a).unwrap();
+    let (p, gone) = core.bound_profile(&r.profile);
+    assert!(gone, "the caller says so");
+    assert_eq!(p.id, b);
+    let order: Vec<(u64, u16)> = r.pages.iter().map(|p| (p.id, 0)).collect();
+    let path = core.save_as(&order, Some("Rest"), &p).await.unwrap();
+    assert_eq!(path, dir.join("b").join("Rest_01.jpg"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

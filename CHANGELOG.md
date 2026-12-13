@@ -9,6 +9,17 @@ release notes, which the app also shows in its update note.
   Onyxscan profiles on the scanner's touch panel (backup of the user list first; other users'
   profiles stay as they are), `onyxscan panel current` shows the profile selected on the panel.
   Not yet tried on the iX1600.
+- "Save diagnostics" in the settings ("Report a problem") writes one text file for bug reports:
+  version, system, web view, scanner model and firmware, connection state, settings without folders
+  or identity, and the app's log. Onyxscan now logs the important events (start, connection
+  changes, scans, saving, updates, text recognition failures, crashes) to `logs/onyxscan.log` in
+  its app folder (at most 256 KB plus one older file). Addresses, IDs, serial numbers, user and
+  computer names, folders and file names are replaced by placeholders when a line is written.
+  The bug report form asks for the file.
+- The small window after the panel's Scan button saves with the profile the scan was made with
+  (folder, file name, format, processing), also when another profile is chosen in the main window
+  meanwhile; "Save at once" too. If that profile was deleted in between, it saves with the active
+  one and says so.
 - `onyxscan capture redact <in> <out>` writes a copy of a packet capture that is safe to post in a
   public issue: addresses, IDs, names, Wi-Fi names, serial numbers and the scanned images are
   replaced or blanked, consistently and with the same lengths, so the copy can still be analysed.

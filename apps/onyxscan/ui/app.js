@@ -879,6 +879,14 @@ async function backupSave() {
   } catch (e) { note(errText(e), true); }
 }
 
+// diagnostics for a bug report: written redacted by the app, the dialog picks the file
+async function diagSave() {
+  try {
+    const p = await invoke('diag_save', { path: testPath() });
+    if (p) note(T('settings.diag.saved', { path: p }));
+  } catch (e) { note(errText(e), true); }
+}
+
 // where the import was started: 'setup' or 'settings'
 function restoreError(text) {
   if (ui.view === 'setup') setupStep(1, setupStart(), text);
@@ -1121,6 +1129,7 @@ function wire() {
     else $('testText').textContent = T('settings.scanner.none_found');
   };
   $('backupSave').onclick = backupSave;
+  $('diagSave').onclick = diagSave;
   $('backupLoad').onclick = backupLoad;
   $('rsOk').onclick = () => { if (ui.restore) backupImport(ui.restore.path, $('rsReplace').checked && !$('rsReplaceRow').hidden); };
   $('rsCancel').onclick = closeRestore;
