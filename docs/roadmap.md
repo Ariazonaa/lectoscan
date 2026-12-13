@@ -39,15 +39,17 @@ conversion, an SDK for third-party apps. The PDFs carry a text layer; the system
 
 ## Milestones
 
-The milestones group the work by theme and impact, they are not a strict sequence: features land
-in whichever release they are ready for. Detailed tasks are tracked as GitHub issues and milestones.
+The milestones group the work by theme and impact, they are not a strict sequence and not version
+numbers: features land in whichever release they are ready for, and releases simply count up
+(0.1.0, 0.2.0, …). Version 1.0 comes with "Stable". Detailed tasks are tracked as GitHub issues and
+milestones.
 
 Only a few things really depend on each other: the public repository comes before the updater
 and package managers; the backend interface comes before other scanner models; new models need
 captures or test devices from their owners; macOS needs a Mac and an Apple developer account;
 the phone apps need store accounts.
 
-### v0.2 — Daily driver (now)
+### Daily driver (now)
 
 The owner uses Onyxscan every day instead of ScanSnap Home.
 
@@ -59,7 +61,7 @@ The owner uses Onyxscan every day instead of ScanSnap Home.
   `crates/onyxscan-app/locales/`, shared by Rust and the windows), German stays.
 - Quick wins: Tesseract gets the real DPI; missing Windows OCR language packs are shown.
 
-### v0.3 — Public release
+### Public release
 
 Onyxscan on GitHub, installable and updatable by anyone.
 
@@ -70,7 +72,7 @@ Onyxscan on GitHub, installable and updatable by anyone.
 - Distribution: winget, AUR, Flathub; later the Microsoft Store.
 - PDF/A-2b (validated with veraPDF in CI); redaction tool for captures; issue labels.
 
-### v0.4 — More ScanSnaps
+### More ScanSnaps
 
 The biggest switching reason: "my ScanSnap works again over Wi-Fi, with the button".
 
@@ -80,7 +82,7 @@ The biggest switching reason: "my ScanSnap works again over Wi-Fi, with the butt
 - iX1500 (same `ssNR` dialect), iX1300 (`VENS`, well documented), then iX500 and iX100 with
   captures from owners; iX2500 once its dialect is known.
 
-### v0.5 — Button to archive
+### Button to archive
 
 From the scanner's button straight into the archive, also without a PC running a window.
 
@@ -94,7 +96,7 @@ From the scanner's button straight into the archive, also without a PC running a
   for the iX1500/iX500; ScanSnap Home cannot).
 - Scanner information and wear counters (roller set), power settings (needs captures).
 
-### v0.6 — Smart and small
+### Smart and small
 
 The clever parts of ScanSnap Home, without its weight.
 
@@ -106,22 +108,22 @@ The clever parts of ScanSnap Home, without its weight.
 - Smaller colour PDFs with MRC; Unicode text layer; more OCR languages; double-feed detection.
 - Page editing: insert, merge two pages (folded A3), manual crop and deskew.
 
-### v0.7 — macOS
+### macOS
 
 - Tauri build for macOS (needs a Mac for building and testing), Apple Vision OCR, notarisation
   (Apple Developer Program), Homebrew cask.
 
-### v0.8 — Phone
+### Phone
 
 - A companion app (Tauri mobile, iOS and Android): start a scan, get the PDF on the phone —
-  either directly from the scanner or through the v0.5 service/eSCL bridge.
+  either directly from the scanner or through the service/eSCL bridge ("Button to archive").
 
-### v0.9 — Other scanners (bonus)
+### Other scanners (bonus)
 
 - eSCL/AirScan client (most network multifunction devices), iX1600 and other ScanSnaps over USB,
   WIA on Windows, SANE on Linux, later fi-series and vendor button protocols.
 
-### v1.0 — Stable
+### Stable (1.0)
 
 - Golden-image and OCR-accuracy test corpus, fuzzed protocol parsers, performance budgets,
   keyboard and screen-reader pass, several community translations, three months without a

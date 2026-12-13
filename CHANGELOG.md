@@ -5,6 +5,11 @@ release notes, which the app also shows in its update note.
 
 ## Unreleased
 
+First public release (this section becomes `## 0.1.0`). Onyxscan scans over Wi-Fi with the
+ScanSnap iX1600, from the PC and from the panel's Scan button: own pairing on the touch panel,
+cropping and straightening, automatic turning, searchable PDFs, blank page removal, grey conversion,
+installer for Windows and packages for Linux. Added since the first internal build:
+
 - Without a tray icon (Linux), closing the window during a running scan asks first as well.
 - Linux without a notification area (for example GNOME without the AppIndicator extension):
   closing the main window while scanned pages are not saved yet now asks first ("Quit anyway?")
@@ -87,10 +92,3 @@ release notes, which the app also shows in its update note.
   stay). Pages, order, turns, name and folder are kept for when it opens again.
 - Cropping keeps about 3 mm of the scanner background around the paper and finds faint paper
   edges (white card on the light feeder) instead of cutting at the nearest text line.
-
-## 0.1.0 – 2026-12-13
-
-First internal version (not published): scanning over Wi-Fi with the ScanSnap iX1600 from the PC
-and from the panel's Scan button, own pairing on the touch panel, cropping and straightening,
-automatic turning, searchable PDFs, blank page removal, grey conversion, installer for Windows and
-packages for Linux.
