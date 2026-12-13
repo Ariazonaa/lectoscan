@@ -13,6 +13,10 @@
 //!   only after a click.
 //! - **Never in the middle of work.** No install while a scan or a save runs or scanned pages
 //!   wait unsaved (checked by the caller, again right before installing).
+//! - **No installer to click through.** On Windows the installer runs silently (`installMode`
+//!   `quiet`, possible without admin rights as Onyxscan installs for the current user) and starts
+//!   the new version, which opens its window and says it was updated. Linux packages (`.deb`,
+//!   `.rpm`) ask for the password through the system; an AppImage is replaced silently.
 //! - **Nothing of the user's is lost.** The app's files are copied aside first
 //!   (`backups/vor-update-…`), and settings are read value by value, so a new version that cannot
 //!   read one value keeps all others ([`onyxscan_app::settings`]).
@@ -24,6 +28,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::Serialize;
+use tauri::Emitter;
 #[cfg(feature = "fake")]
 use tauri::Url;
 use tauri::{AppHandle, Manager};
@@ -43,12 +48,32 @@ pub struct UpdateInfo {
     pub version: Option<String>,
     /// Its release notes.
     pub notes: Option<String>,
+    /// This start follows an update from this version (shown once in the window).
+    pub updated_from: Option<String>,
+}
+
+/// Download progress for the window.
+#[derive(Debug, Clone, Serialize)]
+struct Progress {
+    done: u64,
+    total: Option<u64>,
 }
 
 /// The update found last, kept for installing it.
 #[derive(Default)]
 pub struct UpdateState {
     found: Mutex<Option<Update>>,
+    updated_from: Mutex<Option<String>>,
+}
+
+impl UpdateState {
+    /// The state for a start that follows an update from `from` (or an ordinary one).
+    pub fn after_update(from: Option<String>) -> UpdateState {
+        UpdateState {
+            found: Mutex::new(None),
+            updated_from: Mutex::new(from),
+        }
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -98,13 +123,8 @@ fn updater(app: &AppHandle) -> Result<tauri_plugin_updater::Updater, String> {
 /// Asks the release endpoint whether a newer version exists and remembers it.
 pub async fn check(app: &AppHandle) -> Result<UpdateInfo, String> {
     let found = updater(app)?.check().await.map_err(|e| message(&e))?;
-    let info = UpdateInfo {
-        current: current(app),
-        version: found.as_ref().map(|u| u.version.clone()),
-        notes: found.as_ref().and_then(|u| u.body.clone()),
-    };
     *lock(&app.state::<UpdateState>().found) = found;
-    Ok(info)
+    Ok(known(app))
 }
 
 /// What is known without asking again.
@@ -115,7 +135,13 @@ pub fn known(app: &AppHandle) -> UpdateInfo {
         current: current(app),
         version: found.as_ref().map(|u| u.version.clone()),
         notes: found.as_ref().and_then(|u| u.body.clone()),
+        updated_from: lock(&state.updated_from).clone(),
     }
+}
+
+/// The window has shown that Onyxscan was updated.
+pub fn forget_updated(app: &AppHandle) {
+    *lock(&app.state::<UpdateState>().updated_from) = None;
 }
 
 /// Looks shortly after starting and then once a day while `enabled()` says so; calls `found`
@@ -139,13 +165,16 @@ pub fn check_in_background(
     });
 }
 
-/// Downloads, verifies and installs the update found last (looking again if none is known).
-/// `backup` copies the app's files aside first; `still_free` is asked once more right before the
-/// installer runs, since a download takes long enough for a scan to have started. On Windows the
-/// installer ends the app and starts the new version; elsewhere the app restarts itself.
+/// Downloads, verifies and installs the update found last (looking again if none is known),
+/// telling the window how far the download is. `prepare` copies the app's files aside and notes
+/// the update for the new version; `withdraw` takes that note back when installing fails.
+/// `still_free` is asked once more right before the installer runs, since a download takes long
+/// enough for a scan to have started. On Windows the silent installer ends the app and starts the
+/// new version; elsewhere the app restarts itself.
 pub async fn install(
     app: &AppHandle,
-    backup: impl FnOnce(&str) -> Result<(), String>,
+    prepare: impl FnOnce(&str) -> Result<(), String>,
+    withdraw: impl FnOnce(),
     still_free: impl Fn() -> Result<(), String>,
 ) -> Result<(), String> {
     let known = lock(&app.state::<UpdateState>().found).clone();
@@ -158,13 +187,29 @@ pub async fn install(
                 .ok_or("Onyxscan ist auf dem neuesten Stand.")?
         }
     };
+    let mut done = 0u64;
+    let mut shown = 0u64;
     let bytes = update
-        .download(|_, _| {}, || {})
+        .download(
+            |chunk, total| {
+                done += chunk as u64;
+                // about every 2 % (or 256 KB without a known size)
+                let step = total.map_or(256 * 1024, |t| (t / 50).max(1));
+                if done - shown >= step || total == Some(done) {
+                    shown = done;
+                    let _ = app.emit("update-progress", Progress { done, total });
+                }
+            },
+            || {},
+        )
         .await
         .map_err(|e| message(&e))?;
     still_free()?;
-    backup(&update.current_version)?;
-    update.install(&bytes).map_err(|e| message(&e))?;
+    prepare(&update.current_version)?;
+    if let Err(e) = update.install(&bytes) {
+        withdraw();
+        return Err(message(&e));
+    }
     app.restart();
 }
 
@@ -211,5 +256,7 @@ mod tests {
         );
         assert!(up["pubkey"].as_str().is_some_and(|k| !k.is_empty()));
         assert!(up.get("dangerousInsecureTransportProtocol").is_none());
+        // no installer window to click through
+        assert_eq!(up["windows"]["installMode"], "quiet");
     }
 }

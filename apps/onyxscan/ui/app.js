@@ -43,6 +43,7 @@ const ui = {
   updateLater: '',    // version the user put off in this window
   updateNotes: false, // release notes shown
   updateBusy: false,  // downloading and installing
+  updateProgress: null, // { done, total } of the download
   updateMsg: '',      // result of the last check or install attempt
 };
 
@@ -430,19 +431,37 @@ function example(pattern) {
     .replaceAll('{nr}', '1') + '.pdf';
 }
 
+function updateBusyText(u) {
+  const p = ui.updateProgress;
+  if (p && p.total && p.done >= p.total) return `Onyxscan ${u.version} wird installiert und startet gleich neu …`;
+  if (p && p.total) return `Lädt Onyxscan ${u.version} … ${Math.floor((p.done / p.total) * 100)} %`;
+  return `Lädt Onyxscan ${u.version} …`;
+}
+
 function renderUpdate() {
   const u = ui.update;
-  const show = !!u.version && ui.updateLater !== u.version;
+  const updated = !!u.updated_from;
+  const show = updated || (!!u.version && ui.updateLater !== u.version);
   $('updateBar').hidden = !show;
-  if (show) {
+  if (show && updated) {
+    // first start after an update: say so once
+    $('updateText').textContent = `Onyxscan wurde von Version ${u.updated_from} auf ${u.current} aktualisiert.`;
+    $('updateNotesBtn').hidden = true;
+    $('updateNotes').hidden = true;
+    $('updateInstall').hidden = true;
+    $('updateLater').hidden = false;
+    $('updateLater').textContent = 'OK';
+  } else if (show) {
     $('updateText').textContent = ui.updateBusy
-      ? `Onyxscan ${u.version} wird geladen und installiert …`
+      ? updateBusyText(u)
       : (ui.updateMsg && ui.view === 'main' ? ui.updateMsg : `Onyxscan ${u.version} ist da.`);
     $('updateNotesBtn').hidden = !u.notes || ui.updateBusy;
     $('updateNotes').hidden = !ui.updateNotes || !u.notes;
     $('updateNotes').textContent = u.notes || '';
+    $('updateInstall').hidden = false;
     $('updateInstall').disabled = ui.updateBusy;
     $('updateLater').hidden = ui.updateBusy;
+    $('updateLater').textContent = 'Später';
   }
   $('updateVersion').textContent = u.current ? `Installiert: Version ${u.current}` : '';
   $('updateState').textContent = ui.updateMsg;
@@ -465,6 +484,7 @@ async function updateInstall() {
   if (ui.updateBusy) return;
   ui.updateBusy = true;
   ui.updateMsg = '';
+  ui.updateProgress = null;
   render();
   try {
     await invoke('update_install'); // ends the app and starts the new version
@@ -696,7 +716,16 @@ function wire() {
   $('bannerClose').onclick = () => { ui.banner = ''; render(); };
   $('updateNotesBtn').onclick = () => { ui.updateNotes = !ui.updateNotes; render(); };
   $('updateInstall').onclick = updateInstall;
-  $('updateLater').onclick = () => { ui.updateLater = ui.update.version; ui.updateMsg = ''; render(); };
+  $('updateLater').onclick = () => {
+    if (ui.update.updated_from) {
+      ui.update.updated_from = null;
+      invoke('update_seen').catch(() => {});
+    } else {
+      ui.updateLater = ui.update.version;
+      ui.updateMsg = '';
+    }
+    render();
+  };
   $('updateNow').onclick = updateCheckNow;
   $('updateCheck').onchange = () => saveSettings({ update_check: $('updateCheck').checked });
   $('retry').onclick = async () => {
@@ -839,6 +868,7 @@ async function start() {
   await listen('pages-added', (e) => { if (ui.view !== 'main') ui.view = 'main'; addPages(e.payload); });
   await listen('start-scan', () => { ui.view = 'main'; doScan(); });
   await listen('update-available', (e) => { ui.update = e.payload; render(); });
+  await listen('update-progress', (e) => { ui.updateProgress = e.payload; render(); });
   // listening now: scans that came while the window was closed, a scan asked for from the tray
   const waiting = await invoke('main_ready');
   for (const r of waiting.pages) { if (ui.view !== 'main') ui.view = 'main'; addPages(r); }

@@ -211,6 +211,18 @@ impl Core {
             .map_err(|e| format!("Sicherung vor dem Update fehlgeschlagen: {e}"))
     }
 
+    /// Notes that an update replaces `version` now (read by the new version's first start).
+    pub fn mark_update(&self, version: &str) -> Result<(), String> {
+        crate::update_backup::write_marker(&self.dirs.base, version)
+            .map_err(|e| format!("Update nicht vorbereitet: {e}"))
+    }
+
+    /// The version an update just replaced, once; `None` on an ordinary start (or to withdraw
+    /// the note when installing failed).
+    pub fn take_update_marker(&self) -> Option<String> {
+        crate::update_backup::take_marker(&self.dirs.base)
+    }
+
     pub fn settings(&self) -> Settings {
         self.settings
             .lock()

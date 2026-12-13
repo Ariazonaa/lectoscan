@@ -36,9 +36,39 @@ pub fn save(base: &Path, version: &str, stamp: &str) -> std::io::Result<PathBuf>
     Ok(dir)
 }
 
+/// Name of the note an update leaves for the new version.
+const MARKER: &str = "update-laeuft.txt";
+
+/// Notes, right before the installer runs, which version is being replaced: the new version
+/// finds it on its first start (see [`take_marker`]).
+pub fn write_marker(base: &Path, from_version: &str) -> std::io::Result<()> {
+    std::fs::create_dir_all(base)?;
+    std::fs::write(base.join(MARKER), from_version)
+}
+
+/// The version an update replaced, once: the note is removed. `None` on an ordinary start.
+pub fn take_marker(base: &Path) -> Option<String> {
+    let path = base.join(MARKER);
+    let text = std::fs::read_to_string(&path).ok()?;
+    let _ = std::fs::remove_file(&path);
+    let version = text.trim();
+    (!version.is_empty()).then(|| version.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_new_version_learns_once_that_it_came_by_update() {
+        let b = base("marker");
+        assert_eq!(take_marker(&b), None);
+        write_marker(&b, "0.3.0").unwrap();
+        assert_eq!(take_marker(&b), Some("0.3.0".into()));
+        // only once: the next start is an ordinary one
+        assert_eq!(take_marker(&b), None);
+        let _ = std::fs::remove_dir_all(&b);
+    }
 
     fn base(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("onyxscan-upd-{tag}-{}", std::process::id()));

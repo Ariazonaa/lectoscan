@@ -695,10 +695,22 @@ async fn update_install(app: AppHandle) -> Result<(), String> {
     let again = app.clone();
     updater::install(
         &app,
-        |version| core.backup_before_update(version).map(|_| ()),
+        |version| {
+            core.backup_before_update(version)?;
+            core.mark_update(version)
+        },
+        || {
+            core.take_update_marker();
+        },
         move || update_blocked(&again),
     )
     .await
+}
+
+/// The window has shown that Onyxscan was updated.
+#[tauri::command]
+fn update_seen(app: AppHandle) {
+    updater::forget_updated(&app);
 }
 
 /// The document a newly opened main window shows again (pages, order, name, folder).
@@ -883,7 +895,7 @@ fn main() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(UpdateState::default())
+        .manage(UpdateState::after_update(core.take_update_marker()))
         .plugin(
             tauri_plugin_autostart::Builder::new()
                 .arg(AUTOSTART_ARG)
@@ -906,7 +918,9 @@ fn main() {
         })
         .setup(move |app| {
             tray(app)?;
-            if !from_autostart || !core.has_identity() {
+            // after an update the window opens and says so, even when started hidden
+            let updated = updater::known(app.handle()).updated_from.is_some();
+            if !from_autostart || !core.has_identity() || updated {
                 show_main(app.handle());
             }
             tauri::async_runtime::spawn(watch(app.handle().clone()));
@@ -966,7 +980,8 @@ fn main() {
             main_stash,
             update_known,
             update_check,
-            update_install
+            update_install,
+            update_seen
         ])
         .build(tauri::generate_context!())
         .map(|app| {
