@@ -1,0 +1,68 @@
+[
+  {
+    "model": "iX1600",
+    "status": "supported",
+    "dialect": "ssNR",
+    "note": "Tested on the device: pairing on the touch panel, scanning from the PC and with the panel's Scan button, profiles on the panel."
+  },
+  {
+    "model": "iX1500",
+    "status": "planned",
+    "dialect": "ssNR",
+    "note": "Same protocol family as the iX1600 with a few known differences. An owner with a short capture or a test device would make it happen."
+  },
+  {
+    "model": "iX2500",
+    "status": "planned",
+    "dialect": "unknown",
+    "note": "Same touch panel and user selection as the iX1600; how it talks over Wi-Fi is not known yet. A short probe from an owner would tell."
+  },
+  {
+    "model": "iX1300",
+    "status": "planned",
+    "dialect": "VENS",
+    "note": "Well documented by other open-source projects. No touch panel; the Scan button sends a notice to the PC. Needs a capture or a test device."
+  },
+  {
+    "model": "iX500",
+    "status": "planned",
+    "dialect": "VENS",
+    "note": "Older Wi-Fi model (2.4 GHz), documented by other open-source projects. Needs a capture or a test device."
+  },
+  {
+    "model": "iX100",
+    "status": "planned",
+    "dialect": "VENS",
+    "note": "Battery model with manual feed, simplex only. Needs a capture or a test device."
+  },
+  {
+    "model": "iX1400",
+    "status": "later",
+    "dialect": "USB",
+    "note": "USB only, no Wi-Fi. Needs a USB transport, which Onyxscan does not have yet."
+  },
+  {
+    "model": "iX2400",
+    "status": "later",
+    "dialect": "USB",
+    "note": "USB only, no Wi-Fi. Needs a USB transport, which Onyxscan does not have yet."
+  },
+  {
+    "model": "S1300i",
+    "status": "later",
+    "dialect": "USB",
+    "note": "USB only. Needs a USB transport, which Onyxscan does not have yet."
+  },
+  {
+    "model": "S1100i",
+    "status": "later",
+    "dialect": "USB",
+    "note": "USB only. Needs a USB transport, which Onyxscan does not have yet."
+  },
+  {
+    "model": "SV600",
+    "status": "later",
+    "dialect": "USB",
+    "note": "USB only (overhead scanner). Needs a USB transport, which Onyxscan does not have yet."
+  }
+]

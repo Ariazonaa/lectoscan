@@ -7,3 +7,4 @@ __pycache__/
 /apps/onyxscan/node_modules/
 /apps/onyxscan/src-tauri/gen/
 /dist/
+/_site/

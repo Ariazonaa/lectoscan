@@ -1,0 +1,58 @@
+# Publishes the website in site/ to GitHub Pages (https://ariazonaa.github.io/onyxscan/).
+# Pages on a private repository needs a paid plan, so the jobs are skipped while the repository is
+# private. After making it public: Settings > Pages > Source "GitHub Actions", and in Settings >
+# Environments > github-pages also allow the tags `v*` (release runs deploy from the tag).
+# The download list on the site reads the newest release from the GitHub API in the browser, so a
+# release needs no new deploy; the release trigger only keeps the deployed copy fresh.
+# Actions are pinned by commit SHA (tag in the comment).
+name: Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "docs/screenshots/**"
+      - "tools/site/**"
+      - "README.md"
+      - ".github/workflows/pages.yml"
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Model list matches README, sitemap lists every page
+        run: cargo test --locked -p onyxscan-app --test site_models
+      - name: Assemble the site
+        run: bash tools/site/assemble.sh _site
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

@@ -73,6 +73,12 @@ names and the scanned images. Two ways to share them:
 - **Privately by e-mail** to **gh-contact@ariazonaa.net** — captures sent this way are only used
   to add support for your model and are not published.
 
+### A new model or a changed status
+
+When a model is added or its status changes, update both the table under "Supported scanners" in
+`README.md` and `site/models.json` (the website's list). `cargo test` fails while the two disagree
+(`crates/onyxscan-app/tests/site_models.rs`).
+
 ### Recording and redacting a capture
 
 1. **Record.** Quit ScanSnap Home, start the recording, start ScanSnap Home, scan one blank page,

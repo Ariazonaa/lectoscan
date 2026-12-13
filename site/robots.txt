@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://ariazonaa.github.io/onyxscan/sitemap.xml

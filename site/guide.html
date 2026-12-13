@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Guide – scan with the ScanSnap iX1600 without ScanSnap Home | Onyxscan</title>
+<meta name="description" content="How to use the ScanSnap iX1600 without ScanSnap Home: install Onyxscan on Windows or Linux, pair it on the touch panel, scan, set up profiles (also for Paperless-ngx) and keep it up to date.">
+<link rel="canonical" href="https://ariazonaa.github.io/onyxscan/guide.html">
+<meta name="theme-color" content="#000000">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Onyxscan">
+<meta property="og:title" content="Guide: the ScanSnap iX1600 without ScanSnap Home">
+<meta property="og:description" content="Install, pair on the touch panel, scan, profiles, updates: Onyxscan in two minutes.">
+<meta property="og:url" content="https://ariazonaa.github.io/onyxscan/guide.html">
+<meta property="og:image" content="https://ariazonaa.github.io/onyxscan/screenshots/main-en.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="./"><img src="favicon-32.png" alt="" width="30" height="30">Onyxscan</a>
+    <nav class="nav" aria-label="Main">
+      <a href="models.html">Scanners</a>
+      <a href="guide.html" aria-current="page">Guide</a>
+      <a href="scansnap-ix1600-linux.html">iX1600 on Linux</a>
+      <a href="./#download">Download</a>
+      <a href="https://github.com/Ariazonaa/onyxscan">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main" class="doc">
+  <div class="wrap narrow">
+    <h1>Guide: the iX1600 without ScanSnap Home</h1>
+    <p class="lead">From download to the first searchable PDF in a few minutes. You need a ScanSnap iX1600
+      that is already in your Wi-Fi (set up once with the scanner's touch panel or ScanSnap Home).</p>
+
+    <nav class="toc" aria-label="On this page">
+      <ol>
+        <li><a href="#install">Install</a></li>
+        <li><a href="#pair">Pair on the touch panel</a></li>
+        <li><a href="#scan">Scan</a></li>
+        <li><a href="#profiles">Profiles</a></li>
+        <li><a href="#paperless">Paperless-ngx</a></li>
+        <li><a href="#updates">Updates</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="install">1. Install</h2>
+    <p>Get the newest version from the <a href="./#download">download section</a> or the
+      <a href="https://github.com/Ariazonaa/onyxscan/releases">releases page</a>.</p>
+    <ul>
+      <li><strong>Windows 10/11:</strong> the <code>…_x64-setup.exe</code> installer. It installs for your
+        user only, no admin rights needed. Onyxscan needs Microsoft WebView2, which Windows 11 and almost
+        every Windows 10 already have; if it is missing, the installer asks before downloading it.</li>
+      <li><strong>Linux:</strong> <code>.deb</code> (Debian, Ubuntu), <code>.rpm</code> (Fedora, openSUSE) or
+        the AppImage (any distribution). See <a href="scansnap-ix1600-linux.html">the iX1600 on Linux</a>.</li>
+    </ul>
+    <div class="note"><p><strong>"Windows protected your PC"?</strong> The installer is not signed with a paid
+      code-signing certificate, so SmartScreen may warn. Click <em>More info</em>, then <em>Run anyway</em>.
+      The installer is built on GitHub from the public source code, and every update is signed.</p></div>
+
+    <h2 id="pair">2. Pair on the touch panel</h2>
+    <ol>
+      <li>Start Onyxscan. It finds the scanner in your Wi-Fi; if not, enter its address.</li>
+      <li>Click <strong>Pair with the scanner</strong>. Onyxscan adds itself as the user
+        <strong>Onyxscan</strong> on the scanner. Existing users and their profiles are never changed, and
+        the scanner's user list is backed up first.</li>
+      <li>On the scanner's touch panel, tap the user name at the top and choose <strong>Onyxscan</strong>.</li>
+    </ol>
+    <p>That's it. To use ScanSnap Home again, choose your previous user on the panel. Only one program can
+      talk to the scanner at a time: while Onyxscan is selected, ScanSnap Home cannot connect, and the other
+      way round.</p>
+
+    <h2 id="scan">3. Scan</h2>
+    <ul>
+      <li><strong>With the Scan button</strong> on the scanner: a small window shows the pages and asks only for
+        the file name. In the settings you can choose to save right away or to open the main window instead.</li>
+      <li><strong>From the PC:</strong> load paper and click Scan in the main window.</li>
+    </ul>
+    <p>Pages are cut to the paper, straightened, turned upright and blank back sides are left out. Before
+      saving you can check the pages: reorder, turn, delete, undo. The result is a searchable PDF (or JPEG
+      images) in the profile's folder.</p>
+
+    <h2 id="profiles">4. Profiles</h2>
+    <p>A profile is a named set of folder, file name, resolution (150, 200, 300 or 600 dpi), colour or grey,
+      both sides or front only, and PDF or JPEG. Choose one at the bottom of the main window.</p>
+    <ul>
+      <li><strong>On the scanner's panel:</strong> your profiles appear on the touch panel with their own icons,
+        and the Scan button scans with the one chosen there. Turn this off in the settings ("Show profiles on
+        the scanner's panel") to show only "Onyxscan".</li>
+      <li><strong>From ScanSnap Home</strong> (Windows): <em>Import from ScanSnap Home</em> reads its profiles
+        and shows where Onyxscan differs before taking them over. ScanSnap Home stays as it is.</li>
+    </ul>
+
+    <h2 id="paperless">5. Paperless-ngx and other document systems</h2>
+    <p>Onyxscan saves searchable PDFs into a folder, which is all a document system needs. Make a profile
+      whose folder is the consume folder of <a href="https://docs.paperless-ngx.com/">Paperless-ngx</a>
+      (on a network share or on the same machine), choose it on the panel, and every scan is filed
+      automatically. The text layer comes from Onyxscan, so Paperless-ngx can search it right away.</p>
+
+    <h2 id="updates">6. Updates</h2>
+    <p>Onyxscan looks for a new version once a day (you can turn this off in the settings) and installs only
+      when you click. Updates are signed; Onyxscan refuses one whose signature does not match. Your settings
+      stay, and before each update Onyxscan copies them to a <code>backups</code> folder, so you can go back
+      to an older version from the releases page at any time.</p>
+  </div>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <p><a href="https://github.com/Ariazonaa/onyxscan">Source code on GitHub</a> ·
+      <a href="https://github.com/Ariazonaa/onyxscan/blob/main/CHANGELOG.md">Changelog</a> ·
+      <a href="https://github.com/Ariazonaa/onyxscan/issues">Issues</a> ·
+      MIT or Apache-2.0 · No cookies, no tracking.</p>
+    <p>Onyxscan is an independent project, not affiliated with or endorsed by PFU or Ricoh. ScanSnap and
+      ScanSnap Home are trademarks of PFU Limited; they are named here only to say what Onyxscan works with.</p>
+  </div>
+</footer>
+</body>
+</html>

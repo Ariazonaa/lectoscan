@@ -17,6 +17,10 @@ out, saved as a searchable PDF (or as JPEG images) in the folder of the profile 
 
 Screenshots with made-up pages and profiles; how they are made: `tools/app-test/README.md`.
 
+<!-- After publishing (the site goes live once the repository is public):
+Website: [ariazonaa.github.io/onyxscan](https://ariazonaa.github.io/onyxscan/)
+-->
+
 ## What it does
 
 - **Scan button on the panel** or scanning from the PC; after the button, a small window asks only
@@ -91,6 +95,7 @@ other way round.
 | USB-only models (iX1400, iX2400, S1300i, S1100i, SV600) | Later, with a USB transport |
 
 Details for every model: [docs/scanners-scansnap-wifi.md](docs/scanners-scansnap-wifi.md).
+The website's model list (`site/models.json`) must say the same; a test compares the two.
 
 **Do you own one of the planned models?** You can make it work: a short network capture of
 ScanSnap Home scanning one page is enough to start. Open a

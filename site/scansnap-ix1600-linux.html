@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Scan with the ScanSnap iX1600 on Linux (Wi-Fi, without ScanSnap Home) – Onyxscan</title>
+<meta name="description" content="Use the ScanSnap iX1600 on Linux over Wi-Fi, including the Scan button on the touch panel: Onyxscan for Debian, Ubuntu, Fedora, openSUSE, Arch (AppImage). Searchable PDFs with Tesseract, ready for Paperless-ngx.">
+<link rel="canonical" href="https://ariazonaa.github.io/onyxscan/scansnap-ix1600-linux.html">
+<meta name="theme-color" content="#000000">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Onyxscan">
+<meta property="og:title" content="Scan with the ScanSnap iX1600 on Linux">
+<meta property="og:description" content="ScanSnap Wi-Fi on Linux, with the panel's Scan button: .deb, .rpm and AppImage. No account, no cloud.">
+<meta property="og:url" content="https://ariazonaa.github.io/onyxscan/scansnap-ix1600-linux.html">
+<meta property="og:image" content="https://ariazonaa.github.io/onyxscan/screenshots/main-en.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="./"><img src="favicon-32.png" alt="" width="30" height="30">Onyxscan</a>
+    <nav class="nav" aria-label="Main">
+      <a href="models.html">Scanners</a>
+      <a href="guide.html">Guide</a>
+      <a href="scansnap-ix1600-linux.html" aria-current="page">iX1600 on Linux</a>
+      <a href="./#download">Download</a>
+      <a href="https://github.com/Ariazonaa/onyxscan">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main" class="doc">
+  <div class="wrap narrow">
+    <h1>Scan with the ScanSnap iX1600 on Linux</h1>
+    <p class="lead">ScanSnap Home exists only for Windows and macOS. Onyxscan brings the iX1600 to Linux over
+      Wi-Fi, Scan button on the touch panel included: no ScanSnap Home, no account, no cloud.</p>
+
+    <figure class="shot">
+      <img src="screenshots/main-en.png" width="1280" height="840" alt="Onyxscan's main window with a scanned invoice, receipt and business card, cut to the paper and straightened">
+    </figure>
+
+    <h2>What works</h2>
+    <ul>
+      <li>Finding the iX1600 in your network and pairing on the touch panel.</li>
+      <li>Scanning with the <strong>Scan button on the panel</strong> and from the PC, duplex, 150 to 600 dpi,
+        colour or grey.</li>
+      <li>Profiles, shown on the scanner's panel, each with its own folder and file name.</li>
+      <li>Cropping, straightening, turning pages upright, leaving out blank backs.</li>
+      <li>Searchable PDFs with a text layer from Tesseract, made on your machine.</li>
+    </ul>
+
+    <h2>Install</h2>
+    <p>Download the package for your distribution from the <a href="./#download">download section</a>:</p>
+    <ul>
+      <li><strong>Debian, Ubuntu, Linux Mint:</strong> the <code>.deb</code>, e.g.
+        <code>sudo apt install ./Onyxscan_…_amd64.deb</code></li>
+      <li><strong>Fedora, openSUSE:</strong> the <code>.rpm</code>, e.g.
+        <code>sudo dnf install ./Onyxscan-….x86_64.rpm</code></li>
+      <li><strong>Any other distribution (Arch, …):</strong> the AppImage. Make it executable and start it.</li>
+    </ul>
+    <p>Then pair once: click <strong>Pair with the scanner</strong> and choose <strong>Onyxscan</strong> as
+      the user on the scanner's touch panel. The <a href="guide.html#pair">guide</a> has the details.</p>
+
+    <h2>Text recognition with Tesseract</h2>
+    <p>Onyxscan turns pages upright and adds the PDF text layer with
+      <a href="https://github.com/tesseract-ocr/tesseract">Tesseract</a>. The <code>.deb</code> and
+      <code>.rpm</code> recommend it, so apt and dnf install it along with the app. With the AppImage, install
+      it from your distribution, for example on Arch:</p>
+    <pre><code>pacman -S tesseract tesseract-data-deu tesseract-data-eng</code></pre>
+    <p>Without Tesseract, scanning still works; pages are just not turned automatically and PDFs have no text
+      layer.</p>
+
+    <h2>Good to know</h2>
+    <ul>
+      <li><strong>Updates:</strong> the <code>.deb</code> and <code>.rpm</code> ask for your password when an
+        update is installed (system package); the AppImage updates itself.</li>
+      <li><strong>Notification area:</strong> on desktops without one (for example GNOME without the
+        AppIndicator extension), Onyxscan runs as a normal window and asks before closing while pages are
+        not saved yet.</li>
+      <li><strong>Paperless-ngx:</strong> set a profile's folder to the consume folder, and every scan from the
+        panel is filed automatically.</li>
+      <li><strong>Scripts and servers:</strong> the <code>onyxscan</code> command line tool scans and listens
+        for the Scan button without a window, e.g. <code>onyxscan listen</code>.</li>
+    </ul>
+
+    <h2>Other ScanSnap models</h2>
+    <p>The iX1500, iX2500, iX1300, iX500 and iX100 also have Wi-Fi and are planned. See
+      <a href="models.html">supported scanners</a> for their status and how to help.</p>
+  </div>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <p><a href="https://github.com/Ariazonaa/onyxscan">Source code on GitHub</a> ·
+      <a href="https://github.com/Ariazonaa/onyxscan/blob/main/CHANGELOG.md">Changelog</a> ·
+      <a href="https://github.com/Ariazonaa/onyxscan/issues">Issues</a> ·
+      MIT or Apache-2.0 · No cookies, no tracking.</p>
+    <p>Onyxscan is an independent project, not affiliated with or endorsed by PFU or Ricoh. ScanSnap and
+      ScanSnap Home are trademarks of PFU Limited; they are named here only to say what Onyxscan works with.</p>
+  </div>
+</footer>
+</body>
+</html>
