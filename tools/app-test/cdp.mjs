@@ -1,6 +1,7 @@
 // Tiny CDP driver for WebView2 pages: node cdp.mjs <port> <steps.json>
 // steps: [{"page":"index.html"}, {"eval":"js"}, {"click":"#id"}, {"wait":ms},
-//         {"until":"js expr", "timeout":ms}, {"shot":"file.png"}, {"log":"text"}]
+//         {"until":"js expr", "timeout":ms}, {"shot":"file.png"}, {"log":"text"},
+//         {"cdp":"Domain.method", "params":{...}} (any DevTools command, e.g. a fixed viewport)]
 import { readFileSync, writeFileSync } from 'node:fs';
 const [port, file] = process.argv.slice(2);
 const steps = JSON.parse(readFileSync(file, 'utf8'));
@@ -40,6 +41,9 @@ for (const s of steps) {
   } else if (s.shot) {
     const r = await send('Page.captureScreenshot', { format: 'png' });
     writeFileSync(s.shot, Buffer.from(r.result.data, 'base64')); console.log('shot', s.shot);
+  } else if (s.cdp) {
+    const r = await send(s.cdp, s.params || {});
+    console.log('cdp', s.cdp, r.error ? 'ERROR ' + JSON.stringify(r.error) : 'ok');
   } else if (s.log) console.log('---', s.log);
 }
 ws?.close();

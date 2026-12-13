@@ -1,0 +1,79 @@
+{
+  "folder": "D:\\Scans\\Dokumente",
+  "name_pattern": "{datum} Dokument {nr}",
+  "after_button": "small_window",
+  "autostart": false,
+  "dpi": 300,
+  "color": true,
+  "duplex": true,
+  "crop": true,
+  "auto_rotate": true,
+  "ocr": true,
+  "recent_folders": [
+    "D:\\Scans\\Dokumente",
+    "D:\\Scans\\Belege",
+    "D:\\Scans\\Visitenkarten"
+  ],
+  "drop_blank": true,
+  "update_check": false,
+  "language": "de",
+  "profiles": [
+    {
+      "id": "pdocs",
+      "name": "Dokumente",
+      "folder": "D:\\Scans\\Dokumente",
+      "name_pattern": "{datum} Dokument {nr}",
+      "dpi": 300,
+      "color": "color",
+      "duplex": true,
+      "format": "pdf",
+      "ocr": true,
+      "drop_blank": true,
+      "auto_rotate": true,
+      "crop": true
+    },
+    {
+      "id": "preceipts",
+      "name": "Belege",
+      "folder": "D:\\Scans\\Belege",
+      "name_pattern": "{datum} Beleg {nr}",
+      "dpi": 200,
+      "color": "gray",
+      "duplex": false,
+      "format": "pdf",
+      "ocr": true,
+      "drop_blank": true,
+      "auto_rotate": true,
+      "crop": true
+    },
+    {
+      "id": "pcards",
+      "name": "Visitenkarten",
+      "folder": "D:\\Scans\\Visitenkarten",
+      "name_pattern": "{datum} Visitenkarte {nr}",
+      "dpi": 300,
+      "color": "color",
+      "duplex": true,
+      "format": "pdf",
+      "ocr": true,
+      "drop_blank": true,
+      "auto_rotate": true,
+      "crop": true
+    },
+    {
+      "id": "pphotos",
+      "name": "Fotos",
+      "folder": "D:\\Scans\\Fotos",
+      "name_pattern": "{datum} Foto {nr}",
+      "dpi": 600,
+      "color": "color",
+      "duplex": false,
+      "format": "jpeg",
+      "ocr": false,
+      "drop_blank": true,
+      "auto_rotate": false,
+      "crop": true
+    }
+  ],
+  "profile": "pdocs"
+}

@@ -33,6 +33,27 @@ Driving the window:
 - In Windows Sandbox the debug port stays closed; `ui.ps1` clicks through UI Automation instead
   (`steps.txt`). The sandbox has WebView2 only as a folder, not registered: `start-app.cmd` points
   `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` at it.
+- `{"cdp":"Emulation.setDeviceMetricsOverride","params":{...}}` sends any DevTools command, e.g. a
+  fixed 1280 x 840 viewport at scale 1, so screenshots do not depend on the display scaling.
+
+README screenshots (`docs/screenshots`), all from `screenshots/`:
+
+1. Pages: `scan_pages.py out` writes eight made-up scans (invoice with blank backs, receipt,
+   business card; 150 dpi, slightly askew on the grey feeder). It needs Pillow and the Liberation
+   fonts: run it in a throwaway `python:3.13-slim` container (command in the file's header), not
+   on the PC.
+2. Test build with its own identifier (another test app may be running with `app.onyxscan.test`):
+   `TAURI_CONFIG='{"identifier":"app.onyxscan.shots"}' CARGO_TARGET_DIR=target/app-test cargo
+   build -p onyxscan-desktop --features fake`.
+3. In Git Bash: `bash tools/app-test/screenshots/shoot.sh target/app-test/debug/onyxscan-app.exe
+   <pages> <out>`. It starts the app twice (German, English) with a temporary app folder holding a
+   made-up identity and `settings-de.json` / `settings-en.json` (folders like `D:\Scans\Dokumente`,
+   nothing is saved there), the ScanSnap Home file `PfuSsHome.xml`, and runs `steps-de.json` /
+   `steps-en.json`; the last step quits the app. `PORT` changes the debug port (default 9347).
+4. Look at every picture (nothing cut off, no test texts), shrink them losslessly in a container
+   (`optipng -o5 -strip all`; each stays under about 300 KB; `pngquant` shifts the colours) and
+   copy them to `docs/screenshots`. Delete `%LOCALAPPDATA%\app.onyxscan.shots` afterwards
+   (WebView2 data of the test app).
 
 Installer in Windows Sandbox:
 

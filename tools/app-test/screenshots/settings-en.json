@@ -1,0 +1,79 @@
+{
+  "folder": "D:\\Scans\\Documents",
+  "name_pattern": "{date} Document {nr}",
+  "after_button": "small_window",
+  "autostart": false,
+  "dpi": 300,
+  "color": true,
+  "duplex": true,
+  "crop": true,
+  "auto_rotate": true,
+  "ocr": true,
+  "recent_folders": [
+    "D:\\Scans\\Documents",
+    "D:\\Scans\\Receipts",
+    "D:\\Scans\\Business cards"
+  ],
+  "drop_blank": true,
+  "update_check": false,
+  "language": "en",
+  "profiles": [
+    {
+      "id": "pdocs",
+      "name": "Documents",
+      "folder": "D:\\Scans\\Documents",
+      "name_pattern": "{date} Document {nr}",
+      "dpi": 300,
+      "color": "color",
+      "duplex": true,
+      "format": "pdf",
+      "ocr": true,
+      "drop_blank": true,
+      "auto_rotate": true,
+      "crop": true
+    },
+    {
+      "id": "preceipts",
+      "name": "Receipts",
+      "folder": "D:\\Scans\\Receipts",
+      "name_pattern": "{date} Receipt {nr}",
+      "dpi": 200,
+      "color": "gray",
+      "duplex": false,
+      "format": "pdf",
+      "ocr": true,
+      "drop_blank": true,
+      "auto_rotate": true,
+      "crop": true
+    },
+    {
+      "id": "pcards",
+      "name": "Business cards",
+      "folder": "D:\\Scans\\Business cards",
+      "name_pattern": "{date} Business card {nr}",
+      "dpi": 300,
+      "color": "color",
+      "duplex": true,
+      "format": "pdf",
+      "ocr": true,
+      "drop_blank": true,
+      "auto_rotate": true,
+      "crop": true
+    },
+    {
+      "id": "pphotos",
+      "name": "Photos",
+      "folder": "D:\\Scans\\Photos",
+      "name_pattern": "{date} Photo {nr}",
+      "dpi": 600,
+      "color": "color",
+      "duplex": false,
+      "format": "jpeg",
+      "ocr": false,
+      "drop_blank": true,
+      "auto_rotate": false,
+      "crop": true
+    }
+  ],
+  "profile": "pdocs"
+}

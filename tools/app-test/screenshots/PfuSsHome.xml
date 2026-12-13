@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Made-up ScanSnap Home profiles for the import dialog (ONYXSCAN_FAKE_SSHOME_PROFILES). -->
+<ProfileRoot>
+  <XMLConfigMajorVersion>1</XMLConfigMajorVersion>
+  <Modify>0</Modify>
+  <Profiles>
+    <Profile>
+      <ProfileID>11111111111111111111111111111111</ProfileID>
+      <ProfileName RESTRCTION="0" SET="0">Dokumente</ProfileName>
+      <UserName>BEISPIEL-PC</UserName>
+      <Destination>
+        <Type RESTRCTION="0" SET="0">0</Type>
+        <Folder RESTRCTION="0" SET="0">D:\Scans\Dokumente</Folder>
+      </Destination>
+      <Config>
+        <TypFN RESTRCTION="0" SET="0">0</TypFN>
+        <Reso RESTRCTION="0" SET="0">300</Reso>
+        <ColMode RESTRCTION="0" SET="0">1</ColMode>
+        <ScanBtnSet RESTRCTION="0" SET="0">0</ScanBtnSet>
+        <Format RESTRCTION="0" SET="0">0</Format>
+        <Searchable RESTRCTION="0" SET="0">1</Searchable>
+        <BlnkSkip RESTRCTION="0" SET="0">1</BlnkSkip>
+        <Rotate RESTRCTION="0" SET="0">1</Rotate>
+      </Config>
+    </Profile>
+    <Profile>
+      <ProfileID>22222222222222222222222222222222</ProfileID>
+      <ProfileName RESTRCTION="0" SET="0">Rechnungen</ProfileName>
+      <UserName>BEISPIEL-PC</UserName>
+      <Destination>
+        <Type RESTRCTION="0" SET="0">0</Type>
+        <Folder RESTRCTION="0" SET="0">D:\Scans\Rechnungen</Folder>
+      </Destination>
+      <Config>
+        <TypFN RESTRCTION="0" SET="0">1</TypFN>
+        <TypFNCustom RESTRCTION="0" SET="0">Rechnung</TypFNCustom>
+        <TypFNUseDate RESTRCTION="0" SET="0">1</TypFNUseDate>
+        <TypFNUseFileCounter RESTRCTION="0" SET="0">1</TypFNUseFileCounter>
+        <Reso RESTRCTION="0" SET="0">300</Reso>
+        <ColMode RESTRCTION="0" SET="0">1</ColMode>
+        <ScanBtnSet RESTRCTION="0" SET="0">0</ScanBtnSet>
+        <Format RESTRCTION="0" SET="0">0</Format>
+        <Searchable RESTRCTION="0" SET="0">1</Searchable>
+        <BlnkSkip RESTRCTION="0" SET="0">1</BlnkSkip>
+        <Rotate RESTRCTION="0" SET="0">1</Rotate>
+      </Config>
+    </Profile>
+    <Profile>
+      <ProfileID>33333333333333333333333333333333</ProfileID>
+      <ProfileName RESTRCTION="0" SET="0">Belege</ProfileName>
+      <UserName>BEISPIEL-PC</UserName>
+      <Destination>
+        <Type RESTRCTION="0" SET="0">0</Type>
+        <Folder RESTRCTION="0" SET="0">D:\Scans\Belege</Folder>
+      </Destination>
+      <DocType>3</DocType>
+      <Config>
+        <Reso RESTRCTION="0" SET="0">200</Reso>
+        <ColMode RESTRCTION="0" SET="0">1</ColMode>
+        <ScanBtnSet RESTRCTION="0" SET="0">1</ScanBtnSet>
+        <Format RESTRCTION="0" SET="0">0</Format>
+        <Searchable RESTRCTION="0" SET="0">1</Searchable>
+        <BlnkSkip RESTRCTION="0" SET="0">1</BlnkSkip>
+        <Rotate RESTRCTION="0" SET="0">1</Rotate>
+      </Config>
+    </Profile>
+    <Profile>
+      <ProfileID>44444444444444444444444444444444</ProfileID>
+      <ProfileName RESTRCTION="0" SET="0">Fotos</ProfileName>
+      <UserName>BEISPIEL-PC</UserName>
+      <Destination>
+        <Type RESTRCTION="0" SET="0">0</Type>
+        <Folder RESTRCTION="0" SET="0">D:\Bilder\Fotoalben</Folder>
+      </Destination>
+      <Config>
+        <Reso RESTRCTION="0" SET="0">600</Reso>
+        <ColMode RESTRCTION="0" SET="0">1</ColMode>
+        <ScanBtnSet RESTRCTION="0" SET="0">1</ScanBtnSet>
+        <Format RESTRCTION="0" SET="0">1</Format>
+        <Searchable RESTRCTION="0" SET="0">0</Searchable>
+        <BlnkSkip RESTRCTION="0" SET="0">1</BlnkSkip>
+        <Rotate RESTRCTION="0" SET="0">0</Rotate>
+      </Config>
+    </Profile>
+  </Profiles>
+  <Devices>
+    <Device>
+      <DeviceName>iX1600</DeviceName>
+      <Profiles>
+        <Selected>11111111111111111111111111111111</Selected>
+        <Profile>111111111111111111111111111111111</Profile>
+        <Profile>333333333333333333333333333333331</Profile>
+        <Profile>222222222222222222222222222222221</Profile>
+        <Profile>444444444444444444444444444444441</Profile>
+      </Profiles>
+    </Device>
+    <ProfileSynchronizeMode>0</ProfileSynchronizeMode>
+  </Devices>
+</ProfileRoot>
