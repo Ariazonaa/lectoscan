@@ -1191,17 +1191,6 @@ fn main() {
     #[cfg(not(feature = "fake"))]
     let core = Arc::new(Core::new(AppDirs::standard()));
     diag::install_panic_hook(core.log().clone());
-    core.log().info(format!(
-        "Onyxscan {} started{}{} on {}",
-        env!("CARGO_PKG_VERSION"),
-        if from_autostart { " by autostart" } else { "" },
-        if cfg!(feature = "fake") {
-            " (build with the test scanner)"
-        } else {
-            ""
-        },
-        diag::os_description()
-    ));
     texts::set_language(core.settings().language.resolve());
     builder
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -1232,6 +1221,19 @@ fn main() {
             page_response(ctx.app_handle(), req.uri().path())
         })
         .setup(move |app| {
+            // here, not earlier: a second start ends in the single-instance plugin before setup
+            // and only hands over to the running app, so it must not log a start
+            core.log().info(format!(
+                "Onyxscan {} started{}{} on {}",
+                env!("CARGO_PKG_VERSION"),
+                if from_autostart { " by autostart" } else { "" },
+                if cfg!(feature = "fake") {
+                    " (build with the test scanner)"
+                } else {
+                    ""
+                },
+                diag::os_description()
+            ));
             tray(app)?;
             // The installer removes the autostart entry when it replaces an older version (also
             // on updates); the setting says what the user wants, so put the entry back.
