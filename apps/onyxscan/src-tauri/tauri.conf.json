@@ -28,10 +28,10 @@
     "targets": ["nsis", "deb", "rpm", "appimage"],
     "windows": {
       "webviewInstallMode": {
-        "type": "embedBootstrapper",
-        "silent": true
+        "type": "skip"
       },
       "nsis": {
+        "installerHooks": "windows/hooks.nsh",
         "installMode": "currentUser",
         "languages": ["English", "German"],
         "displayLanguageSelector": false,

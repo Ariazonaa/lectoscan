@@ -27,3 +27,6 @@ LangString webview2Downloading ${LANG_ENGLISH} "Downloading the WebView2 install
 LangString webview2InstallError ${LANG_ENGLISH} "Error: WebView2 installation ended with code $Webview2InstallExitCode"
 LangString webview2InstallSuccess ${LANG_ENGLISH} "Microsoft WebView2 installed"
 LangString deleteAppData ${LANG_ENGLISH} "Delete the interface cache (settings and identity stay)"
+LangString webview2Question ${LANG_ENGLISH} "${PRODUCTNAME} needs Microsoft WebView2 to show its window, and WebView2 is not installed on this PC.$\n$\nDownload it from Microsoft and install it now (free)?$\n$\nIf you choose No, ${PRODUCTNAME} is installed anyway but only starts once WebView2 is installed."
+LangString webview2Failed ${LANG_ENGLISH} "WebView2 could not be installed. ${PRODUCTNAME} is installed anyway.$\n$\nTo fix it: check the internet connection and run this setup again, or install the WebView2 Runtime from Microsoft yourself."
+LangString webview2Skipped ${LANG_ENGLISH} "WebView2 not installed: ${PRODUCTNAME} only starts once WebView2 is installed."

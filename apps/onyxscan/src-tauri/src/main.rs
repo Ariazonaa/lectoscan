@@ -1108,4 +1108,37 @@ mod tests {
             assert_eq!(nsis["customLanguageFiles"][lang], file);
         }
     }
+
+    #[test]
+    fn the_installer_asks_before_installing_webview2() {
+        // Tauri's own WebView2 step runs before every hook and cannot ask, so it is off and the
+        // pre-install hook does the job
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let windows = &conf["bundle"]["windows"];
+        assert_eq!(
+            windows["webviewInstallMode"],
+            serde_json::json!({ "type": "skip" })
+        );
+        assert_eq!(windows["nsis"]["installerHooks"], "windows/hooks.nsh");
+        let hooks = include_str!("../windows/hooks.nsh");
+        assert!(hooks.contains("!macro NSIS_HOOK_PREINSTALL"), "{hooks}");
+        assert!(hooks.contains("MB_YESNO"), "{hooks}");
+        assert!(hooks.contains("$UpdateMode"), "an update never installs it");
+        // every text the hook shows exists in both language files
+        let keys: Vec<&str> = hooks
+            .split("$(")
+            .skip(1)
+            .filter_map(|rest| rest.split(')').next())
+            .collect();
+        assert!(keys.len() >= 4, "{keys:?}");
+        for key in keys {
+            for file in [
+                include_str!("../windows/German.nsh"),
+                include_str!("../windows/English.nsh"),
+            ] {
+                assert!(file.contains(&format!("LangString {key} ")), "{key}");
+            }
+        }
+    }
 }

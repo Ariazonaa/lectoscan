@@ -5,6 +5,8 @@ release notes, which the app also shows in its update note.
 
 ## Unreleased
 
+- Windows: the installer asks before installing Microsoft WebView2; with No, Onyxscan is installed
+  anyway (silent installs ask nothing and install it as before).
 - English user interface. Onyxscan follows the system's language (German on a German system,
   English otherwise); the settings can fix it to Deutsch or English, and the windows switch at
   once. The installer speaks English or German too. File name patterns also accept `{date}` and

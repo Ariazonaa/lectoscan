@@ -35,7 +35,9 @@ Driving the window:
 Installer in Windows Sandbox:
 
 - Without `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` the app shows its "WebView2 fehlt" message: the way to
-  see it. With networking disabled the installer stops with its WebView2 error before installing.
+  see it. The sandbox is the "WebView2 missing" case: the installer asks first
+  (`src-tauri/windows/hooks.nsh`); with No, or with Yes and networking disabled, it still installs
+  Onyxscan. Silent (`/S`) it asks nothing and tries the download.
 - With networking the WebView2 bootstrapper downloads, but Microsoft's installer then fails
   ("Could not create temporary path", `C:\Windows\SystemTemp\msedge_installer.log`): the sandbox's
   `EdgeWebView` folder is write-protected. To test the rest, register the existing folder as System
