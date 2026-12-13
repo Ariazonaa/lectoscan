@@ -39,6 +39,11 @@ const ui = {
   fixError: '',
   setupStep: 1,
   restore: null,      // picked backup waiting for confirmation: { path, info }
+  update: { current: '', version: null, notes: null }, // from update_known / update-available
+  updateLater: '',    // version the user put off in this window
+  updateNotes: false, // release notes shown
+  updateBusy: false,  // downloading and installing
+  updateMsg: '',      // result of the last check or install attempt
 };
 
 // ---------- helpers ----------
@@ -229,6 +234,7 @@ function render() {
   $('msgSaved').hidden = !(ui.saved && !has && !scanning);
   $('savedPath').textContent = ui.saved;
   $('msgEmpty').hidden = !(!offline && !scanning && !has && !ui.saved);
+  renderUpdate();
   $('banner').hidden = !ui.banner;
   $('bannerText').textContent = ui.banner;
 
@@ -424,9 +430,56 @@ function example(pattern) {
     .replaceAll('{nr}', '1') + '.pdf';
 }
 
+function renderUpdate() {
+  const u = ui.update;
+  const show = !!u.version && ui.updateLater !== u.version;
+  $('updateBar').hidden = !show;
+  if (show) {
+    $('updateText').textContent = ui.updateBusy
+      ? `Onyxscan ${u.version} wird geladen und installiert …`
+      : (ui.updateMsg && ui.view === 'main' ? ui.updateMsg : `Onyxscan ${u.version} ist da.`);
+    $('updateNotesBtn').hidden = !u.notes || ui.updateBusy;
+    $('updateNotes').hidden = !ui.updateNotes || !u.notes;
+    $('updateNotes').textContent = u.notes || '';
+    $('updateInstall').disabled = ui.updateBusy;
+    $('updateLater').hidden = ui.updateBusy;
+  }
+  $('updateVersion').textContent = u.current ? `Installiert: Version ${u.current}` : '';
+  $('updateState').textContent = ui.updateMsg;
+}
+
+async function updateCheckNow() {
+  ui.updateMsg = 'Sucht …';
+  render();
+  try {
+    ui.update = await invoke('update_check');
+    ui.updateLater = '';
+    ui.updateMsg = ui.update.version ? `Version ${ui.update.version} ist da.` : 'Onyxscan ist auf dem neuesten Stand.';
+  } catch (e) {
+    ui.updateMsg = errText(e);
+  }
+  render();
+}
+
+async function updateInstall() {
+  if (ui.updateBusy) return;
+  ui.updateBusy = true;
+  ui.updateMsg = '';
+  render();
+  try {
+    await invoke('update_install'); // ends the app and starts the new version
+  } catch (e) {
+    ui.updateMsg = errText(e);
+  } finally {
+    ui.updateBusy = false;
+    render();
+  }
+}
+
 function renderSettings() {
   const s = ui.settings;
   if (!s) return;
+  $('updateCheck').checked = s.update_check;
   $('setFolder').textContent = s.folder;
   $('setFolder').title = s.folder;
   if (document.activeElement !== $('pattern')) $('pattern').value = s.name_pattern;
@@ -641,6 +694,11 @@ function wire() {
   $('scanBtn').onclick = doScan;
   $('bannerAgain').onclick = () => { ui.banner = ''; doScan(); };
   $('bannerClose').onclick = () => { ui.banner = ''; render(); };
+  $('updateNotesBtn').onclick = () => { ui.updateNotes = !ui.updateNotes; render(); };
+  $('updateInstall').onclick = updateInstall;
+  $('updateLater').onclick = () => { ui.updateLater = ui.update.version; ui.updateMsg = ''; render(); };
+  $('updateNow').onclick = updateCheckNow;
+  $('updateCheck').onchange = () => saveSettings({ update_check: $('updateCheck').checked });
   $('retry').onclick = async () => {
     ui.conn = { ...ui.conn, state: 'searching', text: 'sucht Scanner' };
     render();
@@ -768,6 +826,7 @@ async function start() {
   }
   await refreshName(true);
   restoreDoc(await invoke('main_restore'));
+  ui.update = await invoke('update_known');
   render();
 
   await listen('scanner-state', (e) => {
@@ -779,6 +838,7 @@ async function start() {
   });
   await listen('pages-added', (e) => { if (ui.view !== 'main') ui.view = 'main'; addPages(e.payload); });
   await listen('start-scan', () => { ui.view = 'main'; doScan(); });
+  await listen('update-available', (e) => { ui.update = e.payload; render(); });
   // listening now: scans that came while the window was closed, a scan asked for from the tray
   const waiting = await invoke('main_ready');
   for (const r of waiting.pages) { if (ui.view !== 'main') ui.view = 'main'; addPages(r); }

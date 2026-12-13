@@ -1,0 +1,145 @@
+# A tag v* builds the Windows and Linux packages, signs the update files with the updater key
+# (secret TAURI_SIGNING_PRIVATE_KEY, no password) and creates a DRAFT release with latest.json.
+# Nothing reaches users until the draft is published by hand.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  # local builds leave the update files out; only releases make and sign them
+  TAURI_RELEASE_CONFIG: '{"bundle":{"createUpdaterArtifacts":true}}'
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        name: Tag matches the version in Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$version" != "$tag" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match Cargo.toml version $version" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Rust toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Install the Tauri CLI
+        working-directory: apps/onyxscan
+        run: npm ci --no-audit --no-fund
+      - name: Build and sign
+        working-directory: apps/onyxscan
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: npx tauri build --bundles nsis --config "$TAURI_RELEASE_CONFIG"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            target/release/bundle/nsis/*-setup.exe
+            target/release/bundle/nsis/*-setup.exe.sig
+          if-no-files-found: error
+
+  linux:
+    needs: version
+    runs-on: ubuntu-latest
+    # Debian 12: an older glibc, so the packages also run on newer distributions
+    container: debian:bookworm
+    env:
+      APPIMAGE_EXTRACT_AND_RUN: "1"
+      RUSTUP_HOME: /opt/rustup
+      CARGO_HOME: /opt/cargo
+    steps:
+      - name: Build tools and libraries
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential ca-certificates curl file git pkg-config \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev \
+            nodejs npm rpm xdg-utils
+      - uses: actions/checkout@v4
+      - name: Rust toolchain from rust-toolchain.toml
+        run: |
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "/opt/cargo/bin" >> "$GITHUB_PATH"
+          /opt/cargo/bin/rustup toolchain install
+      - name: Tests
+        run: cargo test --workspace
+      - name: Install the Tauri CLI
+        working-directory: apps/onyxscan
+        run: npm ci --no-audit --no-fund
+      - name: Build and sign
+        working-directory: apps/onyxscan
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: npx tauri build --bundles deb,rpm,appimage --config "$TAURI_RELEASE_CONFIG"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            target/release/bundle/deb/*.deb
+            target/release/bundle/deb/*.deb.sig
+            target/release/bundle/rpm/*.rpm
+            target/release/bundle/rpm/*.rpm.sig
+            target/release/bundle/appimage/*.AppImage
+            target/release/bundle/appimage/*.AppImage.sig
+          if-no-files-found: error
+
+  release:
+    needs: [version, windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: latest.json for the in-app updater
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          cd dist
+          url() { echo "https://github.com/$REPO/releases/download/v$VERSION/$1"; }
+          entry() { jq -n --arg sig "$(cat "$1.sig")" --arg url "$(url "$1")" '{signature: $sig, url: $url}'; }
+          exe=$(ls *-setup.exe); appimage=$(ls *.AppImage); deb=$(ls *.deb); rpm=$(ls *.rpm)
+          # release notes: this version's section of CHANGELOG.md
+          notes=$(awk -v v="$VERSION" '$0 ~ "^## " v "( |$)" {on=1; next} /^## / {on=0} on' ../CHANGELOG.md             | sed '/./,$!d')
+          jq -n --arg v "$VERSION" --arg notes "$notes" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --argjson win "$(entry "$exe")" --argjson app "$(entry "$appimage")" \
+            --argjson deb "$(entry "$deb")" --argjson rpm "$(entry "$rpm")" \
+            '{version: $v, notes: $notes, pub_date: $date, platforms: {
+               "windows-x86_64": $win, "windows-x86_64-nsis": $win,
+               "linux-x86_64": $app, "linux-x86_64-appimage": $app,
+               "linux-x86_64-deb": $deb, "linux-x86_64-rpm": $rpm }}' > latest.json
+          printf '%s\n' "$notes" > notes.md
+          cat latest.json
+      - name: Draft release (published by hand)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          cd dist
+          gh release create "v$VERSION" --draft --title "Onyxscan $VERSION" --notes-file notes.md \
+            ./*-setup.exe ./*.AppImage ./*.deb ./*.rpm ./*.sig latest.json

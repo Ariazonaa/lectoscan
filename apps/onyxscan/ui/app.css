@@ -63,6 +63,10 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .sub { max-width: 440px; color: var(--muted); font-size: 15px; overflow-wrap: anywhere; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
 
+.update { padding: 8px 10px 8px 20px; border: 1px solid #1e3a8a; border-radius: 28px; background: #050b1a; color: #c7d7ff; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; max-width: 760px; }
+.update .light { background: var(--accent); color: #fff; font-weight: 600; }
+.update .plain { color: #c7d7ff; }
+.update .notes { flex-basis: 100%; white-space: pre-wrap; font-size: 13px; color: #c7d7ff; padding: 4px 0 8px; max-height: 220px; overflow: auto; }
 .banner { padding: 8px 10px 8px 20px; border: 1px solid #7f1d1d; border-radius: 28px; background: #1a0606; color: #fecaca; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .banner .light { background: #fecaca; color: #1a0606; font-weight: 600; }
 .banner .plain { color: #fecaca; }

@@ -22,6 +22,13 @@
     <div class="layout">
       <main class="stage">
         <div class="center">
+          <div class="update" id="updateBar" hidden>
+            <span id="updateText"></span>
+            <button type="button" class="pill plain" id="updateNotesBtn">Was ist neu</button>
+            <button type="button" class="pill light" id="updateInstall">Installieren und neu starten</button>
+            <button type="button" class="pill plain" id="updateLater">Später</button>
+            <div class="notes" id="updateNotes" hidden></div>
+          </div>
           <div class="banner" id="banner" hidden>
             <span id="bannerText"></span>
             <button type="button" class="pill light" id="bannerAgain">Weiter scannen</button>
@@ -154,6 +161,16 @@
           <button type="button" class="outline" id="repair">Neu koppeln</button>
         </div>
         <div class="hint" style="margin-top:8px">Die Sicherung enthält Kennung und Einstellungen. Damit ist Onyxscan auf einem neuen PC gleich wieder verbunden.</div>
+      </section>
+
+      <section class="card">
+        <h2>Updates</h2>
+        <label class="check"><input type="checkbox" id="updateCheck"><span>Automatisch nach neuen Versionen suchen (installiert wird nur auf Klick)</span></label>
+        <div class="line" style="margin-top:14px">
+          <button type="button" class="outline" id="updateNow">Jetzt suchen</button>
+          <span class="muted" id="updateState"></span>
+        </div>
+        <div class="hint" style="margin-top:8px" id="updateVersion"></div>
       </section>
     </div>
     <div class="note" id="settingsNote"></div>

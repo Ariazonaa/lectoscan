@@ -6,3 +6,4 @@ pub mod core;
 pub mod files;
 pub mod scansnap_home;
 pub mod settings;
+pub mod update_backup;

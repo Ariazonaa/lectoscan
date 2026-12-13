@@ -64,6 +64,17 @@ impl MainState {
         }
     }
 
+    /// Scanned pages wait for the user: in the window's document or not yet handed to it.
+    pub fn has_pages(&self) -> bool {
+        !self.inbox.iter().all(|r| r.pages.is_empty())
+            || self
+                .doc
+                .as_ref()
+                .and_then(|d| d.get("pages"))
+                .and_then(Value::as_array)
+                .is_some_and(|p| !p.is_empty())
+    }
+
     /// The window is gone: from now on everything waits again.
     pub fn closed(&mut self) {
         self.ready = false;
@@ -112,6 +123,34 @@ mod tests {
         assert!(p.start_scan);
         assert!(m.request_scan());
         assert!(!m.ready().start_scan);
+    }
+
+    #[test]
+    fn pages_waiting_anywhere_count() {
+        let mut m = MainState::default();
+        assert!(!m.has_pages());
+        // a scan that brought only an error is nothing to lose
+        m.deliver(result(1));
+        assert!(!m.has_pages());
+        m.ready();
+        m.stash(json!({ "pages": [] }));
+        assert!(!m.has_pages());
+        m.stash(json!({ "pages": [{ "id": 1 }] }));
+        assert!(m.has_pages());
+        m.stash(json!({ "pages": [] }));
+        m.closed();
+        let mut with_page = result(2);
+        with_page.pages.push(onyxscan_app::core::PageInfo {
+            id: 7,
+            sheet: 1,
+            side: "front",
+            width: 10,
+            height: 10,
+            rotate: 0,
+            blank: false,
+        });
+        m.deliver(with_page);
+        assert!(m.has_pages());
     }
 
     #[test]

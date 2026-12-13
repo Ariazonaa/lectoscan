@@ -9,6 +9,7 @@ mod dev;
 mod main_window;
 #[cfg(target_os = "linux")]
 mod tray_host;
+mod updater;
 #[cfg(windows)]
 mod webview_check;
 
@@ -34,6 +35,7 @@ use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_dialog::DialogExt as _;
 
 use main_window::{MainState, Pending};
+use updater::{UpdateInfo, UpdateState};
 
 /// Connection state as the windows show it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -642,6 +644,63 @@ fn quick_close(app: AppHandle, st: State<'_, AppState>) {
     }
 }
 
+/// A newer version was found in the background: the window shows it, the tray says so.
+fn announce_update(app: &AppHandle, info: &UpdateInfo) {
+    let _ = app.emit("update-available", info);
+    if let (Some(tray), Some(v)) = (app.tray_by_id("main"), &info.version) {
+        let _ = tray.set_tooltip(Some(format!("Onyxscan – Version {v} ist da")));
+    }
+}
+
+/// Why an update must wait now, if it must: never in the middle of a scan or with pages unsaved.
+fn update_blocked(app: &AppHandle) -> Result<(), String> {
+    let st = app.state::<AppState>();
+    let v = lock(&st.view);
+    if v.scanning || v.saving {
+        return Err("Erst den laufenden Scan abwarten.".into());
+    }
+    drop(v);
+    if lock(&st.quick).as_ref().is_some_and(|q| q.saved.is_none()) {
+        return Err(
+            "Im kleinen Fenster warten gescannte Seiten: erst speichern oder verwerfen.".into(),
+        );
+    }
+    if lock(&st.main).has_pages() {
+        return Err("Gescannte Seiten warten: erst speichern oder verwerfen.".into());
+    }
+    Ok(())
+}
+
+/// What is known about updates, without asking the server.
+#[tauri::command]
+fn update_known(app: AppHandle) -> UpdateInfo {
+    updater::known(&app)
+}
+
+/// Asks the server now.
+#[tauri::command]
+async fn update_check(app: AppHandle) -> Result<UpdateInfo, String> {
+    let info = updater::check(&app).await?;
+    if info.version.is_some() {
+        announce_update(&app, &info);
+    }
+    Ok(info)
+}
+
+/// Installs the update found (backup first, never in the middle of work); the app restarts.
+#[tauri::command]
+async fn update_install(app: AppHandle) -> Result<(), String> {
+    update_blocked(&app)?;
+    let core = app.state::<AppState>().core.clone();
+    let again = app.clone();
+    updater::install(
+        &app,
+        |version| core.backup_before_update(version).map(|_| ()),
+        move || update_blocked(&again),
+    )
+    .await
+}
+
 /// The document a newly opened main window shows again (pages, order, name, folder).
 #[tauri::command]
 fn main_restore(st: State<'_, AppState>) -> Option<serde_json::Value> {
@@ -823,6 +882,8 @@ fn main() {
             show_main(app);
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(UpdateState::default())
         .plugin(
             tauri_plugin_autostart::Builder::new()
                 .arg(AUTOSTART_ARG)
@@ -849,6 +910,11 @@ fn main() {
                 show_main(app.handle());
             }
             tauri::async_runtime::spawn(watch(app.handle().clone()));
+            updater::check_in_background(
+                app.handle().clone(),
+                |app| app.state::<AppState>().core.settings().update_check,
+                announce_update,
+            );
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -897,7 +963,10 @@ fn main() {
             dev_fake,
             main_restore,
             main_ready,
-            main_stash
+            main_stash,
+            update_known,
+            update_check,
+            update_install
         ])
         .build(tauri::generate_context!())
         .map(|app| {

@@ -194,6 +194,23 @@ impl Core {
     }
 
     /// The current settings.
+    /// Copies the app's files aside before an update replaces `version` (see
+    /// [`crate::update_backup`]). Returns the folder.
+    pub fn backup_before_update(&self, version: &str) -> Result<PathBuf, String> {
+        let t = now_local();
+        let stamp = format!(
+            "{:04}{:02}{:02}-{:02}{:02}{:02}",
+            t.year(),
+            u8::from(t.month()),
+            t.day(),
+            t.hour(),
+            t.minute(),
+            t.second()
+        );
+        crate::update_backup::save(&self.dirs.base, version, &stamp)
+            .map_err(|e| format!("Sicherung vor dem Update fehlgeschlagen: {e}"))
+    }
+
     pub fn settings(&self) -> Settings {
         self.settings
             .lock()
