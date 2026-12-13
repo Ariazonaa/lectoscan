@@ -17,6 +17,8 @@ release notes, which the app also shows in its update note.
   takes longer than 3 minutes is ended (the page then has no text layer, no error).
 - Windows: when text recognition is missing for one of the user's languages, the settings say so
   and show the PowerShell command that adds the language pack.
+- Pages scanned from the main window are no longer lost when the window is closed (or switches
+  language) while the scan runs: the reopened window shows them.
 - Licence notices of all included libraries (`THIRD_PARTY_NOTICES.md`) come with the app and each
   release, next to an SBOM; the program files list their dependencies (cargo-auditable).
 - 200 dpi (tested on the iX1600) in addition to 150, 300 and 600; the profile editor sets the

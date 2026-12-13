@@ -91,16 +91,19 @@ pub fn start() -> Option<(Endpoint, Dev)> {
     Some((ep, Dev(h)))
 }
 
-/// Steers the fake: `pages n`, `button`, `jam k` (the k-th next sheet jams), `select <host id>`,
-/// `deselect`, `busy` / `free` (registration refused as with ScanSnap Home, or accepted again),
-/// `noprofile` (Onyxscan selected, its profile list empty). The app notices `busy` and
-/// `noprofile` at its next connect (e.g. `test_connection`).
+/// Steers the fake: `pages n`, `button`, `jam k` (the k-th next sheet jams), `slow ms` (each
+/// sheet is fed only after this long), `drop k` (the connection drops while the k-th next sheet
+/// is read), `select <host id>`, `deselect`, `busy` / `free` (registration refused as with
+/// ScanSnap Home, or accepted again), `noprofile` (Onyxscan selected, its profile list empty).
+/// The app notices `busy` and `noprofile` at its next connect (e.g. `test_connection`).
 pub fn command(dev: &Dev, action: &str, n: u32, text: &str) -> Result<(), String> {
     let h = &dev.0;
     match action {
         "pages" => h.pages(n),
         "button" => h.button_after(std::time::Duration::ZERO),
         "jam" => h.jam_after(n),
+        "slow" => h.feed_delay(std::time::Duration::from_millis(u64::from(n))),
+        "drop" => h.drop_connection_after(n),
         "select" => {
             let host = if text.is_empty() {
                 own_host()?

@@ -29,14 +29,17 @@ Driving the window:
 
 - On the PC: `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333`, then
   `node cdp.mjs 9333 steps.json` (click, eval, wait, screenshot; `dev_fake` steers the test scanner:
-  `pages`, `button`, `jam`, `select`, `deselect`, `busy`, `free`, `noprofile`; `busy` and
-  `noprofile` show after the next connect, e.g. `invoke('test_connection')`). The main window's
-  page is `{"page":"=http://tauri.localhost/"}`. `invoke('dev_tray_texts')` returns the tray
+  `pages`, `button`, `jam`, `slow` (each sheet is fed only after `n` ms), `drop` (the connection
+  drops while the `n`-th next sheet is read), `select`, `deselect`, `busy`, `free`, `noprofile`;
+  `busy` and `noprofile` show after the next connect, e.g. `invoke('test_connection')`). The main
+  window's page is `{"page":"=http://tauri.localhost/"}`. `invoke('dev_tray_texts')` returns the tray
   menu's texts as Windows holds them (to check a language switch).
 - Several test apps at once: give each its own identifier and debug port. Test apps with the same
   identifier share one WebView2 browser (single instance), and a port already taken by another
   WebView2 is silently shared, so the driver may reach another app's page; check the owner with
   `Get-NetTCPConnection -State Listen -LocalPort <port>`.
+- Never run window-opening test apps (load tests, repeated open/close) on someone's working desktop:
+  the windows pop up and take the focus. Use Windows Sandbox or a Linux VM with Xvfb.
 - In Windows Sandbox the debug port stays closed; `ui.ps1` clicks through UI Automation instead
   (`steps.txt`). The sandbox has WebView2 only as a folder, not registered: `start-app.cmd` points
   `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` at it.
@@ -61,6 +64,35 @@ README screenshots (`docs/screenshots`), all from `screenshots/`:
    (`optipng -o5 -strip all`; each stays under about 300 KB; `pngquant` shifts the colours) and
    copy them to `docs/screenshots`. Delete `%LOCALAPPDATA%\app.onyxscan.shots` afterwards
    (WebView2 data of the test app).
+
+Stress tests:
+
+- Core (`crates/onyxscan-app/tests/stress.rs`): many scans of one to five sheets with blank backs,
+  saved as PDF or JPEG or discarded, profile switches, paper jams, a connection dropping in the
+  middle of a sheet, button scans while a PC scan runs, several tasks scanning at once. The test
+  scanner tags every page (`FakeHandle::tag_pages`), so each one is found again in the saved
+  files: every delivered page is saved once in the right file and order or still held, and after
+  saving and discarding `Core::held_pages()` is 0. The short variants run with `cargo test`; the
+  long ones (600 scans, about a minute) with
+  `cargo test -p onyxscan-app --test stress -- --ignored --nocapture`.
+- App under load (`load.mjs`, `proc.ps1`): a release test build with its own identifier (not
+  `app.onyxscan.test` when someone else may test at the same time) and its own `APPDATA` holding
+  `Onyxscan\settings.json` with `"folder"` (else the PDFs land in the real `Documents\Scans`),
+  `"autostart": false` and `"update_check": false`, plus an `identity.json`. Start it with
+  `ONYXSCAN_FAKE=1`, `ONYXSCAN_FAKE_PAIRED=1`, `ONYXSCAN_FAKE_IMAGES` and the debug port, then,
+  in the same environment (the driver starts the program again to reopen the window, and that
+  start must see the test `APPDATA`):
+  `node load.mjs <port> <pid> <exe> --cycles 200 --reopen 5 --measure 20`. Each cycle scans one
+  to five sheets and saves them; every 5 cycles the main window is closed (as with its X button)
+  and opened again; every 20 cycles the private memory of the app and its WebView2 processes is
+  printed. `--close-while-scanning` closes the window in the middle of a slow scan and expects the
+  pages in the reopened window; `--no-scan` only opens and closes the window. Count the pages in
+  the PDFs afterwards (`/Count`). Don't call `settings_set` from a test build: it switches the
+  autostart entry, which has the same name as the installed Onyxscan's. The test windows pop up
+  and take the focus: run it only on a PC nobody works at. Measured 2026-12 (release build, six
+  pages per cycle at most, window reopened every 5 cycles): WebView2 stays at 240-265 MB while the
+  window is open; the app process grows to about 35-40 MB with text recognition and levels off
+  at about 14 MB without it (Windows OCR keeps its own memory).
 
 Installer in Windows Sandbox:
 

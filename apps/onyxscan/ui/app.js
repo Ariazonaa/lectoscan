@@ -393,7 +393,8 @@ async function doScan() {
   ui.banner = '';
   render();
   try {
-    addPages(await invoke('scan'));
+    // the pages arrive as 'pages-added', also when this window was closed meanwhile
+    await invoke('scan');
   } catch (e) {
     ui.banner = errText(e);
   } finally {

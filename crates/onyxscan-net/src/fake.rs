@@ -48,6 +48,14 @@ struct State {
     image_size: (u32, u32),
     jam_sheet: Option<u32>,
     sheets_fed: u32,
+    /// Every side carries a comment naming its sheet and side (see [`FakeHandle::tag_pages`]).
+    tag_pages: bool,
+    /// The scan connection closes when this sheet's back side is read.
+    drop_sheet: Option<u32>,
+    /// Set by [`scsi`]: close the scan connection now instead of answering.
+    hang_up: bool,
+    /// Every feed is answered only after this long.
+    feed_delay: Option<Duration>,
     /// Per side: next chunk expected and whether the side is finished, for the current sheet.
     read_state: [(u8, bool); 2],
     last_side: Option<u8>,
@@ -117,6 +125,10 @@ impl FakeScanner {
             image_size: (2608, 832),
             jam_sheet: None,
             sheets_fed: 0,
+            tag_pages: false,
+            drop_sheet: None,
+            hang_up: false,
+            feed_delay: None,
             read_state: [(0, false); 2],
             last_side: None,
             out_of_order: 0,
@@ -207,7 +219,8 @@ impl FakeHandle {
     pub fn jpeg_sof_height(&self, h: u16) {
         lock(&self.state).sof_height = Some(h);
     }
-    /// Feeding sheet `n` (1-based) fails with a paper jam (sense 3/80/01).
+    /// Feeding sheet `n` (1-based, counted since the fake started) fails with a paper jam
+    /// (sense 3/80/01). Once: the sheet stays in the feeder, as after clearing the jam.
     pub fn jam_on_sheet(&self, n: u32) {
         lock(&self.state).jam_sheet = Some(n);
     }
@@ -215,10 +228,31 @@ impl FakeHandle {
     pub fn short_image_info(&self) {
         lock(&self.state).short_info = true;
     }
-    /// The `k`-th sheet fed from now on (1 = the next one) jams.
+    /// The `k`-th sheet fed from now on (1 = the next one) jams, once.
     pub fn jam_after(&self, k: u32) {
         let mut g = lock(&self.state);
         g.jam_sheet = Some(g.sheets_fed + k.max(1));
+    }
+    /// Every delivered side carries a JPEG comment `onyxscan-fake sheet <n> <front|back>` right
+    /// after its start marker, `n` counting the sheets fed since the fake started: every page is
+    /// unique and can be found again in saved files (see [`page_tags`]).
+    pub fn tag_pages(&self) {
+        lock(&self.state).tag_pages = true;
+    }
+    /// The `k`-th sheet fed from now on (1 = the next one) loses the connection: the scan
+    /// connection closes when its back side is read, as when the network drops in the middle of
+    /// a scan. Once.
+    pub fn drop_connection_after(&self, k: u32) {
+        let mut g = lock(&self.state);
+        g.drop_sheet = Some(g.sheets_fed + k.max(1));
+    }
+    /// Every feed (E0) is answered only after `d`, so a scan takes a while.
+    pub fn feed_delay(&self, d: Duration) {
+        lock(&self.state).feed_delay = Some(d);
+    }
+    /// Sheets fed since the fake started.
+    pub fn sheets_fed(&self) -> u32 {
+        lock(&self.state).sheets_fed
     }
     /// READs that did not follow the alternating order (front, back, front, … per chunk).
     pub fn out_of_order(&self) -> usize {
@@ -523,7 +557,18 @@ async fn scan_conn(mut s: TcpStream, st: Shared) {
         let word = |o: usize| u32::from_be_bytes([f[o], f[o + 1], f[o + 2], f[o + 3]]) as usize;
         let (cdb_len, in_len) = (word(32).min(16), word(36));
         let cdb = f[48..(48 + cdb_len).min(f.len())].to_vec();
-        let answer = scsi(&mut lock(&st), &cdb, in_len);
+        let (answer, hang_up, delay) = {
+            let mut g = lock(&st);
+            let answer = scsi(&mut g, &cdb, in_len);
+            let delay = g.feed_delay.filter(|_| cdb.first() == Some(&0xE0));
+            (answer, std::mem::take(&mut g.hang_up), delay)
+        };
+        if hang_up {
+            return;
+        }
+        if let Some(d) = delay {
+            tokio::time::sleep(d).await;
+        }
         let Some((status, data)) = answer else {
             continue; // stalled: stay silent, keep the connection
         };
@@ -569,6 +614,7 @@ fn scsi(st: &mut State, cdb: &[u8], in_len: usize) -> Option<(u32, Vec<u8>)> {
             (0, d)
         }
         0xE0 if st.pages > 0 && st.jam_sheet == Some(st.sheets_fed + 1) => {
+            st.jam_sheet = None;
             st.pending_sense = Some(JAM_SENSE.to_vec());
             (2, vec![])
         }
@@ -593,6 +639,12 @@ fn scsi(st: &mut State, cdb: &[u8], in_len: usize) -> Option<(u32, Vec<u8>)> {
         0x28 => {
             let chunk = cdb.get(11).copied().unwrap_or(0);
             let side = cdb.get(10).copied().unwrap_or(0).min(1);
+            if side == 1 && st.drop_sheet == Some(st.sheets_fed) {
+                st.drop_sheet = None;
+                st.hang_up = true;
+                return None;
+            }
+            let tag = (st.tag_pages && chunk == 0).then(|| page_tag(st.sheets_fed, side));
             // Expected: the other unfinished side after each chunk, and the side's next chunk.
             let other = 1 - side;
             let expected_side = match st.last_side {
@@ -612,6 +664,9 @@ fn scsi(st: &mut State, cdb: &[u8], in_len: usize) -> Option<(u32, Vec<u8>)> {
                 st.read_state[usize::from(side)] = (chunk + 1, true);
                 let mut d = vec![side, chunk];
                 d.extend_from_slice(&st.images[i]);
+                if let Some(tag) = tag {
+                    d.splice(4..4, tag);
+                }
                 st.pending_sense = Some(EOM_SENSE.to_vec());
                 return Some((2, d));
             }
@@ -634,6 +689,9 @@ fn scsi(st: &mut State, cdb: &[u8], in_len: usize) -> Option<(u32, Vec<u8>)> {
                     None => d.extend_from_slice(&[0xff, 0xd8, 0xff, 0xe0]),
                 }
             }
+            if let Some(tag) = tag {
+                d.splice(4..4, tag);
+            }
             d.extend_from_slice(&[0x11 + chunk; 32]);
             if !last {
                 return Some((0, d));
@@ -651,6 +709,39 @@ fn scsi(st: &mut State, cdb: &[u8], in_len: usize) -> Option<(u32, Vec<u8>)> {
         }
         _ => (0, vec![]),
     })
+}
+
+const TAG: &[u8] = b"onyxscan-fake sheet ";
+
+/// A JPEG comment segment (FF FE) naming the sheet and side.
+fn page_tag(sheet: u32, side: u8) -> Vec<u8> {
+    let side = if side == 1 { "back" } else { "front" };
+    let mut text = TAG.to_vec();
+    text.extend_from_slice(format!("{sheet} {side}").as_bytes());
+    let mut seg = vec![0xff, 0xfe];
+    seg.extend_from_slice(&((text.len() + 2) as u16).to_be_bytes());
+    seg.extend_from_slice(&text);
+    seg
+}
+
+/// The tags ([`FakeHandle::tag_pages`]) found in `bytes` (a page, a PDF, a JPEG file) in the
+/// order they appear: sheet number and whether it is the back side.
+pub fn page_tags(bytes: &[u8]) -> Vec<(u32, bool)> {
+    let mut out = Vec::new();
+    let mut rest = bytes;
+    while let Some(i) = rest.windows(TAG.len()).position(|w| w == TAG) {
+        rest = &rest[i + TAG.len()..];
+        let end = rest
+            .iter()
+            .position(|b| !(b.is_ascii_alphanumeric() || *b == b' '))
+            .unwrap_or(rest.len());
+        let text = String::from_utf8_lossy(&rest[..end]);
+        let mut words = text.split(' ');
+        if let (Some(Ok(sheet)), Some(side)) = (words.next().map(str::parse), words.next()) {
+            out.push((sheet, side.starts_with("back")));
+        }
+    }
+    out
 }
 
 async fn discovery(udp: UdpSocket, ep: Endpoint) {

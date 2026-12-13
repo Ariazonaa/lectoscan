@@ -725,6 +725,11 @@ impl Core {
         }
     }
 
+    /// How many scanned pages are held (not yet discarded), for tests and diagnostics.
+    pub fn held_pages(&self) -> usize {
+        self.pages.lock().unwrap_or_else(|p| p.into_inner()).len()
+    }
+
     /// The file name the next scan would get (`name` empty → from the pattern); `{nr}` counts
     /// past the files of the active profile's format already in its folder.
     pub fn suggested_name(&self) -> String {
