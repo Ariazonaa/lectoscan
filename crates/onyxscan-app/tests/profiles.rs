@@ -64,9 +64,20 @@ fn set_format(core: &Core, format: Format) {
     core.save_profile(p).unwrap();
 }
 
+/// A settings file that fixes the language: the first profiles are named in it, and the tests must
+/// not depend on the language of the machine they run on.
+fn language_only(dir: &Path, lang: &str) {
+    std::fs::write(
+        dir.join("settings.json"),
+        format!(r#"{{"language": "{lang}"}}"#),
+    )
+    .unwrap();
+}
+
 #[test]
 fn a_new_core_starts_with_the_four_former_quick_choices() {
     let dir = temp("defaults");
+    language_only(&dir, "de");
     let core = Core::new(AppDirs { base: dir.clone() });
     let s = core.settings();
     let names: Vec<&str> = s.profiles.iter().map(|p| p.name.as_str()).collect();
@@ -76,11 +87,21 @@ fn a_new_core_starts_with_the_four_former_quick_choices() {
 }
 
 #[test]
+fn the_first_profiles_are_named_in_the_chosen_language() {
+    let dir = temp("defaults-en");
+    language_only(&dir, "en");
+    let s = Core::new(AppDirs { base: dir.clone() }).settings();
+    let names: Vec<&str> = s.profiles.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["Document", "Gray", "Photo", "One-sided"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn an_old_settings_file_gets_profiles_once_and_keeps_its_values() {
     let dir = temp("old");
     std::fs::write(
         dir.join("settings.json"),
-        r#"{"folder": "/scans", "dpi": 600, "color": true, "duplex": true, "ocr": false}"#,
+        r#"{"folder": "/scans", "dpi": 600, "color": true, "duplex": true, "ocr": false, "language": "de"}"#,
     )
     .unwrap();
     let core = Core::new(AppDirs { base: dir.clone() });
