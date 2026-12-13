@@ -169,6 +169,12 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: All files in one folder
+        # artifacts keep their subfolders (deb/, rpm/, appimage/) when one job uploads several
+        run: |
+          find dist -mindepth 2 -type f -exec mv -t dist {} +
+          find dist -mindepth 1 -type d -empty -delete
+          ls -la dist
       - name: latest.json for the in-app updater
         env:
           VERSION: ${{ needs.version.outputs.version }}
