@@ -150,7 +150,7 @@ Learnt from a capture of ScanSnap Home saving a profile and from failed attempts
   scanner answers again at once. A crumpled sheet and two stacked sheets were fed without error
   (the scanner separated the two); no double-feed sense could be provoked.
 
-## Several Onyxscan profiles on the panel (2026-12-13, not yet tried on the device)
+## Several Onyxscan profiles on the panel (2026-12-13, verified on the device)
 
 From a ScanSnap Home capture (read with `onyxscan capture analyse`) and built into the protocol
 crates and the CLI (`onyxscan panel write`, `onyxscan panel current`); the fake scanner follows
@@ -180,10 +180,19 @@ this, the iX1600 has not been asked yet.
   rest of the profile comes from Onyxscan's existing profile with that ID, else from another
   profile on the scanner, else from a built-in template (as pairing does). Icon 7, colour 2 (the
   values Onyxscan's single profile already used).
-- **Unverified on the device:** does the panel list several profiles of our user, and in which
-  order; does 0x0200 answer for our user, and also without a registered session (Onyxscan sends
-  0x13 then 0x0200, as for reading the list); do other `icon_id` / `color_id` values work; is
-  there a limit on the number or name length of profiles.
+- **Verified on the iX1600 (2026-12-13):** five Onyxscan profiles written with `onyxscan panel
+  write` appear on the panel in the written order (`disp_order`); other users' profiles stayed
+  unchanged. 0x0200 answers for our user, also from a separate control connection without a
+  registered session (0x13 then 0x0200) while another Onyxscan session waits for the button.
+- **The selection is taken over when Scan is pressed:** browsing or tapping a profile on the panel
+  does not change what 0x0200 reports; it keeps the profile of the last Scan press (here still the
+  one from an earlier press). Right after the Scan button, 0x0200 reports the profile shown on the
+  panel (checked twice: "Dokumente", then "Quittungen"). So the host must call 0x0200 after it sees
+  the button request, as ScanSnap Home does — not earlier.
+- The Scan button on the panel is only active while a host is connected (with the app closed the
+  panel would not take the press).
+- **Still open:** other `icon_id` / `color_id` values; limits on the number or name length of
+  profiles.
 
 ## Open for Phase 1
 
