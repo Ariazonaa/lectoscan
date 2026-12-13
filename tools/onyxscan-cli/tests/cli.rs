@@ -350,3 +350,151 @@ fn jam_on_second_sheet_saves_the_first_and_exits_4() {
         let _ = std::fs::remove_dir_all(&dir);
     });
 }
+
+/// A small pcapng: a discovery reply carrying a made-up serial, and one control connection
+/// registering a made-up host ID.
+fn tiny_capture() -> Vec<u8> {
+    fn block(btype: u32, mut body: Vec<u8>) -> Vec<u8> {
+        body.resize(body.len().div_ceil(4) * 4, 0);
+        let n = (12 + body.len()) as u32;
+        [
+            &btype.to_le_bytes()[..],
+            &n.to_le_bytes(),
+            &body,
+            &n.to_le_bytes(),
+        ]
+        .concat()
+    }
+    fn packet(src: [u8; 4], dst: [u8; 4], proto: u8, l4: Vec<u8>) -> Vec<u8> {
+        let mut f = vec![
+            0x0a, 1, 2, 3, 4, 5, 0x0c, 1, 2, 3, 4, 5, 0x08, 0x00, 0x45, 0,
+        ];
+        f.extend_from_slice(&(20 + l4.len() as u16).to_be_bytes());
+        f.extend_from_slice(&[0, 1, 0, 0, 64, proto, 0, 0]);
+        f.extend_from_slice(&src);
+        f.extend_from_slice(&dst);
+        f.extend(l4);
+        f
+    }
+    fn tcp(sport: u16, dport: u16, payload: &[u8]) -> Vec<u8> {
+        let mut t = [sport.to_be_bytes(), dport.to_be_bytes()].concat();
+        t.extend_from_slice(&[0, 0, 0, 1, 0, 0, 0, 0, 0x50, 0x18, 0xff, 0xff, 0, 0, 0, 0]);
+        t.extend_from_slice(payload);
+        t
+    }
+    let (scanner, host) = ([198, 51, 100, 41], [198, 51, 100, 7]);
+    let mut reply = vec![0u8; 144];
+    reply[0..4].copy_from_slice(b"ssNR");
+    reply[20..24].copy_from_slice(&53218u32.to_be_bytes());
+    reply[24..28].copy_from_slice(&53219u32.to_be_bytes());
+    reply[104..119].copy_from_slice(b"ScanSnap iX1600");
+    reply[132..142].copy_from_slice(b"ZZ98YY76XX");
+    let mut udp = [52217u16.to_be_bytes(), 55264u16.to_be_bytes()].concat();
+    udp.extend_from_slice(&(8 + reply.len() as u16).to_be_bytes());
+    udp.extend_from_slice(&[0, 0]);
+    udp.extend(reply);
+    let mut reg = vec![0u8; 352];
+    reg[76..84].copy_from_slice(&[0x9a, 0x8b, 0x7c, 0x6d, 0x5e, 0x4f, 0x30, 0x21]);
+    let request = onyxscan_proto::frame::client_frame(0x11, &reg, [0x0a, 1, 2, 3, 4, 5], [0; 4]);
+    let mut answer = [&16u32.to_be_bytes()[..], b"ssNR", &[0; 8]].concat();
+    answer.extend_from_slice(&[
+        0, 0, 0, 20, b's', b's', b'N', b'R', 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+    ]);
+    let frames = [
+        packet(scanner, host, 17, udp),
+        packet(host, scanner, 6, tcp(50001, 53219, &request)),
+        packet(scanner, host, 6, tcp(53219, 50001, &answer)),
+    ];
+    let mut shb = 0x1a2b_3c4du32.to_le_bytes().to_vec();
+    shb.extend_from_slice(&[1, 0, 0, 0]);
+    shb.extend_from_slice(&(-1i64).to_le_bytes());
+    let mut out = block(0x0a0d_0d0a, shb);
+    out.extend(block(1, vec![1, 0, 0, 0, 0, 0, 0, 0]));
+    for (i, f) in frames.iter().enumerate() {
+        let mut epb = vec![0; 8];
+        epb.extend_from_slice(&(1000 * i as u32).to_le_bytes());
+        epb.extend_from_slice(&(f.len() as u32).to_le_bytes());
+        epb.extend_from_slice(&(f.len() as u32).to_le_bytes());
+        epb.extend_from_slice(f);
+        out.extend(block(6, epb));
+    }
+    out
+}
+
+fn onyxscan(args: &[&std::ffi::OsStr]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_onyxscan"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn capture_redact_writes_a_copy_that_analyse_still_reads() {
+    let dir = temp_dir("capture");
+    let input = dir.join("scan.pcapng");
+    let output = dir.join("scan-redacted.pcapng");
+    std::fs::write(&input, tiny_capture()).unwrap();
+    let o = onyxscan(&[
+        "capture".as_ref(),
+        "redact".as_ref(),
+        input.as_os_str(),
+        output.as_os_str(),
+    ]);
+    let stdout = String::from_utf8_lossy(&o.stdout);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(stdout.contains("Redacted copy written"), "{stdout}");
+    assert!(
+        stdout.contains("names, serial numbers and other texts replaced: 1"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("198.51.100") && !stdout.contains("ZZ98YY76XX"));
+    let redacted = std::fs::read(&output).unwrap();
+    assert!(!redacted.windows(10).any(|w| w == b"ZZ98YY76XX"));
+    assert!(!redacted.windows(4).any(|w| w == [198, 51, 100, 41]));
+
+    let analyse = |file: &Path| {
+        let o = onyxscan(&["capture".as_ref(), "analyse".as_ref(), file.as_os_str()]);
+        assert_eq!(
+            o.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    let before = analyse(&input);
+    assert!(
+        before
+            .contains(r#"CTRL {"t":0.0,"cmd":"0x11","reply_len":20,"flag":0,"status":"01000000"}"#),
+        "{before}"
+    );
+    assert!(before.contains(r#""model":"ScanSnap iX1600""#), "{before}");
+    assert_eq!(before, analyse(&output));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn capture_redact_refuses_to_overwrite_its_input_and_files_without_scanner() {
+    let dir = temp_dir("capture-refuse");
+    let input = dir.join("scan.pcapng");
+    std::fs::write(&input, tiny_capture()).unwrap();
+    let o = onyxscan(&[
+        "capture".as_ref(),
+        "redact".as_ref(),
+        input.as_os_str(),
+        input.as_os_str(),
+    ]);
+    assert_eq!(o.status.code(), Some(4));
+    assert_eq!(std::fs::read(&input).unwrap(), tiny_capture());
+    let other = dir.join("other.pcapng");
+    std::fs::write(&other, &tiny_capture()[..28]).unwrap();
+    let o = onyxscan(&["capture".as_ref(), "analyse".as_ref(), other.as_os_str()]);
+    assert_eq!(o.status.code(), Some(4));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("--scanner"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

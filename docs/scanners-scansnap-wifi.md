@@ -229,7 +229,7 @@ is the centre of it. Places to change:
 | Scan blocks | `onyxscan-proto/src/mode.rs`, `scsi.rs` | per-model E9/D4 (widths 0x28d0 / 0x2880, heights, multifeed byte), page sizes, `F1` only on iX1600, return slot (iX1300), long-page mutual READ, retry on 3/80/13, sense texts (3/80/07 double feed, 3/80/20 iX100 abort) |
 | Images | `onyxscan-proto/src/image.rs` | patch SOF height always (iX1300 pads every page), rotate 180° where the model needs it, simplex models without back side |
 | Tests | `onyxscan-net/src/fake.rs` | fake scanner per dialect, driven by the byte tables of each write-up |
-| Tools | `tools/ssnr/frames.py`, `tools/capture/capture.ps1` | Python framing also hard-codes `ssNR`; `capture.ps1` defaults to the address in `captures/scanner.json`, which `onyxscan find` cannot write for a VENS scanner, so owners pass `-Scanner <ip>` |
+| Tools | `onyxscan-proto/src/frame.rs`, `tools/onyxscan-cli/src/capture/`, `tools/capture/capture.ps1` | `onyxscan capture analyse` and `redact` already read `ssNR`, `VENS` and `V2ss` frames; `capture.ps1` defaults to the address in `captures/scanner.json`, which `onyxscan find` cannot write for a VENS scanner, so owners pass `-Scanner <ip>` |
 
 ## What an owner would need to do
 
@@ -255,8 +255,8 @@ Cheapest first:
 4. **Live test** of a branch build against their scanner, after 2.
 
 Privacy: captures contain the scanned pages, serial number, MAC addresses and the host ID. Owners should
-scan a blank or test sheet and send captures privately, never attached to a public issue (scansnack asks
-the same [22]).
+scan a blank or test sheet, and either attach only the copy that `onyxscan capture redact` writes to a
+public issue, or send the original privately (scansnack asks for private captures too [22]).
 
 ## Licenses of the sources
 

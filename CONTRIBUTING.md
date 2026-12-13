@@ -65,13 +65,37 @@ scanner while it scans a **blank test page**, plus the firmware and ScanSnap Hom
 `docs/scanners-scansnap-wifi.md` lists what to record for each model (start-up, a normal scan,
 different settings, the scan button, paper jam, empty feeder).
 
-Captures contain your scanner's serial number, MAC and IP addresses and the scanned images.
-Two ways to share them:
+Captures contain your scanner's serial number, MAC and IP addresses, your computer's and user
+names and the scanned images. Two ways to share them:
 
-- **Redacted, in the issue** — remove serial number, addresses and images first (a redaction tool
-  is planned; until then ask in the issue before posting).
+- **Redacted, in the issue** — with `onyxscan capture redact`, see below.
 - **Privately by e-mail** to **gh-contact@ariazonaa.net** — captures sent this way are only used
   to add support for your model and are not published.
+
+### Recording and redacting a capture
+
+1. **Record.** Quit ScanSnap Home, start the recording, start ScanSnap Home, scan one blank page,
+   stop the recording.
+   - Windows: `tools/capture/capture.ps1 -Scanner <scanner-ip> -Name <model>` in a PowerShell
+     run as administrator (uses the built-in `pktmon`). The capture lands in
+     `captures/<date>-<model>/scan.pcapng`; create an empty file `stop` in that folder to end it.
+   - Any system: [Wireshark](https://www.wireshark.org/) on the network card the PC uses, saved as
+     `.pcapng` (or `tcpdump -w scan.pcap` on macOS and Linux).
+2. **Redact.** `onyxscan capture redact scan.pcapng scan-redacted.pcapng` (from a source checkout:
+   `cargo run --release -p onyxscan-cli -- capture redact …`). It writes a copy in which MAC and IP
+   addresses, host, user and profile IDs, user, computer and profile names, descriptions, Wi-Fi
+   names, serial numbers and device names are replaced by placeholders, and every scanned image is
+   blanked (the JPEG headers stay). Traffic that is not with the scanner is left out. The same
+   value always gets the same placeholder, so the copy can still be analysed
+   (`onyxscan capture analyse scan-redacted.pcapng` shows the same calls as for the original). If
+   it reports that no scanner traffic was found, add `--scanner <scanner-ip>`.
+3. **Check before posting.** Open the copy in Wireshark and search the packet bytes
+   (Edit > Find Packet, "String") for your scanner's serial number (on the label underneath), your
+   computer's name, your user name, your Wi-Fi name and your IP address. Nothing should be found.
+   If something is, do not post the capture: send the original by e-mail instead and tell us what
+   was left, so we can fix the tool.
+4. **Attach** the redacted copy (`.pcapng` zipped, if GitHub refuses the file type) to the
+   scanner support issue, with the model, firmware and ScanSnap Home versions.
 
 ## Translations
 

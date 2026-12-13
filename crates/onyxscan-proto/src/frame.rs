@@ -11,6 +11,32 @@ pub const SERVER_HEADER: usize = 16;
 /// Largest accepted frame length (64 MiB).
 pub const MAX_FRAME: u32 = 1 << 26;
 
+/// Magic bytes of the known ScanSnap network dialects: `ssNR` (iX1500, iX1600), `VENS` (iX1300,
+/// iX500, iX100) and `V2ss` (sent by ScanSnap Home; the model answering it is unknown).
+pub const DIALECT_MAGICS: [[u8; 4]; 3] = [*b"ssNR", *b"VENS", *b"V2ss"];
+
+/// Splits a recorded byte stream into the complete frames of any known dialect, in order.
+///
+/// Returns the byte ranges of the frames and the offset where splitting stopped: the end of the
+/// buffer, the start of an incomplete last frame, or the first bytes that are not a frame.
+pub fn frame_spans(buf: &[u8]) -> (Vec<std::ops::Range<usize>>, usize) {
+    let mut spans = Vec::new();
+    let mut pos = 0;
+    while let Some(head) = buf.get(pos..pos + 8) {
+        let length = u32::from_be_bytes([head[0], head[1], head[2], head[3]]);
+        if !DIALECT_MAGICS.iter().any(|m| head[4..8] == *m)
+            || (length as usize) < SERVER_HEADER
+            || length > MAX_FRAME
+            || buf.len() - pos < length as usize
+        {
+            break;
+        }
+        spans.push(pos..pos + length as usize);
+        pos += length as usize;
+    }
+    (spans, pos)
+}
+
 /// Framing error on the receive side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum FrameError {
@@ -115,6 +141,36 @@ mod tests {
         let mut r = FrameReader::default();
         r.push(&f);
         assert_eq!(r.next_frame(), Err(FrameError::BadMagic));
+    }
+
+    #[test]
+    fn client_frame_places_mac_and_extra() {
+        let f = client_frame(1, &[], [0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f], [192, 0, 2, 2]);
+        assert_eq!(f[16..22], [0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f]);
+        assert_eq!(f[24..28], [192, 0, 2, 2]);
+    }
+
+    #[test]
+    fn spans_handle_partial_joined_and_other_dialects() {
+        let a = client_frame(1, b"xxxxxxxxxx", [0; 6], [0; 4]);
+        let mut b = server_frame(24, 0xb);
+        b[4..8].copy_from_slice(b"VENS");
+        let mut buf = a.clone();
+        buf.extend_from_slice(&b);
+        buf.extend_from_slice(&a[..5]);
+        let (spans, end) = frame_spans(&buf);
+        assert_eq!(spans, vec![0..a.len(), a.len()..a.len() + 24]);
+        assert_eq!(end, a.len() + 24, "incomplete tail stays");
+    }
+
+    #[test]
+    fn spans_stop_at_garbage() {
+        let mut buf = server_frame(16, 0);
+        buf.extend_from_slice(&[0, 0, 0, 0x20, b'X', b'X', b'X', b'X']);
+        buf.resize(16 + 32, 0);
+        let (spans, end) = frame_spans(&buf);
+        assert_eq!((spans.len(), spans[0].end, end), (1, 16, 16));
+        assert_eq!(frame_spans(&[0, 0, 0, 15, b's', b's', b'N', b'R']).1, 0);
     }
 
     #[test]

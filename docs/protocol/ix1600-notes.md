@@ -1,7 +1,7 @@
 # ScanSnap iX1600 Wi-Fi: capture notes
 
 Working notes from Phase 0. Source: captures of ScanSnap Home 4.1.0.5 talking to an iX1600 over Wi-Fi
-(2026-12-01 and 2026-12-12), analysed with `tools/capture/analyse.py`. Raw captures, images and
+(2026-12-01 and 2026-12-12), analysed with what is now `onyxscan capture analyse`. Raw captures, images and
 identifiers are not in the repository. Framing, ports and the SCSI tunnel follow the iX1500 write-up
 of scansnack (MIT, `docs/protocol-ix1500.md`); this file lists what was observed on the iX1600 and
 where it differs.

@@ -12,6 +12,8 @@ use onyxscan_net::{
 };
 use onyxscan_proto::scsi::Side;
 
+mod capture;
+
 #[derive(Parser)]
 #[command(
     name = "onyxscan",
@@ -86,6 +88,56 @@ enum Command {
     /// Show users and profiles on the scanner (read only)
     #[command(alias = "liste")]
     Users,
+    /// Analyse a packet capture, or make a copy that is safe to post (needs no scanner)
+    #[command(subcommand)]
+    Capture(CaptureCommand),
+}
+
+#[derive(Subcommand)]
+enum CaptureCommand {
+    /// Summarise a capture: discovery, control calls, scan commands, status and images
+    #[command(alias = "analyze")]
+    Analyse {
+        /// The capture (.pcapng or .pcap)
+        file: PathBuf,
+        /// The scanner's address, if it is not found by its ports (can be given more than once)
+        #[arg(long)]
+        scanner: Vec<Ipv4Addr>,
+        /// Folder to save the scanned images in (scanN-sideXX.jpg)
+        #[arg(long)]
+        images: Option<PathBuf>,
+        /// File to save identifiers and raw blocks in (host MAC and ID, JSON calls); keep it private
+        #[arg(long)]
+        ids: Option<PathBuf>,
+    },
+    /// Write a copy without serial numbers, addresses, IDs, names and image content, to post
+    /// it in a public issue
+    Redact {
+        /// The capture (.pcapng or .pcap)
+        input: PathBuf,
+        /// The redacted copy (same format)
+        output: PathBuf,
+        /// The scanner's address, if it is not found by its ports (can be given more than once)
+        #[arg(long)]
+        scanner: Vec<Ipv4Addr>,
+    },
+}
+
+fn run_capture(c: &CaptureCommand) -> Result<(), Failure> {
+    match c {
+        CaptureCommand::Analyse {
+            file,
+            scanner,
+            images,
+            ids,
+        } => capture::run_analyse(file, scanner, images.as_deref(), ids.as_deref()),
+        CaptureCommand::Redact {
+            input,
+            output,
+            scanner,
+        } => capture::run_redact(input, output, scanner),
+    }
+    .map_err(Failure::Io)
 }
 
 enum Failure {
@@ -237,7 +289,7 @@ async fn run(s: &mut Session, cli: &Cli) -> Result<(), Failure> {
                 println!("{total} pages in all. Waiting for the Scan button ...");
             }
         }
-        Command::Pair | Command::Find | Command::Users => {
+        Command::Pair | Command::Find | Command::Users | Command::Capture(_) => {
             unreachable!("handled before the session opens")
         }
         Command::Status => {
@@ -503,6 +555,12 @@ async fn real_main(cli: &Cli) -> u8 {
         }
         code
     };
+    if let Command::Capture(c) = &cli.command {
+        return match run_capture(c) {
+            Ok(()) => 0,
+            Err(f) => fail(f),
+        };
+    }
     if matches!(cli.command, Command::Find) {
         return match run_find(cli).await {
             Ok(()) => 0,

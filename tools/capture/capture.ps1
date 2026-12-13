@@ -27,7 +27,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "pktmon filter add: Fehler $LASTEXITCODE" }
     $filterSet = $true
     # Alle Komponenten: Mit --comp nics sieht pktmon hier nur die VPN-Tunnel, nicht die Ethernet-Karte.
-    # Doppelte Pakete entfernt die Auswertung (tools/ssnr/pcap.py).
+    # Doppelte Pakete entfernt die Auswertung (onyxscan capture analyse).
     pktmon start --capture --pkt-size 0 --file-name $etl --file-size 1024 | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "pktmon start: Fehler $LASTEXITCODE" }
     $started = $true

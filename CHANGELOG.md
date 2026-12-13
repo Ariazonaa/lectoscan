@@ -5,6 +5,11 @@ release notes, which the app also shows in its update note.
 
 ## Unreleased
 
+- `onyxscan capture redact <in> <out>` writes a copy of a packet capture that is safe to post in a
+  public issue: addresses, IDs, names, Wi-Fi names, serial numbers and the scanned images are
+  replaced or blanked, consistently and with the same lengths, so the copy can still be analysed.
+  `onyxscan capture analyse` replaces the Python capture tools (pcap and pcapng, all three
+  ScanSnap dialects); the repository no longer needs Python for them.
 - Licence notices of all included libraries (`THIRD_PARTY_NOTICES.md`) come with the app and each
   release, next to an SBOM; the program files list their dependencies (cargo-auditable).
 - 200 dpi (tested on the iX1600) in addition to 150, 300 and 600; the profile editor sets the

@@ -9,7 +9,6 @@ Humans: see [CONTRIBUTING.md](CONTRIBUTING.md) and [AI_POLICY.md](AI_POLICY.md).
 - `cargo fmt --check`
 - `cargo clippy --workspace --all-targets --all-features -- -D warnings`
 - `cargo test --workspace --all-features`
-- Python tools: `python -m unittest discover -s tools/<folder>`
 
 Don't claim something works without having run it. UI changes: drive the window with the
 built-in test scanner (see `tools/app-test/README.md`) and look at the screenshots.

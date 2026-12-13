@@ -109,6 +109,8 @@ onyxscan listen               # wait for the Scan button on the panel, scan, rep
 onyxscan status               # paper loaded? button pressed?
 onyxscan find                 # search the network for scanners
 onyxscan users                # users and profiles on the scanner (read only)
+onyxscan capture analyse <file.pcapng>          # summary of a packet capture (needs no scanner)
+onyxscan capture redact <in.pcapng> <out.pcapng> # copy without private data, to post in an issue
 ```
 
 Options for `scan` and `listen`: `--dpi 150|200|300|600`, `--front-only`, `--gray` (the scanner
@@ -137,7 +139,7 @@ control channel). What Onyxscan knows about it is written down in
 - `crates/onyxscan-doc`: cropping, turning, blank pages, text recognition, PDF
 - `crates/onyxscan-app`: settings, profiles, saving, updates, languages — everything without a window
 - `apps/onyxscan`: the desktop app (Tauri 2)
-- `tools/onyxscan-cli`: the `onyxscan` command; `tools/capture`, `tools/ssnr`: capture analysis
+- `tools/onyxscan-cli`: the `onyxscan` command, including `onyxscan capture analyse` and `redact` for packet captures; `tools/capture`: recording captures on Windows
 
 ## Roadmap
 
