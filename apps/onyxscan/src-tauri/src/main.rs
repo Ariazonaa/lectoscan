@@ -6,6 +6,7 @@
 
 #[cfg(feature = "fake")]
 mod dev;
+mod main_window;
 #[cfg(target_os = "linux")]
 mod tray_host;
 #[cfg(windows)]
@@ -31,6 +32,8 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder
 #[cfg(not(windows))]
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_dialog::DialogExt as _;
+
+use main_window::{MainState, Pending};
 
 /// Connection state as the windows show it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -66,6 +69,7 @@ struct AppState {
     core: Arc<Core>,
     view: Mutex<StateView>,
     quick: Mutex<Option<QuickView>>,
+    main: Mutex<MainState>,
 }
 
 fn state_name(c: &Connection) -> &'static str {
@@ -141,11 +145,36 @@ fn set_saving(app: &AppHandle, saving: bool) {
     let _ = app.emit("scanner-state", v);
 }
 
+/// Shows the main window, creating it when it is closed (closed it does not exist: see
+/// [`main_window`]).
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
+        return;
+    }
+    let built = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+        .title("Onyxscan")
+        .inner_size(1280.0, 840.0)
+        .min_inner_size(900.0, 640.0)
+        .center()
+        .theme(Some(tauri::Theme::Dark))
+        .background_color(tauri::window::Color(0, 0, 0, 255))
+        .build();
+    match built {
+        Ok(w) => {
+            let _ = w.set_focus();
+        }
+        Err(e) => eprintln!("Onyxscan: Fenster nicht geöffnet: {e}"),
+    }
+}
+
+/// Hands a scan to the main window, now or when it opens.
+fn to_main(app: &AppHandle, result: ScanResult) {
+    let now = lock(&app.state::<AppState>().main).deliver(result);
+    if let Some(r) = now {
+        let _ = app.emit_to("main", "pages-added", r);
     }
 }
 
@@ -177,7 +206,7 @@ fn show_quick(app: &AppHandle) {
                     && !q.saving
                     && !q.result.pages.is_empty()
                 {
-                    let _ = handle.emit_to("main", "pages-added", q.result);
+                    to_main(&handle, q.result);
                     show_main(&handle);
                 }
             }
@@ -194,7 +223,7 @@ async fn on_button(app: &AppHandle) {
     let s = core.settings();
     match s.after_button {
         AfterButton::MainWindow => {
-            let _ = app.emit_to("main", "pages-added", result);
+            to_main(app, result);
             show_main(app);
         }
         AfterButton::SmallWindow | AfterButton::SaveDirectly => {
@@ -232,7 +261,7 @@ async fn on_button(app: &AppHandle) {
                 if let Some(old) = q.take()
                     && old.saved.is_none()
                 {
-                    let _ = app.emit_to("main", "pages-added", old.result);
+                    to_main(app, old.result);
                 }
                 *q = Some(view);
             }
@@ -581,7 +610,7 @@ fn quick_review(app: AppHandle, st: State<'_, AppState>) {
     if let Some(q) = quick.take()
         && q.saved.is_none()
     {
-        let _ = app.emit_to("main", "pages-added", q.result);
+        to_main(&app, q.result);
     }
     drop(quick);
     show_main(&app);
@@ -611,6 +640,24 @@ fn quick_close(app: AppHandle, st: State<'_, AppState>) {
     if let Some(w) = app.get_webview_window("quick") {
         let _ = w.close();
     }
+}
+
+/// The document a newly opened main window shows again (pages, order, name, folder).
+#[tauri::command]
+fn main_restore(st: State<'_, AppState>) -> Option<serde_json::Value> {
+    lock(&st.main).restore()
+}
+
+/// The main window listens now: scans and a scan request that waited for it.
+#[tauri::command]
+fn main_ready(st: State<'_, AppState>) -> Pending {
+    lock(&st.main).ready()
+}
+
+/// The main window keeps its document here on every change, for when it is opened again.
+#[tauri::command]
+fn main_stash(st: State<'_, AppState>, doc: serde_json::Value) {
+    lock(&st.main).stash(doc);
 }
 
 /// Opens a file or folder with the system's default program.
@@ -708,8 +755,11 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
         .on_menu_event(|app, ev| match ev.id.as_ref() {
             "open" => show_main(app),
             "scan" => {
+                let now = lock(&app.state::<AppState>().main).request_scan();
+                if now {
+                    let _ = app.emit_to("main", "start-scan", ());
+                }
                 show_main(app);
-                let _ = app.emit_to("main", "start-scan", ());
             }
             "quit" => {
                 let app = app.clone();
@@ -788,6 +838,7 @@ fn main() {
                 saving: false,
             }),
             quick: Mutex::new(None),
+            main: Mutex::new(MainState::default()),
         })
         .register_uri_scheme_protocol("page", |ctx, req| {
             page_response(ctx.app_handle(), req.uri().path())
@@ -801,17 +852,20 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event
-                && window.label() == "main"
-            {
-                // Closing keeps Onyxscan in the notification area for the Scan button.
-                api.prevent_close();
-                let _ = window.hide();
-                // Without a visible tray icon the hidden window could not be opened again:
-                // quit instead (Linux without a tray host).
-                if !tray_visible(window.app_handle()) {
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                // Closing ends the window and its webview; Onyxscan stays in the notification
+                // area for the Scan button. Without a visible tray icon nothing could open the
+                // window again: quit instead (Linux without a tray host).
+                WindowEvent::CloseRequested { .. } if !tray_visible(window.app_handle()) => {
                     tauri::async_runtime::spawn(quit(window.app_handle().clone()));
                 }
+                WindowEvent::Destroyed => {
+                    lock(&window.app_handle().state::<AppState>().main).closed();
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -840,8 +894,23 @@ fn main() {
             quick_close,
             open_folder,
             open_file,
-            dev_fake
+            dev_fake,
+            main_restore,
+            main_ready,
+            main_stash
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
+        .map(|app| {
+            app.run(|_, event| {
+                // the last window closing is no reason to end: the Scan button still counts.
+                // Only "Beenden" ends Onyxscan (with an exit code).
+                if let tauri::RunEvent::ExitRequested {
+                    code: None, api, ..
+                } = event
+                {
+                    api.prevent_exit();
+                }
+            })
+        })
         .unwrap_or_else(|e| eprintln!("Onyxscan konnte nicht starten: {e}"));
 }

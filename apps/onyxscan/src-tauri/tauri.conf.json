@@ -11,21 +11,7 @@
     "security": {
       "csp": "default-src 'self'; img-src 'self' http://page.localhost page: data:; style-src 'self' 'unsafe-inline'"
     },
-    "windows": [
-      {
-        "label": "main",
-        "title": "Onyxscan",
-        "url": "index.html",
-        "width": 1280,
-        "height": 840,
-        "minWidth": 900,
-        "minHeight": 640,
-        "visible": false,
-        "center": true,
-        "theme": "Dark",
-        "backgroundColor": "#000000"
-      }
-    ]
+    "windows": []
   },
   "bundle": {
     "active": true,

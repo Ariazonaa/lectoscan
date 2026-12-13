@@ -1,0 +1,131 @@
+//! The main window exists only while it is open. Closed, its webview (WebView2 on Windows, well
+//! over 100 MB with its helper processes) is gone and Onyxscan waits in the notification area
+//! with a few MB. What the window would have been told meanwhile waits here, and the window's
+//! own document (pages, order, turns, name, folder) is kept so that reopening shows it again.
+
+use onyxscan_app::core::ScanResult;
+use serde::Serialize;
+use serde_json::Value;
+
+/// What a freshly opened main window picks up once it listens.
+#[derive(Debug, Default, Serialize, PartialEq)]
+pub struct Pending {
+    /// Scans that arrived while the window was closed or still loading, oldest first.
+    pub pages: Vec<ScanResult>,
+    /// "Scannen" was chosen in the tray menu before the window could start the scan.
+    pub start_scan: bool,
+}
+
+#[derive(Debug, Default)]
+pub struct MainState {
+    /// The window is open and listens for events.
+    ready: bool,
+    inbox: Vec<ScanResult>,
+    start_scan: bool,
+    /// The window's document as it last reported it.
+    doc: Option<Value>,
+}
+
+impl MainState {
+    /// A scan for the main window: `Some` to send it now, `None` when it waits for the window.
+    pub fn deliver(&mut self, result: ScanResult) -> Option<ScanResult> {
+        if self.ready {
+            Some(result)
+        } else {
+            self.inbox.push(result);
+            None
+        }
+    }
+
+    /// The tray asks for a scan: `true` to tell the window now, else it starts once it listens.
+    pub fn request_scan(&mut self) -> bool {
+        if !self.ready {
+            self.start_scan = true;
+        }
+        self.ready
+    }
+
+    /// The window keeps its document here on every change.
+    pub fn stash(&mut self, doc: Value) {
+        self.doc = Some(doc);
+    }
+
+    /// The document to show again in a newly opened window.
+    pub fn restore(&self) -> Option<Value> {
+        self.doc.clone()
+    }
+
+    /// The window listens now: hands over what waited for it.
+    pub fn ready(&mut self) -> Pending {
+        self.ready = true;
+        Pending {
+            pages: std::mem::take(&mut self.inbox),
+            start_scan: std::mem::take(&mut self.start_scan),
+        }
+    }
+
+    /// The window is gone: from now on everything waits again.
+    pub fn closed(&mut self) {
+        self.ready = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn result(n: usize) -> ScanResult {
+        ScanResult {
+            pages: Vec::new(),
+            error: Some(format!("scan {n}")),
+        }
+    }
+
+    #[test]
+    fn scans_wait_while_the_window_is_closed() {
+        let mut m = MainState::default();
+        assert_eq!(m.deliver(result(1)), None);
+        assert_eq!(m.deliver(result(2)), None);
+        let p = m.ready();
+        assert_eq!(p.pages, vec![result(1), result(2)]);
+        // handed over once
+        m.closed();
+        assert!(m.ready().pages.is_empty());
+    }
+
+    #[test]
+    fn an_open_window_gets_scans_at_once() {
+        let mut m = MainState::default();
+        m.ready();
+        assert_eq!(m.deliver(result(1)), Some(result(1)));
+        m.closed();
+        assert_eq!(m.deliver(result(2)), None);
+        assert_eq!(m.ready().pages, vec![result(2)]);
+    }
+
+    #[test]
+    fn a_scan_asked_for_before_the_window_listens_starts_later() {
+        let mut m = MainState::default();
+        assert!(!m.request_scan());
+        let p = m.ready();
+        assert!(p.start_scan);
+        assert!(m.request_scan());
+        assert!(!m.ready().start_scan);
+    }
+
+    #[test]
+    fn the_document_survives_closing_the_window() {
+        let mut m = MainState::default();
+        assert_eq!(m.restore(), None);
+        m.ready();
+        let doc = json!({ "pages": [{ "id": 3, "rot": 90 }], "name": "Brief" });
+        m.stash(doc.clone());
+        m.closed();
+        assert_eq!(m.restore(), Some(doc.clone()));
+        // reopening does not use it up: closing again before any change still has it
+        m.ready();
+        m.closed();
+        assert_eq!(m.restore(), Some(doc));
+    }
+}

@@ -64,6 +64,35 @@ async function refreshName(force) {
   }
 }
 
+// ---------- kept while the window is closed ----------
+
+// Closing the window ends it (and its webview): Onyxscan keeps the document so that reopening
+// shows the same pages, order, turns, name and folder. Off until the earlier document is back.
+let docRestored = false;
+let lastDoc = '';
+function stashDoc() {
+  if (!docRestored) return;
+  const doc = JSON.stringify({
+    pages: ui.pages, sel: ui.sel, dropped: ui.dropped, folder: ui.folder,
+    name: $('name').value, nameTouched: ui.nameTouched,
+  });
+  if (doc === lastDoc) return;
+  lastDoc = doc;
+  invoke('main_stash', { doc: JSON.parse(doc) }).catch(() => {});
+}
+
+function restoreDoc(doc) {
+  if (doc && Array.isArray(doc.pages)) {
+    ui.pages = doc.pages;
+    ui.sel = Math.max(0, Math.min(doc.sel || 0, ui.pages.length - 1));
+    ui.dropped = doc.dropped || [];
+    ui.folder = doc.folder || '';
+    ui.nameTouched = !!doc.nameTouched;
+    if (ui.pages.length && doc.name) $('name').value = doc.name;
+  }
+  docRestored = true;
+}
+
 // ---------- rendering ----------
 
 function renderStatus() {
@@ -156,6 +185,7 @@ function fitBig() {
 }
 
 function render() {
+  stashDoc();
   renderStatus();
   const c = ui.conn;
   const scanning = c.scanning || ui.busy;
@@ -737,6 +767,7 @@ async function start() {
     setupStep(1, SETUP_START);
   }
   await refreshName(true);
+  restoreDoc(await invoke('main_restore'));
   render();
 
   await listen('scanner-state', (e) => {
@@ -748,6 +779,10 @@ async function start() {
   });
   await listen('pages-added', (e) => { if (ui.view !== 'main') ui.view = 'main'; addPages(e.payload); });
   await listen('start-scan', () => { ui.view = 'main'; doScan(); });
+  // listening now: scans that came while the window was closed, a scan asked for from the tray
+  const waiting = await invoke('main_ready');
+  for (const r of waiting.pages) { if (ui.view !== 'main') ui.view = 'main'; addPages(r); }
+  if (waiting.start_scan) { ui.view = 'main'; doScan(); }
 }
 
 start();
