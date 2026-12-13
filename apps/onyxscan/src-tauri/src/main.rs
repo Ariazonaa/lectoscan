@@ -495,8 +495,16 @@ fn apply_language(app: &AppHandle, choice: Language) {
     let _ = app.emit("language-changed", lang.code());
 }
 
+/// Whether this build may change the system's autostart entry. Builds with the test scanner run
+/// next to the installed Onyxscan and share the entry's name: they must never add or remove it
+/// (a test build once removed the real installation's entry this way).
+const TOUCHES_AUTOSTART: bool = !cfg!(feature = "fake");
+
 /// Turns starting with the system on or off.
 fn set_autostart(app: &AppHandle, want: bool) -> Result<(), String> {
+    if !TOUCHES_AUTOSTART {
+        return Ok(());
+    }
     #[cfg(windows)]
     let auto = windows_autostart(app)?;
     #[cfg(not(windows))]
@@ -1192,6 +1200,12 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_real_builds_touch_the_autostart_entry() {
+        // a build with the test scanner must leave the installed app's entry alone
+        assert_eq!(super::TOUCHES_AUTOSTART, !cfg!(feature = "fake"));
+    }
+
     #[test]
     fn the_installer_speaks_english_and_german() {
         // NSIS picks the system's language; any other system gets the first one, English
