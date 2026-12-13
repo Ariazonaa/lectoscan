@@ -74,6 +74,7 @@
   "profiles.choose": "Vorlage wählen",
   "profiles.title": "Vorlagen",
   "profiles.hint": "Unten im Hauptfenster wählen. Die Scan-Taste am Gerät nimmt die zuletzt gewählte.",
+  "settings.ocr_lang.missing": "Windows fehlt die Texterkennung für {languages}. Nachinstallieren: Windows PowerShell als Administrator öffnen und das hier eingeben:",
   "profiles.active": "aktiv",
   "profiles.edit": "Bearbeiten",
   "profiles.delete": "Löschen",

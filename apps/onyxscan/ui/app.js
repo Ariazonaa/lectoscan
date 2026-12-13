@@ -798,6 +798,25 @@ async function openSettings() {
   $('testText').textContent = '';
   renderSettings();
   render();
+  try {
+    ui.ocrMissing = await invoke('ocr_missing');
+  } catch (e) {
+    ui.ocrMissing = [];
+  }
+  renderOcrHint();
+}
+
+// Windows has no text recognition for one of the user's languages: say how to add it, with the
+// commands Microsoft documents for OCR language packs (Windows PowerShell as administrator).
+function renderOcrHint() {
+  const missing = ui.ocrMissing || [];
+  $('ocrLang').hidden = !missing.length;
+  if (!missing.length) return;
+  $('ocrLangText').textContent = T('settings.ocr_lang.missing', { languages: missing.map((l) => l.name).join(', ') });
+  $('ocrLangCmd').textContent = missing
+    .map((l) => l.tag.replace(/[^A-Za-z0-9-]/g, ''))
+    .map((tag) => `Get-WindowsCapability -Online | Where-Object { $_.Name -Like 'Language.OCR*${tag}*' } | Add-WindowsCapability -Online`)
+    .join('\n');
 }
 
 // ---------- setup ----------

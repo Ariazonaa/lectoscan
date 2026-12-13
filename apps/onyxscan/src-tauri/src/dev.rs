@@ -120,3 +120,53 @@ pub fn command(dev: &Dev, action: &str, n: u32, text: &str) -> Result<(), String
     }
     Ok(())
 }
+
+/// The tray menu's texts. On Windows read back from the menu Windows shows (its popup `HMENU`),
+/// so a test sees what the user would see after a language switch.
+pub fn tray_texts(menu: &tauri::menu::Menu<tauri::Wry>) -> Result<Vec<String>, String> {
+    #[cfg(windows)]
+    {
+        use tauri::menu::ContextMenu;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetMenuItemCount, GetMenuStringW, HMENU, MF_BYPOSITION,
+        };
+        let hmenu = HMENU(menu.hpopupmenu().map_err(|e| e.to_string())? as _);
+        // SAFETY: `hmenu` is the live popup menu of `menu`, which outlives this call; the
+        // buffer is a valid slice whose length is passed along.
+        let count = unsafe { GetMenuItemCount(Some(hmenu)) };
+        let mut texts = Vec::new();
+        for i in 0..u32::try_from(count).map_err(|_| "no menu".to_owned())? {
+            let mut buf = [0u16; 256];
+            // SAFETY: as above.
+            let len = unsafe { GetMenuStringW(hmenu, i, Some(&mut buf), MF_BYPOSITION) };
+            let len = usize::try_from(len).unwrap_or(0).min(buf.len());
+            texts.push(String::from_utf16_lossy(&buf[..len]));
+        }
+        Ok(texts)
+    }
+    #[cfg(not(windows))]
+    {
+        menu.items()
+            .map_err(|e| e.to_string())?
+            .iter()
+            .filter_map(|i| i.as_menuitem().map(|m| m.text().map_err(|e| e.to_string())))
+            .collect()
+    }
+}
+
+/// `ONYXSCAN_FAKE_OCR_MISSING=<tag>,<tag>`: languages the settings report as without text
+/// recognition (only with the test scanner on), so the hint can be seen on any machine.
+pub fn ocr_missing() -> Option<Vec<onyxscan_app::core::MissingOcrLanguage>> {
+    std::env::var_os("ONYXSCAN_FAKE")?;
+    let tags = std::env::var("ONYXSCAN_FAKE_OCR_MISSING").ok()?;
+    Some(
+        tags.split(',')
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(|t| onyxscan_app::core::MissingOcrLanguage {
+                tag: t.to_owned(),
+                name: format!("Test ({t})"),
+            })
+            .collect(),
+    )
+}

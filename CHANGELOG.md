@@ -10,6 +10,13 @@ release notes, which the app also shows in its update note.
   replaced or blanked, consistently and with the same lengths, so the copy can still be analysed.
   `onyxscan capture analyse` replaces the Python capture tools (pcap and pcapng, all three
   ScanSnap dialects); the repository no longer needs Python for them.
+- JPEG profiles with `{nr}` in the file name: each page takes the next free number (`Foto_1.jpg`,
+  `Foto_2.jpg`, ...) instead of a double number (`Foto_1_01.jpg`); numbers already taken are
+  skipped, nothing is overwritten. Names without `{nr}` stay `Name_01.jpg`, `Name_02.jpg`, ...
+- Text recognition on Linux: Tesseract gets the page's real resolution, and a Tesseract run that
+  takes longer than 3 minutes is ended (the page then has no text layer, no error).
+- Windows: when text recognition is missing for one of the user's languages, the settings say so
+  and show the PowerShell command that adds the language pack.
 - Licence notices of all included libraries (`THIRD_PARTY_NOTICES.md`) come with the app and each
   release, next to an SBOM; the program files list their dependencies (cargo-auditable).
 - 200 dpi (tested on the iX1600) in addition to 150, 300 and 600; the profile editor sets the

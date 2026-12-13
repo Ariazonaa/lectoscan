@@ -9,6 +9,8 @@ Environment for `onyxscan-app.exe`:
 - `ONYXSCAN_FAKE_PAIRED=1` – Onyxscan is already selected on the "panel"
 - `ONYXSCAN_FAKE_AUTOSELECT=1` – the "person at the scanner" selects Onyxscan 3 s after pairing
 - `APPDATA=<folder>` – keep settings and identity away from the real ones
+- `ONYXSCAN_FAKE_OCR_MISSING=<tag>,<tag>` – the settings report these languages (e.g. `fr-FR`) as
+  without text recognition, to see the hint on a machine that has them all
 - `ONYXSCAN_FAKE_SSHOME_DIR=<folder>` – programs whose file lies directly in this folder count as
   ScanSnap Home (start e.g. a copy of `ping.exe` named `PfuSshMain.exe` there); never the real one
 - `ONYXSCAN_FAKE_SSHOME_PROFILES=<file>` – "Aus ScanSnap Home übernehmen" reads this
@@ -29,7 +31,12 @@ Driving the window:
   `node cdp.mjs 9333 steps.json` (click, eval, wait, screenshot; `dev_fake` steers the test scanner:
   `pages`, `button`, `jam`, `select`, `deselect`, `busy`, `free`, `noprofile`; `busy` and
   `noprofile` show after the next connect, e.g. `invoke('test_connection')`). The main window's
-  page is `{"page":"=http://tauri.localhost/"}`.
+  page is `{"page":"=http://tauri.localhost/"}`. `invoke('dev_tray_texts')` returns the tray
+  menu's texts as Windows holds them (to check a language switch).
+- Several test apps at once: give each its own identifier and debug port. Test apps with the same
+  identifier share one WebView2 browser (single instance), and a port already taken by another
+  WebView2 is silently shared, so the driver may reach another app's page; check the owner with
+  `Get-NetTCPConnection -State Listen -LocalPort <port>`.
 - In Windows Sandbox the debug port stays closed; `ui.ps1` clicks through UI Automation instead
   (`steps.txt`). The sandbox has WebView2 only as a folder, not registered: `start-app.cmd` points
   `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` at it.

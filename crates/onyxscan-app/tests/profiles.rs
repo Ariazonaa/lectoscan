@@ -251,6 +251,60 @@ async fn jpeg_profiles_save_one_file_per_page_in_order() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[tokio::test]
+async fn jpeg_pages_take_the_next_free_numbers_of_the_pattern() {
+    let (core, h, dir) = setup("jpeg-nr").await;
+    set_format(&core, Format::Jpeg);
+    let mut s = core.settings();
+    s.name_pattern = "Foto_{datum}_{nr}".into();
+    core.set_settings(s).unwrap();
+    h.pages(2);
+    h.images(vec![page(10), page(80), page(160), page(240)], 400, 600);
+    core.connect().await;
+    let r = core.scan(Trigger::Pc).await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    let id: Vec<u64> = r.pages.iter().map(|p| p.id).collect();
+
+    // number 2 is taken already: the pages take 1, 3 and 4, nothing is overwritten
+    let out = dir.join("out");
+    let name = core.suggested_name();
+    let stem = name
+        .strip_suffix("_1")
+        .expect("the pattern starts at 1")
+        .to_owned();
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(out.join(format!("{stem}_2.jpg")), b"old").unwrap();
+    let first = core
+        .save_pdf(&[(id[0], 0), (id[1], 0), (id[2], 0)], Some(&name))
+        .await
+        .unwrap();
+    assert_eq!(first, out.join(format!("{stem}_1.jpg")));
+    let read = |n: &str| std::fs::read(out.join(n)).unwrap();
+    assert_eq!(
+        read(&format!("{stem}_1.jpg")),
+        core.page_jpeg(id[0]).unwrap()
+    );
+    assert_eq!(read(&format!("{stem}_2.jpg")), b"old");
+    assert_eq!(
+        read(&format!("{stem}_3.jpg")),
+        core.page_jpeg(id[1]).unwrap()
+    );
+    assert_eq!(
+        read(&format!("{stem}_4.jpg")),
+        core.page_jpeg(id[2]).unwrap()
+    );
+    assert!(!out.join(format!("{stem}_1_01.jpg")).exists());
+    assert_eq!(core.suggested_name(), format!("{stem}_5"));
+
+    // one page: one file with the plain name
+    let one = core
+        .save_pdf(&[(id[3], 0)], Some(&core.suggested_name()))
+        .await
+        .unwrap();
+    assert_eq!(one, out.join(format!("{stem}_5.jpg")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A ScanSnap Home profile file with made-up profiles.
 fn scansnap_file() -> String {
     let el = |tag: &str, value: &str| format!(r#"<{tag} RESTRCTION="0" SET="0">{value}</{tag}>"#);

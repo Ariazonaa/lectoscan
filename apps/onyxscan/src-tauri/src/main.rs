@@ -21,7 +21,8 @@ use std::time::Duration;
 
 use onyxscan_app::backup::{BackupInfo, ImportOutcome};
 use onyxscan_app::core::{
-    AppDirs, Connection, Core, ImportView, PairOutcome, ScanResult, connection_message, save_order,
+    AppDirs, Connection, Core, ImportView, MissingOcrLanguage, PairOutcome, ScanResult,
+    connection_message, missing_ocr_languages, save_order,
 };
 use onyxscan_app::i18n::{self as texts, t, tf};
 use onyxscan_app::profiles::{Format, Profile};
@@ -413,6 +414,19 @@ fn import_apply(
     st.core.apply_import(profiles, replace)
 }
 
+/// The user's languages Windows cannot read text in (no OCR language pack): the settings say
+/// how to add them.
+#[tauri::command]
+async fn ocr_missing() -> Vec<MissingOcrLanguage> {
+    #[cfg(feature = "fake")]
+    if let Some(list) = dev::ocr_missing() {
+        return list;
+    }
+    tauri::async_runtime::spawn_blocking(missing_ocr_languages)
+        .await
+        .unwrap_or_default()
+}
+
 /// The window texts in the active language.
 #[derive(Serialize)]
 struct I18nView {
@@ -433,6 +447,9 @@ fn i18n() -> I18nView {
 
 /// The tray menu's items, kept to word them again when the language changes.
 struct TrayMenu {
+    /// The whole menu, for the test driver to read back (`dev_tray_texts`).
+    #[cfg(feature = "fake")]
+    menu: Menu<tauri::Wry>,
     open: MenuItem<tauri::Wry>,
     scan: MenuItem<tauri::Wry>,
     quit: MenuItem<tauri::Wry>,
@@ -899,6 +916,18 @@ fn dev_fake(app: AppHandle, action: String, n: u32, text: String) -> Result<(), 
     Err("test scanner not active".into())
 }
 
+/// The tray menu's texts as the system shows them (only in builds with the `fake` feature), so
+/// the test driver can check that they follow a language switch.
+#[tauri::command]
+fn dev_tray_texts(app: AppHandle) -> Result<Vec<String>, String> {
+    #[cfg(feature = "fake")]
+    if let Some(m) = app.try_state::<TrayMenu>() {
+        return dev::tray_texts(&m.menu);
+    }
+    let _ = app;
+    Err("test scanner not active".into())
+}
+
 async fn quit(app: AppHandle) {
     let core = app.state::<AppState>().core.clone();
     core.shutdown().await;
@@ -972,6 +1001,8 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
     }
     b.build(app)?;
     app.manage(TrayMenu {
+        #[cfg(feature = "fake")]
+        menu: menu.clone(),
         open,
         scan,
         quit: quit_item,
@@ -1119,6 +1150,8 @@ fn main() {
             open_folder,
             open_file,
             dev_fake,
+            dev_tray_texts,
+            ocr_missing,
             main_restore,
             main_ready,
             main_stash,
