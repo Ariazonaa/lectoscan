@@ -31,6 +31,7 @@ use onyxscan_net::Trigger;
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 #[cfg(not(windows))]
 use tauri_plugin_autostart::ManagerExt as _;
@@ -320,12 +321,16 @@ fn has_identity(st: State<'_, AppState>) -> bool {
     st.core.has_identity()
 }
 
+/// Scans for the main window. The pages reach it like a button scan's (see [`to_main`]), not as
+/// the answer: a window closed or reloaded during the scan would drop the answer, and the pages
+/// would stay held without anyone showing them. This way the reopened window gets them.
 #[tauri::command]
-async fn scan(app: AppHandle, st: State<'_, AppState>) -> Result<ScanResult, String> {
+async fn scan(app: AppHandle, st: State<'_, AppState>) -> Result<(), String> {
     set_scanning(&app, true);
     let r = st.core.scan(Trigger::Pc).await;
     set_scanning(&app, false);
-    Ok(r)
+    to_main(&app, r);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1068,6 +1073,13 @@ fn main() {
             );
             Ok(())
         })
+        .on_page_load(|webview, payload| {
+            // a reloaded main window (new language) listens only after `main_ready` again:
+            // scans finishing meanwhile wait for it
+            if webview.label() == "main" && payload.event() == PageLoadEvent::Started {
+                lock(&webview.app_handle().state::<AppState>().main).closed();
+            }
+        })
         .on_window_event(|window, event| {
             if window.label() != "main" {
                 return;
@@ -1079,7 +1091,9 @@ fn main() {
                 WindowEvent::CloseRequested { .. } if !tray_visible(window.app_handle()) => {
                     tauri::async_runtime::spawn(quit(window.app_handle().clone()));
                 }
-                WindowEvent::Destroyed => {
+                // from the close request on, scans wait for the next window: the closing one
+                // would not show them any more
+                WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => {
                     lock(&window.app_handle().state::<AppState>().main).closed();
                 }
                 _ => {}

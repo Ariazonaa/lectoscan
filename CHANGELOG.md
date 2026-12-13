@@ -5,6 +5,8 @@ release notes, which the app also shows in its update note.
 
 ## Unreleased
 
+- Pages scanned from the main window are no longer lost when the window is closed (or switches
+  language) while the scan runs: the reopened window shows them.
 - Licence notices of all included libraries (`THIRD_PARTY_NOTICES.md`) come with the app and each
   release, next to an SBOM; the program files list their dependencies (cargo-auditable).
 - 200 dpi (tested on the iX1600) in addition to 150, 300 and 600; the profile editor sets the
