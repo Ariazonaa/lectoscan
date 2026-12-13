@@ -236,8 +236,9 @@ mod tests {
             },
         )
         .unwrap();
+        // the card (500 x 320) plus the feeder margin (2 x 18 px at this scan width)
         assert!(
-            p.width.abs_diff(500) < 15 && p.height.abs_diff(320) < 15,
+            p.width.abs_diff(535) < 15 && p.height.abs_diff(355) < 15,
             "{p:?}"
         );
         assert_eq!(jpeg_components(p.jpeg.as_deref().unwrap()), Some(1));

@@ -221,9 +221,10 @@ async fn pages_are_cut_to_the_paper_unless_switched_off() {
     core.connect().await;
     let r = core.scan(Trigger::Pc).await;
     assert!(r.error.is_none(), "{:?}", r.error);
+    // the card (1004 x 650) plus about 3 mm of feeder on every side (2 x 35 px at 300 dpi)
     let p = &r.pages[0];
     assert!(
-        p.width.abs_diff(1004) < 30 && p.height.abs_diff(650) < 30,
+        p.width.abs_diff(1075) < 30 && p.height.abs_diff(721) < 30,
         "{p:?}"
     );
     let jpeg = core.page_jpeg(p.id).unwrap();
