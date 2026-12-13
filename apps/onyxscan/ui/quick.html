@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Onyxscan</title>
+<link rel="stylesheet" href="app.css">
+<style>
+  body { background: var(--card); }
+  .q { height: 100%; display: flex; flex-direction: column; font-size: 15px; }
+  .qhead { padding: 16px 20px; background: #000; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .qhead strong { font-weight: 600; font-size: 20px; }
+  .qbody { flex: 1; min-height: 0; padding: 20px; display: flex; flex-direction: column; gap: 18px; }
+  .sheets { padding: 14px; background: #000; border-radius: 26px; display: flex; gap: 14px; justify-content: center; align-items: center; flex: none; }
+  .sheets img { max-width: 120px; max-height: 110px; border-radius: 4px; box-shadow: 0 3px 0 var(--field); }
+  .sheets .more { color: var(--muted); }
+  .end { margin-top: auto; display: flex; flex-direction: column; gap: 10px; }
+  .end .save { min-height: 52px; font-size: 17px; }
+  .split { display: flex; justify-content: space-between; gap: 12px; }
+  .red { min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--bad); text-decoration: underline; }
+  .done { flex: 1; padding: 24px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; gap: 18px; }
+  .done .path { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<div class="q">
+  <div class="qhead"><strong id="head">Gescannt</strong><span class="muted" id="profile"></span></div>
+
+  <div class="qbody" id="open">
+    <div class="sheets" id="sheets" aria-hidden="true"></div>
+    <div class="muted" style="font-size:14px;text-align:center;margin-top:-8px" id="blank" hidden></div>
+    <label class="field">
+      <span style="font-weight:600;font-size:14px;color:var(--text)">Name</span>
+      <input class="input" type="text" id="name" spellcheck="false">
+    </label>
+    <div class="muted" style="font-size:14px" id="target"></div>
+    <div class="err" id="error" hidden></div>
+    <div class="end">
+      <button type="button" class="save" id="save">Speichern</button>
+      <div class="split">
+        <button type="button" class="link" id="review" style="color:#d4d4d8">Seiten prüfen</button>
+        <button type="button" class="red" id="drop">Verwerfen</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="done" id="done" hidden>
+    <div class="big" style="font-size:24px">Gespeichert</div>
+    <div class="path" id="doneText"></div>
+    <div class="row">
+      <button type="button" class="outline" id="openPdf">Öffnen</button>
+      <button type="button" class="outline" id="close">Schließen</button>
+    </div>
+  </div>
+</div>
+<script src="quick.js"></script>
+</body>
+</html>

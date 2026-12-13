@@ -1,0 +1,773 @@
+//! Finding the paper in a scan and cutting it out straight.
+//!
+//! The iX1600 delivers the full feeder width (about 22 cm); a business card sits somewhere in it,
+//! often slightly askew. Paper and background are both nearly white, but the paper's edge shows as
+//! a thin line. We look for the four straight edge lines, turn the image so they are upright and
+//! cut along them. A blank back side shows only its two side edges (before and after the paper
+//! the background is as white as the paper): then only the width is cut. Without clear edges, or
+//! when the paper sticks out of the scan, the page stays as it is.
+
+use image::{GrayImage, Rgb, RgbImage};
+
+/// Where the paper lies in a scan (full-resolution pixels).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Paper {
+    /// How far the paper is turned, in degrees (positive: clockwise on screen).
+    pub angle: f32,
+    /// Paper size along its own edges.
+    pub width: f32,
+    /// Paper size along its own edges.
+    pub height: f32,
+    /// Centre of the paper in the scan.
+    pub cx: f32,
+    /// Centre of the paper in the scan.
+    pub cy: f32,
+}
+
+/// Why a page could not be looked at.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CropError {
+    /// The JPEG could not be read.
+    #[error("Bild nicht lesbar: {0}")]
+    Decode(String),
+    /// The cut-out could not be written as JPEG.
+    #[error("Bild nicht speicherbar: {0}")]
+    Encode(String),
+}
+
+/// Quality for re-encoding a cut-out page.
+pub(crate) const QUALITY: u8 = 85;
+/// Gradient strength that counts as an edge (0..255 grey steps over two pixels).
+const EDGE: f32 = 15.0;
+/// Largest skew looked for, in tenths of a degree.
+const MAX_TENTHS: i32 = 60;
+/// Inside each side edge the paper may be at most this much darker than the background outside
+/// (negative: a little noise is allowed).
+const MIN_STEP: f32 = -1.0;
+/// Without top and bottom edges (blank back) the paper must be at least this much lighter than
+/// the background at both sides (white paper on the grey feeder: 5-9).
+const MIN_SIDE_STEP: f32 = 3.0;
+/// The background outside the paper is at least this light (0..255)…
+const MIN_BACKGROUND: f32 = 200.0;
+/// …and this even (standard deviation of its grey values).
+const MAX_BACKGROUND_SPREAD: f32 = 12.0;
+/// Share of all edge points that may lie outside the paper (noise, dust).
+const MAX_OUTSIDE: f32 = 0.02;
+/// An edge line must run along at least this share of the paper's side.
+const MIN_LINE: f32 = 0.25;
+/// Smallest paper side as a share of the scan's width: the iX1600 takes paper from 50.8 mm, the
+/// scan is the feeder's full width of about 221 mm (0.23).
+const MIN_PAPER: f32 = 0.2;
+/// Without top and bottom edges (blank back) each side line must run along at least this share
+/// of the scan's length. The scan ends shortly after the paper: a card fills about 3/4 of it.
+const MIN_SIDE_RUN: f32 = 0.5;
+
+fn decode(jpeg: &[u8]) -> Result<RgbImage, CropError> {
+    image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
+        .map(|i| i.to_rgb8())
+        .map_err(|e| CropError::Decode(e.to_string()))
+}
+
+/// Finds the paper in a scanned page; `None` if there are no clear paper edges or the paper
+/// already fills the page.
+pub fn find_paper(jpeg: &[u8]) -> Result<Option<Paper>, CropError> {
+    Ok(locate(
+        &image::DynamicImage::ImageRgb8(decode(jpeg)?).to_luma8(),
+    ))
+}
+
+/// Cuts the paper out straight. Returns the new JPEG with its size, or `None` when the page
+/// should stay as it is.
+pub fn crop_jpeg(jpeg: &[u8]) -> Result<Option<(Vec<u8>, u32, u32)>, CropError> {
+    let rgb = decode(jpeg)?;
+    let Some(out) = crop_image(&rgb) else {
+        return Ok(None);
+    };
+    let (w, h) = (out.width(), out.height());
+    let mut bytes = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, QUALITY)
+        .encode_image(&out)
+        .map_err(|e| CropError::Encode(e.to_string()))?;
+    Ok(Some((bytes, w, h)))
+}
+
+/// [`crop_jpeg`] on a decoded scan: the cut-out, or `None` when the page should stay as it is.
+pub fn crop_image(rgb: &RgbImage) -> Option<RgbImage> {
+    let p = locate(&image::DynamicImage::ImageRgb8(rgb.clone()).to_luma8())?;
+    Some(cut(rgb, &p))
+}
+
+/// Edge points of a downscaled copy, in full-resolution units relative to the image centre.
+/// The blurred, downscaled grey image the edges come from.
+struct Small {
+    px: Vec<f32>,
+    w: usize,
+    h: usize,
+    /// Full-resolution pixels per small pixel.
+    f: f32,
+}
+
+impl Small {
+    /// Grey value at a full-resolution point given relative to the image centre in the frame
+    /// turned by (s, c); `None` outside the image.
+    fn at(&self, full: (f32, f32), u: f32, v: f32, (s, c): (f32, f32)) -> Option<f32> {
+        let x = (full.0 / 2.0 + u * c - v * s) / self.f - 0.5;
+        let y = (full.1 / 2.0 + u * s + v * c) / self.f - 0.5;
+        if x < 0.0 || y < 0.0 || x >= (self.w - 1) as f32 || y >= (self.h - 1) as f32 {
+            return None;
+        }
+        Some(self.px[y.round() as usize * self.w + x.round() as usize])
+    }
+}
+
+fn edge_points(gray: &GrayImage) -> (Vec<(f32, f32)>, Small) {
+    let (w, h) = gray.dimensions();
+    let f = w.max(h).div_ceil(800).max(1);
+    let (sw, sh) = ((w / f) as usize, (h / f) as usize);
+    // box-average f x f blocks
+    let mut small = vec![0f32; sw * sh];
+    for sy in 0..sh {
+        for sx in 0..sw {
+            let mut sum = 0u32;
+            for y in 0..f {
+                for x in 0..f {
+                    sum += u32::from(gray.get_pixel(sx as u32 * f + x, sy as u32 * f + y)[0]);
+                }
+            }
+            small[sy * sw + sx] = sum as f32 / (f * f) as f32;
+        }
+    }
+    // 3x3 blur
+    let at = |v: &Vec<f32>, x: isize, y: isize| {
+        let x = x.clamp(0, sw as isize - 1) as usize;
+        let y = y.clamp(0, sh as isize - 1) as usize;
+        v[y * sw + x]
+    };
+    let mut blur = vec![0f32; sw * sh];
+    for y in 0..sh as isize {
+        for x in 0..sw as isize {
+            let mut s = 0.0;
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    s += at(&small, x + dx, y + dy);
+                }
+            }
+            blur[y as usize * sw + x as usize] = s / 9.0;
+        }
+    }
+    let ff = f as f32;
+    let (hw, hh) = (w as f32 / 2.0, h as f32 / 2.0);
+    let mut pts = Vec::new();
+    let m = 3;
+    for y in m..sh.saturating_sub(m) {
+        for x in m..sw.saturating_sub(m) {
+            let (xi, yi) = (x as isize, y as isize);
+            let gx = at(&blur, xi + 1, yi) - at(&blur, xi - 1, yi);
+            let gy = at(&blur, xi, yi + 1) - at(&blur, xi, yi - 1);
+            if gx.hypot(gy) > EDGE {
+                pts.push(((x as f32 + 0.5) * ff - hw, (y as f32 + 0.5) * ff - hh));
+            }
+        }
+    }
+    (
+        pts,
+        Small {
+            px: blur,
+            w: sw,
+            h: sh,
+            f: ff,
+        },
+    )
+}
+
+/// Outermost lines (start of the first, end of the last histogram bin with enough points) along
+/// one axis, plus how many points lie on each of them.
+fn lines(vals: &[f32], other_extent: f32, bin: f32) -> Option<(f32, f32, usize, usize)> {
+    let lo = vals.iter().copied().fold(f32::INFINITY, f32::min);
+    let hi = vals.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let n = ((hi - lo) / bin).floor() as usize + 1;
+    let mut hist = vec![0usize; n];
+    for v in vals {
+        hist[((v - lo) / bin) as usize] += 1;
+    }
+    let need = (0.15 * other_extent / bin).max(8.0) as usize;
+    let first = hist.iter().position(|&c| c >= need)?;
+    let last = hist.iter().rposition(|&c| c >= need)?;
+    // a slanted edge spreads over neighbouring bins: count three of them
+    let near_first: usize = hist[first..(first + 3).min(n)].iter().sum();
+    let near_last: usize = hist[last.saturating_sub(2)..=last].iter().sum();
+    Some((
+        lo + first as f32 * bin,
+        lo + (last + 1) as f32 * bin,
+        near_first,
+        near_last,
+    ))
+}
+
+fn extent(vals: &[f32]) -> f32 {
+    let lo = vals.iter().copied().fold(f32::INFINITY, f32::min);
+    let hi = vals.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    hi - lo
+}
+
+/// Paper edges found at one turn: `u` across, `v` along the feed, relative to the image centre in
+/// the turned frame.
+#[derive(Debug, Clone, Copy)]
+struct Edges {
+    angle: f32,
+    u0: f32,
+    u1: f32,
+    v0: f32,
+    v1: f32,
+    /// Only the two side edges were found; `v0..v1` is the scan's whole length.
+    sides_only: bool,
+}
+
+/// Tries every turn and keeps the one whose outermost lines carry the most edge points. With
+/// `length` (the scan's) only the side lines count and the edges span that length. Returns the
+/// edges with the line points on the weakest side and on the weaker of top and bottom.
+fn search(pts: &[(f32, f32)], bin: f32, length: Option<f32>) -> Option<(Edges, usize, usize)> {
+    let mut us = vec![0f32; pts.len()];
+    let mut vs = vec![0f32; pts.len()];
+    let mut best: Option<(usize, Edges, usize, usize)> = None;
+    // 0, +0.1, -0.1, +0.2, ...: on equal scores the smaller skew wins
+    for k in 0..=2 * MAX_TENTHS {
+        let tenths = if k % 2 == 1 { (k + 1) / 2 } else { -(k / 2) };
+        let angle = tenths as f32 / 10.0;
+        let (s, c) = angle.to_radians().sin_cos();
+        for (i, (x, y)) in pts.iter().enumerate() {
+            us[i] = x * c + y * s;
+            vs[i] = -x * s + y * c;
+        }
+        let (eu, ev) = (extent(&us), extent(&vs));
+        let Some((u0, u1, nu0, nu1)) = lines(&us, length.unwrap_or(ev), bin) else {
+            continue;
+        };
+        let (v0, v1, nv0, nv1) = match length {
+            Some(l) => (-l / 2.0, l / 2.0, 0, 0),
+            None => match lines(&vs, eu, bin) {
+                Some(found) => found,
+                None => continue,
+            },
+        };
+        let score = nu0 + nu1 + nv0 + nv1;
+        if best.is_none_or(|b| score > b.0) {
+            let e = Edges {
+                angle,
+                u0,
+                u1,
+                v0,
+                v1,
+                sides_only: length.is_some(),
+            };
+            best = Some((score, e, nu0.min(nu1), nv0.min(nv1)));
+        }
+    }
+    best.map(|(_, e, nu, nv)| (e, nu, nv))
+}
+
+fn locate(gray: &GrayImage) -> Option<Paper> {
+    let (w, h) = gray.dimensions();
+    let (pts, small) = edge_points(gray);
+    let bin = small.f;
+    if pts.len() < 50 {
+        return None;
+    }
+    // the scan is as wide as the feeder (about 221 mm) and the smallest paper the iX1600 takes
+    // is 50.8 mm: anything narrower or shorter is not a sheet (a text block, a logo).
+    let min_side = MIN_PAPER * w as f32;
+    let full = (w as f32, h as f32);
+    let edges = match search(&pts, bin, None) {
+        Some((e, nu, nv))
+            if e.u1 - e.u0 >= min_side
+                && e.v1 - e.v0 >= min_side
+                // share of each side covered by its line, the weakest counts
+                && (nu as f32 / ((e.v1 - e.v0) / bin)).min(nv as f32 / ((e.u1 - e.u0) / bin))
+                    >= MIN_LINE =>
+        {
+            e
+        }
+        // no four edges: a blank back side, where the feeder's leading and trailing background
+        // is as white as the paper. Its sides still run along the grey feeder: if both are
+        // clear lines over most of the scan's length, the width is cut and the page
+        // straightened; the length stays as scanned (the scan ends shortly after the paper).
+        _ => {
+            let (e, nu, _) = search(&pts, bin, Some(full.1))?;
+            if e.u1 - e.u0 < min_side || (nu as f32) < MIN_SIDE_RUN * full.1 / bin {
+                return None;
+            }
+            e
+        }
+    };
+    if !is_paper(&edges, &pts, &small, full) {
+        return None;
+    }
+    let Edges {
+        angle,
+        u0,
+        u1,
+        v0,
+        v1,
+        ..
+    } = edges;
+    let (width, height) = (u1 - u0, v1 - v0);
+    // nothing worth cutting: the paper (nearly) fills the scan and is straight
+    if angle.abs() < 0.3 && width > 0.97 * full.0 && height > 0.97 * full.1 {
+        return None;
+    }
+    let (s, c) = angle.to_radians().sin_cos();
+    let (um, vm) = ((u0 + u1) / 2.0, (v0 + v1) / 2.0);
+    Some(Paper {
+        angle,
+        width,
+        height,
+        cx: full.0 / 2.0 + um * c - vm * s,
+        cy: full.1 / 2.0 + um * s + vm * c,
+    })
+}
+
+/// Whether the edges found are the paper's border and not something printed on it.
+fn is_paper(e: &Edges, pts: &[(f32, f32)], small: &Small, full: (f32, f32)) -> bool {
+    let Edges {
+        angle,
+        u0,
+        u1,
+        v0,
+        v1,
+        sides_only,
+    } = *e;
+    let bin = small.f;
+    let sc = angle.to_radians().sin_cos();
+    let (s, c) = sc;
+    // the paper lies within the scan. A sheet fed askew can stick out over the scanned width:
+    // its real edge is missing there, and the line found (a printed frame, or the edge's
+    // visible part) would give the wrong size or cut into the page. Such a page stays whole;
+    // nothing of it is lost. A blank back's length is the scan's own, only its sides count.
+    {
+        let tol = 2.0 * bin;
+        for (u, v) in [(u0, v0), (u1, v0), (u0, v1), (u1, v1)] {
+            let x = full.0 / 2.0 + u * c - v * s;
+            let y = full.1 / 2.0 + u * s + v * c;
+            if x < -tol || x > full.0 + tol {
+                return false;
+            }
+            if !sides_only && (y < -tol || y > full.1 + tol) {
+                return false;
+            }
+        }
+    }
+    let beyond = |u: f32, v: f32, m: f32| {
+        u < u0 - m || u > u1 + m || (!sides_only && (v < v0 - m || v > v1 + m))
+    };
+    // outside a real paper edge there is only background: (almost) no edges. Anything printed
+    // out there means the lines found are print, not the paper's border.
+    let outside = pts
+        .iter()
+        .filter(|(x, y)| beyond(x * c + y * s, -x * s + y * c, 2.0 * bin))
+        .count();
+    if outside as f32 > MAX_OUTSIDE * pts.len() as f32 {
+        return false;
+    }
+    // and what lies outside looks like the scanner's background: light and even. A coloured
+    // band or a photo out there is part of the page.
+    let (mut n, mut sum, mut sq) = (0f32, 0f32, 0f32);
+    for sy in 0..small.h {
+        for sx in 0..small.w {
+            let x = (sx as f32 + 0.5) * bin - full.0 / 2.0;
+            let y = (sy as f32 + 0.5) * bin - full.1 / 2.0;
+            if beyond(x * c + y * s, -x * s + y * c, 3.0 * bin) {
+                let g = small.px[sy * small.w + sx];
+                n += 1.0;
+                sum += g;
+                sq += g * g;
+            }
+        }
+    }
+    if n > 0.0 {
+        let mean = sum / n;
+        let spread = (sq / n - mean * mean).max(0.0).sqrt();
+        if mean < MIN_BACKGROUND || spread > MAX_BACKGROUND_SPREAD {
+            return false;
+        }
+    }
+    // a paper edge separates white paper from the scanner's grey background: inside is not
+    // darker. At the edge of a text block the blurred text makes the inside darker, so a page
+    // whose paper edges cannot be seen is not cut into its text. Dark paper (brown envelopes)
+    // is not cut either, which is the safe side.
+    let median = |mut v: Vec<f32>| {
+        if v.len() < 8 {
+            return None;
+        }
+        v.sort_by(f32::total_cmp);
+        Some(v[v.len() / 2])
+    };
+    let band = |pos: f32, inward: f32| -> Option<(f32, f32)> {
+        let (mut inside, mut outside) = (Vec::new(), Vec::new());
+        for k in 1..40 {
+            let t = v0 + (v1 - v0) * (0.1 + 0.8 * k as f32 / 40.0);
+            // 2-3 mm off the line: past the edge's shadow
+            for d in [6.0f32, 7.0, 8.0, 9.0] {
+                if let Some(g) = small.at(full, pos + inward * d * bin, t, sc) {
+                    inside.push(g);
+                }
+                if let Some(g) = small.at(full, pos - inward * d * bin, t, sc) {
+                    outside.push(g);
+                }
+            }
+        }
+        Some((median(inside)?, median(outside)?))
+    };
+    // only the sides: they run along the grey feeder. Before and after the paper the background
+    // can be as white as paper, and text often sits right at a card's top edge.
+    // Without top and bottom edges the sides alone decide, so there the paper must be clearly
+    // lighter than the feeder: on a page without background the edge of a text column has
+    // paper on both sides.
+    let min_step = if sides_only { MIN_SIDE_STEP } else { MIN_STEP };
+    [(u0, 1.0), (u1, -1.0)]
+        .into_iter()
+        .all(|(pos, inward)| matches!(band(pos, inward), Some((i, o)) if i - o >= min_step))
+}
+
+/// Samples the paper straight out of the scan (bilinear; outside the scan is white).
+fn cut(src: &RgbImage, p: &Paper) -> RgbImage {
+    let (ow, oh) = (
+        p.width.round().max(1.0) as u32,
+        p.height.round().max(1.0) as u32,
+    );
+    let (s, c) = p.angle.to_radians().sin_cos();
+    let (sw, sh) = (src.width() as f32, src.height() as f32);
+    RgbImage::from_fn(ow, oh, |i, j| {
+        let u = i as f32 + 0.5 - p.width / 2.0;
+        let v = j as f32 + 0.5 - p.height / 2.0;
+        let x = p.cx + u * c - v * s - 0.5;
+        let y = p.cy + u * s + v * c - 0.5;
+        if x < 0.0 || y < 0.0 || x > sw - 1.0 || y > sh - 1.0 {
+            return Rgb([255, 255, 255]);
+        }
+        let (x0, y0) = (x.floor() as u32, y.floor() as u32);
+        let (x1, y1) = (
+            (x0 + 1).min(src.width() - 1),
+            (y0 + 1).min(src.height() - 1),
+        );
+        let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+        let px = |a: u32, b: u32| src.get_pixel(a, b).0;
+        let (p00, p10, p01, p11) = (px(x0, y0), px(x1, y0), px(x0, y1), px(x1, y1));
+        let mut out = [0u8; 3];
+        for k in 0..3 {
+            let top = f32::from(p00[k]) * (1.0 - fx) + f32::from(p10[k]) * fx;
+            let bot = f32::from(p01[k]) * (1.0 - fx) + f32::from(p11[k]) * fx;
+            out[k] = (top * (1.0 - fy) + bot * fy).round() as u8;
+        }
+        Rgb(out)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{Rgb, RgbImage};
+
+    /// A light grey "background" 2608 x 840 with a paper of `w` x `h` px turned by `deg`,
+    /// outlined by a thin shadow line and carrying a few dark "text" bars.
+    fn scan(w: f32, h: f32, deg: f32, cx: f32, cy: f32) -> Vec<u8> {
+        let (iw, ih) = (2608u32, 840u32);
+        let t = deg.to_radians();
+        let (c, s) = (t.cos(), t.sin());
+        let img = RgbImage::from_fn(iw, ih, |x, y| {
+            let (dx, dy) = (x as f32 - cx, y as f32 - cy);
+            // into the paper's own frame
+            let u = dx * c + dy * s;
+            let v = -dx * s + dy * c;
+            let inside = u.abs() <= w / 2.0 && v.abs() <= h / 2.0;
+            let edge = inside && (w / 2.0 - u.abs() < 2.5 || h / 2.0 - v.abs() < 2.5);
+            let text = inside
+                && (u + w / 2.0) > w * 0.15
+                && (u + w / 2.0) < w * 0.75
+                && ((v + h / 2.0) / 40.0).fract() < 0.35
+                && (v + h / 2.0) > h * 0.2
+                && (v + h / 2.0) < h * 0.8;
+            let shade = 236 + (x * 7 / iw) as u8; // soft shading across the feeder
+            let g = if edge {
+                185
+            } else if text {
+                40
+            } else if inside {
+                250
+            } else {
+                shade
+            };
+            Rgb([g, g, g])
+        });
+        let mut out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90)
+            .encode_image(&img)
+            .unwrap();
+        out
+    }
+
+    /// A sheet on the grey feeder for the rules beyond plain cards (sizes like a 150 dpi scan).
+    struct Sheet {
+        /// Image size.
+        img: (u32, u32),
+        /// Paper size.
+        w: f32,
+        h: f32,
+        /// Turn in degrees.
+        deg: f32,
+        /// Paper centre.
+        cx: f32,
+        cy: f32,
+        /// A printed frame this far inside the paper's edge.
+        frame: Option<f32>,
+        /// Only the side edges show; before and after the paper the background is as white as
+        /// the paper (blank back side).
+        sides_only: bool,
+        /// Text bars in the middle.
+        text: bool,
+    }
+
+    impl Sheet {
+        fn jpeg(&self) -> Vec<u8> {
+            let (iw, ih) = self.img;
+            let (s, c) = self.deg.to_radians().sin_cos();
+            let (hw, hh) = (self.w / 2.0, self.h / 2.0);
+            let img = RgbImage::from_fn(iw, ih, |x, y| {
+                let (dx, dy) = (x as f32 - self.cx, y as f32 - self.cy);
+                let u = dx * c + dy * s;
+                let v = -dx * s + dy * c;
+                let inside = u.abs() <= hw && v.abs() <= hh;
+                let edge =
+                    inside && (hw - u.abs() < 2.0 || (!self.sides_only && hh - v.abs() < 2.0));
+                let frame = self.frame.is_some_and(|d| {
+                    let (fu, fv) = (hw - d - u.abs(), hh - d - v.abs());
+                    inside && fu > -1.5 && fv > -1.5 && (fu < 1.5 || fv < 1.5)
+                });
+                let text = self.text
+                    && inside
+                    && u.abs() < hw * 0.6
+                    && v.abs() < hh * 0.6
+                    && ((v + hh) / 30.0).fract() < 0.35;
+                let shade = 236 + (x * 7 / iw) as u8;
+                let g = if edge {
+                    185
+                } else if frame || text {
+                    50
+                } else if inside || (self.sides_only && u.abs() <= hw) {
+                    250
+                } else {
+                    shade
+                };
+                Rgb([g, g, g])
+            });
+            encode(&img)
+        }
+    }
+
+    fn encode(img: &RgbImage) -> Vec<u8> {
+        let mut out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90)
+            .encode_image(img)
+            .unwrap();
+        out
+    }
+
+    /// An A4 sheet at 150 dpi, a little askew, in a feeder-wide scan.
+    fn a4() -> Sheet {
+        Sheet {
+            img: (1304, 1868),
+            w: 1240.0,
+            h: 1754.0,
+            deg: 1.5,
+            cx: 652.0,
+            cy: 934.0,
+            frame: Some(40.0),
+            sides_only: false,
+            text: true,
+        }
+    }
+
+    #[test]
+    fn an_a4_sheet_inside_the_scan_is_cut() {
+        let (_, w, h) = crop_jpeg(&a4().jpeg()).unwrap().unwrap();
+        assert!(
+            (w as f32 - 1240.0).abs() < 20.0 && (h as f32 - 1754.0).abs() < 20.0,
+            "{w} x {h}"
+        );
+    }
+
+    #[test]
+    fn a_sheet_sticking_out_of_the_scan_is_left_alone() {
+        // turned so far that its lower left corner lies outside the scan: its real edge is
+        // missing there, any cut would be a guess (the printed frame, or the wrong size)
+        let j = Sheet {
+            deg: 3.5,
+            cx: 640.0,
+            ..a4()
+        }
+        .jpeg();
+        assert_eq!(find_paper(&j).unwrap(), None);
+        assert_eq!(crop_jpeg(&j).unwrap(), None);
+    }
+
+    #[test]
+    fn a_blank_back_is_cut_to_its_side_edges() {
+        // no top or bottom edge to be seen: the width is cut and the page straightened, the
+        // full length stays
+        let j = Sheet {
+            deg: 1.0,
+            frame: None,
+            sides_only: true,
+            text: false,
+            ..a4()
+        }
+        .jpeg();
+        let p = find_paper(&j).unwrap().unwrap();
+        assert!((p.angle - 1.0).abs() < 0.3, "{p:?}");
+        let (out, w, h) = crop_jpeg(&j).unwrap().unwrap();
+        assert!((w as f32 - 1240.0).abs() < 20.0, "{w} x {h}");
+        assert_eq!(h, 1868);
+        // no grey feeder left at the sides
+        let i = image::load_from_memory(&out).unwrap().to_luma8();
+        for x in [6, w / 2, w - 7] {
+            assert!(
+                i.get_pixel(x, h / 2)[0] > 244,
+                "{x}: {:?}",
+                i.get_pixel(x, h / 2)
+            );
+        }
+    }
+
+    #[test]
+    fn a_blank_back_sticking_out_is_left_alone() {
+        let j = Sheet {
+            deg: 3.5,
+            cx: 640.0,
+            frame: None,
+            sides_only: true,
+            text: false,
+            ..a4()
+        }
+        .jpeg();
+        assert_eq!(crop_jpeg(&j).unwrap(), None);
+    }
+
+    #[test]
+    fn long_printed_rules_on_a_page_without_background_are_no_sides() {
+        // white everywhere, two long vertical rules (a form's frame) and nothing across: paper
+        // on both sides of each rule, so they are not the paper's side edges
+        let img = RgbImage::from_fn(1304, 1868, |x, y| {
+            let rule =
+                ((200..203).contains(&x) || (1100..1103).contains(&x)) && (100..1768).contains(&y);
+            let g = if rule { 40 } else { 250 };
+            Rgb([g, g, g])
+        });
+        assert_eq!(crop_jpeg(&encode(&img)).unwrap(), None);
+    }
+
+    #[test]
+    fn a_card_without_background_and_two_lines_is_not_cut_to_its_text() {
+        // a card-sized white image with only two lines of "letters": no paper edge anywhere
+        let img = RgbImage::from_fn(1004, 650, |x, y| {
+            let line = (260..296).contains(&y) || (330..366).contains(&y);
+            let letter = (150..860).contains(&x) && (x - 150) % 26 < 8;
+            let g = if line && letter { 30 } else { 255 };
+            Rgb([g, g, g])
+        });
+        let j = encode(&img);
+        assert_eq!(find_paper(&j).unwrap(), None);
+        assert_eq!(crop_jpeg(&j).unwrap(), None);
+    }
+
+    fn size(jpeg: &[u8]) -> (u32, u32) {
+        let i = image::load_from_memory(jpeg).unwrap();
+        (i.width(), i.height())
+    }
+
+    #[test]
+    fn finds_a_straight_card() {
+        let p = find_paper(&scan(1004.0, 650.0, 0.0, 1300.0, 420.0))
+            .unwrap()
+            .unwrap();
+        assert!(p.angle.abs() < 0.3, "{p:?}");
+        assert!(
+            (p.width - 1004.0).abs() < 20.0 && (p.height - 650.0).abs() < 20.0,
+            "{p:?}"
+        );
+    }
+
+    #[test]
+    fn finds_a_skewed_card_both_ways() {
+        for deg in [2.0f32, -1.5, 4.0] {
+            let p = find_paper(&scan(1004.0, 650.0, deg, 1500.0, 410.0))
+                .unwrap()
+                .unwrap();
+            assert!((p.angle - deg).abs() < 0.3, "{deg}: {p:?}");
+            assert!((p.width - 1004.0).abs() < 25.0, "{deg}: {p:?}");
+            assert!((p.height - 650.0).abs() < 25.0, "{deg}: {p:?}");
+        }
+    }
+
+    #[test]
+    fn cropped_page_has_the_paper_size() {
+        let j = scan(1004.0, 650.0, 2.0, 1500.0, 410.0);
+        let (out, w, h) = crop_jpeg(&j).unwrap().unwrap();
+        assert_eq!(size(&out), (w, h));
+        assert!(
+            (w as f32 - 1004.0).abs() < 25.0 && (h as f32 - 650.0).abs() < 25.0,
+            "{w} x {h}"
+        );
+        // the result is the paper: its middle is paper-white, not background
+        let i = image::load_from_memory(&out).unwrap().to_luma8();
+        assert!(i.get_pixel(w / 2, 20)[0] > 244);
+    }
+
+    #[test]
+    fn no_paper_edges_means_no_crop() {
+        // only background with text, no outline: nothing to find
+        let img = RgbImage::from_fn(2608, 840, |x, _| {
+            let g = 236 + (x * 7 / 2608) as u8;
+            Rgb([g, g, g])
+        });
+        let mut j = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut j, 90)
+            .encode_image(&img)
+            .unwrap();
+        assert_eq!(find_paper(&j).unwrap(), None);
+        assert_eq!(crop_jpeg(&j).unwrap(), None);
+    }
+
+    #[test]
+    fn paper_filling_the_scan_is_left_alone() {
+        // edges run in the outermost pixels: nothing worth cutting
+        let j = scan(2604.0, 836.0, 0.0, 1304.0, 420.0);
+        assert_eq!(crop_jpeg(&j).unwrap(), None);
+    }
+
+    #[test]
+    fn a_page_without_scanner_background_is_not_cut_into() {
+        // white everywhere (no grey feeder), a coloured header, text bars and a tall stroke:
+        // the stroke must not be taken for a paper edge
+        let img = RgbImage::from_fn(1240, 1754, |x, y| {
+            let header = y < 160;
+            let stroke = (560..600).contains(&x) && (650..1050).contains(&y);
+            let bar = (120..1100).contains(&x) && y > 1250 && (y - 1250) % 40 < 14 && y < 1650;
+            if header {
+                Rgb([47, 107, 255])
+            } else if stroke || bar {
+                Rgb([30, 30, 30])
+            } else {
+                Rgb([250, 250, 250])
+            }
+        });
+        let mut j = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut j, 90)
+            .encode_image(&img)
+            .unwrap();
+        assert_eq!(find_paper(&j).unwrap(), None);
+    }
+
+    #[test]
+    fn broken_jpeg_is_an_error() {
+        assert!(crop_jpeg(&[0xff, 0xd8, 1, 2, 3]).is_err());
+    }
+}

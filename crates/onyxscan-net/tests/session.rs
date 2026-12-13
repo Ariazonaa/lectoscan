@@ -1,0 +1,410 @@
+use std::time::Duration;
+
+use onyxscan_net::fake::{FakeHandle, FakeScanner};
+use onyxscan_net::{Endpoint, Error, Identity, Page, Session, Trigger};
+use onyxscan_proto::ScanMode;
+use onyxscan_proto::scsi::{Side, cdb};
+
+fn identity() -> Identity {
+    Identity {
+        host_id: 0x1122334455667788u64.to_be_bytes(),
+        host_mac: [2, 0, 0, 0, 0, 1],
+        host_port: 55265,
+        user_id: "u1".into(),
+        prof_id: "p1".into(),
+    }
+}
+
+async fn open() -> (Endpoint, FakeHandle, Session) {
+    let (ep, h) = FakeScanner::start().await;
+    let s = Session::open(ep, identity()).await.unwrap();
+    (ep, h, s)
+}
+
+/// The JPEG the fake serves for `chunks` READ chunks.
+fn fake_jpeg(chunks: u8) -> Vec<u8> {
+    let mut j = vec![0xff, 0xd8, 0xff, 0xe0];
+    for i in 0..chunks {
+        j.extend_from_slice(&[0x11 + i; 32]);
+    }
+    j.extend_from_slice(&[0xff, 0xd9]);
+    j
+}
+
+fn count(h: &FakeHandle, op: u8) -> usize {
+    h.cdbs().iter().filter(|c| c[0] == op).count()
+}
+
+const MODE: ScanMode = ScanMode::Color300Duplex;
+
+#[tokio::test]
+async fn open_follows_spike_order() {
+    let (_ep, h, _s) = open().await;
+    assert_eq!(
+        h.control_cmds(),
+        vec![
+            (0x41, Some(0x0410)),
+            (0x12, None),
+            (0x12, None),
+            (0x11, None),
+            (0x13, None),
+            (0x11, None),
+            (0x41, Some(0x0210)),
+            (0x41, Some(0x0100)),
+            (0x30, None),
+        ]
+    );
+    assert_eq!(
+        h.cdbs(),
+        vec![
+            cdb::inquiry(),
+            cdb::e7(),
+            cdb::vpd_f0(),
+            cdb::status(0x30),
+            cdb::status(0x20)
+        ]
+    );
+}
+
+#[tokio::test]
+async fn two_sheets_give_four_pages() {
+    let (_ep, h, mut s) = open().await;
+    h.pages(2);
+    let pages = s.scan(MODE, Trigger::Pc).await.unwrap();
+    let got: Vec<(Side, u32)> = pages.iter().map(|p| (p.side, p.sheet)).collect();
+    assert_eq!(
+        got,
+        vec![
+            (Side::Front, 1),
+            (Side::Back, 1),
+            (Side::Front, 2),
+            (Side::Back, 2)
+        ]
+    );
+    for Page {
+        jpeg,
+        width,
+        height,
+        ..
+    } in &pages
+    {
+        assert_eq!(jpeg, &fake_jpeg(1));
+        assert_eq!((*width, *height), (2608, 832));
+    }
+    let select = h
+        .control_cmds()
+        .iter()
+        .filter(|c| **c == (0x41, Some(0x0610)))
+        .count();
+    assert_eq!(select, 1);
+    let ops: Vec<u8> = h.cdbs().iter().skip(5).map(|c| c[0]).collect();
+    assert_eq!(ops[..7], [0xD5, 0xF1, 0xD8, 0xE9, 0xD4, 0xD5, 0xE0]);
+    assert_eq!(*ops.last().unwrap(), 0xD6);
+    assert_eq!(h.pages_left(), 0);
+}
+
+#[tokio::test]
+async fn button_scan_sends_no_select_profile() {
+    let (_ep, h, mut s) = open().await;
+    let pages = s.scan(MODE, Trigger::Button).await.unwrap();
+    assert_eq!(pages.len(), 2);
+    assert!(!h.control_cmds().contains(&(0x41, Some(0x0610))));
+}
+
+#[tokio::test]
+async fn empty_feeder_closes_session() {
+    let (_ep, h, mut s) = open().await;
+    h.pages(0);
+    let e = s.scan(MODE, Trigger::Pc).await.unwrap_err();
+    assert!(matches!(e, Error::FeederEmpty), "{e:?}");
+    assert_eq!(h.cdbs().last().unwrap(), &cdb::release());
+}
+
+#[tokio::test]
+async fn feeder_empty_after_sheets_is_done() {
+    let (_ep, h, mut s) = open().await;
+    h.pages(1);
+    let pages = s.scan(MODE, Trigger::Button).await.unwrap();
+    assert_eq!(pages.len(), 2);
+    assert_eq!(count(&h, 0xE0), 2);
+}
+
+#[tokio::test]
+async fn multi_chunk_jpeg_is_reassembled() {
+    let (_ep, h, mut s) = open().await;
+    h.jpeg_chunks(3);
+    let pages = s.scan(MODE, Trigger::Button).await.unwrap();
+    assert_eq!(pages.len(), 2);
+    for p in &pages {
+        assert_eq!(p.jpeg, fake_jpeg(3));
+    }
+    let front: Vec<u8> = h
+        .cdbs()
+        .iter()
+        .filter(|c| c[0] == 0x28 && c[2] == 0 && c[10] == 0 && c[3] == 2)
+        .map(|c| c[11])
+        .collect();
+    assert_eq!(front, vec![0, 1, 2]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn stalled_feed_times_out_and_releases_on_fresh_channel() {
+    let (_ep, h, mut s) = open().await;
+    h.stall_on(0xE0);
+    let e = s.scan(MODE, Trigger::Button).await.unwrap_err();
+    assert!(matches!(e, Error::Timeout(_)), "{e:?}");
+    let cdbs = h.cdbs();
+    assert_eq!(h.max_scan_connections(), 1, "old socket must close first");
+    let e0 = cdbs.iter().position(|c| c[0] == 0xE0).unwrap();
+    // new channel: init again, then D6
+    let tail: Vec<Vec<u8>> = cdbs[e0 + 1..].to_vec();
+    assert_eq!(
+        tail,
+        vec![
+            cdb::inquiry(),
+            cdb::e7(),
+            cdb::vpd_f0(),
+            cdb::status(0x30),
+            cdb::status(0x20),
+            cdb::release()
+        ]
+    );
+}
+
+#[tokio::test]
+async fn dropped_scan_releases_before_next_scan() {
+    let (_ep, h, mut s) = open().await;
+    h.stall_on(0xF1);
+    let r = tokio::time::timeout(Duration::from_millis(400), s.scan(MODE, Trigger::Button)).await;
+    assert!(r.is_err(), "scan should hang on F1");
+    h.clear_stall();
+    let before = h.cdbs().len();
+    let pages = s.scan(MODE, Trigger::Button).await.unwrap();
+    assert_eq!(pages.len(), 2);
+    let after: Vec<u8> = h.cdbs()[before..].iter().map(|c| c[0]).collect();
+    let d6 = after.iter().position(|&o| o == 0xD6).unwrap();
+    let d5 = after.iter().position(|&o| o == 0xD5).unwrap();
+    assert!(d6 < d5, "{after:02x?}");
+    assert!(after[..d6].contains(&0x12), "channel rebuilt first");
+}
+
+#[tokio::test]
+async fn rejected_registration_is_busy() {
+    let (ep, h) = FakeScanner::start().await;
+    h.reject_registration();
+    let e = Session::open(ep, identity()).await.unwrap_err();
+    assert!(matches!(e, Error::Busy), "{e:?}");
+}
+
+#[tokio::test]
+async fn not_selected_on_panel_is_reported() {
+    let (ep, h) = FakeScanner::start().await;
+    h.not_selected();
+    let e = Session::open(ep, identity()).await.unwrap_err();
+    assert!(matches!(e, Error::NotSelected), "{e:?}");
+    assert!(e.to_string().contains("Onyxscan"), "{e}");
+}
+
+#[tokio::test]
+async fn status_reports_paper() {
+    let (_ep, h, mut s) = open().await;
+    assert!(s.status().await.unwrap().paper_loaded());
+    h.pages(0);
+    assert!(!s.status().await.unwrap().paper_loaded());
+}
+
+#[tokio::test]
+async fn close_releases_an_open_job() {
+    let (_ep, h, mut s) = open().await;
+    h.stall_on(0xF1);
+    let r = tokio::time::timeout(Duration::from_millis(400), s.scan(MODE, Trigger::Button)).await;
+    assert!(r.is_err(), "scan should hang on F1");
+    h.clear_stall();
+    s.close().await.unwrap();
+    let ops: Vec<u8> = h.cdbs().iter().map(|c| c[0]).collect();
+    let d5 = ops.iter().position(|&o| o == 0xD5).unwrap();
+    assert_eq!(
+        ops[d5..].iter().filter(|&&o| o == 0xD6).count(),
+        1,
+        "{ops:02x?}"
+    );
+}
+
+#[tokio::test]
+async fn close_without_job_sends_nothing() {
+    let (_ep, h, s) = open().await;
+    let before = h.cdbs().len();
+    s.close().await.unwrap();
+    assert_eq!(h.cdbs().len(), before);
+}
+
+#[tokio::test]
+async fn sides_are_read_alternately_with_unequal_chunks() {
+    let (_ep, h, mut s) = open().await;
+    h.jpeg_chunks(3);
+    h.jpeg_chunks_back(1);
+    let pages = s.scan(MODE, Trigger::Button).await.unwrap();
+    assert_eq!(pages.len(), 2);
+    assert_eq!(pages[0].side, Side::Front);
+    assert_eq!(pages[0].jpeg, fake_jpeg(3));
+    assert_eq!(pages[1].side, Side::Back);
+    assert_eq!(pages[1].jpeg, fake_jpeg(1));
+    assert_eq!(h.out_of_order(), 0, "front 0, back 0, front 1, front 2");
+    let reads: Vec<(u8, u8)> = h
+        .cdbs()
+        .iter()
+        .filter(|c| c[0] == 0x28 && c[2] == 0)
+        .map(|c| (c[10], c[11]))
+        .collect();
+    assert_eq!(reads, vec![(0, 0), (1, 0), (0, 1), (0, 2)]);
+}
+
+#[tokio::test]
+async fn jam_on_second_sheet_keeps_the_first() {
+    let (_ep, h, mut s) = open().await;
+    h.pages(2);
+    h.jam_on_sheet(2);
+    let e = s.scan(MODE, Trigger::Button).await.unwrap_err();
+    match e {
+        Error::Partial { pages, cause } => {
+            assert_eq!(pages.len(), 2);
+            assert!(pages.iter().all(|p| p.sheet == 1));
+            assert!(
+                matches!(*cause, Error::Scanner(ref sn) if (sn.key, sn.asc, sn.ascq) == (3, 0x80, 0x01)),
+                "{cause:?}"
+            );
+        }
+        other => panic!("expected Partial, got {other:?}"),
+    }
+    assert_eq!(h.cdbs().last(), Some(&cdb::release()));
+}
+
+#[tokio::test]
+async fn jam_on_first_sheet_is_a_plain_error() {
+    let (_ep, h, mut s) = open().await;
+    h.pages(1);
+    h.jam_on_sheet(1);
+    let e = s.scan(MODE, Trigger::Button).await.unwrap_err();
+    assert!(matches!(e, Error::Scanner(_)), "{e:?}");
+}
+
+#[tokio::test]
+async fn simplex_keeps_only_front_sides() {
+    let (_ep, h, mut s) = open().await;
+    h.pages(2);
+    let settings = onyxscan_proto::ScanSettings {
+        duplex: false,
+        ..onyxscan_proto::ScanSettings::DEFAULT
+    };
+    let pages = s.scan(settings, Trigger::Button).await.unwrap();
+    assert_eq!(pages.len(), 2);
+    assert!(pages.iter().all(|p| p.side == Side::Front));
+    assert_eq!(
+        pages.iter().map(|p| p.sheet).collect::<Vec<_>>(),
+        vec![1, 2]
+    );
+}
+
+#[tokio::test]
+async fn too_tall_jpeg_header_is_fixed_from_the_image_info() {
+    let (_ep, h, mut s) = open().await;
+    h.jpeg_sof_height(8912);
+    let pages = s.scan(MODE, Trigger::Button).await.unwrap();
+    for p in &pages {
+        assert_eq!(p.height, 832);
+        let i = p.jpeg.windows(2).position(|w| w == [0xff, 0xc0]).unwrap();
+        assert_eq!(u16::from_be_bytes([p.jpeg[i + 5], p.jpeg[i + 6]]), 832);
+    }
+}
+
+const JAM: [u8; 18] = [
+    0xf0, 0, 0x03, 0, 0, 0, 0, 0x0a, 0, 0, 0, 0, 0x80, 0x01, 0, 0, 0, 0,
+];
+
+#[tokio::test]
+async fn non_zero_status_on_setup_commands_is_an_error_and_releases() {
+    for op in [0xD5u8, 0xF1, 0xD8, 0xE9, 0xD4] {
+        let (_ep, h, mut s) = open().await;
+        h.fail_on(&[op], JAM);
+        let e = s.scan(MODE, Trigger::Button).await.unwrap_err();
+        assert!(matches!(e, Error::Scanner(_)), "{op:02x}: {e:?}");
+        assert_eq!(h.cdbs().last(), Some(&cdb::release()), "{op:02x}");
+    }
+}
+
+#[tokio::test]
+async fn failing_image_info_is_an_error_not_zero_size() {
+    let (_ep, h, mut s) = open().await;
+    h.fail_on(&[0x28, 0x00, 0x80], JAM);
+    let e = s.scan(MODE, Trigger::Button).await.unwrap_err();
+    assert!(matches!(e, Error::Scanner(_)), "{e:?}");
+    assert_eq!(h.cdbs().last(), Some(&cdb::release()));
+}
+
+#[tokio::test]
+async fn more_chunks_on_the_back_than_on_the_front() {
+    let (_ep, h, mut s) = open().await;
+    h.jpeg_chunks(1);
+    h.jpeg_chunks_back(3);
+    let pages = s.scan(MODE, Trigger::Button).await.unwrap();
+    assert_eq!(pages[0].jpeg, fake_jpeg(1));
+    assert_eq!(pages[1].jpeg, fake_jpeg(3));
+    let reads: Vec<(u8, u8)> = h
+        .cdbs()
+        .iter()
+        .filter(|c| c[0] == 0x28 && c[2] == 0)
+        .map(|c| (c[10], c[11]))
+        .collect();
+    assert_eq!(reads, vec![(0, 0), (1, 0), (1, 1), (1, 2)]);
+}
+
+#[test]
+fn jam_has_a_plain_german_message() {
+    let sense = onyxscan_proto::scsi::parse_sense(&JAM).unwrap();
+    let m = Error::Scanner(sense).to_string();
+    assert!(m.contains("Papierstau"), "{m}");
+    assert!(m.contains("3/80/01"), "{m}");
+}
+
+#[tokio::test]
+async fn images_set_on_the_fake_arrive_unchanged_in_sheet_order() {
+    let (_ep, h, mut s) = open().await;
+    let img = |n: u8| {
+        let mut j = vec![0xff, 0xd8, 0xff, 0xe0, n, n, n];
+        j.extend_from_slice(&[0xff, 0xd9]);
+        j
+    };
+    h.pages(2);
+    h.images(vec![img(1), img(2), img(3)], 1240, 1754);
+    let pages = s.scan(MODE, Trigger::Button).await.unwrap();
+    assert_eq!(pages.len(), 4);
+    // front 1, back 1, front 2, back 2 cycle through the three images
+    let want = [img(1), img(2), img(3), img(1)];
+    for (p, w) in pages.iter().zip(want.iter()) {
+        assert_eq!(&p.jpeg, w);
+        assert_eq!((p.width, p.height), (1240, 1754));
+    }
+}
+
+#[tokio::test]
+async fn short_image_info_takes_the_size_from_the_jpeg() {
+    let (_ep, h, mut s) = open().await;
+    h.short_image_info();
+    h.jpeg_sof_height(832);
+    let pages = s.scan(MODE, Trigger::Button).await.unwrap();
+    for p in &pages {
+        assert_eq!((p.width, p.height), (2608, 832), "{:?}", p.side);
+    }
+}
+
+#[tokio::test]
+async fn short_image_info_without_size_in_the_jpeg_is_an_error() {
+    let (_ep, h, mut s) = open().await;
+    h.short_image_info();
+    let e = s.scan(MODE, Trigger::Button).await.unwrap_err();
+    assert!(
+        matches!(&e, Error::Protocol(m) if m.contains("Bildgröße")),
+        "{e:?}"
+    );
+    assert_eq!(h.cdbs().last(), Some(&cdb::release()), "session released");
+}

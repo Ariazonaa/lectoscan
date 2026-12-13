@@ -1,0 +1,92 @@
+# Contributing to Onyxscan
+
+Thanks for wanting to help. Onyxscan is a hobby project: answers can take a while, and there is
+no guarantee that every idea gets built. Good, small, tested changes have the best chance.
+
+Issues and pull requests can be written in **English or German**; we answer in the language you
+used.
+
+## Ways to help
+
+- **Report a bug** — open an issue with what you did, what you expected, what happened, your
+  scanner model and firmware, Onyxscan version and operating system.
+- **Test with your scanner** — especially models other than the iX1600 (see below).
+- **Translate** the user interface — one language file per language, sent as a pull request.
+- **Code, tests, documentation** — look for issues labelled `good first issue` if you are new.
+
+## Before you start
+
+- **Larger changes** (new features, refactors, new scanner backends): open an issue first, so we
+  can agree on the approach and nobody works for nothing.
+- **Small fixes** (typos, obvious bugs, a missing test): send a pull request directly.
+- **Draft pull requests are welcome** — open one early if you want feedback.
+
+## Development
+
+```
+cargo build
+cargo test --workspace --all-features
+```
+
+The app: `cd apps/onyxscan && npm install && npx tauri dev` (Windows needs WebView2; Linux needs
+WebKitGTK, see `packaging/linux/Dockerfile` for the package list). No scanner at hand? Build with
+the built-in test scanner: `cargo build -p onyxscan-desktop --features fake` and start it with
+`ONYXSCAN_FAKE=1` — details in `tools/app-test/README.md`.
+
+Where things live is described in [AGENTS.md](AGENTS.md#layout); protocol knowledge is in
+`docs/protocol/ix1600-notes.md`.
+
+## Pull requests
+
+Every pull request needs:
+
+- **Green checks** — pull requests are only merged when all of these pass:
+  - `cargo fmt --check`
+  - `cargo clippy --workspace --all-targets --all-features -- -D warnings`
+  - `cargo test --workspace --all-features`
+- **A test** for new behaviour or a fixed bug (write it first, watch it fail).
+- **Conventional commit messages**: `feat: …`, `fix: …`, `docs: …`, `test: …`, `refactor: …`,
+  `build: …` — short, in English. Pull requests are squash-merged, so the PR title becomes the
+  commit message.
+- **Style**: user interface texts in German (more languages later), code comments in English,
+  no emojis, the AMOLED design from `docs/design/`.
+- **No private data**: no real scans, identity files (`identity.json`), MAC or IP addresses,
+  serial numbers or unredacted packet captures — anywhere (code, tests, issues, screenshots).
+- **AI tools** are welcome with disclosure; you stay responsible for every line. Read the
+  [AI policy](AI_POLICY.md).
+
+The maintainer reviews and merges every pull request. Changes that touch the scanner protocol
+are tested on a real device before a release — by the maintainer or by an owner of that model.
+
+## Supporting another scanner model
+
+What helps most is a packet capture of the vendor software (ScanSnap Home) talking to your
+scanner while it scans a **blank test page**, plus the firmware and ScanSnap Home versions.
+`docs/scanners-scansnap-wifi.md` lists what to record for each model (start-up, a normal scan,
+different settings, the scan button, paper jam, empty feeder).
+
+Captures contain your scanner's serial number, MAC and IP addresses and the scanned images.
+Two ways to share them:
+
+- **Redacted, in the issue** — remove serial number, addresses and images first (a redaction tool
+  is planned; until then ask in the issue before posting).
+- **Privately by e-mail** to **gh-contact@ariazonaa.net** — captures sent this way are only used
+  to add support for your model and are not published.
+
+## Translations
+
+The user interface will use one language file per language (planned with the English UI). Copy
+the German file, translate it, and send a pull request; someone who speaks the language should
+have read it. AI-assisted translations are fine when disclosed and reviewed.
+
+## Licence
+
+Onyxscan is licensed under MIT OR Apache-2.0. By contributing you agree that your contribution
+is licensed the same way — no extra agreement needed.
+
+## Code of conduct
+
+Be kind and constructive. This project follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+Contributors are listed in [CONTRIBUTORS.md](CONTRIBUTORS.md).
+
+Security problems: [SECURITY.md](SECURITY.md), never in a public issue.

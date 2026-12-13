@@ -1,0 +1,250 @@
+//! SCSI tunnel on the scan channel: request/reply bodies, sense data, CDBs.
+
+/// Side of a sheet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    /// Front side.
+    Front,
+    /// Back side.
+    Back,
+}
+
+/// Builds the body of a scan-channel request (command 1): `u32 cdb_len`,
+/// `u32 in_len`, `u32 out_len`, 4 zero bytes, CDB padded to 16 bytes, then `out`.
+///
+/// # Panics
+/// If `cdb` is empty or longer than 16 bytes.
+pub fn scsi_request(cdb: &[u8], in_len: u32, out: &[u8]) -> Vec<u8> {
+    assert!(
+        !cdb.is_empty() && cdb.len() <= 16,
+        "CDB must be 1..=16 bytes"
+    );
+    let out_len = u32::try_from(out.len()).expect("out data too large");
+    let mut b = Vec::with_capacity(32 + out.len());
+    b.extend_from_slice(&(cdb.len() as u32).to_be_bytes());
+    b.extend_from_slice(&in_len.to_be_bytes());
+    b.extend_from_slice(&out_len.to_be_bytes());
+    b.extend_from_slice(&[0; 4]);
+    b.extend_from_slice(cdb);
+    b.resize(32, 0);
+    b.extend_from_slice(out);
+    b
+}
+
+/// SCSI reply: status and data of a scan-channel reply frame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScsiReply {
+    /// SCSI status (frame bytes 12..16); 2 = CHECK CONDITION.
+    pub status: u32,
+    /// Data after the 40-byte reply header.
+    pub data: Vec<u8>,
+}
+
+/// Parses a reply frame. Missing bytes yield status 0 and empty data.
+pub fn parse_scsi_reply(frame: &[u8]) -> ScsiReply {
+    let status = frame
+        .get(12..16)
+        .map_or(0, |b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
+    let data = frame.get(40..).unwrap_or_default().to_vec();
+    ScsiReply { status, data }
+}
+
+/// Fixed-format sense data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sense {
+    /// Sense key (byte 2, low nibble).
+    pub key: u8,
+    /// Additional sense code (byte 12).
+    pub asc: u8,
+    /// Additional sense code qualifier (byte 13).
+    pub ascq: u8,
+    /// End-of-medium bit (byte 2, bit 6).
+    pub eom: bool,
+    /// Information field (bytes 3..7, big endian).
+    pub info: u32,
+}
+
+impl Sense {
+    /// Feeder empty: key 3, ASC 0x80, ASCQ 0x03.
+    pub fn is_feeder_empty(&self) -> bool {
+        self.key == 3 && self.asc == 0x80 && self.ascq == 0x03
+    }
+
+    /// Plain German text for the sense codes seen on the iX1600, `None` for unknown ones.
+    pub fn description(&self) -> Option<&'static str> {
+        match (self.key, self.asc, self.ascq) {
+            (3, 0x80, 0x01) => Some("Papierstau: Blatt herausnehmen, dann erneut scannen"),
+            (3, 0x80, 0x03) => Some("Kein Papier im Einzug"),
+            _ => None,
+        }
+    }
+}
+
+/// Parses sense data; `None` below 14 bytes.
+pub fn parse_sense(data: &[u8]) -> Option<Sense> {
+    if data.len() < 14 {
+        return None;
+    }
+    Some(Sense {
+        key: data[2] & 0x0F,
+        asc: data[12],
+        ascq: data[13],
+        eom: data[2] & 0x40 != 0,
+        info: u32::from_be_bytes([data[3], data[4], data[5], data[6]]),
+    })
+}
+
+/// Command descriptor blocks, exactly as the scanner expects them.
+pub mod cdb {
+    use super::Side;
+
+    /// INQUIRY.
+    pub fn inquiry() -> Vec<u8> {
+        vec![0x12, 0x00, 0x00, 0x00, 0x60, 0x00]
+    }
+    /// INQUIRY for vital product data page 0xF0.
+    pub fn vpd_f0() -> Vec<u8> {
+        vec![0x12, 0x01, 0xF0, 0x00, 0x8B, 0x00]
+    }
+    /// Vendor command E7.
+    pub fn e7() -> Vec<u8> {
+        vec![0xE7, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x00, 0x00]
+    }
+    /// Status poll (C2) with the given allocation length.
+    pub fn status(alloc: u8) -> Vec<u8> {
+        vec![0xC2, 0, 0, 0, 0, 0, 0, 0, alloc, 0]
+    }
+    /// Opens a session (D5); `first` is set for the first one.
+    pub fn open_session(first: bool) -> Vec<u8> {
+        vec![0xD5, 0x00, 0x00, u8::from(first), 0x08, 0x08]
+    }
+    /// Vendor command F1 (new on the iX1600).
+    pub fn f1() -> Vec<u8> {
+        vec![0xF1, 0x0F, 0x01, 0, 0, 0, 0, 0, 0, 0]
+    }
+    /// Start (D8).
+    pub fn start() -> Vec<u8> {
+        vec![0xD8, 0, 0, 0, 0, 0]
+    }
+    /// Set window (E9), 32 bytes out.
+    pub fn set_window() -> Vec<u8> {
+        vec![0xE9, 0, 0, 0, 0, 0, 0, 0x20, 0, 0]
+    }
+    /// Set mode (D4), 80 bytes out.
+    pub fn set_mode() -> Vec<u8> {
+        vec![0xD4, 0, 0, 0, 0x50, 0]
+    }
+    /// Feed a sheet (E0).
+    pub fn feed() -> Vec<u8> {
+        vec![0xE0, 0, 0, 0, 0, 0]
+    }
+    /// READ(10) of image chunk `chunk` for `side`.
+    pub fn read(side: Side, chunk: u8) -> Vec<u8> {
+        let (a, b) = match side {
+            Side::Front => (0x00, 0x00),
+            Side::Back => (0x80, 0x01),
+        };
+        vec![0x28, 0, 0, 0x02, 0, a, 0x30, 0, 0, 0, b, chunk]
+    }
+    /// READ(10) of the 32-byte image info block for `side`.
+    pub fn image_info(side: Side) -> Vec<u8> {
+        let a = match side {
+            Side::Front => 0x00,
+            Side::Back => 0x80,
+        };
+        vec![0x28, 0, 0x80, 0, 0, a, 0, 0, 0x20, 0, 0, 0]
+    }
+    /// REQUEST SENSE.
+    pub fn request_sense() -> Vec<u8> {
+        vec![0x03, 0, 0, 0, 0x12, 0]
+    }
+    /// Releases the session (D6).
+    pub fn release() -> Vec<u8> {
+        vec![0xD6, 0, 0, 0, 0, 0]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hex(s: &str) -> Vec<u8> {
+        (0..s.len() / 2)
+            .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn cdbs_match_notes() {
+        assert_eq!(cdb::inquiry(), hex("120000006000"));
+        assert_eq!(cdb::vpd_f0(), hex("1201f0008b00"));
+        assert_eq!(cdb::e7(), hex("e70001000000000c0000"));
+        assert_eq!(cdb::status(0x30), hex("c2000000000000003000"));
+        assert_eq!(cdb::status(0x20), hex("c2000000000000002000"));
+        assert_eq!(cdb::open_session(true), hex("d50000010808"));
+        assert_eq!(cdb::open_session(false), hex("d50000000808"));
+        assert_eq!(cdb::f1(), hex("f10f0100000000000000"));
+        assert_eq!(cdb::start(), hex("d80000000000"));
+        assert_eq!(cdb::set_window(), hex("e9000000000000200000"));
+        assert_eq!(cdb::set_mode(), hex("d40000005000"));
+        assert_eq!(cdb::feed(), hex("e00000000000"));
+        assert_eq!(cdb::request_sense(), hex("030000001200"));
+        assert_eq!(cdb::release(), hex("d60000000000"));
+    }
+
+    #[test]
+    fn read_and_image_info() {
+        assert_eq!(cdb::read(Side::Front, 0), hex("280000020000300000000000"));
+        assert_eq!(cdb::read(Side::Back, 0), hex("280000020080300000000100"));
+        assert_eq!(cdb::read(Side::Front, 5)[11], 5);
+        assert_eq!(
+            cdb::image_info(Side::Front),
+            hex("280080000000000020000000")
+        );
+        assert_eq!(cdb::image_info(Side::Back), hex("280080000080000020000000"));
+    }
+
+    #[test]
+    fn request_layout() {
+        let r = scsi_request(&cdb::status(0x30), 0x30, &[1, 2]);
+        assert_eq!(&r[0..4], &10u32.to_be_bytes());
+        assert_eq!(&r[4..8], &0x30u32.to_be_bytes());
+        assert_eq!(&r[8..12], &2u32.to_be_bytes());
+        assert_eq!(&r[12..16], &[0; 4]);
+        assert_eq!(&r[16..26], cdb::status(0x30).as_slice());
+        assert_eq!(&r[26..32], &[0; 6]);
+        assert_eq!(&r[32..], &[1, 2]);
+        assert_eq!(scsi_request(&cdb::feed(), 0, &[]).len(), 32);
+    }
+
+    #[test]
+    fn reply_parsing() {
+        let mut f = vec![0u8; 40];
+        f[12..16].copy_from_slice(&2u32.to_be_bytes());
+        f.extend_from_slice(&[9, 8, 7]);
+        let r = parse_scsi_reply(&f);
+        assert_eq!(r.status, 2);
+        assert_eq!(r.data, vec![9, 8, 7]);
+        let short = parse_scsi_reply(&[0; 10]);
+        assert_eq!(short.status, 0);
+        assert!(short.data.is_empty());
+    }
+
+    #[test]
+    fn sense_eom() {
+        let s = parse_sense(&hex("f00060002e57440a00000000000000000000")).unwrap();
+        assert!(s.eom);
+        assert_eq!(s.key, 0);
+        assert_eq!(s.info, 0x002e_5744);
+        assert!(!s.is_feeder_empty());
+    }
+
+    #[test]
+    fn sense_feeder_empty() {
+        let s = parse_sense(&hex("f00003000000000a00000000800300000000")).unwrap();
+        assert!(s.is_feeder_empty());
+        assert!(!s.eom);
+        assert_eq!((s.key, s.asc, s.ascq), (3, 0x80, 3));
+        assert!(parse_sense(&[0; 13]).is_none());
+    }
+}

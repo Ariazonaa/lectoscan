@@ -1,0 +1,341 @@
+# Other ScanSnap models over Wi-Fi: what Onyxscan could support
+
+Research notes from 2026-12-13. The question: which ScanSnap models besides the iX1600 could Onyxscan
+drive over the network, and what is known about how each one talks. Sources are open-source
+reverse-engineering projects, vendor (PFU/Ricoh) pages and our own iX1600 work
+([`protocol/ix1600-notes.md`](protocol/ix1600-notes.md)). No code was copied from anywhere, and none
+should be: several of the projects below are GPL or have no license (see [Licenses](#licenses-of-the-sources)).
+
+Every claim is marked with how certain it is:
+
+| Mark | Meaning |
+| --- | --- |
+| **code** | an open-source client implements it and its authors report it working on the real device |
+| **capture** | seen in packet captures (ours, or described in a public write-up) |
+| **doc** | vendor documentation or vendor spec page |
+| **derived** | my own conclusion from comparing the sources above |
+| **guess** | plausible, nothing confirms it |
+
+Numbers in square brackets point to the [References](#references).
+
+## Summary
+
+| Model | Wi-Fi | PC software | Touch panel, users on the scanner | Dialect on the wire | Public work | Chance for Onyxscan |
+| --- | --- | --- | --- | --- | --- | --- |
+| iX1600 | yes, 802.11a/b/g/n/ac [8] | ScanSnap Home | yes, 4.3", user list + profiles | `ssNR` | Onyxscan; panelbeater #23 [4] | supported |
+| iX1500 | yes, 802.11a/b/g/n/ac [9] | ScanSnap Home | yes, 4.3", user list + profiles | `ssNR` [1] | scansnack [1], panelbeater [4] | **high** |
+| iX2500 | yes, 802.11a/b/g/n/ac/ax, WPA3, "TLS 1.3" [10] | ScanSnap Home | yes, 5", same user selection as iX1500/iX1600 [11] | unknown (`ssNR` or `V2ss`, guess) | none found | **medium** |
+| iX1300 | yes, 802.11a/b/g/n/ac [12] | ScanSnap Home (earlier also ScanSnap Manager [14]) | no, one Scan button | `VENS`, newer layout [5] | ix1300-wifi [5], scansnap-vens [6], panelbeater fork [7] | **high** |
+| iX500 | yes, 802.11b/g/n, 2.4 GHz only [13] | ScanSnap Home now; ScanSnap Manager + ScanSnap Connect Application before [15][16] | no, one Scan button | `VENS`, older layout [2] | scansnack [2], bramheerink/scansnap [17], AirScap [18] | **medium-high** |
+| iX100 / iX110 | yes, 802.11b/g/n, 2.4 GHz [19][20] | ScanSnap Home (earlier ScanSnap Manager [14]) | no, one Scan button; battery, simplex, manual feed | `VENS`, with password [3] | scansnack PR #31 (open) [3], hgjazhgj driver [21] | **medium** |
+| iX1400 | no, USB only [11] | ScanSnap Home | no | – | – | none over the network |
+| iX2400 | no, USB only [11] | ScanSnap Home | no | – | – | none over the network |
+| S1300i, S1100i | no, USB only [22] | ScanSnap Home [23] | no | – | – | none over the network |
+| SV600 | no, USB only [24] | ScanSnap Home | no | – | – | none over the network |
+| ScanSnap N1800 | Ethernet network scanner, own system [22] | own admin tools | own panel | not examined | none | low, out of scope |
+| fi-7300NX, fi-8xxx, SP-11xxN | Wi-Fi and/or Ethernet [25] | PaperStream IP, PaperStream NX Manager | fi-7300NX: yes | PaperStream network protocol, unrelated | none found [26] | low, out of scope |
+| ScanSnap Cloud (direct mode) | scanner to vendor cloud | – | – | HTTPS to PFU servers | – | not applicable |
+
+"USB only" models could only be reached with a USB transport, which Onyxscan does not have. SANE
+already drives most of them over USB (`fujitsu` backend: iX1300/iX1400/iX1500/iX1600/iX2400 listed,
+iX1400 and iX2400 "untested"; `epjitsu`: S1300i, S1100i; SV600 "unsupported") [27].
+
+## The three dialects
+
+All network-capable ScanSnaps examined so far share one skeleton: UDP 52217 for discovery and
+keep-alive, TCP 53219 for control (one TCP connection per command, 16-byte greeting), TCP 53218 for a
+tunnel of SCSI-like commands, no TLS, big endian [1][2][5]. They differ in the 4-byte magic and in what
+the control channel carries.
+
+ScanSnap Home sends three discovery probes at start-up, tagged `VENS` (flag 0x0010), `ssNR` (flag
+0x0100) and `V2ss` (flag 0x1000) [1] (**capture**, also seen in our iX1600 captures). The iX500 answers
+only `VENS` [2] (**capture**). Which model answers `V2ss` is not known; the iX2500 is the obvious
+candidate (**guess**).
+
+| | `ssNR` (iX1500, iX1600) | `VENS` newer (iX1300) | `VENS` older (iX500, iX100) |
+| --- | --- | --- | --- |
+| Discovery reply | 144 B, serial at 132 [1] | 144 B, serial at 132, password flag at 12, TLS flag at 36 bit 3 (NV) [5] | 132 B, serial only inside the name at 40 [2][3] |
+| Interface version | – | 0x0010 [5] | 6 (iX500 fw 0U00, iX100 fw 0V00), 4 (iX500 fw 0M00) [2][3] |
+| Registration `0x11` | 352 B body, no secret; host must be added to the user list and selected on the panel [1] | 96 B body: host IP, trigger port, encoded password (if set), time, host ID, UTC offset [5] | 96 B body, same layout, encoded Wi-Fi password (default: last 4 digits of the serial) [2][3] |
+| Who may connect | user selected on the touch panel (`fffffff9` otherwise) | host ID registered in the scanner (`-6` otherwise); USB setup or `DC` command writes it [5][6] | host ID in the scanner's host table (`-7` otherwise); only ScanSnap Home's USB Wi-Fi setup writes it [2] |
+| JSON calls `0x41` (users, profiles) | yes | no | no |
+| Scan button | iX1500: UDP datagram from the panel [1]; iX1600: C2 byte 14 bit 5 (ours) | UDP 48 B notice, code 0x01, to the trigger port; long press flag at byte 14 bit 5 [5] | iX500: UDP 48 B notice code 0x01 to port 55265 [2]; iX100: C2 byte 4 bit 0 while waiting for a sheet [28] |
+| Keep-alive | probe with seq 1, ~11 s (panelbeater #23 [4]) | probe with seq 1 every 15 s, up to 3 per interval [5] | 3 probes every ~30 s [2][3] |
+| `C2` status length | 0x30 | 0x30, registered host ID at 0x20..0x27 [5] | 0x20 [2][3] |
+| Scan channel header | host IP in the extra field | host IP at frame offset 24 (= the same field) [5] | extra field 0 [2][3] |
+| Scan commands | D5, F1 (iX1600 only), D8, E9, D4, D5, E0, READ, 03, D6 | D8, E9, D4, C2, D5, E0, READ, 03, D6 [5] | C2, D5, D8, E9, D4, E0, READ, 03, D6 [2][3] |
+| Pages | complete JPEGs | complete JPEGs, always padded to the window length; real height in image info [5] | complete JPEGs, rotated 180° [2] |
+| Gray | iX1600: color only, converted on the PC (ours) | descriptor byte 6 = 02 (NV) [5] | always color, converted on the host [2] |
+
+**derived:** the 0x11 body layout is the same in all three write-ups once the offsets are counted from
+the same place: host IP at frame offset 44, notification port at 48, password at 52..100, time at 100,
+host ID at 108, UTC offset at 116 [2][3][5][21]. Our iX1600 registration also has the host ID at body
+offset 76 (= frame 108). So one registration builder with per-dialect fields is realistic.
+
+**derived:** the `ssNR` scan-channel header (32 B header with host IP in the extra field, then
+`cdb_len | in_len | out_len | 0 | cdb[16]`) gives exactly the 64-byte request layout described for the
+iX1300 [5]. Onyxscan's SCSI tunnel code should work for `VENS` models with only the magic and the IP
+field changed.
+
+## Per-model notes
+
+### iX1600 (supported)
+
+What Onyxscan does today. An independent capture of ScanSnap Home with an iX1600, posted in
+panelbeater issue #23, shows the same order as our notes (0x11, 0x13, 0x41 session write, user read,
+0x12, 0x11 flag 5, user write, 0x12, 0x11, 0x30) and the same keep-alive datagram [4] (**capture**).
+That issue also reports that the panel button did not work for panelbeater on the iX1600 while
+host-started scans did; Onyxscan solved this (C2 byte 14).
+
+### iX1500: high
+
+- Wi-Fi 802.11a/b/g/n/ac, 4.3" touch panel [9] (**doc**). ScanSnap Home; discontinued, ScanSnap Home
+  still supports it [23] (**doc**).
+- Same `ssNR` framing, ports, registration, user list and profiles (0x41 calls 0x0100, 0x0110, 0x0210,
+  0x0610, 0x0810) [1] (**code**, scansnack; also panelbeater [4]).
+- Known differences from the iX1600 (from [1] and our notes): no `0x0410` and no `0x0200` seen; INQUIRY
+  VPD `12 01 f0` length 0x90 instead of 0x8B; no `F1 0F 01`; E9 height `0x44DC` instead of `0x45A4`;
+  the panel's Scan button arrives as a UDP datagram to the host port (the iX1600 sets a C2 bit instead);
+  a gray D4 block exists, but the JPEG still has three channels [1] (**code**).
+- panelbeater issue #24: an iX1500 can answer 0x0100 without `conn_user` [4]; issue #21: on a scanner
+  set up only with ScanSnap Cloud, the session must be opened as the selected profile's `user_id` [4]
+  (**code**, user reports). Onyxscan's user-list code must tolerate both.
+- Code changes: make `F1` optional, accept 0x90 VPD, per-model E9/D4 heights, listen for the UDP button
+  datagram in `watch.rs` in addition to C2.
+
+### iX2500: medium
+
+- 2025 model; Wi-Fi 802.11a/b/g/n/ac/ax on 2.4 and 5 GHz, WPA3, vendor states "TLS 1.3" support; 5"
+  touch panel; ScanSnap Home; Direct Connect Mode added by firmware in October 2025 [10] (**doc**).
+- The ScanSnap Help page on choosing a user on the touch panel covers iX2500, iX1600 and iX1500
+  together [11b] (**doc**). So the user/profile model of the iX1600 exists here too, which makes the
+  `ssNR` JSON calls likely (**guess**).
+- Risk: what "TLS 1.3" protects is not documented; it may only be the cloud and certificate-based Wi-Fi
+  login (EAP), or it may also wrap the PC protocol (**guess**). If the PC protocol is encrypted, support is
+  much harder.
+- Unknown: magic (`ssNR` or `V2ss`), ports, E9/D4 blocks, whether F1 is needed. No public project found
+  (GitHub search for "iX2500" returned nothing relevant on 2026-12-13).
+- First step needs no capture: let an owner run a probe that sends all three tags and reports which one
+  is answered and the reply bytes (model, ports). A capture of ScanSnap Home then settles the rest.
+
+### iX1300: high
+
+- Wi-Fi 802.11a/b/g/n/ac, Access Point and Direct Connect modes, powers on when the cover is opened;
+  ScanSnap Home [12] (**doc**). It was also supported by ScanSnap Manager over Wi-Fi: one computer per
+  scanner, a new computer disconnects the old one [14] (**doc**).
+- Best documented `VENS` model: ix1300-wifi's PROTOCOL.md marks every item as hardware-tested or not
+  (firmware 0J00) [5] (**code**). Independent implementations: scansnap-vens (Rust, eSCL bridge) [6],
+  a panelbeater fork [7], an experimental SANE backend [29], PaperDock [30] (**code**).
+- No touch panel, no users or profiles on the scanner. The Scan button sends a UDP notice to the host
+  holding the reservation; short and long press differ [5] (**code**).
+- Host ID: the scanner keeps one registered host ID (from ScanSnap Home's setup). Clients read it with
+  C2 (works without a reservation) or from discovery offset 124 and reserve with it; ScanSnap Home
+  re-registers its own ID when it connects [6] (**code**). Registering an own ID over Wi-Fi (`DC` ops 0/3)
+  is described but not verified [5].
+- Scan details that differ from the iX1600: width 0x2880, pre-read length 0x4350, automatic window
+  length 0xA543 (895 mm); multifeed byte 0x88; second paper path (front "return" slot: D4 byte 1 = 6,
+  pre-read 0x4410); long-page mode with alternating ("mutual") READs of 0x20000 B up to ~3 m; first READ
+  often answers sense 3/80/13 (retry); paper jams show up only as a set exit bit in C2; auto power-off
+  via `E6` [5] (**code**).
+- Code changes: `VENS` magic and probe, VENS registration with trigger port, UDP notice listener,
+  keep-alive every 15 s, model-specific blocks, return slot as a source, always patch the JPEG SOF
+  height, skip all of `users.rs`/`pair.rs`.
+
+### iX500: medium-high
+
+- Wi-Fi 802.11b/g/n, 2.4 GHz, Access Point mode [13] (**doc**). Originally ScanSnap Manager (PC over
+  Wi-Fi, set up with a USB cable first, one computer per scanner [15]) and ScanSnap Connect Application
+  for phones, which reached the iX500 directly over Wi-Fi from app version 2.0.0 [16] (**doc**). The
+  Connect Application was withdrawn in 2025, and ScanSnap Home for mobile does not support the iX500
+  [31] (**doc**). ScanSnap Home for PC still supports it [23] (**doc**); scansnack captured ScanSnap Home
+  4.1.0 talking to an iX500 over Wi-Fi [2] (**capture**).
+- Protocol: `VENS`, 132-byte discovery reply, 96-byte registration carrying the encoded Wi-Fi password
+  (`"%03d" % (ord(K[i]) + ord(c) + 11)`, `K = "pFusCANsNapFiPfu"`), no users/profiles, UDP notices for
+  button (0x01), lid closed (0x10) and power-on (0x21, port 53220) [2] (**code**). The same encoding and
+  frames are described for the mobile Connect Application [18] and in bramheerink/scansnap [17]
+  (**capture**, **code**). So the "ScanSnap Connect" protocol and ScanSnap Home's iX500 protocol are the
+  same `VENS` dialect.
+- Host table: only ScanSnap Home's USB Wi-Fi setup writes it; a client must reuse the host ID that
+  discovery shows at offset 124 (`-7` otherwise) [2]. `-4` = in use by another host or over USB [2].
+  The scan channel only answers frames carrying the MAC that registered [2] (**code**).
+- Scan details: D4 byte 4 multifeed 0xd0; dpi 150/200/300/600; page-size table (auto 0x28d0 x 0x44dc,
+  A4, Letter, Legal, B5, A5, B6) in 1/1200 inch; always color; pages rotated 180°; one client at a time
+  on 53218 [2] (**code**).
+- Code changes: as for the iX1300 plus password handling (derive the default from the serial in the
+  discovery name, ask otherwise), C2 length 0x20, 132-byte discovery reply, re-register after the
+  power-on notice.
+
+### iX100 and iX110: medium
+
+- iX100: Wi-Fi 802.11b/g/n, 2.4 GHz, Access Point and Direct Connect, battery, single Scan button,
+  simplex [19] (**doc**). iX110 (sold in Japan since 2025-11-13) is an iX100 with USB-C, same Wi-Fi
+  [20] (**doc**). Both are listed for ScanSnap Home [32] (**doc**). Password prompt, default last 4 digits
+  of the serial [14] (**doc**).
+- scansnack PR #31 (open, "hardware confirmed working" [28]): `VENS`, discovery like the iX500
+  (interface version 6, 132 B), reservation with the encoded password and the paired host ID, scan
+  sequence D5, D8, E9, D4, C2, 03, E0, READ, 03, C2, READ info; E9 0x2880 x 0xA543; 300 dpi auto size only
+  verified; no reliable end-of-batch signal (client waits ~10 s for the next sheet); cleanup D6 on a fresh
+  connection [3] (**code**).
+- hgjazhgj/ScanSnap-ix110-driver: Wi-Fi driver for iX100/iX110 with a 128-byte reserve (interface
+  version 0x0010, password, "manager ID"), and it requests **uncompressed** color/gray/mono images
+  instead of JPEG [21] (**code**, no license). The two projects disagree on details (interface version,
+  host key); likely firmware or model differences (**guess**).
+- Code changes: as for the iX500, plus simplex only, manual feed loop with a timeout, no duplex READ.
+
+### iX1400 and iX2400: none over the network
+
+USB only, no touch panel [11] (**doc**). panelbeater says the iX1400 "shares the platform" with the iX1500
+[4], but that only matters for USB. scansnap-gui lists the iX1400 as a Wi-Fi target [33]; this is wrong
+per the vendor spec.
+
+### S1300i, S1100i, SV600: none
+
+USB only [22][24] (**doc**). ScanSnap Connect Application could receive images from these only through a
+computer running ScanSnap Manager, not from the scanner [16] (**doc**), so there is no scanner protocol
+to implement.
+
+### Network-only and business models: out of scope
+
+- ScanSnap N1800 (Ethernet, standalone network scanner) is listed in scansnack's model table as "not
+  examined" [22]. No public work found.
+- fi-7300NX (Wi-Fi + Ethernet, 4.3" panel) and the fi-8000 / SP-11xxN Ethernet models work with
+  PaperStream IP or PaperStream NX Manager [25] (**doc**). Nothing suggests they speak the ScanSnap
+  `ssNR`/`VENS` protocol, and no reverse-engineering was found [26]. Ricoh ships its own Linux SANE
+  driver for the fi series [26] (**doc**).
+
+### ScanSnap Cloud and the "Ricoh" models
+
+- ScanSnap Cloud lets iX1600, iX1500, iX1300, iX100 and iX500 upload directly to the vendor's cloud;
+  2025/2026 firmware updates were required for a server security change [34] (**doc**). This is HTTPS to
+  PFU servers, not a LAN protocol: nothing for Onyxscan to talk to. A scanner set up only for the cloud
+  still answers the PC protocol (panelbeater #21 [4]).
+- "Ricoh-branded successors" are the iX2500 and iX2400 (PFU is a Ricoh company); iX110 is the newest
+  iX100. Of these only the iX2500 and iX110 have Wi-Fi.
+
+## What Onyxscan's code would need
+
+A model capability table (`Model` → dialect, duplex yes/no, dpi list, page sizes, panel yes/no, sources)
+is the centre of it. Places to change:
+
+| Area | File | Change |
+| --- | --- | --- |
+| Magic | `onyxscan-proto/src/frame.rs` | `MAGIC` is a constant `ssNR`; make it a `Dialect` (`Ssnr`, `Vens`, later `V2ss`) for client frames and `FrameReader` |
+| Discovery | `onyxscan-proto/src/probe.rs`, `onyxscan-net/src/find.rs` | send `VENS` (flag 0x0010) and `V2ss` (0x1000) probes too; parse the 132-byte reply; read registered host ID (124), name (40) and, if present, serial (132); `find` today never sees a `VENS` scanner |
+| Registration | `onyxscan-proto/src/control.rs` | VENS 0x11 body (96 B: trigger port, encoded password, time, host ID, UTC offset); negative statuses −1..−9 [5] |
+| Identity | `onyxscan-net/src/identity.rs`, `pair.rs`, `onyxscan-proto/src/users.rs` | no user list on VENS models: adopt the host ID the scanner already has (discovery 124 or C2 0x20); keep our own identity only for `ssNR`; hide `pair` |
+| Button | `onyxscan-net/src/watch.rs` | UDP listener on the trigger port (48-byte notices, three copies, de-duplicate by sequence) for iX1300/iX500 and the iX1500 panel datagram; power-on notice on 53220 → register again |
+| Keep-alive | `onyxscan-net/src/session.rs` | probe with seq 1 every 15 s (iX1300 drops the reservation otherwise) |
+| Status | `onyxscan-proto/src/status.rs` | C2 length 0x20 or 0x30; bit meanings per model (iX1300: feed sensor byte 2, long press byte 4 bit 5) |
+| Scan blocks | `onyxscan-proto/src/mode.rs`, `scsi.rs` | per-model E9/D4 (widths 0x28d0 / 0x2880, heights, multifeed byte), page sizes, `F1` only on iX1600, return slot (iX1300), long-page mutual READ, retry on 3/80/13, sense texts (3/80/07 double feed, 3/80/20 iX100 abort) |
+| Images | `onyxscan-proto/src/image.rs` | patch SOF height always (iX1300 pads every page), rotate 180° where the model needs it, simplex models without back side |
+| Tests | `onyxscan-net/src/fake.rs` | fake scanner per dialect, driven by the byte tables of each write-up |
+| Tools | `tools/ssnr/frames.py`, `tools/capture/capture.ps1` | Python framing also hard-codes `ssNR`; `capture.ps1` defaults to the address in `captures/scanner.json`, which `onyxscan find` cannot write for a VENS scanner, so owners pass `-Scanner <ip>` |
+
+## What an owner would need to do
+
+Cheapest first:
+
+1. **Probe only** (no capture, no ScanSnap Home): run a small diagnostic that sends the three discovery
+   tags and prints the answer (model, ports, dialect). This alone tells us the iX2500's dialect. Onyxscan
+   does not have this yet (`onyxscan find` sends only `ssNR`).
+2. **Capture of ScanSnap Home** with `tools/capture/capture.ps1 -Scanner <scanner-ip> -Name <model>-<what>`
+   (Windows, admin, pktmon; on a Mac: Wireshark or `tcpdump host <scanner-ip>`). ScanSnap Home must be
+   quit before the capture starts, then started inside it. One capture per step:
+   - start of ScanSnap Home until the scanner shows as connected (discovery, registration, user calls)
+   - one PC-started scan with the default profile (color, auto, duplex where possible)
+   - the same with 150 and 600 dpi, gray, black and white, simplex, a fixed page size (A4), multifeed
+     detection off
+   - a scan started with the scanner's Scan button (and long press on the iX1300)
+   - model specials: return slot and a long receipt (iX1300), several manually fed sheets (iX100),
+     a paper jam and an empty feeder
+   - power off and on while ScanSnap Home runs (notices, re-registration)
+   - panel models (iX2500): add the computer, save a profile, switch the user on the panel
+3. **Firmware and versions**: model, firmware (ScanSnap Home shows it), ScanSnap Home version, Wi-Fi mode
+   (Access Point or Direct).
+4. **Live test** of a branch build against their scanner, after 2.
+
+Privacy: captures contain the scanned pages, serial number, MAC addresses and the host ID. Owners should
+scan a blank or test sheet and send captures privately, never attached to a public issue (scansnack asks
+the same [22]).
+
+## Licenses of the sources
+
+| Project | License | Use for Onyxscan (MIT OR Apache-2.0) |
+| --- | --- | --- |
+| elte0/scansnack [1][2][3] | MIT | facts from the write-ups |
+| zer0pwned/ix1300-wifi [5] | MIT (LICENSE file; GitHub shows "other") | facts from PROTOCOL.md |
+| P4suta/scansnap-vens [6] | MIT OR Apache-2.0 | facts |
+| mzyy94/AirScap [18] | MIT | facts |
+| appositeit/panelbeater [4], amarjandu fork [7] | GPL-2.0 | facts from docs and issues only, no code |
+| bramheerink/scansnap [17] | GPL-2.0 | facts only, no code |
+| hgjazhgj/ScanSnap-ix110-driver [21] | no license | facts only, no code |
+| mxovd/sane-backends-scansnap [29] | SANE (GPL) | facts only, no code |
+
+## References
+
+Open-source projects (all read 2026-12-13):
+
+1. scansnack, iX1500 protocol: https://github.com/elte0/scansnack/blob/main/docs/protocol-ix1500.md
+   and overview https://github.com/elte0/scansnack/blob/main/docs/protocol.md
+2. scansnack, iX500 protocol: https://github.com/elte0/scansnack/blob/main/docs/protocol-ix500.md
+3. scansnack, iX100 protocol (PR #31, not merged):
+   https://github.com/elte0/scansnack/blob/63fb9530ef56404585c05382b6f99595ba160a37/docs/protocol-ix100.md
+   and https://github.com/elte0/scansnack/pull/31
+4. panelbeater (iX1500), protocol and issues: https://github.com/appositeit/panelbeater/blob/main/docs/PROTOCOL.md,
+   iX1600 report https://github.com/appositeit/panelbeater/issues/23, cloud-only setup
+   https://github.com/appositeit/panelbeater/issues/21, missing `conn_user`
+   https://github.com/appositeit/panelbeater/issues/24
+5. ix1300-wifi, PROTOCOL.md: https://github.com/zer0pwned/ix1300-wifi/blob/main/PROTOCOL.md
+6. scansnap-vens (iX1300 eSCL bridge), host ID decision:
+   https://github.com/P4suta/scansnap-vens/blob/main/docs/adr/reuse-the-registered-host-identifier.md
+7. panelbeater fork with iX1300 support: https://github.com/amarjandu/panelbeater (announced in
+   https://github.com/appositeit/panelbeater/issues/1)
+17. bramheerink/scansnap (iX500, Linux): https://github.com/bramheerink/scansnap/blob/main/PROTOCOL
+18. AirScap (iX500, ScanSnap Connect Application protocol): https://github.com/mzyy94/AirScap/blob/master/protocol.en.md
+21. ScanSnap iX100/iX110 driver (USB and Wi-Fi): https://github.com/hgjazhgj/ScanSnap-ix110-driver
+    (`wifi/src/driver.py`)
+22. scansnack model list: https://github.com/elte0/scansnack/blob/main/docs/models.md
+27. SANE backend descriptions: https://gitlab.com/sane-project/backends/-/blob/master/doc/descriptions/fujitsu.desc,
+    https://gitlab.com/sane-project/backends/-/blob/master/doc/descriptions/epjitsu.desc
+28. scansnack issue #30 (iX100) and PR #34: https://github.com/elte0/scansnack/issues/30,
+    https://github.com/elte0/scansnack/pull/34
+29. SANE backend for the iX1300 over Wi-Fi: https://github.com/mxovd/sane-backends-scansnap/blob/master/SCANSNAP_BACKEND.md
+30. PaperDock (iX1300 USB + experimental Wi-Fi): https://github.com/designshot/paperdock
+33. scansnap-gui: https://github.com/jerosch/scansnap-gui
+
+Vendor (PFU/Ricoh):
+
+8. iX1600 product page: https://www.pfu.ricoh.com/global/scanners/scansnap/ix1600/
+9. iX1500 product page: https://www.pfu.ricoh.com/global/scanners/scansnap/ix1500/
+10. iX2500 product page: https://www.pfu.ricoh.com/global/scanners/scansnap/ix2500/, US launch
+    2025-06-24 https://www.businesswire.com/news/home/20250624240810/en/PFU-America-Inc.-Unveils-ScanSnap-iX2500
+    and Direct Connect update https://www.pfu.ricoh.com/global/scanners/topics/news20251015-1/
+11. Differences iX2500 / iX2400 / iX1600 / iX1400:
+    https://scansnap-faq.pfu.ricoh.com/hc/en-us/articles/21619450199321-What-are-the-differences-among-ScanSnap-iX2500-iX2400-iX1600-and-iX1400
+    - 11b. Changing users on the touch panel (iX2500, iX1600, iX1500):
+      https://www.pfu.ricoh.com/imaging/downloads/manual/scansnap_help/en/pc/topic/ope_profile_change_user.html
+12. iX1300 product page: https://www.pfu.ricoh.com/global/scanners/scansnap/ix1300/
+13. iX500 product page: https://www.pfu.ricoh.com/global/scanners/scansnap/ix500/index.html
+14. ScanSnap Manager manual, connecting iX1300/iX100 to a computer:
+    https://www.pfu.ricoh.com/imaging/downloads/manual/basic/win/en/topics/wf_apc_pc_100.html
+15. ScanSnap Manager manual, connecting iX500 to a computer:
+    https://www.pfu.ricoh.com/imaging/downloads/manual/basic/win/en/topics/wf_apc_pc.html
+16. ScanSnap Connect Application requirements (archived):
+    https://www.pfu.ricoh.com/global/scanners/scansnap/features/ssca-requirement.html
+19. iX100 product page: https://www.pfu.ricoh.com/global/scanners/scansnap/ix100/
+20. iX110 product page (Japanese): https://www.pfu.ricoh.com/scansnap/products/ix110/ and press release
+    https://www.pfu.ricoh.com/news/2025/news251030.html
+23. ScanSnap Home, discontinued models (Windows):
+    https://scansnap-faq.pfu.ricoh.com/hc/en-us/articles/20358805131417-Windows-Discontinued-Models and
+    supported earlier models
+    https://scansnap-faq.pfu.ricoh.com/hc/en-us/articles/14896951997849-Does-ScanSnap-Home-support-earlier-ScanSnap-models
+24. SV600 product page: https://www.pfu.ricoh.com/global/scanners/scansnap/sv600/
+25. fi-7300NX: https://www.pfu.ricoh.com/global/scanners/fi/fi7300nx/; PaperStream NX Manager:
+    https://www.pfu-us.ricoh.com/scanners/software/paperstream-nx-manager
+26. Ricoh multi-OS drivers for the fi series: https://www.pfu.ricoh.com/global/scanners/fi/multios-driver/
+31. End of ScanSnap Connect Application:
+    https://scansnap-faq.pfu.ricoh.com/hc/en-us/articles/42136433229593-Notice-of-end-of-provision-and-support-for-ScanSnap-Connect-Application-for-iOS-Android
+32. ScanSnap Home requirements (Japanese, lists iX110):
+    https://www.pfu.ricoh.com/scansnap/software/sshome/requirement.html
+34. ScanSnap Cloud firmware notices and ScanSnap Manager end (2024-11-07):
+    https://www.pfu.ricoh.com/global/scanners/scansnap/news/info.html

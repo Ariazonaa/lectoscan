@@ -1,0 +1,8 @@
+//! What the Onyxscan app does, without any window: settings, scanner connection, scanning,
+//! page handling and saving PDFs. The Tauri app only calls into this crate.
+
+pub mod backup;
+pub mod core;
+pub mod files;
+pub mod scansnap_home;
+pub mod settings;

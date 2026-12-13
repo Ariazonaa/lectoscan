@@ -1,0 +1,22 @@
+[workspace]
+resolver = "3"
+members = ["crates/onyxscan-proto", "crates/onyxscan-net", "crates/onyxscan-doc", "crates/onyxscan-app", "apps/onyxscan/src-tauri", "tools/onyxscan-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.100"
+
+[workspace.dependencies]
+thiserror = "2"
+serde_json = { version = "1", features = ["preserve_order"] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["net", "io-util", "time", "rt", "macros", "rt-multi-thread"] }
+
+# image decoding and the crop search are slow unoptimised; keep debug builds usable
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.dev.package.onyxscan-doc]
+opt-level = 2

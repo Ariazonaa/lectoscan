@@ -1,0 +1,70 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Onyxscan",
+  "version": "0.1.0",
+  "identifier": "app.onyxscan.desktop",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' http://page.localhost page: data:; style-src 'self' 'unsafe-inline'"
+    },
+    "windows": [
+      {
+        "label": "main",
+        "title": "Onyxscan",
+        "url": "index.html",
+        "width": 1280,
+        "height": 840,
+        "minWidth": 900,
+        "minHeight": 640,
+        "visible": false,
+        "center": true,
+        "theme": "Dark",
+        "backgroundColor": "#000000"
+      }
+    ]
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "deb", "rpm", "appimage"],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["German"],
+        "displayLanguageSelector": false,
+        "customLanguageFiles": { "German": "windows/German.nsh" },
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "sidebarImage": "windows/sidebar.bmp"
+      }
+    },
+    "linux": {
+      "deb": {
+        "depends": ["libayatana-appindicator3-1"],
+        "recommends": ["tesseract-ocr", "tesseract-ocr-deu"]
+      },
+      "rpm": {
+        "depends": ["libayatana-appindicator-gtk3"],
+        "recommends": ["tesseract", "tesseract-langpack-deu", "tesseract-osd"]
+      }
+    },
+    "shortDescription": "Scannen mit dem ScanSnap iX1600 über WLAN",
+    "longDescription": "Eigene Scan-Software für den ScanSnap iX1600 über WLAN: scannen, Seiten ordnen und drehen, als PDF speichern, Scan-Taste am Gerät.",
+    "category": "Graphics and Design",
+    "publisher": "Onyxscan",
+    "copyright": "© 2026 Onyxscan",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ]
+  }
+}

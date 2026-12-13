@@ -1,0 +1,157 @@
+# ScanSnap iX1600 Wi-Fi: capture notes
+
+Working notes from Phase 0. Source: captures of ScanSnap Home 4.1.0.5 talking to an iX1600 over Wi-Fi
+(2026-12-01 and 2026-12-12), analysed with `tools/capture/analyse.py`. Raw captures, images and
+identifiers are not in the repository. Framing, ports and the SCSI tunnel follow the iX1500 write-up
+of scansnack (MIT, `docs/protocol-ix1500.md`); this file lists what was observed on the iX1600 and
+where it differs.
+
+Status: the sections up to "Open" describe ScanSnap Home's traffic; "Result of Phase 0" is our own client.
+
+## Same as iX1500
+
+- Discovery on UDP 52217 with tag `ssNR`; 144-byte reply with model `ScanSnap iX1600`, scan port
+  53218, control port 53219. `VENS` and `V2ss` probes are sent by ScanSnap Home too.
+- Heartbeat: `ssNR` seq 1 from the host, 12-byte replies `ssNR 8001 0000 …`.
+- No TLS, no encryption anywhere.
+- Control channel: one TCP connection per command, 16-byte greeting first.
+- Registration `0x11`: 352-byte body, starts `01 00 1e 00`, flag 0 (connect), host port 55265 at
+  offset 18, host ID at offset 76. Reply status `01000000`.
+- `0x13` device name (reply 112 B), `0x30` state (reply 32 B), `0x12` (no body).
+- Scan channel initialisation: `12` INQUIRY (0x60), `E7` (0x0C), `12 01 f0` (0x8B on the iX1600,
+  0x90 on the iX1500).
+- Pages arrive as complete JPEGs, 2608 px wide at 300 dpi, both sides always read.
+- READ chunks carry a 2-byte prefix (side, chunk) before the JPEG data.
+
+## Control calls seen (`0x41`)
+
+| Sub | When | Request JSON keys | Reply |
+|---|---|---|---|
+| 0x0410 | app start, before registration | current_user_id, function_level, host_address, host_port, version | ack |
+| 0x0210 | after registration | same keys as 0x0410 | ack |
+| 0x0100 | after 0x0210 | none | users (`conn_user`) and profiles, ~3.5 KB |
+| 0x0610 | PC-started scan only, right before `D5` | version, prof_id | ack |
+| 0x0200 | right after a scan | none | profiles, ~0.8 KB |
+
+The iX1500 write-up has no 0x0410 and no 0x0200.
+
+## Scan sequence (color, 300 dpi, duplex; identical for PC and button)
+
+```
+[PC only] 0x41/0x0610 select profile on the control channel
+D5 00 00 01 08 08        out 8 B zeros, in 8 B
+F1 0F 01 00 …            new on the iX1600, no data either way
+D8                       start
+E9 …20                   out 32 B, see below
+D4 …50                   out 80 B, see below
+D5 00 00 00 08 08        second D5, out 8 B zeros, in 8 B
+E0                       feed sheet
+28 00 00 02 00 00 30 00 00 00 00 00   front JPEG, status 2 = CHECK CONDITION at page end
+03 (REQUEST SENSE)       0/00/00 with EOM bit
+28 00 80 00 00 00 00 00 20 …          image info 32 B
+28 00 00 02 00 80 30 00 00 00 01 00   back JPEG
+03                       0/00/00 EOM
+28 00 80 00 00 80 00 00 20 …          image info back
+E0                       next sheet: CHECK CONDITION
+03                       3/80/03 = feeder empty, end of batch
+D6                       release, about 2 s later
+```
+
+ScanSnap Home opens a new scan-channel connection after each batch.
+
+E9 block (300 dpi): `012c012c 000028d0 000045a4 05` then 19 zero bytes
+(x/y dpi 300, width 0x28D0 and height 0x45A4 in 1/1200 inch; iX1500 used height 0x44DC).
+
+D4 block (color 300): `00030101d000c1808080908080008001 000000000000000000000000000000 300010012c012c0582 00000000 28d0 0000 45a4` then zeros up to 80 B.
+
+Image info (32 B): width 0x0A30, max height 0x1168, width 0x0A30, height 0x0340/0x0341, dpi 300/300.
+
+## Status (`C2`) and the scan button
+
+- Polled about every 250 ms while the scan channel is open; not polled during a scan.
+- Data byte 3 bit 7: feeder empty (`80` = empty, `00` = paper inserted).
+- Data byte 4 bit 0: short pulse when the panel's Scan button is pressed.
+- Data byte 14 bit 5 (`0x20`): the panel's scan request. It **stays set** until the host runs a scan
+  (D5 … D6); then it drops to `0x00`. ScanSnap Home showed `0x40` briefly after its scan. A host
+  must react to this bit, not only to the pulse: a missed pulse leaves the panel on "Es wird auf
+  eine Antwort vom Gerät gewartet" for every later press.
+- Byte 21: `0x19` under ScanSnap Home when idle, `0x18` with our client and right after a scan;
+  meaning unknown, not needed for the button.
+- No 48-byte UDP datagram from the scanner was seen for the button (the iX1500 sends one).
+- Byte 16: `e0` while connected.
+
+## Result of Phase 0 (2026-12-12, own throwaway client)
+
+Our client replays ScanSnap Home's control requests (borrowed host ID, nothing new created on the
+scanner) and drives the scan channel itself. ScanSnap Home was quit.
+
+| Check | Result |
+|---|---|
+| Registration `0x11` flag 0 with the borrowed host ID | accepted, `01000000` |
+| PC-started scan (0x0610, D5, F1, D8, E9, D4, D5, E0, READ, D6), color 300 dpi duplex | **works**: front and back JPEG, 2608 x 832, decode fine |
+| Feeder empty | `E0` gives 3/80/03 on the first sheet; reported, session closed with D6 |
+| Abort before feeding | D6 sent; the next run is accepted at once |
+| Scan button on the panel | **works** (19:42): request seen in C2 byte 14, scan without 0x0610, both sides |
+
+Scan button: the first four presses seemed lost. Cause: the first press set the request bit
+(C2 byte 14 = `0x20`) while our client only watched the short pulse in byte 4. The request stayed
+pending, so the panel waited "auf eine Antwort vom Gerät" and ignored further presses. Running a
+scan without 0x0610 cleared it; the client now reacts to byte 14 and a fresh press scanned at once.
+Also learnt on the way: ScanSnap Home's heartbeat and discovery use flag 0x0100 and port field
+0x00ff (the iX1500 write-up says 0x1000); the client now sends them byte-identical.
+
+Discovery: after a session ends, or after a client was killed, the scanner ignores discovery for
+more than 90 s; the control channel still answers, so discovery must not be required.
+Linux check 2026-12-13 (Raspberry Pi, CLI): still silent 100 s after a session, answered after 5 quiet
+minutes; status and scan from Linux work at once with the known address.
+
+## Pairing as our own user (2026-12-12) — works
+
+Learnt from a capture of ScanSnap Home saving a profile and from failed attempts:
+
+- **JSON call length fields:** both the BE field at body offset 0 and the LE field at 16 are
+  **JSON length + 16** (16 without JSON). Every 0x41 frame of ScanSnap Home follows this. With the
+  plain JSON length the scanner reads 16 bytes too little; small calls happened to pass, 0x0110 failed.
+- **Short replies:** some replies are 20 bytes, `00000014 ssNR <error u32> <status u32> 0`. The error
+  code is at bytes 8..12, e.g. `ffffffff` (0x0110 rejected), `fffffffe` (0x0610 in the wrong state),
+  `fffffff9` (0x11: this host is not selected on the panel). A 0x11 reply can carry `01000000` at
+  12..16 **and** an error at 8..12, so both must be checked.
+- **Pairing sequence (as ScanSnap Home):** 0x12 → 0x11 flag 5 (C2 byte 16 = `e1`, panel shows
+  "Wird verarbeitet", no confirmation) → 0x0100 → 0x0110 (users + profiles, compact JSON, key order
+  `conn_user{select, users}`, `profiles`, `version`) → 0x0100 → 0x12 → 0x11 flag 0. Pairing is always
+  finished, also after errors.
+- **Users:** our entry is appended to the user list; `select` must stay unchanged (only the panel
+  changes it). The user then picks "Onyxscan" on the panel (tap the user name at the top).
+- **Profiles are stored per selected user.** A profile written while another user is selected lands
+  in that user's list. After switching to Onyxscan the list was empty (panel showed no profiles and
+  "Das Gerät antwortet nicht" on Scan); writing our profile again with Onyxscan selected fixed it.
+- **Result:** PC-started scan and panel-button scan both work with our own host ID, user ID and
+  profile, ScanSnap Home quit.
+- 0x0810 (seen from ScanSnap Home while a profile is edited) sends one profile's scan settings
+  (`req_mode` 2); not needed for scanning.
+
+## Scan settings and robustness (live, 2026-12-12, Rust client)
+
+- **Resolution works** at 150, 300 and 600 dpi: dpi in E9 bytes 0..4 and D4 bytes 34..38, rest of
+  both blocks as in the color/300 capture. Results: 1296 x 416, 2608 x 832, 5216 x 1616 px for a
+  business card.
+- **At 600 dpi the JPEG frame header (SOF0) carries the maximum page height** (8912) instead of the
+  real one; the real height comes in the image info (READ `28 00 80 …`). Viewers show a gray area
+  below the page unless the SOF height is patched; Onyxscan writes the image-info height into it.
+- **Gray: clearing D4 byte 14 still gives a color image** (blue ink stayed blue). Gray is therefore
+  not sent to the scanner; Onyxscan converts the colour JPEG on the PC into an 8-bit grey JPEG.
+- **Reads alternate between sides chunk by chunk** (front 0, back 0, front 1, …), as on the iX1500;
+  a side's image info is read right after its end-of-medium sense.
+- **Killed client mid-scan:** the next scan works normally; the scanner does not stay stuck.
+- **Panel selection decides who may connect:** with Onyxscan selected, ScanSnap Home gets no
+  session; with another user selected, Onyxscan's registration returns `fffffff9`.
+- Discovery by broadcast finds the scanner in about 2.5 s when no other host holds a session.
+- **Paper jam** (sheet held while feeding): `E0` → CHECK CONDITION, sense 3/80/01; after D6 the
+  scanner answers again at once. A crumpled sheet and two stacked sheets were fed without error
+  (the scanner separated the two); no double-feed sense could be provoked.
+
+## Open for Phase 1
+
+- Is 0x0610 needed for a PC-started scan? (A button scan works without it.) Is `F1 0F 01` required?
+- Gray and 150/600 dpi blocks (not captured: he did not want to change ScanSnap Home settings).
+- Own registration as a new host (flag 5) and the "Onyxscan" profile on the panel.

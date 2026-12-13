@@ -1,0 +1,21 @@
+//! Network side of Onyxscan: control and scan channels, identity, and a fake scanner for tests.
+
+mod error;
+#[cfg(feature = "fake")]
+pub mod fake;
+mod find;
+pub mod host;
+mod identity;
+mod pair;
+mod session;
+mod transport;
+mod watch;
+
+pub use error::Error;
+pub use find::find_scanners;
+pub use identity::{HOST_PORT, Identity};
+pub use onyxscan_proto::{ScanMode, ScanSettings};
+pub use pair::{PairReport, pair, read_users};
+pub use session::{Page, Session, Trigger};
+pub use transport::{Endpoint, ScanChannel, control};
+pub use watch::{DEFAULT_POLL, wait_for_button};

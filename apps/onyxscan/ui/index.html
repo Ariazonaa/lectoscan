@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Onyxscan</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <strong class="brand">Onyxscan</strong>
+    <div class="status" aria-live="polite">
+      <span class="dot" id="dot" aria-hidden="true"></span>
+      <span>iX1600</span>
+      <span id="statusText">sucht Scanner</span>
+    </div>
+    <button type="button" class="link" id="toSettings">Einstellungen</button>
+  </header>
+
+  <!-- main view -->
+  <div class="view" id="viewMain">
+    <div class="layout">
+      <main class="stage">
+        <div class="center">
+          <div class="banner" id="banner" hidden>
+            <span id="bannerText"></span>
+            <button type="button" class="pill light" id="bannerAgain">Weiter scannen</button>
+            <button type="button" class="pill plain" id="bannerClose">Schließen</button>
+          </div>
+
+          <div class="msg" id="msgOffline" hidden>
+            <div class="big" id="offlineTitle">Scanner nicht gefunden</div>
+            <div class="sub" id="offlineText"></div>
+            <div class="row">
+              <button type="button" class="white" id="endSsh" hidden>ScanSnap Home beenden</button>
+              <button type="button" class="white" id="rewriteProfile" hidden>Profil neu schreiben</button>
+              <button type="button" class="outline" id="retry">Erneut verbinden</button>
+            </div>
+            <div class="err" id="offlineError" hidden></div>
+          </div>
+
+          <div class="msg" id="msgEmpty" hidden>
+            <div class="big">Papier einlegen</div>
+            <div class="sub">Scan-Taste am Gerät drücken oder unten auf Scannen klicken.</div>
+          </div>
+
+          <div class="scanning" id="scanning" hidden>
+            <div class="sheet"><div class="sweep"></div></div>
+            <div class="sub">Scannt …</div>
+          </div>
+
+          <div class="preview" id="preview" hidden>
+            <div class="frame" id="frame"><img id="bigImg" alt=""></div>
+            <div class="tools">
+              <button type="button" class="pill ghost" id="mvLeft">Nach vorn</button>
+              <button type="button" class="pill ghost" id="mvRight">Nach hinten</button>
+              <button type="button" class="pill ghost" id="rotate">Drehen</button>
+              <button type="button" class="pill ghost" id="remove">Löschen</button>
+              <button type="button" class="pill ghost keep" id="keepBlank" style="visibility:hidden" disabled>Doch behalten</button>
+              <button type="button" class="pill dark" id="undo" style="visibility:hidden" disabled>Rückgängig</button>
+            </div>
+          </div>
+
+          <div class="msg" id="msgSaved" hidden>
+            <div class="big">Gespeichert</div>
+            <div class="sub" id="savedPath"></div>
+            <div class="row">
+              <button type="button" class="outline" id="openPdf">Öffnen</button>
+              <button type="button" class="outline" id="openDir">Ordner öffnen</button>
+              <button type="button" class="outline" id="nextDoc">Nächstes Dokument</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="strip" id="strip" hidden></div>
+
+        <div class="bar">
+          <div class="row" id="profiles"></div>
+          <button type="button" class="primary" id="scanBtn">Scannen</button>
+        </div>
+      </main>
+
+      <section class="card file" aria-label="Datei">
+        <label class="field">
+          <span>Name</span>
+          <input class="input" type="text" id="name" spellcheck="false">
+        </label>
+        <label class="field">
+          <span>Ordner</span>
+          <select class="input" id="folder"></select>
+        </label>
+        <div class="switches">
+          <label class="swrow"><span>Text erkennen</span><input class="sw" type="checkbox" id="ocrMain"></label>
+          <label class="swrow"><span>Leere Seiten weglassen</span><input class="sw" type="checkbox" id="dropBlank"></label>
+          <label class="swrow"><span>Gerade ausrichten</span><input class="sw" type="checkbox" id="mainCrop"></label>
+        </div>
+        <div class="push">
+          <div class="muted" id="summary">Noch nichts zu speichern</div>
+          <div class="err" id="saveError" hidden></div>
+          <button type="button" class="save" id="saveBtn" disabled>Als PDF speichern</button>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- settings -->
+  <div class="view settings" id="viewSettings" hidden>
+    <button type="button" class="link" id="back">Zurück zum Scannen</button>
+    <h1>Einstellungen</h1>
+    <div class="grid">
+      <section class="card">
+        <h2>Scanner</h2>
+        <label class="field">
+          <span>Adresse im WLAN</span>
+          <input class="input" type="text" id="ip" spellcheck="false" placeholder="automatisch">
+          <span class="hint">Leer lassen, dann wird automatisch gesucht.</span>
+        </label>
+        <div class="line" style="margin-top:14px">
+          <button type="button" class="white" id="testConn">Verbindung testen</button>
+          <button type="button" class="outline" id="searchBtn">Suchen</button>
+          <span class="muted" id="testText"></span>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Scan-Taste am Gerät</h2>
+        <div id="modes"></div>
+      </section>
+
+      <section class="card">
+        <h2>Dateien</h2>
+        <div class="field">
+          <span>Standardordner</span>
+          <div class="folder"><span id="setFolder"></span><button type="button" class="pill ghost" id="setFolderBtn">Ändern</button></div>
+        </div>
+        <label class="field">
+          <span>Dateiname</span>
+          <input class="input" type="text" id="pattern" spellcheck="false">
+          <span class="hint" id="patternExample"></span>
+          <span class="hint">{datum}, {zeit} und {nr} werden ersetzt.</span>
+        </label>
+        <label class="check" style="margin-top:10px"><input type="checkbox" id="crop"><span>Auf Papiergröße zuschneiden und gerade ausrichten</span></label>
+        <label class="check"><input type="checkbox" id="autoRotate"><span>Seiten automatisch richtig herum drehen (liest die Schrift)</span></label>
+        <label class="check"><input type="checkbox" id="setDropBlank"><span>Leere Seiten weglassen (etwa leere Rückseiten)</span></label>
+        <label class="check"><input type="checkbox" id="ocr"><span>Text erkennen: PDF lässt sich durchsuchen, Text kopieren</span></label>
+      </section>
+
+      <section class="card">
+        <h2>Start und Umzug</h2>
+        <label class="check"><input type="checkbox" id="autostart"><span>Mit Windows starten, im Infobereich warten</span></label>
+        <div class="line" style="margin-top:14px">
+          <button type="button" class="outline" id="backupSave">Sichern</button>
+          <button type="button" class="outline" id="backupLoad">Sicherung einspielen</button>
+          <button type="button" class="outline" id="repair">Neu koppeln</button>
+        </div>
+        <div class="hint" style="margin-top:8px">Die Sicherung enthält Kennung und Einstellungen. Damit ist Onyxscan auf einem neuen PC gleich wieder verbunden.</div>
+      </section>
+    </div>
+    <div class="note" id="settingsNote"></div>
+  </div>
+
+  <!-- setup -->
+  <div class="view setup" id="viewSetup" hidden>
+    <div class="setupbox">
+      <div class="steps"><i id="st1"></i><i id="st2"></i><i id="st3"></i></div>
+      <h1 id="setupTitle">Einrichten</h1>
+      <div class="sub" id="setupText"></div>
+      <div class="row" style="justify-content:flex-start">
+        <button type="button" class="primary" id="setupPair">Mit dem Scanner koppeln</button>
+        <button type="button" class="outline" id="setupImport">Sicherung einspielen</button>
+        <button type="button" class="primary" id="setupDone" hidden>Los geht’s</button>
+      </div>
+      <div class="err" id="setupError" hidden></div>
+    </div>
+  </div>
+</div>
+<!-- restore a backup: shows what changes, settings only when confirmed -->
+<div class="overlay" id="restore" hidden>
+  <div class="card dialog" role="dialog" aria-modal="true" aria-labelledby="restoreTitle">
+    <h2 id="restoreTitle">Sicherung einspielen</h2>
+    <dl class="facts">
+      <dt>Kennung</dt><dd id="rsId"></dd>
+      <dt id="rsSetLabel">Einstellungen</dt><dd id="rsSet"></dd>
+    </dl>
+    <label class="check" id="rsReplaceRow"><input type="checkbox" id="rsReplace"><span>Jetzige Einstellungen ersetzen</span></label>
+    <div class="hint" id="rsHint" hidden></div>
+    <div class="err" id="rsError" hidden></div>
+    <div class="line">
+      <button type="button" class="white" id="rsOk">Einspielen</button>
+      <button type="button" class="outline" id="rsCancel">Abbrechen</button>
+    </div>
+  </div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

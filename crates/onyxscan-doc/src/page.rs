@@ -1,0 +1,254 @@
+//! Getting a scanned page ready: cut to the paper, tell whether it is blank, turn it grey.
+//!
+//! The iX1600 always sends colour (asking it for grey still gave colour), so grey pages are made
+//! here: the colour JPEG becomes an 8-bit greyscale JPEG with one component. The page is decoded
+//! once and encoded at most once, also when it is cut and turned grey.
+
+use image::{GrayImage, RgbImage};
+
+/// JPEG quality for grey pages. The iX1600's colour JPEGs use a brightness table close to
+/// quality 75; 80 keeps the text at least as sharp. Measured on 300 dpi scans: a grey A4 page is
+/// 2–16 % smaller than the scanner's colour JPEG, a card 28–34 %; a cut page 53–56 % smaller
+/// than the cut colour page (re-encoded at quality 92).
+pub const GRAY_QUALITY: u8 = 80;
+
+/// Why a page could not be prepared.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PageError {
+    /// The JPEG could not be read.
+    #[error("Bild nicht lesbar: {0}")]
+    Decode(String),
+    /// The result could not be written as JPEG.
+    #[error("Bild nicht speicherbar: {0}")]
+    Encode(String),
+}
+
+/// What to do with a page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Options {
+    /// Scan resolution in dpi.
+    pub dpi: u16,
+    /// Cut to the paper and straighten (see [`crate::crop`]).
+    pub crop: bool,
+    /// Make it greyscale.
+    pub gray: bool,
+}
+
+/// A prepared page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Prepared {
+    /// The new JPEG, or `None` when the scanner's JPEG stays as it is.
+    pub jpeg: Option<Vec<u8>>,
+    /// Size in pixels.
+    pub width: u32,
+    /// Size in pixels.
+    pub height: u32,
+    /// Nothing on the page but paper (see [`crate::blank`]).
+    pub blank: bool,
+}
+
+/// Decodes a JPEG (colour or grey) to RGB.
+pub fn decode(jpeg: &[u8]) -> Result<RgbImage, PageError> {
+    image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
+        .map(|i| i.to_rgb8())
+        .map_err(|e| PageError::Decode(e.to_string()))
+}
+
+/// The grey version of a colour image.
+pub fn to_gray(img: &RgbImage) -> GrayImage {
+    image::DynamicImage::ImageRgb8(img.clone()).to_luma8()
+}
+
+/// An 8-bit greyscale JPEG (one component) of `img`.
+pub fn encode_gray(img: &RgbImage) -> Result<Vec<u8>, PageError> {
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, GRAY_QUALITY)
+        .encode_image(&to_gray(img))
+        .map_err(|e| PageError::Encode(e.to_string()))?;
+    Ok(out)
+}
+
+/// A colour JPEG turned into an 8-bit greyscale JPEG.
+pub fn gray_jpeg(jpeg: &[u8]) -> Result<Vec<u8>, PageError> {
+    encode_gray(&decode(jpeg)?)
+}
+
+/// Cuts (with `crop`), checks for a blank page and converts (with `gray`).
+pub fn prepare(jpeg: &[u8], opt: Options) -> Result<Prepared, PageError> {
+    let mut img = decode(jpeg)?;
+    let mut changed = false;
+    if opt.crop
+        && let Some(cut) = crate::crop::crop_image(&img)
+    {
+        img = cut;
+        changed = true;
+    }
+    let blank = crate::blank::is_blank(&img, opt.dpi);
+    let jpeg = if opt.gray {
+        Some(encode_gray(&img)?)
+    } else if changed {
+        let mut out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, crate::crop::QUALITY)
+            .encode_image(&img)
+            .map_err(|e| PageError::Encode(e.to_string()))?;
+        Some(out)
+    } else {
+        None
+    };
+    Ok(Prepared {
+        jpeg,
+        width: img.width(),
+        height: img.height(),
+        blank,
+    })
+}
+
+/// Number of colour components in a JPEG's frame header (1 grey, 3 colour, 4 CMYK); `None` if
+/// there is no frame header.
+pub fn jpeg_components(jpeg: &[u8]) -> Option<u8> {
+    let mut i = 2;
+    while i + 4 <= jpeg.len() {
+        if jpeg[i] != 0xff {
+            return None;
+        }
+        let marker = jpeg[i + 1];
+        if marker == 0xff {
+            i += 1;
+            continue;
+        }
+        let len = usize::from(u16::from_be_bytes([jpeg[i + 2], jpeg[i + 3]]));
+        // SOF0..SOF15 except DHT (C4), JPG (C8) and DAC (CC)
+        if (0xc0..=0xcf).contains(&marker) && !matches!(marker, 0xc4 | 0xc8 | 0xcc) {
+            return jpeg.get(i + 9).copied();
+        }
+        if marker == 0xda {
+            return None;
+        }
+        i += 2 + len;
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::Rgb;
+
+    fn colour_page() -> RgbImage {
+        // blue and red ink on white paper
+        RgbImage::from_fn(400, 300, |x, y| {
+            if (100..140).contains(&y) && (50..350).contains(&x) {
+                Rgb([30, 50, 200])
+            } else if (200..220).contains(&y) && (50..350).contains(&x) {
+                Rgb([200, 30, 30])
+            } else {
+                Rgb([250, 250, 248])
+            }
+        })
+    }
+
+    fn jpeg(img: &RgbImage) -> Vec<u8> {
+        let mut out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 92)
+            .encode_image(img)
+            .unwrap();
+        out
+    }
+
+    #[test]
+    fn grey_jpeg_has_one_component_same_size_and_luma() {
+        let src = colour_page();
+        let c = jpeg(&src);
+        assert_eq!(jpeg_components(&c), Some(3));
+        let g = gray_jpeg(&c).unwrap();
+        assert_eq!(jpeg_components(&g), Some(1));
+        let back = image::load_from_memory(&g).unwrap();
+        assert_eq!(back.color(), image::ColorType::L8);
+        let back = back.to_luma8();
+        assert_eq!(back.dimensions(), (400, 300));
+        let want = to_gray(&src);
+        for (x, y) in [(10, 10), (200, 120), (200, 210)] {
+            let (a, b) = (back.get_pixel(x, y).0[0], want.get_pixel(x, y).0[0]);
+            assert!(a.abs_diff(b) <= 6, "({x},{y}): {a} vs {b}");
+        }
+        // ink stays dark, paper stays light
+        assert!(back.get_pixel(200, 120).0[0] < 100);
+        assert!(back.get_pixel(10, 10).0[0] > 240);
+    }
+
+    #[test]
+    fn prepare_keeps_the_jpeg_unless_cut_or_grey() {
+        let c = jpeg(&colour_page());
+        let opt = Options {
+            dpi: 150,
+            crop: false,
+            gray: false,
+        };
+        let p = prepare(&c, opt).unwrap();
+        assert_eq!(
+            (p.jpeg, p.width, p.height, p.blank),
+            (None, 400, 300, false)
+        );
+        let p = prepare(&c, Options { gray: true, ..opt }).unwrap();
+        assert_eq!(jpeg_components(p.jpeg.as_deref().unwrap()), Some(1));
+        assert_eq!((p.width, p.height), (400, 300));
+    }
+
+    #[test]
+    fn prepare_flags_a_blank_page() {
+        let white = jpeg(&RgbImage::from_pixel(600, 800, Rgb([247, 247, 245])));
+        let p = prepare(
+            &white,
+            Options {
+                dpi: 150,
+                crop: true,
+                gray: true,
+            },
+        )
+        .unwrap();
+        assert!(p.blank);
+    }
+
+    #[test]
+    fn cut_and_grey_in_one_step() {
+        // a white card on the grey feeder with print: gets cut and turned grey
+        let img = RgbImage::from_fn(1304, 420, |x, y| {
+            let inside = (300..800).contains(&x) && (50..370).contains(&y);
+            let edge = inside && (!(302..=797).contains(&x) || !(52..=367).contains(&y));
+            let print = inside && (400..700).contains(&x) && (150..170).contains(&y);
+            let g = if edge {
+                185
+            } else if print {
+                40
+            } else if inside {
+                250
+            } else {
+                238
+            };
+            Rgb([g, g, g])
+        });
+        let p = prepare(
+            &jpeg(&img),
+            Options {
+                dpi: 150,
+                crop: true,
+                gray: true,
+            },
+        )
+        .unwrap();
+        assert!(
+            p.width.abs_diff(500) < 15 && p.height.abs_diff(320) < 15,
+            "{p:?}"
+        );
+        assert_eq!(jpeg_components(p.jpeg.as_deref().unwrap()), Some(1));
+        assert!(!p.blank);
+    }
+
+    #[test]
+    fn components_of_odd_data() {
+        assert_eq!(jpeg_components(&[0xff, 0xd8, 0xff, 0xe0]), None);
+        assert_eq!(jpeg_components(&[]), None);
+        assert_eq!(jpeg_components(&[0xff, 0xd8, 0x00, 0x00, 0x00, 0x00]), None);
+        assert!(gray_jpeg(&[0xff, 0xd8, 1]).is_err());
+    }
+}

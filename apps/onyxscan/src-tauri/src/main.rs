@@ -1,0 +1,847 @@
+//! Onyxscan for Windows: window, notification area and the scanner's button.
+//!
+//! All scanner work happens in `onyxscan-app`; this file only connects it to Tauri.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+#[cfg(feature = "fake")]
+mod dev;
+#[cfg(target_os = "linux")]
+mod tray_host;
+#[cfg(windows)]
+mod webview_check;
+
+use std::borrow::Cow;
+use std::net::Ipv4Addr;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use onyxscan_app::backup::{BackupInfo, ImportOutcome};
+use onyxscan_app::core::{
+    AppDirs, Connection, Core, PairOutcome, ScanResult, connection_message, save_order,
+};
+use onyxscan_app::scansnap_home;
+use onyxscan_app::settings::{AfterButton, Settings};
+use onyxscan_net::Trigger;
+use serde::Serialize;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+#[cfg(not(windows))]
+use tauri_plugin_autostart::ManagerExt as _;
+use tauri_plugin_dialog::DialogExt as _;
+
+/// Connection state as the windows show it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+struct StateView {
+    /// `connected`, `profile_missing`, `not_paired`, `not_selected`, `busy`, `not_found`,
+    /// `failed`, `searching`.
+    state: &'static str,
+    /// Short German text.
+    text: String,
+    /// A scan is running (from the window or the button).
+    scanning: bool,
+    /// The scanner is busy and ScanSnap Home runs on this PC (Windows only): the window offers
+    /// to end it.
+    scansnap_home: bool,
+    /// A button scan is being saved at once (text recognition can take a moment).
+    saving: bool,
+}
+
+/// What the small window after the Scan button shows.
+#[derive(Debug, Clone, Serialize)]
+struct QuickView {
+    result: ScanResult,
+    name: String,
+    folder: String,
+    /// Path of the saved PDF when the button is set to save directly.
+    saved: Option<String>,
+    /// Saving runs: closing the window then must not hand the pages to the main window.
+    #[serde(skip)]
+    saving: bool,
+}
+
+struct AppState {
+    core: Arc<Core>,
+    view: Mutex<StateView>,
+    quick: Mutex<Option<QuickView>>,
+}
+
+fn state_name(c: &Connection) -> &'static str {
+    match c {
+        Connection::Connected => "connected",
+        Connection::ProfileMissing => "profile_missing",
+        Connection::NotPaired => "not_paired",
+        Connection::NotSelected => "not_selected",
+        Connection::Busy => "busy",
+        Connection::NotFound => "not_found",
+        Connection::Failed(_) => "failed",
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// ScanSnap Home's folder; builds with the test scanner can point it at a dummy folder.
+fn scansnap_home_dir() -> PathBuf {
+    #[cfg(feature = "fake")]
+    if let Some(dir) = dev::scansnap_home_dir() {
+        return dir;
+    }
+    scansnap_home::default_dir()
+}
+
+/// Stores and announces a new connection state (only when it changed).
+fn publish(app: &AppHandle, c: &Connection, scanning: bool) {
+    let st = app.state::<AppState>();
+    let view = StateView {
+        state: state_name(c),
+        text: if scanning {
+            "scannt".into()
+        } else {
+            connection_message(c)
+        },
+        scanning,
+        saving: lock(&st.view).saving,
+        // only looked at while busy: a few ms for the process list
+        scansnap_home: *c == Connection::Busy
+            && !scansnap_home::running_in(&scansnap_home_dir()).is_empty(),
+    };
+    let mut cur = lock(&st.view);
+    if *cur != view {
+        *cur = view.clone();
+        drop(cur);
+        let _ = app.emit("scanner-state", view);
+    }
+}
+
+fn set_scanning(app: &AppHandle, scanning: bool) {
+    let st = app.state::<AppState>();
+    let mut v = lock(&st.view).clone();
+    v.scanning = scanning;
+    v.text = if scanning {
+        "scannt".into()
+    } else if v.state == "connected" {
+        "bereit".into()
+    } else {
+        v.text
+    };
+    *lock(&st.view) = v.clone();
+    let _ = app.emit("scanner-state", v);
+}
+
+/// Marks saving a button scan at once, for the status line.
+fn set_saving(app: &AppHandle, saving: bool) {
+    let st = app.state::<AppState>();
+    let mut v = lock(&st.view).clone();
+    v.saving = saving;
+    *lock(&st.view) = v.clone();
+    let _ = app.emit("scanner-state", v);
+}
+
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+/// Opens (or refreshes) the small window after a button scan.
+fn show_quick(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("quick") {
+        let _ = app.emit_to("quick", "quick-update", ());
+        let _ = w.show();
+        let _ = w.set_focus();
+        return;
+    }
+    let built = WebviewWindowBuilder::new(app, "quick", WebviewUrl::App("quick.html".into()))
+        .title("Onyxscan")
+        .inner_size(460.0, 540.0)
+        .resizable(false)
+        .always_on_top(true)
+        .center()
+        .theme(Some(tauri::Theme::Dark))
+        .background_color(tauri::window::Color(0, 0, 0, 255))
+        .build();
+    if let Ok(w) = built {
+        let handle = app.clone();
+        w.on_window_event(move |e| {
+            if let WindowEvent::Destroyed = e {
+                // Closed without a choice: nothing gets lost, the pages go to the main window.
+                let pending = lock(&handle.state::<AppState>().quick).take();
+                if let Some(q) = pending
+                    && q.saved.is_none()
+                    && !q.saving
+                    && !q.result.pages.is_empty()
+                {
+                    let _ = handle.emit_to("main", "pages-added", q.result);
+                    show_main(&handle);
+                }
+            }
+        });
+    }
+}
+
+/// The panel's Scan button was pressed: scan, then do what the settings say.
+async fn on_button(app: &AppHandle) {
+    let core = app.state::<AppState>().core.clone();
+    set_scanning(app, true);
+    let result = core.scan(Trigger::Button).await;
+    set_scanning(app, false);
+    let s = core.settings();
+    match s.after_button {
+        AfterButton::MainWindow => {
+            let _ = app.emit_to("main", "pages-added", result);
+            show_main(app);
+        }
+        AfterButton::SmallWindow | AfterButton::SaveDirectly => {
+            let mut saved = None;
+            let mut result = result;
+            if s.after_button == AfterButton::SaveDirectly
+                && result.error.is_none()
+                && !result.pages.is_empty()
+            {
+                // blank back sides stay out, as in the windows
+                let order = save_order(&result.pages, s.drop_blank);
+                set_saving(app, true);
+                let saved_to = core.save_pdf(&order, None).await;
+                set_saving(app, false);
+                match saved_to {
+                    Ok(path) => {
+                        let ids: Vec<u64> = result.pages.iter().map(|p| p.id).collect();
+                        core.discard(&ids);
+                        saved = Some(path.display().to_string());
+                    }
+                    Err(e) => result.error = Some(e),
+                }
+            }
+            let view = QuickView {
+                name: core.suggested_name(),
+                folder: s.folder.display().to_string(),
+                result,
+                saved,
+                saving: false,
+            };
+            // A second button scan while the small window is open: keep the earlier pages too.
+            {
+                let st = app.state::<AppState>();
+                let mut q = lock(&st.quick);
+                if let Some(old) = q.take()
+                    && old.saved.is_none()
+                {
+                    let _ = app.emit_to("main", "pages-added", old.result);
+                }
+                *q = Some(view);
+            }
+            show_quick(app);
+        }
+    }
+}
+
+/// Keeps the connection up and watches the Scan button.
+async fn watch(app: AppHandle) {
+    let core = app.state::<AppState>().core.clone();
+    loop {
+        let c = core.connect().await;
+        publish(&app, &c, false);
+        // with the profile missing the session stays and is polled, so a change on the panel
+        // (other user, profile written) is noticed at the next connect
+        if !matches!(c, Connection::Connected | Connection::ProfileMissing) {
+            let pause = if c == Connection::NotPaired { 2 } else { 4 };
+            tokio::time::sleep(Duration::from_secs(pause)).await;
+            continue;
+        }
+        loop {
+            match core.button_pressed().await {
+                Ok(true) => on_button(&app).await,
+                Ok(false) => tokio::time::sleep(onyxscan_net::DEFAULT_POLL).await,
+                Err(_) => break,
+            }
+        }
+    }
+}
+
+// ---- commands for the windows -------------------------------------------------------------
+
+#[tauri::command]
+fn status(st: State<'_, AppState>) -> StateView {
+    lock(&st.view).clone()
+}
+
+#[tauri::command]
+fn has_identity(st: State<'_, AppState>) -> bool {
+    st.core.has_identity()
+}
+
+#[tauri::command]
+async fn scan(app: AppHandle, st: State<'_, AppState>) -> Result<ScanResult, String> {
+    set_scanning(&app, true);
+    let r = st.core.scan(Trigger::Pc).await;
+    set_scanning(&app, false);
+    Ok(r)
+}
+
+#[tauri::command]
+async fn save_pdf(
+    st: State<'_, AppState>,
+    order: Vec<(u64, u16)>,
+    name: String,
+    folder: Option<String>,
+) -> Result<String, String> {
+    let saved = match folder.filter(|f| !f.trim().is_empty()) {
+        Some(f) => {
+            st.core
+                .save_pdf_in(&order, Some(&name), std::path::Path::new(&f))
+                .await
+        }
+        None => st.core.save_pdf(&order, Some(&name)).await,
+    };
+    saved.map(|p| p.display().to_string())
+}
+
+#[tauri::command]
+fn discard(st: State<'_, AppState>, ids: Vec<u64>) {
+    st.core.discard(&ids);
+}
+
+#[tauri::command]
+fn suggested_name(st: State<'_, AppState>) -> String {
+    st.core.suggested_name()
+}
+
+#[tauri::command]
+fn settings_get(st: State<'_, AppState>) -> Settings {
+    st.core.settings()
+}
+
+#[tauri::command]
+fn settings_set(app: AppHandle, st: State<'_, AppState>, settings: Settings) -> Result<(), String> {
+    let want = settings.autostart;
+    st.core.set_settings(settings)?;
+    set_autostart(&app, want)
+}
+
+/// Turns starting with the system on or off.
+fn set_autostart(app: &AppHandle, want: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    let auto = windows_autostart(app)?;
+    #[cfg(not(windows))]
+    let auto = app.autolaunch();
+    if auto.is_enabled().unwrap_or(false) != want {
+        let r = if want { auto.enable() } else { auto.disable() };
+        r.map_err(|e| format!("Autostart nicht geändert: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Windows: the autostart entry for the current user only. The plugin writes to the machine-wide
+/// Run key whenever Onyxscan has admin rights (seen in Windows Sandbox); that entry would start
+/// a per-user installation for every user and outlive the uninstaller, which removes only the
+/// current user's entry.
+#[cfg(windows)]
+fn windows_autostart(app: &AppHandle) -> Result<auto_launch::AutoLaunch, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("Autostart nicht geändert: {e}"))?;
+    auto_launch::AutoLaunchBuilder::new()
+        .set_app_name(&app.package_info().name)
+        .set_app_path(&exe.display().to_string())
+        .set_args(&[AUTOSTART_ARG])
+        .set_windows_enable_mode(auto_launch::WindowsEnableMode::CurrentUser)
+        .build()
+        .map_err(|e| format!("Autostart nicht geändert: {e}"))
+}
+
+/// Marks a start by the system's autostart: Onyxscan then waits in the notification area.
+const AUTOSTART_ARG: &str = "--autostart";
+
+#[tauri::command]
+fn scanner_ip(st: State<'_, AppState>) -> String {
+    st.core
+        .scanner_ip()
+        .map(|ip| ip.to_string())
+        .unwrap_or_default()
+}
+
+/// Sets (or clears, when empty) the scanner address and reconnects.
+#[tauri::command]
+async fn set_scanner_ip(st: State<'_, AppState>, ip: String) -> Result<(), String> {
+    let ip = ip.trim();
+    if ip.is_empty() {
+        st.core.clear_scanner_ip();
+    } else {
+        let ip: Ipv4Addr = ip
+            .parse()
+            .map_err(|_| format!("„{ip}“ ist keine IPv4-Adresse"))?;
+        st.core.set_scanner_ip(ip)?;
+    }
+    st.core.shutdown().await;
+    Ok(())
+}
+
+/// Drops the session and connects again; returns the result.
+#[tauri::command]
+async fn test_connection(app: AppHandle, st: State<'_, AppState>) -> Result<StateView, String> {
+    st.core.shutdown().await;
+    let c = st.core.connect().await;
+    publish(&app, &c, false);
+    Ok(lock(&st.view).clone())
+}
+
+/// Ends ScanSnap Home (only its programs in its own folder), then connects again; the scanner
+/// may take a few seconds to let go of ScanSnap Home's session.
+#[tauri::command]
+async fn end_scansnap_home(app: AppHandle, st: State<'_, AppState>) -> Result<StateView, String> {
+    let dir = scansnap_home_dir();
+    tauri::async_runtime::spawn_blocking(move || scansnap_home::end_in(&dir))
+        .await
+        .map_err(|e| e.to_string())??;
+    st.core.shutdown().await;
+    let mut c = st.core.connect().await;
+    for _ in 0..5 {
+        if c != Connection::Busy {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        c = st.core.connect().await;
+    }
+    publish(&app, &c, false);
+    Ok(lock(&st.view).clone())
+}
+
+#[tauri::command]
+async fn search(st: State<'_, AppState>) -> Result<Vec<String>, String> {
+    Ok(st
+        .core
+        .search()
+        .await
+        .iter()
+        .map(Ipv4Addr::to_string)
+        .collect())
+}
+
+#[tauri::command]
+async fn pair(st: State<'_, AppState>) -> Result<PairOutcome, String> {
+    st.core.pair().await
+}
+
+/// A path handed in by the test driver: only builds with the `fake` feature take it, because
+/// file dialogs cannot be clicked headless. Other builds always ask.
+fn test_path(path: Option<String>) -> Option<std::path::PathBuf> {
+    #[cfg(feature = "fake")]
+    {
+        path.filter(|p| !p.is_empty()).map(Into::into)
+    }
+    #[cfg(not(feature = "fake"))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// Asks where to store the backup (identity, settings, scanner address) and writes it.
+/// `None` if the dialog was cancelled.
+#[tauri::command]
+async fn backup_save(
+    app: AppHandle,
+    st: State<'_, AppState>,
+    path: Option<String>,
+) -> Result<Option<String>, String> {
+    let path = match test_path(path) {
+        Some(p) => p,
+        None => {
+            let picked = app
+                .dialog()
+                .file()
+                .set_title("Sichern")
+                .set_file_name("onyxscan-sicherung.json")
+                .add_filter("Onyxscan-Sicherung", &["json"])
+                .blocking_save_file();
+            let Some(file) = picked else { return Ok(None) };
+            file.into_path().map_err(|e| e.to_string())?
+        }
+    };
+    st.core.export_backup(&path)?;
+    Ok(Some(path.display().to_string()))
+}
+
+/// A backup file picked by the user and what importing it would do.
+#[derive(Serialize)]
+struct BackupPick {
+    path: String,
+    info: BackupInfo,
+}
+
+/// Asks for a backup (or an older identity file) and reads it. `None` if cancelled.
+#[tauri::command]
+async fn backup_pick(
+    app: AppHandle,
+    st: State<'_, AppState>,
+    path: Option<String>,
+) -> Result<Option<BackupPick>, String> {
+    let path = match test_path(path) {
+        Some(p) => p,
+        None => {
+            let picked = app
+                .dialog()
+                .file()
+                .set_title("Sicherung einspielen")
+                .add_filter("Onyxscan-Sicherung", &["json"])
+                .blocking_pick_file();
+            let Some(file) = picked else { return Ok(None) };
+            file.into_path().map_err(|e| e.to_string())?
+        }
+    };
+    let info = st.core.read_backup(&path)?;
+    Ok(Some(BackupPick {
+        path: path.display().to_string(),
+        info,
+    }))
+}
+
+/// Imports the picked backup; settings only with `replace_settings` (confirmed in the window).
+#[tauri::command]
+async fn backup_import(
+    app: AppHandle,
+    st: State<'_, AppState>,
+    path: String,
+    replace_settings: bool,
+) -> Result<ImportOutcome, String> {
+    let done = st
+        .core
+        .import_backup(std::path::Path::new(&path), replace_settings)?;
+    if done.settings_replaced {
+        set_autostart(&app, st.core.settings().autostart)?;
+    }
+    if done.scanner_set {
+        // connect again with the address from the backup
+        st.core.shutdown().await;
+    }
+    Ok(done)
+}
+
+/// Asks for a folder. `None` if cancelled.
+#[tauri::command]
+async fn pick_folder(app: AppHandle) -> Result<Option<String>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Ordner wählen")
+        .blocking_pick_folder();
+    Ok(picked
+        .and_then(|f| f.into_path().ok())
+        .map(|p| p.display().to_string()))
+}
+
+#[tauri::command]
+fn quick_get(st: State<'_, AppState>) -> Option<QuickView> {
+    lock(&st.quick).clone()
+}
+
+/// Saves the pages of the small window as one PDF (without blank pages, if so set).
+#[tauri::command]
+async fn quick_save(st: State<'_, AppState>, name: String) -> Result<String, String> {
+    let (order, ids) = {
+        let mut q = lock(&st.quick);
+        let Some(view) = q.as_mut() else {
+            return Err("Nichts zu speichern".into());
+        };
+        if view.saving {
+            return Err("Wird schon gespeichert".into());
+        }
+        view.saving = true;
+        let order = save_order(&view.result.pages, st.core.settings().drop_blank);
+        // blank pages left out are discarded with the rest
+        let ids: Vec<u64> = view.result.pages.iter().map(|p| p.id).collect();
+        (order, ids)
+    };
+    let saved = st.core.save_pdf(&order, Some(&name)).await;
+    let mut q = lock(&st.quick);
+    if let Some(view) = q.as_mut() {
+        view.saving = false;
+    }
+    let path = saved?;
+    st.core.discard(&ids);
+    let shown = path.display().to_string();
+    if let Some(view) = q.as_mut() {
+        view.saved = Some(shown.clone());
+    }
+    Ok(shown)
+}
+
+/// Hands the pages to the main window for checking.
+#[tauri::command]
+fn quick_review(app: AppHandle, st: State<'_, AppState>) {
+    let mut quick = lock(&st.quick);
+    if quick.as_ref().is_some_and(|q| q.saving) {
+        // saving runs: the pages end up in the PDF, the window stays
+        return;
+    }
+    if let Some(q) = quick.take()
+        && q.saved.is_none()
+    {
+        let _ = app.emit_to("main", "pages-added", q.result);
+    }
+    drop(quick);
+    show_main(&app);
+    if let Some(w) = app.get_webview_window("quick") {
+        let _ = w.close();
+    }
+}
+
+#[tauri::command]
+fn quick_discard(app: AppHandle, st: State<'_, AppState>) {
+    if let Some(q) = lock(&st.quick).take() {
+        let ids: Vec<u64> = q.result.pages.iter().map(|p| p.id).collect();
+        st.core.discard(&ids);
+    }
+    if let Some(w) = app.get_webview_window("quick") {
+        let _ = w.close();
+    }
+}
+
+#[tauri::command]
+fn quick_close(app: AppHandle, st: State<'_, AppState>) {
+    // after saving: nothing pending any more
+    let done = lock(&st.quick).as_ref().is_some_and(|q| q.saved.is_some());
+    if done {
+        lock(&st.quick).take();
+    }
+    if let Some(w) = app.get_webview_window("quick") {
+        let _ = w.close();
+    }
+}
+
+/// Opens a file or folder with the system's default program.
+fn open_path(path: &str) {
+    #[cfg(windows)]
+    let program = "explorer";
+    #[cfg(target_os = "macos")]
+    let program = "open";
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let program = "xdg-open";
+    let mut cmd = std::process::Command::new(program);
+    cmd.arg(path);
+    // Started from an AppImage, LD_LIBRARY_PATH points at the bundled libraries; the system's
+    // file manager or PDF viewer must load its own.
+    #[cfg(target_os = "linux")]
+    if let (Some(appdir), Some(paths)) = (
+        std::env::var_os("APPDIR"),
+        std::env::var_os("LD_LIBRARY_PATH"),
+    ) {
+        let own: Vec<_> = std::env::split_paths(&paths)
+            .filter(|p| !p.starts_with(&appdir))
+            .collect();
+        match std::env::join_paths(own) {
+            Ok(p) if !p.is_empty() => cmd.env("LD_LIBRARY_PATH", p),
+            _ => cmd.env_remove("LD_LIBRARY_PATH"),
+        };
+    }
+    let _ = cmd.spawn();
+}
+
+#[tauri::command]
+fn open_folder(path: String) {
+    open_path(&path);
+}
+
+#[tauri::command]
+fn open_file(path: String) {
+    open_path(&path);
+}
+
+/// Steers the built-in test scanner (only in builds with the `fake` feature).
+#[tauri::command]
+fn dev_fake(app: AppHandle, action: String, n: u32, text: String) -> Result<(), String> {
+    #[cfg(feature = "fake")]
+    if let Some(d) = app.try_state::<dev::Dev>() {
+        return dev::command(&d, &action, n, &text);
+    }
+    let _ = (app, action, n, text);
+    Err("Test-Scanner nicht aktiv".into())
+}
+
+async fn quit(app: AppHandle) {
+    let core = app.state::<AppState>().core.clone();
+    core.shutdown().await;
+    app.exit(0);
+}
+
+/// Whether the tray icon can be seen, so that a hidden main window can be found again.
+/// Always on Windows; on Linux only while a tray host runs (see [`tray_host`]).
+fn tray_visible(app: &AppHandle) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        app.try_state::<tray_host::TrayHost>()
+            .is_some_and(|h| h.present())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = app;
+        true
+    }
+}
+
+/// Sets up the tray icon. On Linux only with a session bus: without one, libayatana-appindicator
+/// would block the start for good, and no tray host could show the icon anyway.
+fn tray(app: &tauri::App) -> tauri::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        let host = tray_host::TrayHost::connect();
+        let has_bus = host.has_bus();
+        app.manage(host);
+        if !has_bus {
+            eprintln!("Onyxscan: kein Sitzungs-D-Bus, daher ohne Symbol im Infobereich");
+            return Ok(());
+        }
+    }
+
+    let open = MenuItem::with_id(app, "open", "Öffnen", true, None::<&str>)?;
+    let scan = MenuItem::with_id(app, "scan", "Scannen", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "Beenden", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &scan, &quit_item])?;
+    let mut b = TrayIconBuilder::with_id("main")
+        .tooltip("Onyxscan")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, ev| match ev.id.as_ref() {
+            "open" => show_main(app),
+            "scan" => {
+                show_main(app);
+                let _ = app.emit_to("main", "start-scan", ());
+            }
+            "quit" => {
+                let app = app.clone();
+                tauri::async_runtime::spawn(quit(app));
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, ev| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = ev
+            {
+                show_main(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        b = b.icon(icon.clone());
+    }
+    b.build(app)?;
+    Ok(())
+}
+
+/// Serves `http://page.localhost/<id>`: the JPEG of a scanned page.
+fn page_response(app: &AppHandle, path: &str) -> tauri::http::Response<Cow<'static, [u8]>> {
+    let id = path.trim_start_matches('/').parse::<u64>().ok();
+    let jpeg = id.and_then(|id| app.state::<AppState>().core.page_jpeg(id));
+    let b = tauri::http::Response::builder().header("Access-Control-Allow-Origin", "*");
+    match jpeg {
+        Some(data) => b
+            .header("Content-Type", "image/jpeg")
+            .header("Cache-Control", "max-age=31536000, immutable")
+            .body(Cow::Owned(data)),
+        None => b.status(404).body(Cow::Borrowed(&[][..])),
+    }
+    .unwrap_or_else(|_| tauri::http::Response::new(Cow::Borrowed(&[][..])))
+}
+
+fn main() {
+    // Without WebView2 Tauri would end silently with exit code 101.
+    #[cfg(windows)]
+    if !webview_check::ensure() {
+        std::process::exit(1);
+    }
+    let from_autostart = std::env::args().any(|a| a == AUTOSTART_ARG);
+    #[allow(unused_mut)]
+    let mut builder = tauri::Builder::default();
+    #[cfg(feature = "fake")]
+    let core = match dev::start() {
+        Some((ep, d)) => {
+            builder = builder.manage(d);
+            Arc::new(Core::with_endpoint(AppDirs::standard(), ep))
+        }
+        None => Arc::new(Core::new(AppDirs::standard())),
+    };
+    #[cfg(not(feature = "fake"))]
+    let core = Arc::new(Core::new(AppDirs::standard()));
+    builder
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main(app);
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .arg(AUTOSTART_ARG)
+                .build(),
+        )
+        .manage(AppState {
+            core: core.clone(),
+            view: Mutex::new(StateView {
+                state: "searching",
+                text: "sucht Scanner".into(),
+                scanning: false,
+                scansnap_home: false,
+                saving: false,
+            }),
+            quick: Mutex::new(None),
+        })
+        .register_uri_scheme_protocol("page", |ctx, req| {
+            page_response(ctx.app_handle(), req.uri().path())
+        })
+        .setup(move |app| {
+            tray(app)?;
+            if !from_autostart || !core.has_identity() {
+                show_main(app.handle());
+            }
+            tauri::async_runtime::spawn(watch(app.handle().clone()));
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event
+                && window.label() == "main"
+            {
+                // Closing keeps Onyxscan in the notification area for the Scan button.
+                api.prevent_close();
+                let _ = window.hide();
+                // Without a visible tray icon the hidden window could not be opened again:
+                // quit instead (Linux without a tray host).
+                if !tray_visible(window.app_handle()) {
+                    tauri::async_runtime::spawn(quit(window.app_handle().clone()));
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            status,
+            has_identity,
+            scan,
+            save_pdf,
+            discard,
+            suggested_name,
+            settings_get,
+            settings_set,
+            scanner_ip,
+            set_scanner_ip,
+            test_connection,
+            end_scansnap_home,
+            search,
+            pair,
+            backup_save,
+            backup_pick,
+            backup_import,
+            pick_folder,
+            quick_get,
+            quick_save,
+            quick_review,
+            quick_discard,
+            quick_close,
+            open_folder,
+            open_file,
+            dev_fake
+        ])
+        .run(tauri::generate_context!())
+        .unwrap_or_else(|e| eprintln!("Onyxscan konnte nicht starten: {e}"));
+}

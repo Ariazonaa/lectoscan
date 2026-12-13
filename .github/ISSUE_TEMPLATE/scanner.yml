@@ -1,0 +1,33 @@
+name: Support my scanner / Mein Scanner
+description: Help add support for another scanner model
+labels: [scanner-support]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks! See docs/scanners-scansnap-wifi.md for what to record. Captures contain your serial number, MAC/IP addresses and scans: post them only redacted, or send them privately to gh-contact@ariazonaa.net.
+  - type: input
+    id: model
+    attributes:
+      label: Scanner model
+      placeholder: e.g. ScanSnap iX1500
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware and ScanSnap Home versions
+  - type: dropdown
+    id: connection
+    attributes:
+      label: Connection
+      options: [Wi-Fi, USB, both]
+    validations:
+      required: true
+  - type: checkboxes
+    id: offer
+    attributes:
+      label: I can help with
+      options:
+        - label: a packet capture (redacted or by e-mail)
+        - label: testing development versions on my scanner

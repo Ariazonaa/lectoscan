@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Nach der Scan-Taste</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0;background:#000000}
+a{color:#d4d4d8}a:hover{color:#ffffff}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #2f6bff;outline-offset:2px}
+</style>
+</helmet>
+<div style="width: 460px; height: 520px; box-sizing: border-box; border-radius: 24px; overflow: hidden; display: flex; flex-direction: column; background: #0a0a0b; color: #f4f4f5; border: 1px solid #2a2a2e; font-family: Geist, 'Segoe UI Variable', 'Segoe UI', sans-serif; font-size: 15px; line-height: 1.4">
+<div style="padding: 16px 20px; background: #000000; color: #f4f4f5; display: flex; align-items: center; justify-content: space-between; gap: 12px">
+<strong style="font-family: Geist, 'Segoe UI Variable', 'Segoe UI', sans-serif; font-weight: 600; font-size: 20px">{{ head }}</strong>
+<span style="font-size: 14px; color: #a1a1aa">Profil Dokument</span>
+</div>
+<sc-if value="{{ open }}" hint-placeholder-val="{{ true }}">
+<div style="flex: 1; padding: 20px; display: flex; flex-direction: column; gap: 18px">
+<div aria-hidden="true" style="padding: 16px; background: #000000; border-radius: 26px; display: flex; gap: 14px; justify-content: center">
+<div style="width: 78px; height: 110px; border-radius: 4px; background: #fafafa; box-shadow: 0 3px 0 #2a2a2e"></div>
+<div style="width: 78px; height: 110px; border-radius: 4px; background: #fafafa; box-shadow: 0 3px 0 #2a2a2e"></div>
+<div style="width: 78px; height: 110px; border-radius: 4px; background: #fafafa; box-shadow: 0 3px 0 #2a2a2e"></div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<label for="schnellname" style="font-weight: 600; font-size: 14px">Name</label>
+<input id="schnellname" type="text" value="{{ name }}" onChange="{{ setName }}" style="box-sizing: border-box; width: 100%; min-height: 46px; padding: 0 12px; border: 1px solid #2a2a2e; border-radius: 14px; background: #000000; color: #f4f4f5; font-family: inherit; font-size: 16px">
+</div>
+<div style="font-size: 14px; color: #a1a1aa">Ziel: D:\Scans\Rechnungen (Beispiel). 1 leere Seite weggelassen.</div>
+<div style="margin-top: auto; display: flex; flex-direction: column; gap: 10px">
+<button type="button" onClick="{{ save }}" style="min-height: 52px; border: 0; border-radius: 26px; background: #ffffff; color: #000000; font-family: inherit; font-weight: 600; font-size: 17px; cursor: pointer">Speichern</button>
+<div style="display: flex; justify-content: space-between; gap: 12px">
+<a href="Main.dc.html" style="min-height: 44px; display: flex; align-items: center">Seiten prüfen</a>
+<button type="button" onClick="{{ drop }}" style="min-height: 44px; padding: 0; border: 0; background: transparent; color: #f87171; font: inherit; text-decoration: underline; cursor: pointer">Verwerfen</button>
+</div>
+</div>
+</div>
+</sc-if>
+<sc-if value="{{ done }}" hint-placeholder-val="{{ false }}">
+<div style="flex: 1; padding: 20px; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 16px">
+<div style="font-size: 16px; overflow-wrap: anywhere">{{ doneText }}</div>
+<button type="button" onClick="{{ again }}" style="min-height: 48px; padding: 0 20px; border: 1px solid #3f3f46; border-radius: 26px; background: transparent; color: #f4f4f5; font-family: inherit; font-weight: 600; font-size: 16px; cursor: pointer">{{ againLabel }}</button>
+</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":460,"height":520}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { mode: 'open', name: '2026-12-01 Rechnung Strom' };
+  }
+  renderVals() {
+    const s = this.state;
+    const heads = { open: '3 Seiten gescannt', saved: 'Gespeichert', dropped: 'Verworfen' };
+    return {
+      head: heads[s.mode],
+      open: s.mode === 'open',
+      done: s.mode !== 'open',
+      name: s.name,
+      setName: (e) => this.setState({ name: e.target.value }),
+      save: () => this.setState({ mode: 'saved' }),
+      drop: () => this.setState({ mode: 'dropped' }),
+      again: () => this.setState({ mode: 'open' }),
+      againLabel: s.mode === 'dropped' ? 'Wiederherstellen' : 'Nochmal ändern',
+      doneText: s.mode === 'dropped' ? 'Der Scan wurde nicht gespeichert.' : 'D:\\Scans\\Rechnungen\\' + s.name + '.pdf'
+    };
+  }
+}
+</script>
+</body>
+</html>

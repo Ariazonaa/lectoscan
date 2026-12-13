@@ -1,0 +1,503 @@
+//! Telling blank pages apart: typically the empty back sides of a duplex scan.
+//!
+//! A real blank back is not white: the paper is shaded where it was folded or crumpled, creases
+//! and the trailing paper edge show as dark lines, print from the front shines through faintly,
+//! and stamp ink may have soaked through as a few dots. Real content, even one short line of
+//! text, has dark marks of its own. So the page is shrunk to about 150 dpi, every pixel is
+//! compared with the paper around it, and the dark marks are collected. Long thin marks (creases,
+//! paper edges, a card's outline) and faint marks (shine-through, shading) do not count. The
+//! page is blank when the remaining dark marks cover less than [`MAX_INK_MM2`]: a short line of
+//! 8 pt text covers about 9 mm², a lone page number 2–4 mm², stamp dots soaked through 2–3 mm².
+//! Large dark areas (a photo, dark paper) always count: there the "paper around" is dark too.
+
+use image::RgbImage;
+
+use crate::page::PageError;
+
+/// Resolution the page is looked at.
+const WORK_DPI: f32 = 150.0;
+/// A pixel this much darker than the paper around it (0..255) belongs to a mark…
+const MARK: f32 = 50.0;
+/// …and a mark counts as ink only if its darkest pixel is at least this much darker: black
+/// print reaches 180–220, mid-grey print (grey value 110) about 140; creases on crumpled paper
+/// stayed below 115, shine-through below 50. Lighter grey print alone is not seen.
+const DARK: f32 = 135.0;
+/// Marks at least this long…
+const LINE_MM: f32 = 15.0;
+/// …and thinner than this on average are lines (paper edges, long creases), not content. A
+/// trailing paper edge measured 0.9 mm.
+const LINE_THICK_MM: f32 = 1.2;
+/// Shorter marks from this length on…
+const SLIVER_MM: f32 = 5.0;
+/// …count as lines when thinner than this: pieces of creases measured 0.15–0.3 mm, a letter
+/// of 8 pt text about 0.5 mm, words written by hand more.
+const SLIVER_THICK_MM: f32 = 0.4;
+/// Where the paper around itself is darker than this (0..255), the page has a picture or dark
+/// paper: white paper measured 240–253, the feeder 238.
+const DARK_PAPER: f32 = 170.0;
+/// Marks within this distance of the image border are ignored (edge of the scan area).
+const BORDER_MM: f32 = 2.0;
+/// The paper around a pixel: the lightest value within this window…
+const PAPER_MM: f32 = 2.5;
+/// …averaged over this window.
+const SMOOTH_MM: f32 = 5.2;
+/// A page is blank when its ink covers less than this.
+pub const MAX_INK_MM2: f32 = 5.0;
+
+/// What was found on a page, in mm² of paper.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ink {
+    /// Dark marks that count as content.
+    pub content: f32,
+    /// Long thin marks: creases, paper edges.
+    pub lines: f32,
+    /// Marks that never get dark: shine-through, shading.
+    pub faint: f32,
+    /// Dark areas (pictures, dark paper); they count as content.
+    pub dark: f32,
+}
+
+impl Ink {
+    /// Whether the page counts as blank.
+    pub fn is_blank(&self) -> bool {
+        self.content + self.dark < MAX_INK_MM2
+    }
+}
+
+/// Whether a scanned page is blank (see the module notes). `dpi` is the scan resolution.
+pub fn is_blank(img: &RgbImage, dpi: u16) -> bool {
+    ink(img, dpi).is_blank()
+}
+
+/// [`is_blank`] for a JPEG.
+pub fn is_blank_jpeg(jpeg: &[u8], dpi: u16) -> Result<bool, PageError> {
+    Ok(is_blank(&crate::page::decode(jpeg)?, dpi))
+}
+
+/// Measures the marks on a page.
+pub fn ink(img: &RgbImage, dpi: u16) -> Ink {
+    let f = (f32::from(dpi.max(1)) / WORK_DPI).round().max(1.0) as u32;
+    let px_mm = f32::from(dpi.max(1)) / f as f32 / 25.4;
+    let (w, h) = ((img.width() / f) as usize, (img.height() / f) as usize);
+    if w < 3 || h < 3 {
+        return Ink {
+            content: 0.0,
+            lines: 0.0,
+            faint: 0.0,
+            dark: 0.0,
+        };
+    }
+    let small = shrink(img, f, w, h);
+    let paper = box_mean(
+        &max_filter(&small, w, h, odd(PAPER_MM * px_mm)),
+        w,
+        h,
+        odd(SMOOTH_MM * px_mm),
+    );
+    let diff: Vec<f32> = paper.iter().zip(&small).map(|(p, s)| p - s).collect();
+
+    let border = (BORDER_MM * px_mm).round() as usize;
+    let mm2 = px_mm * px_mm;
+    let mut out = Ink {
+        content: 0.0,
+        lines: 0.0,
+        faint: 0.0,
+        dark: 0.0,
+    };
+    let dark_px = (border..h.saturating_sub(border))
+        .flat_map(|y| (border..w.saturating_sub(border)).map(move |x| y * w + x))
+        .filter(|&i| paper[i] < DARK_PAPER)
+        .count();
+    out.dark = dark_px as f32 / mm2;
+    for m in marks(&diff, w, h) {
+        if m.x0 < border || m.y0 < border || m.x1 + border >= w || m.y1 + border >= h {
+            continue;
+        }
+        let (mw, mh) = ((m.x1 - m.x0 + 1) as f32, (m.y1 - m.y0 + 1) as f32);
+        let area = m.area as f32 / mm2;
+        let (long, thick) = (mw.max(mh), m.area as f32 / (mw + mh));
+        if (long >= LINE_MM * px_mm && thick < LINE_THICK_MM * px_mm)
+            || (long >= SLIVER_MM * px_mm && thick < SLIVER_THICK_MM * px_mm)
+        {
+            out.lines += area;
+        } else if m.peak < DARK {
+            out.faint += area;
+        } else {
+            out.content += area;
+        }
+    }
+    out
+}
+
+/// Grey values (darkest of the three channels, so coloured ink counts like black) averaged over
+/// `f` × `f` blocks.
+fn shrink(img: &RgbImage, f: u32, w: usize, h: usize) -> Vec<f32> {
+    let mut out = vec![0.0f32; w * h];
+    let n = (f * f) as f32;
+    for (y, row) in out.chunks_mut(w).enumerate() {
+        for (x, v) in row.iter_mut().enumerate() {
+            let mut sum = 0u32;
+            for dy in 0..f {
+                for dx in 0..f {
+                    let p = img.get_pixel(x as u32 * f + dx, y as u32 * f + dy).0;
+                    sum += u32::from(p[0].min(p[1]).min(p[2]));
+                }
+            }
+            *v = sum as f32 / n;
+        }
+    }
+    out
+}
+
+/// Nearest odd window size, at least 3.
+fn odd(v: f32) -> usize {
+    let n = v.round().max(3.0) as usize;
+    n | 1
+}
+
+/// Largest value within a `k` × `k` window (shrunk at the borders).
+fn max_filter(src: &[f32], w: usize, h: usize, k: usize) -> Vec<f32> {
+    let r = k / 2;
+    let mut tmp = vec![0.0f32; w * h];
+    for y in 0..h {
+        let row = &src[y * w..(y + 1) * w];
+        for x in 0..w {
+            let (a, b) = (x.saturating_sub(r), (x + r).min(w - 1));
+            tmp[y * w + x] = row[a..=b].iter().copied().fold(f32::MIN, f32::max);
+        }
+    }
+    let mut out = vec![0.0f32; w * h];
+    for x in 0..w {
+        for y in 0..h {
+            let (a, b) = (y.saturating_sub(r), (y + r).min(h - 1));
+            out[y * w + x] = (a..=b).map(|yy| tmp[yy * w + x]).fold(f32::MIN, f32::max);
+        }
+    }
+    out
+}
+
+/// Mean within a `k` × `k` window (shrunk at the borders).
+fn box_mean(src: &[f32], w: usize, h: usize, k: usize) -> Vec<f32> {
+    let r = k / 2;
+    let mut tmp = vec![0.0f32; w * h];
+    let mut prefix = vec![0.0f64; w.max(h) + 1];
+    for y in 0..h {
+        for x in 0..w {
+            prefix[x + 1] = prefix[x] + f64::from(src[y * w + x]);
+        }
+        for x in 0..w {
+            let (a, b) = (x.saturating_sub(r), (x + r).min(w - 1));
+            tmp[y * w + x] = ((prefix[b + 1] - prefix[a]) / (b - a + 1) as f64) as f32;
+        }
+    }
+    let mut out = vec![0.0f32; w * h];
+    for x in 0..w {
+        for y in 0..h {
+            prefix[y + 1] = prefix[y] + f64::from(tmp[y * w + x]);
+        }
+        for y in 0..h {
+            let (a, b) = (y.saturating_sub(r), (y + r).min(h - 1));
+            out[y * w + x] = ((prefix[b + 1] - prefix[a]) / (b - a + 1) as f64) as f32;
+        }
+    }
+    out
+}
+
+/// A connected group of mark pixels.
+struct Mark {
+    area: usize,
+    x0: usize,
+    y0: usize,
+    x1: usize,
+    y1: usize,
+    /// Largest darkness of its pixels.
+    peak: f32,
+}
+
+/// Groups the pixels darker than [`MARK`] into 8-connected marks.
+fn marks(diff: &[f32], w: usize, h: usize) -> Vec<Mark> {
+    let mut seen = vec![false; w * h];
+    let mut out = Vec::new();
+    let mut stack = Vec::new();
+    for start in 0..w * h {
+        if seen[start] || diff[start] < MARK {
+            continue;
+        }
+        seen[start] = true;
+        stack.push(start);
+        let mut m = Mark {
+            area: 0,
+            x0: usize::MAX,
+            y0: usize::MAX,
+            x1: 0,
+            y1: 0,
+            peak: 0.0,
+        };
+        while let Some(i) = stack.pop() {
+            let (x, y) = (i % w, i / w);
+            m.area += 1;
+            m.x0 = m.x0.min(x);
+            m.x1 = m.x1.max(x);
+            m.y0 = m.y0.min(y);
+            m.y1 = m.y1.max(y);
+            m.peak = m.peak.max(diff[i]);
+            for ny in y.saturating_sub(1)..=(y + 1).min(h - 1) {
+                for nx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
+                    let j = ny * w + nx;
+                    if !seen[j] && diff[j] >= MARK {
+                        seen[j] = true;
+                        stack.push(j);
+                    }
+                }
+            }
+        }
+        out.push(m);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::Rgb;
+
+    /// A synthetic scan drawn in millimetres.
+    struct Scan {
+        dpi: u16,
+        img: RgbImage,
+    }
+
+    impl Scan {
+        /// Paper that is not quite white: soft shading like a crumpled sheet and sensor noise.
+        fn paper(dpi: u16, w_mm: f32, h_mm: f32) -> Scan {
+            let k = f32::from(dpi) / 25.4;
+            let (w, h) = ((w_mm * k) as u32, (h_mm * k) as u32);
+            let mut seed = 12345u32;
+            let img = RgbImage::from_fn(w, h, |x, y| {
+                let (u, v) = (x as f32 / k, y as f32 / k);
+                let shade =
+                    6.0 * (u / 23.0).sin() * (v / 31.0).cos() + 4.0 * ((u + v) / 17.0).sin();
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                let noise = ((seed >> 16) % 9) as f32 - 4.0;
+                let g = (244.0 + shade + noise).clamp(0.0, 255.0) as u8;
+                Rgb([g, g, g.saturating_add(3)])
+            });
+            Scan { dpi, img }
+        }
+
+        /// Darkens pixels inside the shape by `dark` (towards `tint` when given).
+        fn paint(&mut self, dark: u8, tint: Option<[u8; 3]>, inside: impl Fn(f32, f32) -> bool) {
+            let k = f32::from(self.dpi) / 25.4;
+            for (x, y, p) in self.img.enumerate_pixels_mut() {
+                if inside(x as f32 / k, y as f32 / k) {
+                    let t = tint.unwrap_or([0, 0, 0]);
+                    for c in 0..3 {
+                        let from = f32::from(p.0[c]);
+                        let to = f32::from(t[c]);
+                        let a = f32::from(dark) / 255.0;
+                        p.0[c] = (from + (to - from) * a) as u8;
+                    }
+                }
+            }
+        }
+
+        fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, dark: u8) {
+            self.paint(dark, None, |u, v| {
+                u >= x && u < x + w && v >= y && v < y + h
+            });
+        }
+
+        /// A line from (x0, y0) to (x1, y1), `t` mm thick.
+        fn line(&mut self, (x0, y0): (f32, f32), (x1, y1): (f32, f32), t: f32, dark: u8) {
+            let (dx, dy) = (x1 - x0, y1 - y0);
+            let len2 = dx * dx + dy * dy;
+            self.paint(dark, None, |u, v| {
+                let s = (((u - x0) * dx + (v - y0) * dy) / len2).clamp(0.0, 1.0);
+                let (px, py) = (x0 + s * dx - u, y0 + s * dy - v);
+                px * px + py * py <= t * t / 4.0
+            });
+        }
+
+        /// A row of letter-like shapes (an outlined box with a stem), `size` mm tall, from x.
+        fn text(
+            &mut self,
+            x: f32,
+            y: f32,
+            size: f32,
+            letters: usize,
+            dark: u8,
+            tint: Option<[u8; 3]>,
+        ) {
+            let stroke = size * 0.13;
+            let wid = size * 0.6;
+            self.paint(dark, tint, |u, v| {
+                if v < y || v >= y + size || u < x {
+                    return false;
+                }
+                let i = ((u - x) / (wid * 1.35)) as usize;
+                let lx = (u - x) - i as f32 * wid * 1.35;
+                if i >= letters || lx >= wid {
+                    return false;
+                }
+                let ly = v - y;
+                let bowl = ly > size * 0.35
+                    && (lx < stroke
+                        || lx > wid - stroke
+                        || ly < size * 0.35 + stroke
+                        || ly > size - stroke);
+                let stem = i.is_multiple_of(3) && lx < stroke;
+                bowl || stem
+            });
+        }
+
+        /// Creases of a folded and crumpled sheet and the dark trailing edge of the paper
+        /// (darkness as measured on a real crumpled back: creases 65–115, edge 170).
+        fn crumple(&mut self, w: f32, h: f32) {
+            self.line((5.0, h * 0.33), (w - 5.0, h * 0.335), 0.3, 95);
+            self.line((5.0, h * 0.66), (w - 5.0, h * 0.655), 0.3, 95);
+            for i in 0..8 {
+                let x = 12.0 + i as f32 * (w - 30.0) / 8.0;
+                let y = 20.0 + (i * 37 % 11) as f32 * (h - 40.0) / 11.0;
+                self.line((x, y), (x + 9.0, y + 2.5), 0.2, 85);
+            }
+            self.line((4.0, h - 9.0), (w - 4.0, h - 8.5), 0.9, 165);
+        }
+
+        fn jpeg(&self) -> Vec<u8> {
+            let mut out = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 88)
+                .encode_image(&self.img)
+                .unwrap();
+            out
+        }
+
+        fn ink(&self) -> Ink {
+            let back = crate::page::decode(&self.jpeg()).unwrap();
+            ink(&back, self.dpi)
+        }
+    }
+
+    /// An A5 back side at 150 dpi with creases, shading and the paper edge.
+    fn crumpled_back(dpi: u16) -> Scan {
+        let mut s = Scan::paper(dpi, 148.0, 210.0);
+        s.crumple(148.0, 210.0);
+        s
+    }
+
+    #[test]
+    fn shaded_crumpled_paper_with_creases_and_edge_is_blank() {
+        for dpi in [150, 300] {
+            let i = crumpled_back(dpi).ink();
+            assert!(i.is_blank(), "{dpi} dpi: {i:?}");
+            assert!(i.lines > 10.0, "creases and edge are seen as lines: {i:?}");
+        }
+    }
+
+    #[test]
+    fn stamp_ink_soaked_through_and_faint_shine_through_are_blank() {
+        let mut s = crumpled_back(150);
+        // the stamp on the front: dots soaked through, its text only faintly and mirrored
+        for i in 0..8 {
+            let y = 150.0 + i as f32 * 2.2;
+            s.paint(170, Some([20, 40, 200]), |u, v| {
+                (u - 40.0).powi(2) + (v - y).powi(2) < 0.09
+            });
+        }
+        s.text(45.0, 165.0, 4.0, 10, 40, Some([40, 60, 220]));
+        s.text(45.0, 158.0, 3.0, 8, 35, Some([220, 30, 30]));
+        let i = s.ink();
+        assert!(i.is_blank(), "{i:?}");
+    }
+
+    #[test]
+    fn faint_shine_through_of_a_full_page_is_blank() {
+        let mut s = crumpled_back(150);
+        for row in 0..30 {
+            s.text(15.0, 20.0 + row as f32 * 5.5, 2.6, 40, 45, None);
+        }
+        let i = s.ink();
+        assert!(i.is_blank(), "{i:?}");
+        assert!(i.faint > 50.0, "{i:?}");
+    }
+
+    #[test]
+    fn one_short_line_of_text_is_not_blank() {
+        for dpi in [150, 300, 600] {
+            // A6 keeps the 600 dpi image small
+            let mut s = Scan::paper(dpi, 105.0, 148.0);
+            s.crumple(105.0, 148.0);
+            s.text(60.0, 130.0, 2.0, 7, 230, None);
+            let i = s.ink();
+            assert!(!i.is_blank(), "{dpi} dpi: {i:?}");
+        }
+    }
+
+    #[test]
+    fn a_short_line_in_grey_or_coloured_print_is_not_blank() {
+        let mut s = crumpled_back(150);
+        s.text(20.0, 100.0, 2.2, 8, 150, None);
+        assert!(!s.ink().is_blank(), "{:?}", s.ink());
+        let mut s = crumpled_back(150);
+        s.text(20.0, 100.0, 2.2, 8, 230, Some([30, 60, 230]));
+        assert!(!s.ink().is_blank(), "{:?}", s.ink());
+    }
+
+    #[test]
+    fn a_stamp_printed_on_this_side_is_content() {
+        let mut s = crumpled_back(150);
+        s.rect(40.0, 150.0, 40.0, 0.5, 200);
+        s.rect(40.0, 165.0, 40.0, 0.5, 200);
+        s.text(45.0, 156.0, 4.0, 9, 200, Some([30, 50, 200]));
+        assert!(!s.ink().is_blank(), "{:?}", s.ink());
+    }
+
+    #[test]
+    fn a_printed_page_is_not_blank() {
+        let mut s = crumpled_back(150);
+        for row in 0..25 {
+            s.text(15.0, 20.0 + row as f32 * 6.5, 2.6, 38, 220, None);
+        }
+        assert!(s.ink().content > 500.0, "{:?}", s.ink());
+    }
+
+    #[test]
+    fn an_uncropped_blank_card_on_the_feeder_is_blank() {
+        // feeder background with a white card whose edge shows as a thin grey outline
+        let mut s = Scan::paper(300, 221.0, 75.0);
+        s.paint(255, Some([238, 238, 238]), |u, v| {
+            !(60.0..=145.0).contains(&u) || !(10.0..=65.0).contains(&v)
+        });
+        for (a, b) in [
+            ((60.0, 10.0), (145.0, 10.0)),
+            ((145.0, 10.0), (145.0, 65.0)),
+            ((145.0, 65.0), (60.0, 65.0)),
+            ((60.0, 65.0), (60.0, 10.0)),
+        ] {
+            s.line(a, b, 0.25, 90);
+        }
+        let i = s.ink();
+        assert!(i.is_blank(), "{i:?}");
+    }
+
+    #[test]
+    fn a_dark_smooth_picture_is_not_blank() {
+        let mut s = Scan::paper(150, 148.0, 210.0);
+        s.paint(255, None, |u, v| {
+            (20.0..120.0).contains(&u)
+                && (30.0..110.0).contains(&v)
+                && ((u + v) as u32).is_multiple_of(2)
+        });
+        s.paint(200, Some([60, 70, 90]), |u, v| {
+            (20.0..120.0).contains(&u) && (30.0..110.0).contains(&v)
+        });
+        let i = s.ink();
+        assert!(!i.is_blank(), "{i:?}");
+        assert!(i.dark > 1000.0, "{i:?}");
+    }
+
+    #[test]
+    fn tiny_images_are_blank_and_broken_jpegs_an_error() {
+        assert!(is_blank(&RgbImage::new(2, 2), 300));
+        assert!(is_blank_jpeg(&[0xff, 0xd8, 1, 2], 300).is_err());
+    }
+}

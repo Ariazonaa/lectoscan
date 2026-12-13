@@ -1,0 +1,542 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use onyxscan_app::core::{AppDirs, Connection, Core, save_order};
+use onyxscan_net::Trigger;
+use onyxscan_net::fake::{FakeHandle, FakeScanner};
+
+const IDENTITY: &str = r#"{
+  "host_id": "1122334455667788",
+  "host_mac": "020000000001",
+  "host_port": 55265,
+  "json_calls": [
+    {"sub": "0x0410", "request": {"current_user_id": "user-1"}},
+    {"sub": "0x0610", "request": {"prof_id": "prof-1"}}
+  ]
+}"#;
+
+fn temp(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("onyxscan-core-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// A core talking to a fake scanner, with an identity and an output folder in a temp dir.
+async fn setup(name: &str, with_identity: bool) -> (Arc<Core>, FakeHandle, PathBuf) {
+    let dir = temp(name);
+    if with_identity {
+        std::fs::write(dir.join("identity.json"), IDENTITY).unwrap();
+    }
+    let (ep, h) = FakeScanner::start().await;
+    let core = Arc::new(Core::with_endpoint(AppDirs { base: dir.clone() }, ep));
+    let mut s = core.settings();
+    s.folder = dir.join("out");
+    core.set_settings(s).unwrap();
+    (core, h, dir)
+}
+
+#[tokio::test]
+async fn connect_scan_and_save_in_chosen_order_and_rotation() {
+    let (core, _h, dir) = setup("save", true).await;
+    assert_eq!(core.connect().await, Connection::Connected);
+    let r = core.scan(Trigger::Pc).await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    assert_eq!(r.pages.len(), 2);
+    let jpeg = core.page_jpeg(r.pages[0].id).unwrap();
+    assert_eq!(&jpeg[..2], &[0xff, 0xd8]);
+    assert_eq!(r.pages[0].side, "front");
+    assert_eq!(r.pages[1].side, "back");
+    let (front, back) = (r.pages[0].id, r.pages[1].id);
+    let path = core
+        .save_pdf(&[(back, 90), (front, 0)], Some("Test"))
+        .await
+        .unwrap();
+    assert_eq!(path, dir.join("out").join("Test.pdf"));
+    let pdf = std::fs::read(&path).unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(pdf.starts_with(b"%PDF-"));
+    assert!(text.contains("/Count 2"));
+    assert!(text.contains("/Rotate 90"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn saving_twice_never_overwrites() {
+    let (core, _h, dir) = setup("twice", true).await;
+    core.connect().await;
+    let r = core.scan(Trigger::Pc).await;
+    let order = [(r.pages[0].id, 0)];
+    let a = core.save_pdf(&order, Some("Gleich")).await.unwrap();
+    let b = core.save_pdf(&order, Some("Gleich")).await.unwrap();
+    assert_ne!(a, b);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_second_scan_while_one_runs_is_refused() {
+    let (core, h, dir) = setup("lock", true).await;
+    core.connect().await;
+    h.stall_on(0xE0);
+    let c2 = core.clone();
+    let running = tokio::spawn(async move { c2.scan(Trigger::Pc).await });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let second = core.scan(Trigger::Pc).await;
+    assert_eq!(second.error.as_deref(), Some("Scan läuft bereits"));
+    assert!(
+        core.button_pressed().await.is_ok_and(|b| !b),
+        "button poll skips while scanning"
+    );
+    running.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn without_identity_the_app_asks_for_pairing() {
+    let (core, _h, dir) = setup("noid", false).await;
+    assert!(!core.has_identity());
+    assert_eq!(core.connect().await, Connection::NotPaired);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn not_selected_on_the_panel_is_reported() {
+    let (core, h, dir) = setup("notsel", true).await;
+    h.not_selected();
+    assert_eq!(core.connect().await, Connection::NotSelected);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn unwritable_folder_keeps_the_pages() {
+    let (core, _h, dir) = setup("unwritable", true).await;
+    core.connect().await;
+    let r = core.scan(Trigger::Pc).await;
+    std::fs::write(dir.join("blocker"), b"file, not a folder").unwrap();
+    let mut s = core.settings();
+    s.folder = dir.join("blocker").join("sub");
+    core.set_settings(s.clone()).unwrap();
+    let order = [(r.pages[0].id, 0)];
+    assert!(core.save_pdf(&order, Some("x")).await.is_err());
+    s.folder = dir.join("ok");
+    core.set_settings(s).unwrap();
+    assert!(
+        core.save_pdf(&order, Some("x")).await.is_ok(),
+        "pages still there"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn button_press_is_seen() {
+    let (core, h, dir) = setup("button", true).await;
+    core.connect().await;
+    assert!(!core.button_pressed().await.unwrap());
+    h.button_after(Duration::ZERO);
+    assert!(core.button_pressed().await.unwrap());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn jam_on_second_sheet_keeps_the_first() {
+    let (core, h, dir) = setup("jam", true).await;
+    core.connect().await;
+    h.pages(2);
+    h.jam_on_sheet(2);
+    let r = core.scan(Trigger::Pc).await;
+    assert_eq!(r.pages.len(), 2);
+    assert!(
+        r.error.as_deref().is_some_and(|e| e.contains("Papierstau")),
+        "{:?}",
+        r.error
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn pair_list(selected: &str) -> serde_json::Value {
+    serde_json::json!({"conn_user":{"select":{"id":selected,"kind":1},"users":[
+        {"app_ver":1,"host_id":"aaaaaaaaaaaaaaaa","name":"PC-A"}]},
+        "profiles":[{"prof_id":"p1","prof_name":"Dokument","user_id":"ua","disp_order":1,
+            "scan_info":[{"color_mode":"auto"}]}],"version":3})
+}
+
+#[tokio::test]
+async fn pairing_creates_identity_and_backup_then_writes_the_profile() {
+    let (core, h, dir) = setup("pair", false).await;
+    h.initial_list(pair_list("aaaaaaaaaaaaaaaa"));
+    let first = core.pair().await.unwrap();
+    assert!(!first.profile_written, "not selected yet");
+    assert!(core.has_identity());
+    let id = std::fs::read_to_string(dir.join("identity.json")).unwrap();
+    assert_eq!(std::fs::read_dir(dir.join("backups")).unwrap().count(), 1);
+    let host: serde_json::Value = serde_json::from_str(&id).unwrap();
+    h.select_host(host["host_id"].as_str().unwrap());
+    let second = core.pair().await.unwrap();
+    assert!(second.profile_written);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("identity.json")).unwrap(),
+        id,
+        "identity kept"
+    );
+    assert_eq!(core.connect().await, Connection::Connected);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A scan like the iX1600's: grey feeder 2608 x 840, a white card 1004 x 650 turned 1.5 degrees
+/// with a thin shadow outline and some dark print.
+fn card_scan() -> Vec<u8> {
+    use image::{Rgb, RgbImage};
+    let (c, s) = (1.5f32.to_radians().cos(), 1.5f32.to_radians().sin());
+    let img = RgbImage::from_fn(2608, 840, |x, y| {
+        let (dx, dy) = (x as f32 - 1400.0, y as f32 - 420.0);
+        let (u, v) = (dx * c + dy * s, -dx * s + dy * c);
+        let inside = u.abs() <= 502.0 && v.abs() <= 325.0;
+        let edge = inside && (502.0 - u.abs() < 2.5 || 325.0 - v.abs() < 2.5);
+        let print =
+            inside && u.abs() < 300.0 && v.abs() < 150.0 && ((v + 150.0) / 30.0).fract() < 0.3;
+        let g = if edge {
+            185
+        } else if print {
+            40
+        } else if inside {
+            250
+        } else {
+            238
+        };
+        Rgb([g, g, g])
+    });
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90)
+        .encode_image(&img)
+        .unwrap();
+    out
+}
+
+#[tokio::test]
+async fn pages_are_cut_to_the_paper_unless_switched_off() {
+    let (core, h, dir) = setup("crop", true).await;
+    h.pages(1);
+    h.images(vec![card_scan()], 2608, 840);
+    core.connect().await;
+    let r = core.scan(Trigger::Pc).await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    let p = &r.pages[0];
+    assert!(
+        p.width.abs_diff(1004) < 30 && p.height.abs_diff(650) < 30,
+        "{p:?}"
+    );
+    let jpeg = core.page_jpeg(p.id).unwrap();
+    let img = image::load_from_memory(&jpeg).unwrap();
+    assert_eq!((img.width(), img.height()), (p.width, p.height));
+
+    let mut s = core.settings();
+    s.crop = false;
+    core.set_settings(s).unwrap();
+    h.pages(1);
+    let r = core.scan(Trigger::Pc).await;
+    assert_eq!((r.pages[0].width, r.pages[0].height), (2608, 840));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn upside_down_pages_come_with_the_turn_that_makes_them_readable() {
+    let card = image::load_from_memory(include_bytes!("visitenkarte.jpg")).unwrap();
+    let mut upside_down = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut upside_down, 88)
+        .encode_image(&card.rotate180())
+        .unwrap();
+    let (core, h, dir) = setup("orient", true).await;
+    let mut s = core.settings();
+    s.crop = false;
+    core.set_settings(s).unwrap();
+    h.pages(1);
+    h.images(vec![upside_down], 1004, 650);
+    core.connect().await;
+    let r = core.scan(Trigger::Pc).await;
+    assert_eq!(r.pages[0].rotate, 180, "{:?}", r.pages[0]);
+
+    let mut s = core.settings();
+    s.auto_rotate = false;
+    core.set_settings(s).unwrap();
+    h.pages(1);
+    let r = core.scan(Trigger::Pc).await;
+    assert_eq!(r.pages[0].rotate, 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The card upside down is read as turned for the PDF, and its words land in the text layer;
+/// switched off, the PDF has no text.
+#[cfg(windows)]
+#[tokio::test]
+async fn saved_pdf_has_the_text_layer_unless_switched_off() {
+    let card = image::load_from_memory(include_bytes!("visitenkarte.jpg")).unwrap();
+    let mut upside_down = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut upside_down, 88)
+        .encode_image(&card.rotate180())
+        .unwrap();
+    let (core, h, dir) = setup("ocr", true).await;
+    let mut s = core.settings();
+    s.crop = false;
+    core.set_settings(s).unwrap();
+    assert!(core.settings().ocr);
+    h.pages(1);
+    h.images(vec![upside_down], 1004, 650);
+    core.connect().await;
+    let r = core.scan(Trigger::Pc).await;
+    let order = [(r.pages[0].id, r.pages[0].rotate)];
+    assert_eq!(order[0].1, 180);
+    let pdf = std::fs::read(core.save_pdf(&order, Some("Mit Text")).await.unwrap()).unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains("/BaseFont /Helvetica"), "no font");
+    assert!(
+        text.contains("q -1 0 0 -1 240.96 156 cm BT 3 Tr"),
+        "no turned text layer"
+    );
+    // "Mustermann" as hex string
+    assert!(text.contains("<4D75737465726D616E6E"), "word missing");
+
+    let mut s = core.settings();
+    s.ocr = false;
+    core.set_settings(s).unwrap();
+    let pdf = std::fs::read(core.save_pdf(&order, Some("Ohne Text")).await.unwrap()).unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(!text.contains("/Font") && !text.contains("BT 3 Tr"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Host ID of `IDENTITY`.
+const OWN_HOST: &str = "1122334455667788";
+
+/// A list where Onyxscan is a user and `selected` is picked on the panel, with `profiles` for
+/// the selected user.
+fn list_with_onyxscan(selected: &str, profiles: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({"conn_user":{"select":{"id":selected,"kind":1},"users":[
+        {"app_ver":1,"host_id":"aaaaaaaaaaaaaaaa","name":"PC-A"},
+        {"app_ver":1,"host_id":OWN_HOST,"name":"Onyxscan"}]},
+        "profiles":profiles,"version":3})
+}
+
+fn own_profile() -> serde_json::Value {
+    serde_json::json!([{"prof_id":"prof-1","prof_name":"Onyxscan","user_id":"user-1",
+        "disp_order":1,"scan_info":[{"color_mode":"color"}]}])
+}
+
+fn list_reads(h: &FakeHandle) -> usize {
+    h.control_cmds()
+        .iter()
+        .filter(|c| **c == (0x41, Some(0x0100)))
+        .count()
+}
+
+#[tokio::test]
+async fn selected_onyxscan_without_profile_is_reported_and_pairing_fixes_it() {
+    let (core, h, dir) = setup("noprofile", true).await;
+    h.initial_list(list_with_onyxscan(OWN_HOST, serde_json::json!([])));
+    assert_eq!(core.connect().await, Connection::ProfileMissing);
+    let before = h.list();
+    let written = core.pair().await.unwrap();
+    assert!(written.profile_written);
+    assert_ne!(h.list(), before, "profile written");
+    assert_eq!(std::fs::read_dir(dir.join("backups")).unwrap().count(), 1);
+    assert_eq!(core.connect().await, Connection::Connected);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn profile_present_or_another_user_selected_is_connected() {
+    let (core, h, dir) = setup("profile-ok", true).await;
+    h.initial_list(list_with_onyxscan(OWN_HOST, own_profile()));
+    assert_eq!(core.connect().await, Connection::Connected);
+
+    let (core2, h2, dir2) = setup("profile-other", true).await;
+    h2.initial_list(list_with_onyxscan(
+        "aaaaaaaaaaaaaaaa",
+        serde_json::json!([]),
+    ));
+    assert_eq!(
+        core2.connect().await,
+        Connection::Connected,
+        "the empty list belongs to another user"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir2);
+}
+
+#[tokio::test]
+async fn profiles_are_checked_once_per_connect_not_on_every_poll() {
+    let (core, h, dir) = setup("profile-once", true).await;
+    h.initial_list(list_with_onyxscan(OWN_HOST, serde_json::json!([])));
+    assert_eq!(core.connect().await, Connection::ProfileMissing);
+    let reads = list_reads(&h);
+    for _ in 0..3 {
+        assert!(core.button_pressed().await.is_ok());
+        assert_eq!(core.connect().await, Connection::ProfileMissing);
+    }
+    assert_eq!(
+        list_reads(&h),
+        reads,
+        "no list reads while the session stays"
+    );
+
+    // a new session checks again
+    h.initial_list(list_with_onyxscan(OWN_HOST, own_profile()));
+    core.shutdown().await;
+    assert_eq!(core.connect().await, Connection::Connected);
+    assert!(list_reads(&h) > reads);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn the_profile_check_never_writes() {
+    let (core, h, dir) = setup("profile-readonly", true).await;
+    h.initial_list(list_with_onyxscan(OWN_HOST, serde_json::json!([])));
+    let before = h.list();
+    assert_eq!(core.connect().await, Connection::ProfileMissing);
+    assert_eq!(h.list(), before);
+    assert!(
+        h.control_cmds().iter().all(|(_, s)| *s != Some(0x0110)),
+        "{:?}",
+        h.control_cmds()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn busy_scanner_is_reported() {
+    let (core, h, dir) = setup("busy", true).await;
+    h.reject_registration();
+    assert_eq!(core.connect().await, Connection::Busy);
+    h.accept_registration();
+    assert_eq!(core.connect().await, Connection::Connected);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn saving_into_another_folder_remembers_the_last_five() {
+    let (core, _h, dir) = setup("recent", true).await;
+    core.connect().await;
+    let r = core.scan(Trigger::Pc).await;
+    let order = [(r.pages[0].id, 0)];
+    let other = dir.join("andere");
+    let p = core.save_pdf_in(&order, Some("x"), &other).await.unwrap();
+    assert!(p.starts_with(&other), "{p:?}");
+    assert_eq!(core.settings().recent_folders.first(), Some(&other));
+    for i in 0..7 {
+        core.save_pdf_in(&order, Some("y"), &dir.join(format!("f{i}")))
+            .await
+            .unwrap();
+    }
+    let recent = core.settings().recent_folders;
+    assert_eq!(recent.len(), 5);
+    assert_eq!(recent[0], dir.join("f6"));
+    // saving again into a known folder moves it to the front, no duplicates
+    core.save_pdf_in(&order, Some("z"), &dir.join("f4"))
+        .await
+        .unwrap();
+    let recent = core.settings().recent_folders;
+    assert_eq!(recent.len(), 5);
+    assert_eq!(recent[0], dir.join("f4"));
+    assert_eq!(recent.iter().filter(|f| **f == dir.join("f4")).count(), 1);
+    // remembered across a restart
+    let again = onyxscan_app::settings::Settings::load(&dir);
+    assert_eq!(again.recent_folders, recent);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A 300 dpi A6 sheet: shaded white paper, with `text` some lines of dark print.
+fn sheet(text: bool) -> Vec<u8> {
+    use image::{Rgb, RgbImage};
+    let img = RgbImage::from_fn(1240, 1748, |x, y| {
+        let shade = 240 + ((x / 40 + y / 60) % 9) as u8;
+        let print = text && (200..1000).contains(&x) && y > 300 && y < 900 && (y / 18) % 3 == 0;
+        let g = if print { 30 } else { shade };
+        Rgb([g, g, g])
+    });
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85)
+        .encode_image(&img)
+        .unwrap();
+    out
+}
+
+#[tokio::test]
+async fn blank_back_sides_are_flagged_and_left_out_when_saving() {
+    let (core, h, dir) = setup("blank", true).await;
+    h.pages(2);
+    h.images(vec![sheet(true), sheet(false)], 1240, 1748);
+    core.connect().await;
+    let r = core.scan(Trigger::Pc).await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    let flags: Vec<(&str, bool)> = r.pages.iter().map(|p| (p.side, p.blank)).collect();
+    assert_eq!(
+        flags,
+        [
+            ("front", false),
+            ("back", true),
+            ("front", false),
+            ("back", true)
+        ]
+    );
+    let all: Vec<u64> = r.pages.iter().map(|p| p.id).collect();
+    let order = save_order(&r.pages, true);
+    assert_eq!(order, [(all[0], 0), (all[2], 0)]);
+    assert_eq!(save_order(&r.pages, false).len(), 4);
+    let pdf = std::fs::read(core.save_pdf(&order, Some("Ohne leere")).await.unwrap()).unwrap();
+    assert!(String::from_utf8_lossy(&pdf).contains("/Count 2"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn when_every_page_is_blank_all_are_kept() {
+    let page = |id, blank| onyxscan_app::core::PageInfo {
+        id,
+        sheet: 1,
+        side: "front",
+        width: 10,
+        height: 10,
+        rotate: 90,
+        blank,
+    };
+    assert_eq!(
+        save_order(&[page(1, true), page(2, true)], true),
+        [(1, 90), (2, 90)]
+    );
+    assert_eq!(
+        save_order(&[page(1, true), page(2, false)], true),
+        [(2, 90)]
+    );
+    assert!(save_order(&[], true).is_empty());
+}
+
+#[tokio::test]
+async fn grey_pages_are_converted_on_the_pc_and_saved_as_grey() {
+    let (core, h, dir) = setup("grey", true).await;
+    let mut s = core.settings();
+    s.color = false;
+    core.set_settings(s).unwrap();
+    h.pages(1);
+    h.images(vec![sheet(true), sheet(false)], 1240, 1748);
+    core.connect().await;
+    let r = core.scan(Trigger::Pc).await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    let jpeg = core.page_jpeg(r.pages[0].id).unwrap();
+    assert_eq!(onyxscan_doc::page::jpeg_components(&jpeg), Some(1));
+    let pdf = core
+        .save_pdf(&[(r.pages[0].id, 0)], Some("Grau"))
+        .await
+        .unwrap();
+    let text = String::from_utf8_lossy(&std::fs::read(pdf).unwrap()).into_owned();
+    assert!(text.contains("/ColorSpace /DeviceGray"), "{text:.400}");
+
+    // colour stays colour
+    let mut s = core.settings();
+    s.color = true;
+    core.set_settings(s).unwrap();
+    h.pages(1);
+    let r = core.scan(Trigger::Pc).await;
+    let jpeg = core.page_jpeg(r.pages[0].id).unwrap();
+    assert_eq!(onyxscan_doc::page::jpeg_components(&jpeg), Some(3));
+    let _ = std::fs::remove_dir_all(&dir);
+}

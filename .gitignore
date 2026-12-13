@@ -1,0 +1,9 @@
+/target/
+# Raw captures contain scans and device identifiers: never commit them
+/captures/
+*.pcapng
+*.etl
+__pycache__/
+/apps/onyxscan/node_modules/
+/apps/onyxscan/src-tauri/gen/
+/dist/
