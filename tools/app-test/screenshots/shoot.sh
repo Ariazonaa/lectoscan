@@ -5,7 +5,8 @@
 #
 # Usage (Git Bash on Windows): shoot.sh <onyxscan-app.exe> <pages folder> <output folder>
 #   <onyxscan-app.exe>  test build with `--features fake` and its own identifier (see ../README.md)
-#   <pages folder>      p01.jpg .. p08.jpg from scan_pages.py
+#   <pages folder>      p01.jpg .. p08.jpg from
+#                       `cargo run -p onyxscan-cli --example test-pages -- scans <pages folder>`
 # PORT sets the WebView2 debug port (default 9347).
 set -euo pipefail
 
