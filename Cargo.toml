@@ -21,3 +21,7 @@ opt-level = 2
 
 [profile.dev.package.onyxscan-doc]
 opt-level = 2
+
+# the test page generator (tools/onyxscan-cli/examples/test-pages) draws pixel by pixel
+[profile.dev.package.onyxscan-cli]
+opt-level = 2

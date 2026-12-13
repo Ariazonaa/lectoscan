@@ -5,7 +5,8 @@ Build with the built-in test scanner: `cargo build -p onyxscan-desktop --feature
 Environment for `onyxscan-app.exe`:
 
 - `ONYXSCAN_FAKE=1` – talk to the in-process test scanner instead of the iX1600
-- `ONYXSCAN_FAKE_IMAGES=<folder>` – JPEGs delivered as pages (`python pages.py <folder>` makes six)
+- `ONYXSCAN_FAKE_IMAGES=<folder>` – JPEGs delivered as pages (`cargo run -p onyxscan-cli
+  --example test-pages -- simple <folder>` makes six numbered ones, `scans` eight made-up scans)
 - `ONYXSCAN_FAKE_PAIRED=1` – Onyxscan is already selected on the "panel"
 - `ONYXSCAN_FAKE_AUTOSELECT=1` – the "person at the scanner" selects Onyxscan 3 s after pairing
 - `APPDATA=<folder>` – keep settings and identity away from the real ones
@@ -48,10 +49,10 @@ Driving the window:
 
 README screenshots (`docs/screenshots`), all from `screenshots/`:
 
-1. Pages: `scan_pages.py out` writes eight made-up scans (invoice with blank backs, receipt,
-   business card; 150 dpi, slightly askew on the grey feeder). It needs Pillow and the Liberation
-   fonts: run it in a throwaway `python:3.13-slim` container (command in the file's header), not
-   on the PC.
+1. Pages: `cargo run -p onyxscan-cli --example test-pages -- scans <pages>` writes eight made-up
+   scans (invoice with blank backs, receipt, business card; 150 dpi, slightly askew on the grey
+   feeder). Its fonts are bundled (`tools/onyxscan-cli/examples/test-pages/fonts`), so it runs
+   on the PC as it is.
 2. Test build with its own identifier (another test app may be running with `app.onyxscan.test`):
    `TAURI_CONFIG='{"identifier":"app.onyxscan.shots"}' CARGO_TARGET_DIR=target/app-test cargo
    build -p onyxscan-desktop --features fake`.
