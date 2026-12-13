@@ -75,7 +75,7 @@ const TURNED_QUALITY: u8 = 92;
 /// Without a turn the scanner's JPEG is returned as it is (no second compression); a grey page
 /// stays grey.
 pub fn turned_jpeg(jpeg: &[u8], turn: u16) -> Result<Vec<u8>, PageError> {
-    if turn % 360 == 0 {
+    if turn.is_multiple_of(360) {
         return Ok(jpeg.to_vec());
     }
     let img = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
