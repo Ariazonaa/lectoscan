@@ -38,6 +38,16 @@ pub fn file_name(pattern: &str, now: (i32, u8, u8, u8, u8), dir: &Path) -> Strin
         .unwrap_or_else(|| clean(&base.replace("{nr}", "x")))
 }
 
+/// File names (without extension) for `count` pages saved one file each: the name itself for one
+/// page, else `<name>_01`, `_02`, … (three digits from 100 pages on), so they sort in page order.
+pub fn numbered_stems(name: &str, count: usize) -> Vec<String> {
+    if count == 1 {
+        return vec![name.to_owned()];
+    }
+    let width = if count >= 100 { 3 } else { 2 };
+    (1..=count).map(|n| format!("{name}_{n:0width$}")).collect()
+}
+
 /// Writes `data` to `<dir>/<stem>.<ext>`, or `<stem>-2.<ext>`, `-3`, … if that exists; creates
 /// `dir` if needed. Never overwrites; a failed write removes the partial file.
 pub fn write_unique(dir: &Path, stem: &str, ext: &str, data: &[u8]) -> std::io::Result<PathBuf> {
@@ -76,6 +86,19 @@ pub fn write_unique(dir: &Path, stem: &str, ext: &str, data: &[u8]) -> std::io::
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_page_keeps_the_name_several_are_numbered() {
+        assert_eq!(numbered_stems("Brief", 1), ["Brief"]);
+        assert_eq!(
+            numbered_stems("Fotos", 3),
+            ["Fotos_01", "Fotos_02", "Fotos_03"]
+        );
+        let many = numbered_stems("X", 120);
+        assert_eq!(many[0], "X_001");
+        assert_eq!(many[119], "X_120");
+        assert!(numbered_stems("X", 0).is_empty());
+    }
 
     fn tmp(name: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("onyxscan-app-{}-{name}", std::process::id()));

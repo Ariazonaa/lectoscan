@@ -68,6 +68,35 @@ pub fn encode_gray(img: &RgbImage) -> Result<Vec<u8>, PageError> {
     Ok(out)
 }
 
+/// Quality for a page turned for JPEG output (kept high: photos are saved this way).
+const TURNED_QUALITY: u8 = 92;
+
+/// The page turned clockwise by `turn` degrees (0, 90, 180, 270), for saving as an image file.
+/// Without a turn the scanner's JPEG is returned as it is (no second compression); a grey page
+/// stays grey.
+pub fn turned_jpeg(jpeg: &[u8], turn: u16) -> Result<Vec<u8>, PageError> {
+    if turn % 360 == 0 {
+        return Ok(jpeg.to_vec());
+    }
+    let img = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
+        .map_err(|e| PageError::Decode(e.to_string()))?;
+    let turned = match turn % 360 {
+        90 => img.rotate90(),
+        180 => img.rotate180(),
+        _ => img.rotate270(),
+    };
+    let mut out = Vec::new();
+    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, TURNED_QUALITY);
+    // the buffer type decides the components: a grey buffer gives a one-component JPEG
+    if jpeg_components(jpeg) == Some(1) {
+        enc.encode_image(&turned.to_luma8())
+    } else {
+        enc.encode_image(&turned.to_rgb8())
+    }
+    .map_err(|e| PageError::Encode(e.to_string()))?;
+    Ok(out)
+}
+
 /// A colour JPEG turned into an 8-bit greyscale JPEG.
 pub fn gray_jpeg(jpeg: &[u8]) -> Result<Vec<u8>, PageError> {
     encode_gray(&decode(jpeg)?)
@@ -133,6 +162,33 @@ pub fn jpeg_components(jpeg: &[u8]) -> Option<u8> {
 mod tests {
     use super::*;
     use image::Rgb;
+
+    #[test]
+    fn an_unturned_page_stays_byte_for_byte() {
+        let j = jpeg(&colour_page());
+        assert_eq!(turned_jpeg(&j, 0).unwrap(), j);
+    }
+
+    #[test]
+    fn a_turned_page_swaps_its_sides_and_keeps_its_ink() {
+        let j = jpeg(&colour_page());
+        let out = turned_jpeg(&j, 90).unwrap();
+        let img = decode(&out).unwrap();
+        assert_eq!((img.width(), img.height()), (300, 400));
+        // the blue line (rows 100..140) is now a column near the right edge: 300 - 120 = 180
+        let p = img.get_pixel(180, 200);
+        assert!(p[2] > 150 && p[0] < 100, "{p:?}");
+        let flipped = decode(&turned_jpeg(&j, 180).unwrap()).unwrap();
+        assert_eq!((flipped.width(), flipped.height()), (400, 300));
+    }
+
+    #[test]
+    fn a_grey_page_stays_grey_when_turned() {
+        let g = gray_jpeg(&jpeg(&colour_page())).unwrap();
+        assert_eq!(jpeg_components(&g), Some(1));
+        let out = turned_jpeg(&g, 270).unwrap();
+        assert_eq!(jpeg_components(&out), Some(1));
+    }
 
     fn colour_page() -> RgbImage {
         // blue and red ink on white paper
