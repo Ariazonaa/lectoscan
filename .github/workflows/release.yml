@@ -102,12 +102,20 @@ jobs:
           RUSTC_WORKSPACE_WRAPPER: cargo-auditable
           CARGO_AUDITABLE_ORIG_ARGS: ${{ env.CARGO_AUDITABLE_ORIG_ARGS_JSON }}
         run: npx tauri build --bundles nsis --config "$TAURI_RELEASE_CONFIG"
+      - name: Command line tool (capture analysis and redaction for owners of other models)
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          cargo auditable build --release --locked -p onyxscan-cli
+          mkdir -p cli && cp target/release/onyxscan.exe "cli/onyxscan-cli-$VERSION-windows-x86_64.exe"
       - uses: actions/upload-artifact@v4
         with:
           name: windows
           path: |
             target/release/bundle/nsis/*-setup.exe
             target/release/bundle/nsis/*-setup.exe.sig
+            cli/onyxscan-cli-*
           if-no-files-found: error
 
   linux:
@@ -148,6 +156,12 @@ jobs:
           RUSTC_WORKSPACE_WRAPPER: cargo-auditable
           CARGO_AUDITABLE_ORIG_ARGS: ${{ env.CARGO_AUDITABLE_ORIG_ARGS_JSON }}
         run: npx tauri build --bundles deb,rpm,appimage --config "$TAURI_RELEASE_CONFIG"
+      - name: Command line tool (capture analysis and redaction for owners of other models)
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          cargo auditable build --release --locked -p onyxscan-cli
+          mkdir -p cli && cp target/release/onyxscan "cli/onyxscan-cli-$VERSION-linux-x86_64"
       - uses: actions/upload-artifact@v4
         with:
           name: linux
@@ -158,6 +172,7 @@ jobs:
             target/release/bundle/rpm/*.rpm.sig
             target/release/bundle/appimage/*.AppImage
             target/release/bundle/appimage/*.AppImage.sig
+            cli/onyxscan-cli-*
           if-no-files-found: error
 
   release:
@@ -203,5 +218,5 @@ jobs:
         run: |
           cd dist
           gh release create "v$VERSION" --draft --title "Onyxscan $VERSION" --notes-file notes.md \
-            ./*-setup.exe ./*.AppImage ./*.deb ./*.rpm ./*.sig ./*.cdx.json THIRD_PARTY_NOTICES.md \
+            ./*-setup.exe ./*.AppImage ./*.deb ./*.rpm ./*.sig ./*.cdx.json ./onyxscan-cli-* THIRD_PARTY_NOTICES.md \
             latest.json
