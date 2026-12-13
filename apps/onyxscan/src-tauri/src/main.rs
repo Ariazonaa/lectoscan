@@ -281,7 +281,9 @@ async fn watch(app: AppHandle) {
         // with the profile missing the session stays and is polled, so a change on the panel
         // (other user, profile written) is noticed at the next connect
         if !matches!(c, Connection::Connected | Connection::ProfileMissing) {
-            let pause = if c == Connection::NotPaired { 2 } else { 4 };
+            // the scanner looks quickly now (see Core::connect): a short pause notices it soon
+            // after it wakes up
+            let pause = 2;
             tokio::time::sleep(Duration::from_secs(pause)).await;
             continue;
         }

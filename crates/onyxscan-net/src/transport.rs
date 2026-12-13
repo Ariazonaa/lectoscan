@@ -40,6 +40,16 @@ impl Endpoint {
     }
 }
 
+/// Whether something accepts TCP connections at `ip:port` within `wait`. Connects and closes
+/// at once. A quick look before a full session: a sleeping scanner is off the network, and the
+/// full open (discovery replies, then registration) would wait several seconds to find out.
+pub async fn reachable(ip: Ipv4Addr, port: u16, wait: Duration) -> bool {
+    matches!(
+        tokio::time::timeout(wait, TcpStream::connect((ip, port))).await,
+        Ok(Ok(_))
+    )
+}
+
 fn io_err(e: std::io::Error) -> Error {
     Error::Unreachable(e)
 }

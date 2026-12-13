@@ -10,6 +10,9 @@ release notes, which the app also shows in its update note.
   installing, the app's files are copied to `backups/vor-update-…`, and never while a scan runs or
   scanned pages wait unsaved. On Windows the installer runs silently and the new version starts on
   its own and says it was updated; a progress line shows the download.
+- Reconnects within about 2 seconds after the scanner is back on the network (before: up to
+  14 seconds): a quick look at the remembered address first, a search for a new address at most
+  every 30 seconds.
 - Settings are read value by value: a value an older or newer version cannot read keeps its
   default instead of resetting all settings, and values written by a newer version survive saving.
 - The main window closes for real: in the notification area Onyxscan needs a few MB instead of

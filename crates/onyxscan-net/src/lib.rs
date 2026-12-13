@@ -17,5 +17,5 @@ pub use identity::{HOST_PORT, Identity};
 pub use onyxscan_proto::{ScanMode, ScanSettings};
 pub use pair::{PairReport, pair, read_users};
 pub use session::{Page, Session, Trigger};
-pub use transport::{Endpoint, ScanChannel, control};
+pub use transport::{Endpoint, ScanChannel, control, reachable};
 pub use watch::{DEFAULT_POLL, wait_for_button};

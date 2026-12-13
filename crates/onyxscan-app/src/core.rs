@@ -7,7 +7,7 @@ use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use onyxscan_doc::{PdfPage, TextLine, write_pdf};
 use onyxscan_net::{Endpoint, Error, Identity, Page, ScanSettings, Session, Trigger};
@@ -148,12 +148,24 @@ pub struct Core {
     profile_missing: AtomicBool,
     pages: Mutex<BTreeMap<u64, StoredPage>>,
     next_id: AtomicU64,
+    /// When the network was last searched for a scanner that moved to another address.
+    last_search: Mutex<Option<Instant>>,
 }
 
 /// How many recently used folders are offered.
 const RECENT_FOLDERS: usize = 5;
 const CLOSE_LIMIT: Duration = Duration::from_secs(15);
 const SEARCH_WAIT: Duration = Duration::from_secs(2);
+/// Quick look whether the remembered address answers (a scanner in the LAN answers in ms).
+const PROBE_WAIT: Duration = Duration::from_millis(1500);
+/// A scanner that does not answer at its remembered address is mostly asleep, not moved: look
+/// for a new address only this often.
+const SEARCH_EVERY: Duration = Duration::from_secs(30);
+
+/// Whether it is time to search the network again (see [`SEARCH_EVERY`]).
+fn search_due(last: Option<Instant>, now: Instant) -> bool {
+    last.is_none_or(|t| now.saturating_duration_since(t) >= SEARCH_EVERY)
+}
 
 fn connection_of(e: &Error) -> Connection {
     match e {
@@ -190,6 +202,7 @@ impl Core {
             profile_missing: AtomicBool::new(false),
             pages: Mutex::new(BTreeMap::new()),
             next_id: AtomicU64::new(1),
+            last_search: Mutex::new(None),
         }
     }
 
@@ -306,6 +319,27 @@ impl Core {
         let Some((ip, from_memory)) = self.resolve().await else {
             return Connection::NotFound;
         };
+        // A sleeping scanner is off the network: find out in a moment instead of waiting for
+        // a full open to time out, and search for a new address only now and then.
+        if from_memory
+            && !onyxscan_net::reachable(ip, self.endpoint(ip).control_port, PROBE_WAIT).await
+        {
+            let now = Instant::now();
+            if !search_due(
+                *self.last_search.lock().unwrap_or_else(|p| p.into_inner()),
+                now,
+            ) {
+                return Connection::NotFound;
+            }
+            *self.last_search.lock().unwrap_or_else(|p| p.into_inner()) = Some(now);
+            let Some(new_ip) = self.search().await.into_iter().find(|f| *f != ip) else {
+                return Connection::NotFound;
+            };
+            return match Session::open(self.endpoint(new_ip), id.clone()).await {
+                Ok(s) => self.opened(slot, s, new_ip, &id).await,
+                Err(e) => connection_of(&e),
+            };
+        }
         let opened = match Session::open(self.endpoint(ip), id.clone()).await {
             Err(Error::Unreachable(_) | Error::Timeout(_)) if from_memory => {
                 // The remembered address may be stale: search once.
@@ -319,17 +353,26 @@ impl Core {
             other => other.map(|s| (s, ip)),
         };
         match opened {
-            Ok((s, ip)) => {
-                if self.fixed.is_none() {
-                    let _ = self.set_scanner_ip(ip);
-                }
-                *slot = Some(s);
-                let missing = profile_missing(self.endpoint(ip), &id).await;
-                self.profile_missing.store(missing, Ordering::SeqCst);
-                self.open_state()
-            }
+            Ok((s, ip)) => self.opened(slot, s, ip, &id).await,
             Err(e) => connection_of(&e),
         }
+    }
+
+    /// Keeps a freshly opened session and its address, checks the panel profile.
+    async fn opened(
+        &self,
+        slot: &mut Option<Session>,
+        s: Session,
+        ip: Ipv4Addr,
+        id: &Identity,
+    ) -> Connection {
+        if self.fixed.is_none() {
+            let _ = self.set_scanner_ip(ip);
+        }
+        *slot = Some(s);
+        let missing = profile_missing(self.endpoint(ip), id).await;
+        self.profile_missing.store(missing, Ordering::SeqCst);
+        self.open_state()
     }
 
     /// State of an open session.
@@ -914,6 +957,15 @@ pub fn connection_message(c: &Connection) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_address_is_searched_for_at_most_every_half_minute() {
+        let now = Instant::now();
+        assert!(search_due(None, now));
+        assert!(!search_due(Some(now - Duration::from_secs(10)), now));
+        assert!(search_due(Some(now - SEARCH_EVERY), now));
+        assert!(search_due(Some(now - Duration::from_secs(45)), now));
+    }
 
     #[test]
     fn save_errors_are_plain() {

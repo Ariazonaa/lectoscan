@@ -243,3 +243,26 @@ async fn control_gives_none_when_the_scanner_stays_silent() {
     let r = control(&ep, &ctl(CMD_NAME, &[]), T).await.unwrap();
     assert_eq!(r, None);
 }
+
+#[tokio::test]
+async fn reachable_sees_a_listening_port() {
+    let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    assert!(onyxscan_net::reachable(Ipv4Addr::LOCALHOST, port, Duration::from_millis(1500)).await);
+}
+
+#[tokio::test]
+async fn reachable_answers_quickly_when_nobody_listens() {
+    // a port that was just free: refused at once, well within the wait
+    let port = {
+        let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let t = std::time::Instant::now();
+    assert!(!onyxscan_net::reachable(Ipv4Addr::LOCALHOST, port, Duration::from_millis(1500)).await);
+    assert!(
+        t.elapsed() < Duration::from_millis(1600),
+        "{:?}",
+        t.elapsed()
+    );
+}
