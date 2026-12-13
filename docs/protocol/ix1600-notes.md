@@ -136,10 +136,10 @@ before; the others are listed as "not supported yet" (settings, `onyxscan find`)
 `onyxscan find --all` prints every reply with a hex dump in which addresses, MAC, host ID and texts
 such as serial numbers and device names are replaced (same rules as `onyxscan capture redact`).
 
-Unverified until tested on the device: whether the iX1600 still answers `ssNR` exactly as before
-when it also gets `VENS` and `V2ss` (ScanSnap Home sends it `VENS` too, so that part is likely),
-whether it ever answers `V2ss` itself, and whether three rounds instead of one change anything
-(e.g. in the quiet time after a session).
+Tested on the iX1600 (2026-12-14): it answers only `ssNR` (one 144-byte reply, as before) and
+ignores `VENS` and `V2ss`. The quiet time after a session is unchanged: no reply for about 90 s after
+the host closed its session (searches every 15 s from 2 s to 77 s got nothing, at 92 s it answered).
+The app connected again as usual afterwards.
 
 ## Pairing as our own user (2026-12-12) — works
 
