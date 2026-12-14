@@ -7,9 +7,11 @@
 //! it) ends where its side lines end. A blank back side shows only its two side edges (before and
 //! after the paper the background is as white as the paper): then only the width is cut, as for a
 //! torn-off receipt, whose torn ends are no straight lines and can run out of the scan's end. Grey
-//! recycled paper, as dark as the feeder, shows its sides only as shadow lines. Without clear
-//! edges, or when the paper sticks out of the scan at a side, the page stays as it is. The cut keeps
-//! about 1 mm of the feeder around a straight sheet and 3 mm around a turned one.
+//! recycled paper, as dark as the feeder, shows its sides only as shadow lines. A sheet lying so
+//! close to a side of the scan that no feeder shows beyond that side counts by its other side and
+//! the long straight line of its edge. Without clear edges, or when the paper sticks out of the
+//! scan at a side, the page stays as it is. The cut keeps about 1 mm of the feeder around a
+//! straight sheet and 3 mm around a turned one.
 
 use image::{GrayImage, Rgb, RgbImage};
 
@@ -442,6 +444,21 @@ fn side_band(
     pos: f32,
     inward: f32,
 ) -> Option<(f32, f32)> {
+    match side_band_parts(e, small, full, pos, inward) {
+        (Some(i), Some(o)) => Some((i, o)),
+        _ => None,
+    }
+}
+
+/// [`side_band`] with each half on its own: the outside is `None` when it lies (mostly) beyond
+/// the scan's border.
+fn side_band_parts(
+    e: &Edges,
+    small: &Small,
+    full: (f32, f32),
+    pos: f32,
+    inward: f32,
+) -> (Option<f32>, Option<f32>) {
     let sc = e.angle.to_radians().sin_cos();
     let bin = small.f;
     let (mut inside, mut outside) = (Vec::new(), Vec::new());
@@ -456,7 +473,58 @@ fn side_band(
             }
         }
     }
-    Some((median(inside)?, median(outside)?))
+    (median(inside), median(outside))
+}
+
+/// Whether both side lines are the paper's edges, each judged by `edge(pos, inward)`. A sheet
+/// can lie so close to the scan's border that the feeder beyond a side line lies off the scan:
+/// that side cannot be judged by its look. It counts when the other side passes and it is a long
+/// straight edge line (see [`long_side`]). If the sheet really sticks out there, its corners lie
+/// outside the scan, which [`is_paper`] rejects on its own.
+fn sides_hold(
+    e: &Edges,
+    pts: &[(f32, f32)],
+    small: &Small,
+    full: (f32, f32),
+    edge: impl Fn(f32, f32) -> bool,
+) -> bool {
+    let [left, right] = [(e.u0, 1.0f32), (e.u1, -1.0)].map(|(pos, inward)| {
+        match side_band_parts(e, small, full, pos, inward) {
+            (Some(_), None) => None,
+            _ => Some(edge(pos, inward)),
+        }
+    });
+    match (left, right) {
+        (Some(l), Some(r)) => l && r,
+        (None, Some(true)) => long_side(e, pts, small.f, full, true),
+        (Some(true), None) => long_side(e, pts, small.f, full, false),
+        _ => false,
+    }
+}
+
+/// Whether the left (or right) side line is a long straight edge: its edge points run along at
+/// least [`MIN_SIDE_RUN`] of the scan's length, as the side lines of a blank back must. Print
+/// near the border (a short rule, the ragged edge of a text column) does not.
+fn long_side(e: &Edges, pts: &[(f32, f32)], bin: f32, full: (f32, f32), left: bool) -> bool {
+    let (s, c) = e.angle.to_radians().sin_cos();
+    // the points of a side line lie in the first bins from its outer border (as in `side_ends`)
+    let band = if left {
+        e.u0 - bin..=e.u0 + 3.0 * bin
+    } else {
+        e.u1 - 3.0 * bin..=e.u1 + bin
+    };
+    // rows along the line that carry at least one of its points
+    let rows = (2.0 * full.1 / bin).ceil() as usize + 1;
+    let mut hit = vec![false; rows];
+    for (x, y) in pts {
+        if band.contains(&(x * c + y * s)) {
+            let r = ((-x * s + y * c + full.1) / bin).floor();
+            if r >= 0.0 && (r as usize) < rows {
+                hit[r as usize] = true;
+            }
+        }
+    }
+    hit.iter().filter(|&&h| h).count() as f32 >= MIN_SIDE_RUN * full.1 / bin
 }
 
 /// Whether a side line at `pos` is the edge of grey paper: recycled paper can be as grey as the
@@ -512,13 +580,11 @@ fn grey_side(e: &Edges, small: &Small, full: (f32, f32), pos: f32, inward: f32) 
 /// run on into the glow, which is lighter than the feeder too.
 fn side_ends(e: Edges, pts: &[(f32, f32)], small: &Small, full: (f32, f32)) -> (Edges, [bool; 2]) {
     let real = !e.sides_only
-        && [(e.u0, 1.0), (e.u1, -1.0)]
-            .into_iter()
-            .all(|(pos, inward)| {
-                matches!(side_band(&e, small, full, pos, inward),
+        && sides_hold(&e, pts, small, full, |pos, inward| {
+            matches!(side_band(&e, small, full, pos, inward),
                 Some((i, o)) if i - o >= MIN_ENDS_STEP)
-                    || grey_side(&e, small, full, pos, inward)
-            });
+                || grey_side(&e, small, full, pos, inward)
+        });
     if !real {
         return (e, [false, false]);
     }
@@ -757,10 +823,18 @@ fn is_paper(e: &Edges, pts: &[(f32, f32)], small: &Small, full: (f32, f32)) -> b
     // Without top and bottom edges the sides alone decide, so there the paper must be clearly
     // lighter than the feeder: on a page without background the edge of a text column has
     // paper on both sides.
-    let min_step = if sides_only { MIN_SIDE_STEP } else { MIN_STEP };
-    [(u0, 1.0), (u1, -1.0)].into_iter().all(|(pos, inward)| {
-        matches!(side_band(e, small, full, pos, inward), Some((i, o)) if i - o >= min_step)
-            || (!sides_only && grey_side(e, small, full, pos, inward))
+    // A side too close to the scan's border to see the feeder beyond it counts on the other
+    // side and its own long line (see [`sides_hold`]); not without top and bottom edges, where
+    // the sides alone decide.
+    if sides_only {
+        return [(u0, 1.0), (u1, -1.0)].into_iter().all(|(pos, inward)| {
+            matches!(side_band(e, small, full, pos, inward),
+                Some((i, o)) if i - o >= MIN_SIDE_STEP)
+        });
+    }
+    sides_hold(e, pts, small, full, |pos, inward| {
+        matches!(side_band(e, small, full, pos, inward), Some((i, o)) if i - o >= MIN_STEP)
+            || grey_side(e, small, full, pos, inward)
     })
 }
 
@@ -1535,6 +1609,94 @@ mod tests {
             // at most about 2 mm (24 px) larger than the sheet
             assert!(dw <= 24.0 && dh <= 24.0, "{deg}: {dw} {dh} {p:?}");
             assert!(crop_jpeg(&j).unwrap().is_some());
+        }
+    }
+
+    /// The back of an A4 sheet at 300 dpi, turned by 1.5 degrees, centred at `cx` across: white
+    /// paper only a little lighter than the feeder at the left and as light as it at the right
+    /// (the feeder gets lighter to the right), shadow lines along both sides, the bright glow in
+    /// front of the leading edge and no line there, a shadow under the trailing edge. Print only
+    /// from the middle of the sheet down: rows of text and a ruled table below them. The first
+    /// row is the outermost line found across, so the sides are first looked at below it.
+    const EDGE_SHEET: (f32, f32, f32, f32) = (1844.0, 2480.0, 3508.0, 1.5);
+
+    fn sheet_at_the_edge(cx: f32) -> ((f32, f32, f32, f32, f32), Vec<u8>) {
+        let (cy, w, h, deg) = EDGE_SHEET;
+        let (iw, ih) = (2608u32, 3688u32);
+        let (s, c) = deg.to_radians().sin_cos();
+        let img = RgbImage::from_fn(iw, ih, |x, y| {
+            let (dx, dy) = (x as f32 - cx, y as f32 - cy);
+            let u = dx * c + dy * s + w / 2.0;
+            let v = -dx * s + dy * c + h / 2.0;
+            let feeder = 241.0 + 4.0 * x as f32 / iw as f32;
+            let along = (0.0..h + 16.0).contains(&v);
+            let across = (-4.0..w + 4.0).contains(&u);
+            let side = (-u).max(u - w);
+            let g = if along && (0.0..25.0).contains(&side) {
+                205.0 + (feeder - 205.0) * side / 25.0
+            } else if across && (h..h + 16.0).contains(&v) {
+                85.0
+            } else if across && (h + 16.0..h + 24.0).contains(&v) {
+                200.0
+            } else if (0.0..w).contains(&u) && (-46.0..0.0).contains(&v) {
+                (255.0 - ((v + 26.0).abs() - 8.0).max(0.0) * 0.8).max(feeder)
+            } else if !(0.0..w).contains(&u) || !(0.0..h).contains(&v) {
+                feeder
+            } else {
+                let text = (2100.0..2750.0).contains(&v)
+                    && (v - 2100.0) % 60.0 < 18.0
+                    && (230.0..2250.0).contains(&u)
+                    && u % 26.0 < 16.0;
+                let table = (2900.0..3303.0).contains(&v) && (230.0..2253.0).contains(&u);
+                let rule = table
+                    && ((v - 2900.0) % 100.0 < 3.0
+                        || [230.0, 900.0, 1600.0, 2250.0]
+                            .iter()
+                            .any(|&r| (r..r + 3.0).contains(&u)));
+                let cell = table
+                    && (v - 2900.0) % 100.0 > 35.0
+                    && (v - 2900.0) % 100.0 < 55.0
+                    && (u - 230.0) % 670.0 > 40.0
+                    && (u - 230.0) % 670.0 < 400.0
+                    && u % 22.0 < 13.0;
+                if text || rule || cell { 50.0 } else { 245.0 }
+            };
+            let g = g.round() as u8;
+            Rgb([g, g, g])
+        });
+        ((cx, cy, w, h, deg), encode(&img))
+    }
+
+    #[test]
+    fn a_sheet_close_to_the_scans_side_is_cut() {
+        // its lower left corner right at the scan's left border (2 px inside), the left edge
+        // about 4 mm (48 px) from it halfway down: next to the print, where the side is looked
+        // at, the feeder beyond the left side lies off the scan
+        let (sheet, j) = sheet_at_the_edge(1288.0);
+        let p = find_paper(&j).unwrap().expect("sheet found");
+        assert!((p.angle - 1.5).abs() < 0.3, "{p:?}");
+        let (dw, dh) = holds(&p, sheet, 2608.0);
+        // at most about 2 mm (24 px) larger than the sheet
+        assert!(dw <= 24.0 && dh <= 24.0, "{dw} {dh} {p:?}");
+        assert!(crop_jpeg(&j).unwrap().is_some());
+        // the same at the right border
+        let j = encode(&image::imageops::flip_horizontal(&decode(&j).unwrap()));
+        let p = find_paper(&j).unwrap().expect("sheet found at the right");
+        assert!((p.angle + 1.5).abs() < 0.3, "{p:?}");
+        let (cx, cy, w, h, deg) = sheet;
+        let (dw, dh) = holds(&p, (2608.0 - cx, cy, w, h, -deg), 2608.0);
+        assert!(dw <= 24.0 && dh <= 24.0, "{dw} {dh} {p:?}");
+    }
+
+    #[test]
+    fn the_same_sheet_sticking_out_at_the_side_is_left_alone() {
+        // its lower left corner 1.3, 4.7 and 11.5 mm out of the scan
+        for cx in [1270.0f32, 1230.0, 1150.0] {
+            let (_, j) = sheet_at_the_edge(cx);
+            assert_eq!(find_paper(&j).unwrap(), None, "{cx}");
+            assert_eq!(crop_jpeg(&j).unwrap(), None, "{cx}");
+            let j = encode(&image::imageops::flip_horizontal(&decode(&j).unwrap()));
+            assert_eq!(crop_jpeg(&j).unwrap(), None, "{cx} at the right");
         }
     }
 

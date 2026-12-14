@@ -18,6 +18,9 @@ installer for Windows and packages for Linux. Added since the first internal bui
 - Torn-off receipts (no straight top or bottom edge, the end running out of the scan) are now
   cut to their two side edges and straightened instead of staying uncut; the full length stays.
   Punched letters on grey recycled paper, as dark as the feeder, are now cropped too.
+- A sheet lying so close to a side of the scan that no feeder shows beyond its edge (an askew A4
+  page with a corner right at the border) is now cropped instead of staying uncut. Sheets that
+  really stick out of the scan still stay as they are.
 - Blank page removal ignores punch holes: the dark rims, torn edges and bent flaps of filed
   letters' holes near an edge, and short bars printed right at the paper's edge for the mailing
   machine, no longer make an empty back side count as content. Text, page numbers, signatures
