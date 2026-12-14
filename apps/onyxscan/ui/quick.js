@@ -10,9 +10,23 @@ let saveText = '';
 
 function plural(n) { return n === 1 ? T('pages.one') : T('pages.many', { n }); }
 
+// A button scan runs: the window opens at once and shows how far it is (`s`: the scanner state).
+function showWait(s) {
+  const p = s.progress;
+  $('waitText').textContent = s.saving && !s.scanning ? T('file.saving')
+    : p && p.stage === 'preparing' ? T('scan.preparing', { done: p.done, total: p.total })
+    : T('scan.running');
+  $('head').textContent = 'Onyxscan';
+  $('profile').textContent = '';
+  $('wait').hidden = false;
+  $('open').hidden = true;
+  $('done').hidden = true;
+}
+
 // `note`: saved with the active profile because the scan's own was deleted
 function showDone(path, note) {
   savedPath = path;
+  $('wait').hidden = true;
   $('open').hidden = true;
   $('done').hidden = false;
   $('head').textContent = 'Onyxscan';
@@ -24,7 +38,14 @@ function showDone(path, note) {
 
 async function load() {
   const q = await invoke('quick_get');
-  if (!q) { invoke('quick_close'); return; }
+  if (!q) {
+    // no pages yet: a button scan is still running (or its pages are being saved)
+    const s = await invoke('status');
+    if (s.scanning || s.saving) showWait(s);
+    else invoke('quick_close');
+    return;
+  }
+  $('wait').hidden = true;
   // saving uses the scan's profile: its folder, format and processing (JPEG: no text
   // recognition), even when the main window chose another one meanwhile
   ocrOn = q.ocr && q.format !== 'jpeg';
@@ -101,5 +122,9 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('done
 
 loadTexts().then(() => {
   listen('quick-update', load);
+  // while waiting: the progress of the scan (the pages themselves come with quick-update)
+  listen('scanner-state', (e) => {
+    if (!$('wait').hidden && (e.payload.scanning || e.payload.saving)) showWait(e.payload);
+  });
   load();
 });

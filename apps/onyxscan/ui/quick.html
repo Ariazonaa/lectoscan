@@ -19,11 +19,18 @@
   .red { min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--bad); text-decoration: underline; }
   .done { flex: 1; padding: 24px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; gap: 18px; }
   .done .path { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+  .wait { flex: 1; justify-content: center; padding: 24px; }
+  .wait .sheet { width: 190px; }
 </style>
 </head>
 <body>
 <div class="q">
   <div class="qhead"><strong id="head"></strong><span class="muted" id="profile"></span></div>
+
+  <div class="scanning wait" id="wait" hidden>
+    <div class="sheet"><div class="sweep"></div></div>
+    <div class="sub" id="waitText" role="status"></div>
+  </div>
 
   <div class="qbody" id="open">
     <div class="sheets" id="sheets" aria-hidden="true"></div>

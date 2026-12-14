@@ -947,6 +947,18 @@ impl Core {
     /// Scans everything in the feeder with the current settings. Pages that arrived are kept,
     /// also when the scan stops early. A second scan while one runs is refused.
     pub async fn scan(&self, trigger: Trigger) -> ScanResult {
+        self.scan_with(trigger, |_| {}).await
+    }
+
+    /// Like [`scan`](Self::scan), telling `progress` how far it is: [`ScanProgress::Scanning`]
+    /// once the scanner is reached, then, after the last sheet, [`ScanProgress::Preparing`]
+    /// with every page that is ready (pages are cut, checked and turned while the scanner still
+    /// feeds; what is left is counted from there). Called from other threads too.
+    pub async fn scan_with(
+        &self,
+        trigger: Trigger,
+        progress: impl Fn(ScanProgress) + Send + Sync + 'static,
+    ) -> ScanResult {
         if self
             .scanning
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -993,12 +1005,41 @@ impl Core {
             dpi: s.dpi,
             duplex: s.duplex,
         };
-        let (pages, error) = match session.scan(settings, trigger).await {
-            Ok(pages) => (pages, None),
-            Err(Error::Partial { pages, cause }) => {
+        progress(ScanProgress::Scanning);
+        // each page is prepared as soon as its sheet is read, while the scanner feeds the next
+        let tracker = Arc::new(Tracker::new(progress));
+        let prep = Prep {
+            dpi: settings.dpi,
+            crop: s.crop,
+            gray: settings.needs_gray_conversion(),
+            orient: s.auto_rotate,
+        };
+        let (tx, rx) = std::sync::mpsc::channel::<(usize, Page)>();
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let threads = prep_threads(cores, prep.dpi);
+        let workers = {
+            let tracker = tracker.clone();
+            let log = self.log.clone();
+            tokio::task::spawn_blocking(move || prepare_all(rx, prep, threads, &tracker, &log))
+        };
+        let mut arrived = 0usize;
+        let outcome = session
+            .scan_each(settings, trigger, |page| {
+                // a send fails only when the workers are gone; the scan then brings nothing
+                let _ = tx.send((arrived, page));
+                arrived += 1;
+                tracker.arrived();
+            })
+            .await;
+        drop(tx);
+        tracker.scan_over();
+        let scanned = Instant::now();
+        let error = match outcome {
+            Ok(()) => None,
+            Err(cause) if arrived > 0 => {
                 self.log
-                    .warn(format!("scan stopped after {} pages: {cause}", pages.len()));
-                (pages, Some(net_error(&cause)))
+                    .warn(format!("scan stopped after {arrived} pages: {cause}"));
+                Some(net_error(&cause))
             }
             Err(e) => {
                 if matches!(e, Error::FeederEmpty) {
@@ -1010,20 +1051,31 @@ impl Core {
                 if matches!(e, Error::Unreachable(_) | Error::Timeout(_)) {
                     *slot = None;
                 }
-                (Vec::new(), Some(net_error(&e)))
+                Some(net_error(&e))
             }
         };
         drop(slot);
-        let pages = prepare(
-            pages,
-            Prep {
-                dpi: settings.dpi,
-                crop: s.crop,
-                gray: settings.needs_gray_conversion(),
-                orient: s.auto_rotate,
-            },
-        )
-        .await;
+        let prepared = match workers.await {
+            Ok(p) => p,
+            Err(e) => {
+                self.log.error(format!(
+                    "page preparation failed, {arrived} pages lost: {e}"
+                ));
+                Vec::new()
+            }
+        };
+        if arrived > 0 {
+            self.log.info(format!(
+                "pages ready {:.1} s after the last sheet ({threads} side by side)",
+                scanned.elapsed().as_secs_f64()
+            ));
+        }
+        let turns = final_turns(&prepared);
+        let pages = prepared
+            .into_iter()
+            .zip(turns)
+            .map(|(p, turn)| (p.page, turn, p.blank))
+            .collect();
         let pages = self.store(pages, settings.dpi);
         if !(pages.is_empty() && error.is_some()) {
             // a scan that brought nothing has its line above already
@@ -2072,49 +2124,208 @@ struct Prep {
     orient: bool,
 }
 
-/// Cuts each page to its paper, checks whether it is blank, converts it to grey and finds the
-/// turn that makes it readable, off the async threads. Returns each page with its turn and the
-/// blank flag. Pages that cannot be read stay as they are: no turn, not blank.
-async fn prepare(pages: Vec<Page>, opt: Prep) -> Vec<(Page, u16, bool)> {
-    let fallback: Vec<(Page, u16, bool)> = pages.iter().cloned().map(|p| (p, 0, false)).collect();
-    tokio::task::spawn_blocking(move || {
-        pages
-            .into_iter()
-            .map(|mut p| {
-                let done = onyxscan_doc::page::prepare(
-                    &p.jpeg,
-                    onyxscan_doc::page::Options {
-                        dpi: opt.dpi,
-                        crop: opt.crop,
-                        gray: opt.gray,
-                    },
-                );
-                let blank = match done {
-                    Ok(d) => {
-                        if let Some(jpeg) = d.jpeg {
-                            p.jpeg = jpeg;
-                            p.width = d.width;
-                            p.height = d.height;
-                        }
-                        d.blank
-                    }
-                    Err(_) => false,
-                };
-                // a blank page has nothing to read
-                let turn = if opt.orient && !blank {
-                    onyxscan_doc::orient::upright_rotation(&p.jpeg, opt.dpi)
-                        .ok()
-                        .flatten()
-                        .unwrap_or(0)
-                } else {
-                    0
-                };
-                (p, turn, blank)
-            })
-            .collect()
-    })
-    .await
-    .unwrap_or(fallback)
+/// Pages prepared side by side at most: each holds its decoded page and the text recognition's
+/// copies, about 70 MB at 300 dpi (A4 on the feeder; measured with the `prepare_speed`
+/// example)…
+const PREP_THREADS: usize = 8;
+/// …and at 600 dpi, where a page takes four times that.
+const PREP_THREADS_600: usize = 2;
+
+/// Cores one page's orientation keeps busy: Windows OCR reads the four turns one after the
+/// other, Tesseract side by side (see `onyxscan_doc::ocr`).
+const CORES_PER_PAGE: usize = if cfg!(windows) { 1 } else { 4 };
+
+/// How many pages are prepared side by side with `cores` processor cores at `dpi`.
+fn prep_threads(cores: usize, dpi: u16) -> usize {
+    let most = if dpi >= 600 {
+        PREP_THREADS_600
+    } else {
+        PREP_THREADS
+    };
+    (cores / CORES_PER_PAGE).clamp(1, most)
+}
+
+/// A page after [`prepare`]: cut, maybe grey, and what was found out about it.
+#[derive(Debug)]
+struct Prepared {
+    page: Page,
+    /// Nothing on it but paper.
+    blank: bool,
+    /// The turn its text asks for; `None` when that cannot be told (or was not looked for).
+    turn: Option<u16>,
+}
+
+/// Cuts a page to its paper, checks whether it is blank, converts it to grey and finds the turn
+/// that makes it readable. A page that cannot be read stays as it is: no turn, not blank.
+fn prepare(mut p: Page, opt: Prep) -> Prepared {
+    let done = onyxscan_doc::page::prepare(
+        &p.jpeg,
+        onyxscan_doc::page::Options {
+            dpi: opt.dpi,
+            crop: opt.crop,
+            gray: opt.gray,
+        },
+    );
+    let blank = match done {
+        Ok(d) => {
+            if let Some(jpeg) = d.jpeg {
+                p.jpeg = jpeg;
+                p.width = d.width;
+                p.height = d.height;
+            }
+            d.blank
+        }
+        Err(_) => false,
+    };
+    // a blank page has nothing to read
+    let turn = if opt.orient && !blank {
+        onyxscan_doc::orient::upright_rotation(&p.jpeg, opt.dpi)
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
+    Prepared {
+        page: p,
+        blank,
+        turn,
+    }
+}
+
+/// Prepares the pages coming in through `rx` (numbered in scanner order) on `threads` threads
+/// until the sender is dropped, each page as soon as a thread is free; returns them in scanner
+/// order. Each thread reads with its own text recognition (Windows: its own `OcrEngine`;
+/// elsewhere separate Tesseract runs). A page whose preparation crashes stays as scanned.
+fn prepare_all(
+    rx: std::sync::mpsc::Receiver<(usize, Page)>,
+    opt: Prep,
+    threads: usize,
+    tracker: &Tracker,
+    log: &Log,
+) -> Vec<Prepared> {
+    let rx = Mutex::new(rx);
+    let out: Mutex<Vec<(usize, Prepared)>> = Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..threads.max(1) {
+            scope.spawn(|| {
+                loop {
+                    // one thread waits for the next page, the others for their turn to wait
+                    let next = rx.lock().unwrap_or_else(|p| p.into_inner()).recv();
+                    let Ok((i, page)) = next else {
+                        break;
+                    };
+                    let kept = page.clone();
+                    let done =
+                        std::panic::catch_unwind(move || prepare(page, opt)).unwrap_or_else(|_| {
+                            log.error(format!("page preparation crashed on page {}", i + 1));
+                            Prepared {
+                                page: kept,
+                                blank: false,
+                                turn: None,
+                            }
+                        });
+                    out.lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .push((i, done));
+                    tracker.page_done();
+                }
+            });
+        }
+    });
+    let mut out = out.into_inner().unwrap_or_else(|p| p.into_inner());
+    out.sort_by_key(|(i, _)| *i);
+    out.into_iter().map(|(_, p)| p).collect()
+}
+
+/// The turn for each page: its own, and for a back side whose text tells nothing (and that is
+/// not blank) the turn of the front of the same sheet. The iX1600 turns a sheet over along its
+/// long edge, so both sides stand the same way up.
+fn final_turns(pages: &[Prepared]) -> Vec<u16> {
+    pages
+        .iter()
+        .map(|p| {
+            let front = || {
+                pages
+                    .iter()
+                    .find(|f| f.page.sheet == p.page.sheet && f.page.side == Side::Front)
+                    .and_then(|f| f.turn)
+            };
+            match (p.turn, p.page.side) {
+                (Some(turn), _) => turn,
+                (None, Side::Back) if !p.blank => front().unwrap_or(0),
+                (None, _) => 0,
+            }
+        })
+        .collect()
+}
+
+/// Counts arrived and prepared pages and tells [`Core::scan_with`]'s caller.
+struct Tracker {
+    /// Pages arrived, pages prepared, the scanner is done.
+    state: Mutex<(usize, usize, bool)>,
+    report: Box<dyn Fn(ScanProgress) + Send + Sync>,
+}
+
+impl Tracker {
+    fn new(report: impl Fn(ScanProgress) + Send + Sync + 'static) -> Tracker {
+        Tracker {
+            state: Mutex::new((0, 0, false)),
+            report: Box::new(report),
+        }
+    }
+
+    fn arrived(&self) {
+        self.state.lock().unwrap_or_else(|p| p.into_inner()).0 += 1;
+    }
+
+    /// Reports under the lock, so the counts never go backwards.
+    fn page_done(&self) {
+        let mut st = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        st.1 += 1;
+        if st.2 {
+            (self.report)(ScanProgress::Preparing {
+                done: st.1,
+                total: st.0,
+            });
+        }
+    }
+
+    fn scan_over(&self) {
+        let mut st = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        st.2 = true;
+        if st.0 > 0 {
+            (self.report)(ScanProgress::Preparing {
+                done: st.1,
+                total: st.0,
+            });
+        }
+    }
+}
+
+/// How far a scan is (see [`Core::scan_with`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "stage", rename_all = "snake_case")]
+pub enum ScanProgress {
+    /// The scanner feeds and sends pages.
+    Scanning,
+    /// The scanner is done; `done` of `total` pages are cut, checked and turned.
+    Preparing {
+        /// Pages ready.
+        done: usize,
+        /// Pages scanned.
+        total: usize,
+    },
+}
+
+/// A short message for the progress of a scan in the active language.
+pub fn progress_message(p: ScanProgress) -> String {
+    match p {
+        ScanProgress::Scanning => t("scan.running"),
+        ScanProgress::Preparing { done, total } => tf(
+            "scan.preparing",
+            &[("done", &done.to_string()), ("total", &total.to_string())],
+        ),
+    }
 }
 
 /// A short message for a connection state in the active language.
@@ -2164,6 +2375,72 @@ mod tests {
             rotate,
             blank,
         }
+    }
+
+    /// A prepared side as [`prepare`] leaves it: blank or not, and the turn its text gave.
+    fn side(sheet: u32, side: Side, blank: bool, turn: Option<u16>) -> Prepared {
+        Prepared {
+            page: Page {
+                side,
+                sheet,
+                jpeg: Vec::new(),
+                width: 10,
+                height: 10,
+            },
+            blank,
+            turn,
+        }
+    }
+
+    #[test]
+    fn an_unclear_back_side_takes_the_turn_of_its_front() {
+        let pages = [
+            side(1, Side::Front, false, Some(180)),
+            side(1, Side::Back, false, None),
+            side(2, Side::Front, false, Some(90)),
+            side(2, Side::Back, false, Some(270)),
+            side(3, Side::Front, false, Some(180)),
+            side(3, Side::Back, true, None),
+            side(4, Side::Front, false, None),
+            side(4, Side::Back, false, None),
+            side(5, Side::Front, true, None),
+            side(5, Side::Back, false, None),
+        ];
+        // sheet 1: the back follows; 2: the back's own reading wins; 3: a blank back stays as
+        // it is; 4 and 5: the front tells nothing either
+        assert_eq!(final_turns(&pages), [180, 180, 90, 270, 180, 0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a_back_follows_only_the_front_of_its_own_sheet() {
+        // front only (simplex), or the front of sheet 1 missing: nothing to follow
+        let pages = [
+            side(1, Side::Back, false, None),
+            side(2, Side::Front, false, Some(180)),
+            side(3, Side::Front, false, None),
+        ];
+        assert_eq!(final_turns(&pages), [0, 180, 0]);
+    }
+
+    #[test]
+    fn preparation_threads_stay_few_for_big_pages() {
+        assert_eq!(prep_threads(1, 300), 1);
+        assert_eq!(prep_threads(8, 300), 8 / CORES_PER_PAGE);
+        assert_eq!(prep_threads(64, 300), PREP_THREADS);
+        assert_eq!(prep_threads(32, 600), PREP_THREADS_600);
+        assert_eq!(prep_threads(0, 600), 1);
+    }
+
+    #[test]
+    fn progress_reads_plainly() {
+        assert_eq!(progress_message(ScanProgress::Scanning), "Scannt …");
+        assert_eq!(
+            progress_message(ScanProgress::Preparing {
+                done: 12,
+                total: 32
+            }),
+            "Seiten werden aufbereitet (12 von 32)"
+        );
     }
 
     #[test]

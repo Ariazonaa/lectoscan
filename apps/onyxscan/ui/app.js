@@ -118,6 +118,12 @@ function restoreDoc(doc) {
 
 // ---------- rendering ----------
 
+// After the last sheet of a scan: how many pages are cut, checked and turned ({done, total}).
+function preparing(c) {
+  const p = c.scanning && c.progress;
+  return p && p.stage === 'preparing' ? { done: p.done, total: p.total } : null;
+}
+
 function renderStatus() {
   const c = ui.conn;
   const scanning = c.scanning || ui.busy;
@@ -127,7 +133,9 @@ function renderStatus() {
     busy: T('status_short.busy'), not_found: T('status_short.not_found'), failed: T('status_short.failed'),
     profile_missing: T('status_short.profile_missing'),
   };
-  $('statusText').textContent = scanning ? T('status.scanning')
+  const prep = preparing(c);
+  $('statusText').textContent = prep ? T('status.preparing', prep)
+    : scanning ? T('status.scanning')
     : c.saving ? (ui.settings && ui.settings.ocr ? T('status_short.reading_text') : T('status_short.saving'))
     : SHORT[c.state] || c.text;
   $('statusText').title = c.text;
@@ -269,6 +277,8 @@ function render() {
     $('offlineError').textContent = ui.fixError;
   }
   $('scanning').hidden = !(scanning && !has);
+  const prep = preparing(c);
+  $('scanningText').textContent = prep ? T('scan.preparing', prep) : T('scan.running');
   $('preview').hidden = !has;
   $('msgSaved').hidden = !(ui.saved && !has && !scanning);
   $('savedPath').textContent = ui.saved;

@@ -10,6 +10,7 @@
   "status.connected": "Connected",
   "status.ready": "ready",
   "status.scanning": "scanning",
+  "status.preparing": "preparing pages ({done} of {total})",
   "status.searching": "looking for the scanner",
   "status.profile_missing": "The scanner has no “Onyxscan” profile; its display says “The device is not responding” when you scan",
   "status.not_paired": "Not set up yet",
@@ -48,6 +49,7 @@
   "scan.start": "Scan",
   "scan.add": "Add pages",
   "scan.running": "Scanning …",
+  "scan.preparing": "Preparing pages ({done} of {total})",
 
   "banner.again": "Keep scanning",
 
@@ -301,6 +303,7 @@
   "tray.scan": "Scan",
   "tray.quit": "Quit",
   "tray.update_available": "Onyxscan – version {version} is available",
+  "tray.busy": "Onyxscan – {status}",
 
   "quit.unsaved_one": "There is 1 scanned page that is not saved yet. Quit anyway?",
   "quit.unsaved_many": "There are {n} scanned pages that are not saved yet. Quit anyway?",

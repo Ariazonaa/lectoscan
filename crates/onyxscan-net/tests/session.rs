@@ -292,6 +292,46 @@ async fn jam_on_second_sheet_keeps_the_first() {
 }
 
 #[tokio::test]
+async fn pages_are_handed_over_sheet_by_sheet_while_the_scan_runs() {
+    let (_ep, h, mut s) = open().await;
+    h.pages(3);
+    let mut got: Vec<(Side, u32, u32)> = Vec::new();
+    s.scan_each(MODE, Trigger::Pc, |p| {
+        // the scanner has fed no further than the sheet of this page
+        got.push((p.side, p.sheet, h.sheets_fed()));
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        got,
+        vec![
+            (Side::Front, 1, 1),
+            (Side::Back, 1, 1),
+            (Side::Front, 2, 2),
+            (Side::Back, 2, 2),
+            (Side::Front, 3, 3),
+            (Side::Back, 3, 3),
+        ]
+    );
+    assert_eq!(h.cdbs().last(), Some(&cdb::release()));
+}
+
+#[tokio::test]
+async fn a_jam_after_handed_over_pages_is_the_plain_cause() {
+    let (_ep, h, mut s) = open().await;
+    h.pages(2);
+    h.jam_on_sheet(2);
+    let mut got = 0;
+    let e = s
+        .scan_each(MODE, Trigger::Button, |_| got += 1)
+        .await
+        .unwrap_err();
+    assert_eq!(got, 2);
+    assert!(matches!(e, Error::Scanner(_)), "{e:?}");
+    assert_eq!(h.cdbs().last(), Some(&cdb::release()));
+}
+
+#[tokio::test]
 async fn jam_on_first_sheet_is_a_plain_error() {
     let (_ep, h, mut s) = open().await;
     h.pages(1);

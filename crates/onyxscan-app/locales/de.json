@@ -10,6 +10,7 @@
   "status.connected": "Verbunden",
   "status.ready": "bereit",
   "status.scanning": "scannt",
+  "status.preparing": "bereitet Seiten auf ({done} von {total})",
   "status.searching": "sucht Scanner",
   "status.profile_missing": "Am Scanner fehlt das Profil „Onyxscan“; das Display meldet beim Scannen „Das Gerät antwortet nicht“",
   "status.not_paired": "Noch nicht eingerichtet",
@@ -48,6 +49,7 @@
   "scan.start": "Scannen",
   "scan.add": "Anfügen",
   "scan.running": "Scannt …",
+  "scan.preparing": "Seiten werden aufbereitet ({done} von {total})",
 
   "banner.again": "Weiter scannen",
 
@@ -301,6 +303,7 @@
   "tray.scan": "Scannen",
   "tray.quit": "Beenden",
   "tray.update_available": "Onyxscan – Version {version} ist da",
+  "tray.busy": "Onyxscan – {status}",
 
   "quit.unsaved_one": "Es liegt 1 gescannte Seite vor, die noch nicht gespeichert ist. Trotzdem beenden?",
   "quit.unsaved_many": "Es liegen {n} gescannte Seiten vor, die noch nicht gespeichert sind. Trotzdem beenden?",

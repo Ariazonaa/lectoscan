@@ -263,6 +263,26 @@ impl Session {
         settings: impl Into<ScanSettings>,
         trigger: Trigger,
     ) -> Result<Vec<Page>, Error> {
+        let mut pages = Vec::new();
+        match self.scan_each(settings, trigger, |p| pages.push(p)).await {
+            Ok(()) => Ok(pages),
+            Err(cause) if pages.is_empty() => Err(cause),
+            Err(cause) => Err(Error::Partial {
+                pages,
+                cause: Box::new(cause),
+            }),
+        }
+    }
+
+    /// Like [`scan`](Self::scan), but hands each page to `on_page` as soon as its sheet is read,
+    /// while the scanner feeds the next one. An error after some pages is returned as it is (not
+    /// as [`Error::Partial`]): the pages are with the caller already.
+    pub async fn scan_each(
+        &mut self,
+        settings: impl Into<ScanSettings>,
+        trigger: Trigger,
+        mut on_page: impl FnMut(Page) + Send,
+    ) -> Result<(), Error> {
         let settings = settings.into();
         self.ensure_channel().await?; // a dropped status or wait future may have poisoned it
         if self.job_open {
@@ -277,7 +297,7 @@ impl Session {
             ctl(&self.ep, self.id.host_mac, CMD_JSON, &body, zero).await?;
         }
         self.job_open = true;
-        let result = self.run_job(settings).await;
+        let result = self.run_job(settings, &mut on_page).await;
         let _ = self.close_job().await;
         // A failed scan reports its own error. After a good scan the pages are kept even if
         // D6 failed: `job_open` stays set and the next scan retries the release.
@@ -334,7 +354,12 @@ impl Session {
         Ok(())
     }
 
-    async fn run_job(&mut self, settings: ScanSettings) -> Result<Vec<Page>, Error> {
+    /// Feeds and reads sheet after sheet, each page to `on_page` once its sheet is complete.
+    async fn run_job(
+        &mut self,
+        settings: ScanSettings,
+        on_page: &mut (dyn FnMut(Page) + Send),
+    ) -> Result<(), Error> {
         self.checked(&cdb::open_session(true), 8, &[0; 8]).await?;
         self.checked(&cdb::f1(), 0, &[]).await?;
         self.checked(&cdb::start(), 0, &[]).await?;
@@ -344,45 +369,22 @@ impl Session {
             .await?;
         self.checked(&cdb::open_session(false), 8, &[0; 8]).await?;
 
-        let mut pages = Vec::new();
         let mut sheet = 0u32;
-        let partial = |pages: Vec<Page>, cause: Error| {
-            if pages.is_empty() {
-                cause
-            } else {
-                Error::Partial {
-                    pages,
-                    cause: Box::new(cause),
-                }
-            }
-        };
         loop {
-            let fed = match self.ch() {
-                Ok(ch) => ch.cmd(&cdb::feed(), 0, &[], FEED_T).await,
-                Err(e) => Err(e),
-            };
-            let r = match fed {
-                Ok(r) => r,
-                Err(e) => return Err(partial(pages, e)),
-            };
+            let r = self.ch()?.cmd(&cdb::feed(), 0, &[], FEED_T).await?;
             if r.status != 0 {
-                let sense = match self.sense().await {
-                    Ok(s) => s,
-                    Err(e) => return Err(partial(pages, e)),
-                };
+                let sense = self.sense().await?;
                 return match (sense.is_feeder_empty(), sheet) {
                     (true, 0) => Err(Error::FeederEmpty),
-                    (true, _) => Ok(pages),
-                    _ => Err(partial(pages, Error::Scanner(sense))),
+                    (true, _) => Ok(()),
+                    _ => Err(Error::Scanner(sense)),
                 };
             }
             sheet += 1;
-            match self.read_sheet(sheet).await {
-                Ok(both) => pages.extend(
-                    both.into_iter()
-                        .filter(|p| settings.duplex || p.side == Side::Front),
-                ),
-                Err(e) => return Err(partial(pages, e)),
+            for page in self.read_sheet(sheet).await? {
+                if settings.duplex || page.side == Side::Front {
+                    on_page(page);
+                }
             }
         }
     }

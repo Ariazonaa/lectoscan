@@ -25,6 +25,15 @@ installer for Windows and packages for Linux. Added since the first internal bui
   letters' holes near an edge, and short bars printed right at the paper's edge for the mailing
   machine, no longer make an empty back side count as content. Text, page numbers, signatures
   and pencil notes next to the holes still do.
+- Pages are ready much sooner after a scan: each page is cut, checked and turned as soon as its
+  sheet has been read, several pages side by side, while the scanner feeds the next sheet (32
+  made-up pages at 300 dpi: about 2 s instead of 11 s; with sheets fed at the iX1600's pace the
+  pages are there about 2 s after the last sheet instead of 13 s).
+- A scan started with the scanner's button shows at once that it runs: the small window (or the
+  main window, as set) opens right away with "Scanning …", then "Preparing pages (12 of 32)"; the
+  tray icon's tooltip and the main window's status say the same.
+- A back side whose text does not tell which way up it is (little or no text) now takes the turn
+  of its sheet's front, so the back of an upside-down sheet is turned with it.
 - Upside-down pages full of dates, amounts and tables (statements, forms) are now turned upright
   on Windows too: read upside down, their digits came out as letter-like "words" that counted
   almost as much as the real text, so the page was left as it was.

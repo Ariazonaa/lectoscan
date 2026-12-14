@@ -22,8 +22,8 @@ use std::time::Duration;
 
 use onyxscan_app::backup::{BackupInfo, ImportOutcome};
 use onyxscan_app::core::{
-    AppDirs, Connection, Core, ImportView, MissingOcrLanguage, PairOutcome, ScanResult,
-    connection_message, missing_ocr_languages, save_order,
+    AppDirs, Connection, Core, ImportView, MissingOcrLanguage, PairOutcome, ScanProgress,
+    ScanResult, connection_message, missing_ocr_languages, progress_message, save_order,
 };
 use onyxscan_app::diag::{self, Environment, Log};
 use onyxscan_app::i18n::{self as texts, t, tf};
@@ -53,6 +53,9 @@ struct StateView {
     text: String,
     /// A scan is running (from the window or the button).
     scanning: bool,
+    /// How far the running scan is (`stage`: `scanning`, or `preparing` with `done` and
+    /// `total` pages); `None` without a scan.
+    progress: Option<ScanProgress>,
     /// The scanner is busy and ScanSnap Home runs on this PC (Windows only): the window offers
     /// to end it.
     scansnap_home: bool,
@@ -144,6 +147,11 @@ fn publish(app: &AppHandle, c: &Connection, scanning: bool) {
         },
         conn: Some(c.clone()),
         scanning,
+        progress: if scanning {
+            lock(&st.view).progress
+        } else {
+            None
+        },
         saving: lock(&st.view).saving,
         // only looked at while busy: a few ms for the process list
         scansnap_home: *c == Connection::Busy
@@ -161,6 +169,7 @@ fn set_scanning(app: &AppHandle, scanning: bool) {
     let st = app.state::<AppState>();
     let mut v = lock(&st.view).clone();
     v.scanning = scanning;
+    v.progress = scanning.then_some(ScanProgress::Scanning);
     v.text = if scanning {
         t("status.scanning")
     } else if v.state == "connected" {
@@ -170,6 +179,40 @@ fn set_scanning(app: &AppHandle, scanning: bool) {
     };
     *lock(&st.view) = v.clone();
     let _ = app.emit("scanner-state", v);
+    refresh_tray_tip(app);
+}
+
+/// Shows how far the running scan is: in the windows' status and in the tray icon's tooltip.
+/// Called from the threads that prepare the pages too.
+fn set_progress(app: &AppHandle, p: ScanProgress) {
+    let st = app.state::<AppState>();
+    let v = {
+        let mut v = lock(&st.view);
+        if !v.scanning {
+            return;
+        }
+        v.progress = Some(p);
+        v.clone()
+    };
+    let _ = app.emit("scanner-state", v);
+    refresh_tray_tip(app);
+}
+
+/// The tray icon's tooltip: what a running scan does, else a waiting update, else the name.
+fn tray_tip(app: &AppHandle) -> String {
+    if let Some(p) = lock(&app.state::<AppState>().view).progress {
+        return tf("tray.busy", &[("status", &progress_message(p))]);
+    }
+    match updater::known(app).version {
+        Some(v) => tf("tray.update_available", &[("version", &v)]),
+        None => "Onyxscan".to_owned(),
+    }
+}
+
+fn refresh_tray_tip(app: &AppHandle) {
+    if let Some(tray) = app.tray_by_id("main") {
+        let _ = tray.set_tooltip(Some(tray_tip(app)));
+    }
 }
 
 /// Marks saving a button scan at once, for the status line.
@@ -250,12 +293,39 @@ fn show_quick(app: &AppHandle) {
     }
 }
 
+/// A button scan starts: the window that will show its pages opens now and shows how far the
+/// scan is (the small one waits without pages). Unsaved pages of an earlier button scan in the
+/// small window go to the main window, as they would after the scan; while they are being
+/// saved the small window stays as it is and the tray tooltip tells the progress.
+fn show_scan_start(app: &AppHandle, after: AfterButton) {
+    if after == AfterButton::MainWindow {
+        show_main(app);
+        return;
+    }
+    let st = app.state::<AppState>();
+    let mut q = lock(&st.quick);
+    if q.as_ref().is_some_and(|old| old.saving) {
+        return;
+    }
+    if let Some(old) = q.take()
+        && old.saved.is_none()
+    {
+        to_main(app, old.result);
+    }
+    drop(q);
+    show_quick(app);
+}
+
 /// The panel's Scan button was pressed: scan, then do what the settings say.
 async fn on_button(app: &AppHandle) {
     let core = app.state::<AppState>().core.clone();
     set_scanning(app, true);
+    show_scan_start(app, core.settings().after_button);
     let before = core.settings().profile;
-    let result = core.scan(Trigger::Button).await;
+    let handle = app.clone();
+    let result = core
+        .scan_with(Trigger::Button, move |p| set_progress(&handle, p))
+        .await;
     set_scanning(app, false);
     let s = core.settings();
     if s.profile != before {
@@ -368,7 +438,11 @@ fn has_identity(st: State<'_, AppState>) -> bool {
 #[tauri::command]
 async fn scan(app: AppHandle, st: State<'_, AppState>) -> Result<(), String> {
     set_scanning(&app, true);
-    let r = st.core.scan(Trigger::Pc).await;
+    let handle = app.clone();
+    let r = st
+        .core
+        .scan_with(Trigger::Pc, move |p| set_progress(&handle, p))
+        .await;
     set_scanning(&app, false);
     to_main(&app, r);
     Ok(())
@@ -536,13 +610,7 @@ fn apply_language(app: &AppHandle, choice: Language) {
         let _ = menu.scan.set_text(t("tray.scan"));
         let _ = menu.quit.set_text(t("tray.quit"));
     }
-    if let Some(tray) = app.tray_by_id("main") {
-        let tip = match updater::known(app).version {
-            Some(v) => tf("tray.update_available", &[("version", &v)]),
-            None => "Onyxscan".to_owned(),
-        };
-        let _ = tray.set_tooltip(Some(tip));
-    }
+    refresh_tray_tip(app);
     let st = app.state::<AppState>();
     let mut v = lock(&st.view).clone();
     v.text = if v.scanning {
@@ -958,7 +1026,10 @@ fn quick_close(app: AppHandle, st: State<'_, AppState>) {
 fn announce_update(app: &AppHandle, info: &UpdateInfo) {
     let _ = app.emit("update-available", info);
     if let (Some(tray), Some(v)) = (app.tray_by_id("main"), &info.version) {
-        let _ = tray.set_tooltip(Some(tf("tray.update_available", &[("version", v)])));
+        // a running scan keeps its progress there; the update shows once it is done
+        if lock(&app.state::<AppState>().view).progress.is_none() {
+            let _ = tray.set_tooltip(Some(tf("tray.update_available", &[("version", v)])));
+        }
     }
 }
 
@@ -1315,6 +1386,7 @@ fn main() {
                 state: "searching",
                 text: t("status.searching"),
                 scanning: false,
+                progress: None,
                 scansnap_home: false,
                 saving: false,
                 conn: None,
