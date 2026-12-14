@@ -2,9 +2,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use onyxscan_app::core::{AppDirs, Connection, Core, save_order};
+use onyxscan_app::core::{AppDirs, Connection, Core, ScanProgress, save_order};
 use onyxscan_net::Trigger;
-use onyxscan_net::fake::{FakeHandle, FakeScanner};
+use onyxscan_net::fake::{FakeHandle, FakeScanner, page_tags};
 
 const IDENTITY: &str = r#"{
   "host_id": "1122334455667788",
@@ -151,6 +151,69 @@ async fn jam_on_second_sheet_keeps_the_first() {
         "{:?}",
         r.error
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_scan_reports_its_progress_and_keeps_the_page_order() {
+    let (core, h, dir) = setup("progress", true).await;
+    core.connect().await;
+    h.pages(6);
+    h.tag_pages();
+    // each sheet takes a moment, so pages are prepared while the next ones arrive
+    h.feed_delay(Duration::from_millis(20));
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let r = {
+        let seen = seen.clone();
+        core.scan_with(Trigger::Pc, move |p| seen.lock().unwrap().push(p))
+            .await
+    };
+    assert!(r.error.is_none(), "{:?}", r.error);
+    let tags: Vec<(u32, bool)> = r
+        .pages
+        .iter()
+        .flat_map(|p| page_tags(&core.page_jpeg(p.id).unwrap()))
+        .collect();
+    let expected: Vec<(u32, bool)> = (1..=6).flat_map(|s| [(s, false), (s, true)]).collect();
+    assert_eq!(tags, expected);
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(seen.first(), Some(&ScanProgress::Scanning), "{seen:?}");
+    assert_eq!(
+        seen.last(),
+        Some(&ScanProgress::Preparing {
+            done: 12,
+            total: 12
+        }),
+        "{seen:?}"
+    );
+    let done: Vec<usize> = seen
+        .iter()
+        .filter_map(|p| match p {
+            ScanProgress::Preparing { done, total } => {
+                assert_eq!(*total, 12);
+                Some(*done)
+            }
+            ScanProgress::Scanning => None,
+        })
+        .collect();
+    assert!(done.windows(2).all(|d| d[0] < d[1]), "{seen:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_scan_that_brings_nothing_reports_no_preparation() {
+    let (core, h, dir) = setup("progress-empty", true).await;
+    core.connect().await;
+    h.pages(0);
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let r = {
+        let seen = seen.clone();
+        core.scan_with(Trigger::Pc, move |p| seen.lock().unwrap().push(p))
+            .await
+    };
+    assert!(r.pages.is_empty());
+    assert!(r.error.is_some());
+    assert_eq!(*seen.lock().unwrap(), [ScanProgress::Scanning]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
