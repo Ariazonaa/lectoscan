@@ -25,6 +25,10 @@ installer for Windows and packages for Linux. Added since the first internal bui
   the front shining through) are now cropped to the sheet: with no print at the top, the trailing
   edge was the only line across, and the sheet's top is now taken from where its side edges end.
   They no longer stay uncut.
+- Dark and colourful plastic cards (bank cards, ID cards) are now cropped and straightened like
+  business cards instead of staying feeder-wide: a card whose four edges stand out clearly
+  against the light feeder is cut to them, rounded corners included. A dark photo on a light
+  sheet is still not taken for the sheet.
 - A page whose only text is a number (a reference number with a page number, often printed
   sideways along the edge of a form) is no longer turned onto its side: the turn now needs some
   letters, digits alone are no evidence.
