@@ -56,7 +56,7 @@ fn main() {
         let colour_len = colour.jpeg.as_ref().map_or(jpeg.len(), Vec::len);
         let gray_len = gray.jpeg.as_ref().map_or(0, Vec::len);
         println!(
-            "{path}: {} x {} px, {} (Inhalt {:.1} mm², Linien {:.1}, schwach {:.1}, dunkel {:.1}); \
+            "{path}: {} x {} px, {} (Inhalt {:.1} mm², Linien {:.1}, schwach {:.1}, dunkel {:.1}, Rand {:.1}); \
              Farbe {} KB, Grau {} KB ({:.0} %); {ms} / {gms} ms",
             colour.width,
             colour.height,
@@ -65,6 +65,7 @@ fn main() {
             ink.lines,
             ink.faint,
             ink.dark,
+            ink.edge,
             colour_len / 1000,
             gray_len / 1000,
             gray_len as f64 * 100.0 / colour_len as f64,
