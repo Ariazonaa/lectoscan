@@ -5,8 +5,10 @@
 //! a thin line. We look for the four straight edge lines, turn the image so they are upright and
 //! cut along them. A sheet whose leading edge cannot be seen (only the scanner's glow in front of
 //! it) ends where its side lines end. A blank back side shows only its two side edges (before and
-//! after the paper the background is as white as the paper): then only the width is cut. Without
-//! clear edges, or when the paper sticks out of the scan, the page stays as it is. The cut keeps
+//! after the paper the background is as white as the paper): then only the width is cut, as for a
+//! torn-off receipt, whose torn ends are no straight lines and can run out of the scan's end. Grey
+//! recycled paper, as dark as the feeder, shows its sides only as shadow lines. Without clear
+//! edges, or when the paper sticks out of the scan at a side, the page stays as it is. The cut keeps
 //! about 1 mm of the feeder around a straight sheet and 3 mm around a turned one.
 
 use image::{GrayImage, Rgb, RgbImage};
@@ -70,6 +72,15 @@ const MIN_PAPER_STEP: f32 = 3.0;
 /// than the feeder next to both (0..255; greyish recycled paper: 2-4, white paper: 5-13). Next to
 /// a text column there is paper on both sides.
 const MIN_ENDS_STEP: f32 = 1.5;
+/// Grey recycled paper may be at most this much darker than the feeder next to its sides
+/// (0..255; measured: up to 6). Darker paper or a filled area is not taken for a sheet.
+const MAX_GREY_STEP: f32 = 8.0;
+/// Its edge is a shadow line at least this much darker than the paper and the feeder (measured:
+/// about 20).
+const MIN_SHADOW: f32 = 8.0;
+/// The margin next to that line is plain: nine tenths of it at most this much darker than the
+/// paper (measured: 2-5; next to a text column: 40 and more).
+const MAX_MARGIN_PRINT: f32 = 6.0;
 /// An edge is moved outwards by at most this share of the paper's side.
 const MAX_WIDEN: f32 = 0.15;
 /// Feeder background left on each side of the paper when cutting, as a share of the scan's width
@@ -314,33 +325,82 @@ fn locate(gray: &GrayImage) -> Option<Paper> {
     // is 50.8 mm: anything narrower or shorter is not a sheet (a text block, a logo).
     let min_side = MIN_PAPER * w as f32;
     let full = (w as f32, h as f32);
-    let edges = match search(&pts, bin, None) {
-        Some((e, nu, nv))
-            if e.u1 - e.u0 >= min_side
-                && e.v1 - e.v0 >= min_side
-                // share of each side covered by its line, the weakest counts
-                && (nu as f32 / ((e.v1 - e.v0) / bin)).min(nv as f32 / ((e.u1 - e.u0) / bin))
-                    >= MIN_LINE =>
-        {
-            e
+    let four = search(&pts, bin, None).filter(|&(e, nu, nv)| {
+        e.u1 - e.u0 >= min_side
+            && e.v1 - e.v0 >= min_side
+            // share of each side covered by its line, the weakest counts
+            && (nu as f32 / ((e.v1 - e.v0) / bin)).min(nv as f32 / ((e.u1 - e.u0) / bin))
+                >= MIN_LINE
+    });
+    if let Some((e, _, _)) = four {
+        let (e, settled) = side_ends(e, &pts, &small, full);
+        if is_paper(&e, &pts, &small, full) {
+            return finish(tighten(widen(e, &small, full, settled), gray), full);
         }
-        // no four edges: a blank back side, where the feeder's leading and trailing background
-        // is as white as the paper. Its sides still run along the grey feeder: if both are
-        // clear lines over most of the scan's length, the width is cut and the page
-        // straightened; the length stays as scanned (the scan ends shortly after the paper).
-        _ => {
-            let (e, nu, _) = search(&pts, bin, Some(full.1))?;
-            if e.u1 - e.u0 < min_side || (nu as f32) < MIN_SIDE_RUN * full.1 / bin {
-                return None;
-            }
-            e
-        }
-    };
-    let (edges, settled) = side_ends(edges, &pts, &small, full);
-    if !is_paper(&edges, &pts, &small, full) {
+    }
+    // no usable top and bottom: a blank back side, where the feeder's leading and trailing
+    // background is as white as the paper, or a torn-off receipt, whose torn ends are no
+    // straight lines and whose end can run out of the scan. The sides still run along the grey
+    // feeder: if both are clear lines over most of the scan's length, the width is cut and the
+    // page straightened; the length stays as scanned.
+    let (e, nu, _) = search(&pts, bin, Some(full.1))?;
+    if e.u1 - e.u0 < min_side || (nu as f32) < MIN_SIDE_RUN * full.1 / bin {
         return None;
     }
-    let edges = tighten(widen(edges, &small, full, settled), gray);
+    let reach = scan_ends(&e, &pts, bin, full);
+    // four lines were found but are no paper: that is a sheet running out of the scan's end
+    // only if its sides run on to that end. Otherwise the page stays as it is (the lines can
+    // be a sheet measured at a wrong turn, which the sides alone would cut too long).
+    if four.is_some() && reach == [false, false] {
+        return None;
+    }
+    if !is_paper(&e, &pts, &small, full) {
+        return None;
+    }
+    let e = tighten(widen(e, &small, full, [false, false]), gray);
+    finish(cover_ends(e, full, reach), full)
+}
+
+/// Whether the side lines run on to the scan's top and its bottom end: there the paper itself
+/// runs out of the scan (a receipt torn off at the end of the feed).
+fn scan_ends(e: &Edges, pts: &[(f32, f32)], bin: f32, full: (f32, f32)) -> [bool; 2] {
+    let (s, c) = e.angle.to_radians().sin_cos();
+    // edge points stop a few small pixels before the image's border (blur and gradient)
+    let near = 6.0 * bin;
+    let mut reach = [false, false];
+    for (x, y) in pts {
+        let u = x * c + y * s;
+        if (e.u0 - bin..=e.u0 + 3.0 * bin).contains(&u)
+            || (e.u1 - 3.0 * bin..=e.u1 + bin).contains(&u)
+        {
+            reach[0] |= *y <= -full.1 / 2.0 + near;
+            reach[1] |= *y >= full.1 / 2.0 - near;
+        }
+    }
+    reach
+}
+
+/// Lengthens a turned sides-only cut at the ends in `reach` so that it holds every scanned pixel
+/// between its side lines: a band of the scan's own length, turned, leaves out a corner of the
+/// scan at each end, and where the paper runs out of the scan that corner is paper.
+fn cover_ends(e: Edges, full: (f32, f32), reach: [bool; 2]) -> Edges {
+    let (s, c) = e.angle.to_radians().sin_cos();
+    // along the paper, a point on the scan's end line `y` lies at (y - s * u) / c
+    let at = |y: f32, u: f32| (y - s * u) / c;
+    let mut out = e;
+    if reach[0] {
+        out.v0 =
+            e.v0.min(at(-full.1 / 2.0, e.u0))
+                .min(at(-full.1 / 2.0, e.u1));
+    }
+    if reach[1] {
+        out.v1 = e.v1.max(at(full.1 / 2.0, e.u0)).max(at(full.1 / 2.0, e.u1));
+    }
+    out
+}
+
+/// The paper from its final edges; `None` when it (nearly) fills the scan and is straight.
+fn finish(edges: Edges, full: (f32, f32)) -> Option<Paper> {
     let Edges {
         angle,
         u0,
@@ -399,6 +459,49 @@ fn side_band(
     Some((median(inside)?, median(outside)?))
 }
 
+/// Whether a side line at `pos` is the edge of grey paper: recycled paper can be as grey as the
+/// feeder or a little darker, so there is no step lighter than the feeder to tell its edge
+/// from print. Its edge is a clear shadow line instead, darker than both the paper and the
+/// feeder, and the paper next to it (2-3 mm in, the margin) is plain. The edge of a text block
+/// has print there; a filled area or a photo on a page without background has no shadow line
+/// and is either much darker or not plain.
+fn grey_side(e: &Edges, small: &Small, full: (f32, f32), pos: f32, inward: f32) -> bool {
+    let Some((i, o)) = side_band(e, small, full, pos, inward) else {
+        return false;
+    };
+    if i - o < -MAX_GREY_STEP {
+        return false;
+    }
+    let sc = e.angle.to_radians().sin_cos();
+    let bin = small.f;
+    let mut inside = Vec::new();
+    let mut darkest = f32::INFINITY;
+    for d in -3..=9 {
+        let mut across = Vec::new();
+        for k in 1..40 {
+            let t = e.v0 + (e.v1 - e.v0) * (0.1 + 0.8 * k as f32 / 40.0);
+            if let Some(g) = small.at(full, pos + inward * d as f32 * bin, t, sc) {
+                across.push(g);
+                if d >= 6 {
+                    inside.push(g);
+                }
+            }
+        }
+        if d <= 3
+            && let Some(m) = median(across)
+        {
+            darkest = darkest.min(m);
+        }
+    }
+    if inside.len() < 16 {
+        return false;
+    }
+    inside.sort_by(f32::total_cmp);
+    // plain: (almost) nothing in the margin is clearly darker than the paper
+    let plain = inside[inside.len() / 10] >= i - MAX_MARGIN_PRINT;
+    plain && darkest <= i.min(o) - MIN_SHADOW
+}
+
 /// Takes the paper's top and bottom from where its side lines end. On the light feeder the
 /// leading edge of a sheet can be invisible (no shadow there, only the scanner's bright glow in
 /// front of it): then the outermost line found across is print, and print above it (a
@@ -414,6 +517,7 @@ fn side_ends(e: Edges, pts: &[(f32, f32)], small: &Small, full: (f32, f32)) -> (
             .all(|(pos, inward)| {
                 matches!(side_band(&e, small, full, pos, inward),
                 Some((i, o)) if i - o >= MIN_ENDS_STEP)
+                    || grey_side(&e, small, full, pos, inward)
             });
     if !real {
         return (e, [false, false]);
@@ -645,18 +749,19 @@ fn is_paper(e: &Edges, pts: &[(f32, f32)], small: &Small, full: (f32, f32)) -> b
     // a paper edge separates white paper from the scanner's grey background: inside is not
     // darker. At the edge of a text block the blurred text makes the inside darker, so a page
     // whose paper edges cannot be seen is not cut into its text. Dark paper (brown envelopes)
-    // is not cut either, which is the safe side.
+    // is not cut either, which is the safe side. Grey recycled paper can be as dark as the
+    // feeder or a little darker: its side counts when it shows the shadow line of a real edge
+    // along a plain margin (see [`grey_side`]).
     // only the sides: they run along the grey feeder. Before and after the paper the background
     // can be as white as paper, and text often sits right at a card's top edge.
     // Without top and bottom edges the sides alone decide, so there the paper must be clearly
     // lighter than the feeder: on a page without background the edge of a text column has
     // paper on both sides.
     let min_step = if sides_only { MIN_SIDE_STEP } else { MIN_STEP };
-    [(u0, 1.0), (u1, -1.0)]
-        .into_iter()
-        .all(|(pos, inward)| {
-            matches!(side_band(e, small, full, pos, inward), Some((i, o)) if i - o >= min_step)
-        })
+    [(u0, 1.0), (u1, -1.0)].into_iter().all(|(pos, inward)| {
+        matches!(side_band(e, small, full, pos, inward), Some((i, o)) if i - o >= min_step)
+            || (!sides_only && grey_side(e, small, full, pos, inward))
+    })
 }
 
 /// Samples the paper straight out of the scan (bilinear; outside the scan is white).
@@ -1273,6 +1378,187 @@ mod tests {
             });
             let p = find_paper(&encode(&img)).unwrap().expect("card found");
             holds(&p, (cx, cy, w, h, deg), 2608.0);
+        }
+    }
+
+    /// A torn-off till receipt at 300 dpi: about 80 mm wide, turned by `deg`, white thermal paper
+    /// on the light feeder with a shadow ramp along both sides. Its top is torn (jagged, no
+    /// straight edge, no shadow), its bottom is torn too and runs on to the very end of the scan.
+    /// Monospace print over most of its width, a bold block (a logo) near the bottom.
+    const RECEIPT: (f32, f32, f32) = (1180.0, 944.0, 1.5);
+
+    fn torn_receipt(deg: f32) -> Vec<u8> {
+        let (cx, w, _) = RECEIPT;
+        let (iw, ih) = (2608u32, 2968u32);
+        let cy = ih as f32 / 2.0;
+        let (s, c) = deg.to_radians().sin_cos();
+        let img = RgbImage::from_fn(iw, ih, |x, y| {
+            let (dx, dy) = (x as f32 - cx, y as f32 - cy);
+            let u = dx * c + dy * s + w / 2.0;
+            let v = -dx * s + dy * c + cy;
+            // the torn ends: jagged, a few millimetres up and down along the width
+            let jag = |k: f32| 14.0 * (u / 23.0 + k).sin() + 9.0 * (u / 7.0 + 2.0 * k).sin();
+            let top = 70.0 + jag(0.0);
+            let bottom = ih as f32 - 10.0 + jag(1.3).abs() * 1.5;
+            let feeder = 237.0 + 4.0 * x as f32 / iw as f32;
+            let along = (top..bottom).contains(&v);
+            let g = if along && (-28.0..0.0).contains(&u) {
+                feeder - 40.0 * (28.0 + u) / 28.0
+            } else if along && (w..w + 30.0).contains(&u) {
+                205.0 + 36.0 * (u - w) / 30.0
+            } else if !(0.0..w).contains(&u) || !along {
+                feeder
+            } else {
+                let (row, col) = (v - 190.0, u - 50.0);
+                // monospace: 42 columns of 20 px cells, 44 px line pitch, ink 14 x 26 px
+                let print = (0.0..2650.0).contains(&row)
+                    && (0.0..840.0).contains(&col)
+                    && row % 44.0 < 26.0
+                    && col % 20.0 < 14.0
+                    && ((row / 44.0) as u32 * 7 + (col / 20.0) as u32 * 3) % 11 > 2;
+                let logo = (2400.0..2600.0).contains(&row) && (120.0..760.0).contains(&col);
+                if logo {
+                    45.0
+                } else if print {
+                    35.0
+                } else {
+                    250.0
+                }
+            };
+            let g = g.round() as u8;
+            Rgb([g, g, g])
+        });
+        encode(&img)
+    }
+
+    #[test]
+    fn a_torn_receipt_is_cut_to_its_sides() {
+        let (cx, w, deg) = RECEIPT;
+        let j = torn_receipt(deg);
+        let p = find_paper(&j).unwrap().expect("receipt found");
+        assert!((p.angle - deg).abs() < 0.3, "{p:?}");
+        // the paper found is its width, centred on it, at most about 1 mm (12 px) too wide
+        assert!(p.width >= w - 2.0 && p.width <= w + 12.0, "{p:?}");
+        assert!((p.cx - cx).abs() < 8.0, "{p:?}");
+        let (out, ow, oh) = crop_jpeg(&j).unwrap().unwrap();
+        let m = 2.0 * MARGIN * 2608.0;
+        assert!((ow as f32 - w - m).abs() <= 14.0, "{ow} x {oh}");
+        // the full length of the scan: no margin added, and every scanned pixel of the paper
+        // lies in the cut, also at the corner where the torn end runs out of the scan's last row
+        assert!((2968..=2968 + 40).contains(&oh), "{ow} x {oh}");
+        let (s, c) = deg.to_radians().sin_cos();
+        let (ps, pc) = p.angle.to_radians().sin_cos();
+        let y = 2967.0f32;
+        for x in (0..2608).map(|x| x as f32) {
+            let u = (x - cx) * c + (y - 1484.0) * s;
+            if u.abs() > w / 2.0 {
+                continue;
+            }
+            let (dx, dy) = (x - p.cx, y - p.cy);
+            let pv = -dx * ps + dy * pc;
+            assert!(pv.abs() <= p.height / 2.0 + 1.0, "{x} cut off: {p:?}");
+        }
+        // the receipt fills the middle, a little feeder is left at the sides
+        let i = image::load_from_memory(&out).unwrap().to_luma8();
+        let row = oh / 2;
+        assert!(i.get_pixel(2, row)[0] < 246, "{:?}", i.get_pixel(2, row));
+        assert!(
+            i.get_pixel(ow - 3, row)[0] < 246,
+            "{:?}",
+            i.get_pixel(ow - 3, row)
+        );
+    }
+
+    /// A punched A4 letter on grey recycled paper at 300 dpi (values measured on real scans): the
+    /// paper as grey as the feeder or a little darker (the feeder gets lighter to the right), its
+    /// side edges only a shadow line, the bright glow in front of its leading edge and no line
+    /// there, a dark shadow under its trailing edge. Two punch holes near the left edge, where
+    /// the feeder shows through, a short dark strip on the feeder at the top right corner, a few
+    /// lines of print just below the top, the body text further down.
+    fn punched_letter(deg: f32) -> ((f32, f32, f32, f32, f32), Vec<u8>) {
+        let (iw, ih) = (2608u32, 3696u32);
+        let (cx, cy, w, h) = (1300.0f32, 1840.0f32, 2480.0f32, 3508.0f32);
+        let (s, c) = deg.to_radians().sin_cos();
+        let img = RgbImage::from_fn(iw, ih, |x, y| {
+            let (dx, dy) = (x as f32 - cx, y as f32 - cy);
+            let u = dx * c + dy * s + w / 2.0;
+            let v = -dx * s + dy * c + h / 2.0;
+            let feeder = 241.0 + 4.0 * x as f32 / iw as f32;
+            let along = (0.0..h + 16.0).contains(&v);
+            let across = (-4.0..w + 4.0).contains(&u);
+            let hole = [h / 2.0 - 472.0, h / 2.0 + 472.0]
+                .iter()
+                .map(|&hv| (u - 142.0).hypot(v - hv))
+                .fold(f32::INFINITY, f32::min);
+            // the shadow along a side: darkest right at the paper, fading out over 2 mm
+            let side = (-u).max(u - w);
+            let g = if along && (0.0..25.0).contains(&side) {
+                205.0 + (feeder - 205.0) * side / 25.0
+            } else if across && (h..h + 16.0).contains(&v) {
+                85.0
+            } else if across && (h + 16.0..h + 24.0).contains(&v) {
+                200.0
+            } else if (w - 190.0..w - 70.0).contains(&u) && (-14.0..-4.0).contains(&v) {
+                // the dark strip at the corner
+                60.0
+            } else if (0.0..w).contains(&u) && (-46.0..0.0).contains(&v) {
+                (255.0 - ((v + 26.0).abs() - 8.0).max(0.0) * 0.8).max(feeder)
+            } else if !(0.0..w).contains(&u) || !(0.0..h).contains(&v) || hole < 31.0 {
+                feeder
+            } else if hole < 34.0 {
+                215.0
+            } else {
+                // sender lines right below the top, then the body
+                let head = (70.0..330.0).contains(&v)
+                    && (v - 70.0) % 40.0 < 14.0
+                    && (260.0..1500.0).contains(&u)
+                    && u % 22.0 < 13.0;
+                let body = (600.0..3000.0).contains(&v)
+                    && (v - 600.0) % 60.0 < 18.0
+                    && (230.0..2250.0).contains(&u)
+                    && u % 26.0 < 16.0;
+                if head || body { 50.0 } else { 240.0 }
+            };
+            let g = g.round() as u8;
+            Rgb([g, g, g])
+        });
+        ((cx, cy, w, h, deg), encode(&img))
+    }
+
+    #[test]
+    fn a_punched_letter_on_grey_paper_is_cut() {
+        for deg in [-1.0f32, 0.8] {
+            let (sheet, j) = punched_letter(deg);
+            let p = find_paper(&j).unwrap().expect("letter found");
+            assert!((p.angle - deg).abs() < 0.3, "{deg}: {p:?}");
+            let (dw, dh) = holds(&p, sheet, 2608.0);
+            // at most about 2 mm (24 px) larger than the sheet
+            assert!(dw <= 24.0 && dh <= 24.0, "{deg}: {dw} {dh} {p:?}");
+            assert!(crop_jpeg(&j).unwrap().is_some());
+        }
+    }
+
+    #[test]
+    fn a_grey_area_on_a_page_without_background_is_no_grey_paper() {
+        // a white page (no feeder) with nothing but a grey area: framed and clearly darker than
+        // the page, or only a little darker but without a frame (no shadow line at its edge)
+        for (fill, frame) in [(232u8, true), (244, false)] {
+            let img = RgbImage::from_fn(1304, 1868, |x, y| {
+                let (bx, by) = ((260..1040).contains(&x), (300..1500).contains(&y));
+                let rule = frame
+                    && ((257..263).contains(&x) || (1037..1043).contains(&x))
+                    && (297..1503).contains(&y);
+                let g = if rule {
+                    40
+                } else if bx && by {
+                    fill
+                } else {
+                    250
+                };
+                Rgb([g, g, g])
+            });
+            let j = encode(&img);
+            assert_eq!(find_paper(&j).unwrap(), None, "{fill}");
         }
     }
 

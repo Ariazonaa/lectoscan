@@ -15,6 +15,9 @@ installer for Windows and packages for Linux. Added since the first internal bui
   the shadows along its edges no longer count as paper (business cards come out about 3 mm
   smaller). Folded letters on greyish paper, whose top edge does not show on the light feeder,
   are now cropped too instead of staying uncut.
+- Torn-off receipts (no straight top or bottom edge, the end running out of the scan) are now
+  cut to their two side edges and straightened instead of staying uncut; the full length stays.
+  Punched letters on grey recycled paper, as dark as the feeder, are now cropped too.
 - The diagnostics log names every page turned upright after a scan (sheet, side, angle).
 - An empty feeder (paper not far enough in) is logged as a note, not as an error.
 - The search sends all three ScanSnap discovery probes (`VENS`, `ssNR`, `V2ss`, as ScanSnap Home
