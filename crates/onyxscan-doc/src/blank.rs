@@ -9,6 +9,13 @@
 //! page is blank when the remaining dark marks cover less than [`MAX_INK_MM2`]: a short line of
 //! 8 pt text covers about 9 mm², a lone page number 2–4 mm², stamp dots soaked through 2–3 mm².
 //! Large dark areas (a photo, dark paper) always count: there the "paper around" is dark too.
+//!
+//! Filed letters have punch holes near one edge: the feeder shows through grey, and the rim's
+//! shadow, torn fibres or a bent flap leave dark marks of about 5–15 mm² each. Compact marks of hole
+//! size with their centre near an edge do not count, as long as there are only a few of them
+//! (a few handwritten words in the margin have more). Neither do short bars right at the edge:
+//! marks printed there for the mailing machine and pieces of the paper's dark edge where the
+//! scan was not cut. Text near an edge still counts: its letters are smaller than a hole.
 
 use image::RgbImage;
 
@@ -43,6 +50,22 @@ const PAPER_MM: f32 = 2.5;
 const SMOOTH_MM: f32 = 5.2;
 /// A page is blank when its ink covers less than this.
 pub const MAX_INK_MM2: f32 = 5.0;
+/// Punch holes: marks whose centre is at most this far from an edge of the image (holes sit
+/// 12 mm from the paper's edge, a few mm more where the scan was not cut)…
+const HOLE_EDGE_MM: f32 = 20.0;
+/// …that are this long (a hole is 5–6 mm wide; its shadow, torn fibres and a flap measured
+/// 4.4–10.3 mm; a letter of 12 pt print is about 3 mm tall)…
+const HOLE_LONG_MM: std::ops::RangeInclusive<f32> = 4.0..=12.0;
+/// …and at least this wide (compact, not a piece of a line)…
+const HOLE_WIDE_MM: f32 = 1.5;
+/// …do not count while a page has at most this many: four holes, each torn into two marks.
+const MAX_HOLES: usize = 8;
+/// Bars right at the edge: marks lying within this distance of an edge of the image…
+const BAR_EDGE_MM: f32 = 10.0;
+/// …covering at least this (smaller ones are left to the ink limit)…
+const BAR_MIN_MM2: f32 = 2.0;
+/// …and filling at least this share of their bounding box (letters fill 0.3–0.6).
+const BAR_FILL: f32 = 0.6;
 
 /// What was found on a page, in mm² of paper.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -55,6 +78,8 @@ pub struct Ink {
     pub faint: f32,
     /// Dark areas (pictures, dark paper); they count as content.
     pub dark: f32,
+    /// Marks at the paper's edge that are not content: punch holes, bars printed at the edge.
+    pub edge: f32,
 }
 
 impl Ink {
@@ -85,6 +110,7 @@ pub fn ink(img: &RgbImage, dpi: u16) -> Ink {
             lines: 0.0,
             faint: 0.0,
             dark: 0.0,
+            edge: 0.0,
         };
     }
     let small = shrink(img, f, w, h);
@@ -103,12 +129,14 @@ pub fn ink(img: &RgbImage, dpi: u16) -> Ink {
         lines: 0.0,
         faint: 0.0,
         dark: 0.0,
+        edge: 0.0,
     };
     let dark_px = (border..h.saturating_sub(border))
         .flat_map(|y| (border..w.saturating_sub(border)).map(move |x| y * w + x))
         .filter(|&i| paper[i] < DARK_PAPER)
         .count();
     out.dark = dark_px as f32 / mm2;
+    let mut holes = Vec::new();
     for m in marks(&diff, w, h) {
         if m.x0 < border || m.y0 < border || m.x1 + border >= w || m.y1 + border >= h {
             continue;
@@ -122,11 +150,45 @@ pub fn ink(img: &RgbImage, dpi: u16) -> Ink {
             out.lines += area;
         } else if m.peak < DARK {
             out.faint += area;
+        } else if is_edge_bar(&m, w, h, px_mm) {
+            out.edge += area;
+        } else if is_hole(&m, w, h, px_mm) {
+            holes.push(area);
         } else {
             out.content += area;
         }
     }
+    let sum: f32 = holes.iter().sum();
+    if holes.len() <= MAX_HOLES {
+        out.edge += sum;
+    } else {
+        out.content += sum;
+    }
     out
+}
+
+/// Whether a mark is a short dark bar right at an edge of the image (see [`BAR_EDGE_MM`]).
+fn is_edge_bar(m: &Mark, w: usize, h: usize, px_mm: f32) -> bool {
+    let (mw, mh) = ((m.x1 - m.x0 + 1) as f32, (m.y1 - m.y0 + 1) as f32);
+    // distance from each edge to the far side of the mark
+    let reach = [m.x1 + 1, w - m.x0, m.y1 + 1, h - m.y0]
+        .into_iter()
+        .min()
+        .unwrap_or(usize::MAX) as f32;
+    reach <= BAR_EDGE_MM * px_mm
+        && m.area as f32 >= BAR_MIN_MM2 * px_mm * px_mm
+        && m.area as f32 >= BAR_FILL * mw * mh
+}
+
+/// Whether a mark has the size of a punch hole and its centre near an edge (see
+/// [`HOLE_EDGE_MM`]).
+fn is_hole(m: &Mark, w: usize, h: usize, px_mm: f32) -> bool {
+    let (mw, mh) = ((m.x1 - m.x0 + 1) as f32, (m.y1 - m.y0 + 1) as f32);
+    let (cx, cy) = ((m.x0 + m.x1) as f32 / 2.0, (m.y0 + m.y1) as f32 / 2.0);
+    let near = cx.min(w as f32 - 1.0 - cx).min(cy).min(h as f32 - 1.0 - cy);
+    near <= HOLE_EDGE_MM * px_mm
+        && HOLE_LONG_MM.contains(&(mw.max(mh) / px_mm))
+        && mw.min(mh) >= HOLE_WIDE_MM * px_mm
 }
 
 /// Grey values (darkest of the three channels, so coloured ink counts like black) averaged over
@@ -363,6 +425,45 @@ mod tests {
             self.line((4.0, h - 9.0), (w - 4.0, h - 8.5), 0.9, 165);
         }
 
+        /// A punch hole centred at (cx, cy), `d` mm wide and `tall` mm long: the grey feeder shows
+        /// through, the paper casts a dark shadow inside the upper rim. A torn hole has a ragged,
+        /// wider shadow and a paper flap bent back below it.
+        fn hole(&mut self, (cx, cy): (f32, f32), d: f32, tall: f32, torn: bool) {
+            let (a, b) = (d / 2.0, tall / 2.0);
+            let r = move |u: f32, v: f32| (((u - cx) / a).powi(2) + ((v - cy) / b).powi(2)).sqrt();
+            self.paint(255, Some([226, 232, 236]), |u, v| r(u, v) <= 1.0);
+            let rim = if torn { 0.32 } else { 0.18 };
+            self.paint(170, None, |u, v| {
+                let ragged = if torn {
+                    0.08 * ((u - cx) * 5.0).sin()
+                } else {
+                    0.0
+                };
+                let q = r(u, v);
+                v < cy + b * 0.2 && q <= 1.0 && q > 1.0 - rim - ragged
+            });
+            if torn {
+                // the flap: a bent piece of paper with a shaded fold line
+                self.paint(60, None, |u, v| {
+                    v > cy + b
+                        && v < cy + b + 3.0
+                        && (u - cx).abs() < a * (1.0 - (v - cy - b) / 3.0)
+                });
+                self.line((cx - a, cy + b), (cx + a, cy + b + 0.3), 0.7, 160);
+            }
+        }
+
+        /// Two punch holes 80 mm apart near the left edge of an A4 sheet.
+        fn punch(&mut self, torn: bool) {
+            for cy in [108.5, 188.5] {
+                if torn {
+                    self.hole((12.0, cy), 6.0, 9.5, true);
+                } else {
+                    self.hole((12.0, cy), 5.5, 5.5, false);
+                }
+            }
+        }
+
         fn jpeg(&self) -> Vec<u8> {
             let mut out = Vec::new();
             image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 88)
@@ -493,6 +594,95 @@ mod tests {
         let i = s.ink();
         assert!(!i.is_blank(), "{i:?}");
         assert!(i.dark > 1000.0, "{i:?}");
+    }
+
+    /// An A4 back side with creases and the paper edge.
+    fn a4_back(dpi: u16) -> Scan {
+        let mut s = Scan::paper(dpi, 210.0, 297.0);
+        s.crumple(210.0, 297.0);
+        s
+    }
+
+    #[test]
+    fn punch_holes_clean_or_torn_on_a_blank_back_are_blank() {
+        for (dpi, torn) in [(150, false), (150, true), (300, false), (300, true)] {
+            let mut s = a4_back(dpi);
+            s.punch(torn);
+            let i = s.ink();
+            assert!(i.is_blank(), "{dpi} dpi, torn {torn}: {i:?}");
+            assert!(i.edge > 5.0, "the holes are seen: {i:?}");
+        }
+    }
+
+    #[test]
+    fn punch_holes_with_a_short_text_line_or_page_number_are_not_blank() {
+        for torn in [false, true] {
+            let mut s = a4_back(150);
+            s.punch(torn);
+            s.text(60.0, 130.0, 2.0, 7, 230, None);
+            assert!(!s.ink().is_blank(), "text line: {:?}", s.ink());
+            // "Seite 2 von 3" at the foot of the page, 13 mm from its lower edge
+            let mut s = a4_back(150);
+            s.punch(torn);
+            s.text(88.0, 282.0, 2.2, 10, 230, None);
+            assert!(!s.ink().is_blank(), "page number: {:?}", s.ink());
+            // a page number in the corner, inside the strip of the holes
+            let mut s = a4_back(150);
+            s.punch(torn);
+            s.text(8.0, 282.0, 2.4, 6, 230, None);
+            assert!(
+                !s.ink().is_blank(),
+                "page number in the corner: {:?}",
+                s.ink()
+            );
+        }
+    }
+
+    #[test]
+    fn a_pencil_note_or_signature_near_the_holes_is_not_blank() {
+        // a few words in pencil in the margin next to the holes: letters of hole size, but many
+        let mut s = a4_back(150);
+        s.punch(false);
+        s.paint(170, None, |u, v| {
+            (0..12).any(|k| {
+                let (cx, cy) = (7.0 + (k % 3) as f32 * 6.0, 130.0 + (k / 3) as f32 * 9.0);
+                let r = (((u - cx) / 2.0).powi(2) + ((v - cy) / 3.0).powi(2)).sqrt();
+                (r - 1.0).abs() < 0.12
+            })
+        });
+        assert!(!s.ink().is_blank(), "pencil note: {:?}", s.ink());
+        // a signature next to the holes: overlapping loops written in one stroke
+        let mut s = a4_back(150);
+        s.punch(false);
+        s.paint(210, None, |u, v| {
+            (0..8).any(|k| {
+                let (cx, cy) = (8.0 + k as f32 * 3.5, 150.0);
+                let r = (((u - cx) / 2.0).powi(2) + ((v - cy) / 4.0).powi(2)).sqrt();
+                (r - 1.0).abs() < 0.1
+            })
+        });
+        assert!(!s.ink().is_blank(), "signature: {:?}", s.ink());
+    }
+
+    #[test]
+    fn printed_bars_and_edge_pieces_at_the_paper_edge_are_blank() {
+        // uncut at the top: the feeder above the paper, a piece of the paper's dark top edge at
+        // a corner, and short black bars printed at the side edge for the mailing machine
+        let mut s = a4_back(150);
+        s.punch(false);
+        s.line((3.0, 4.0), (13.0, 4.2), 1.0, 210);
+        s.line((197.0, 6.5), (207.0, 6.6), 1.1, 210);
+        for k in 0..3 {
+            s.rect(1.5, 40.0 + k as f32 * 4.0, 3.5, 1.6, 220);
+        }
+        let i = s.ink();
+        assert!(i.is_blank(), "{i:?}");
+        // the same bars away from the edge are content
+        let mut s = a4_back(150);
+        for k in 0..3 {
+            s.rect(60.0, 40.0 + k as f32 * 4.0, 3.5, 1.6, 220);
+        }
+        assert!(!s.ink().is_blank(), "{:?}", s.ink());
     }
 
     #[test]

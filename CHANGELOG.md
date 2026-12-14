@@ -15,6 +15,10 @@ installer for Windows and packages for Linux. Added since the first internal bui
   the shadows along its edges no longer count as paper (business cards come out about 3 mm
   smaller). Folded letters on greyish paper, whose top edge does not show on the light feeder,
   are now cropped too instead of staying uncut.
+- Blank page removal ignores punch holes: the dark rims, torn edges and bent flaps of filed
+  letters' holes near an edge, and short bars printed right at the paper's edge for the mailing
+  machine, no longer make an empty back side count as content. Text, page numbers, signatures
+  and pencil notes next to the holes still do.
 - The diagnostics log names every page turned upright after a scan (sheet, side, angle).
 - An empty feeder (paper not far enough in) is logged as a note, not as an error.
 - The search sends all three ScanSnap discovery probes (`VENS`, `ssNR`, `V2ss`, as ScanSnap Home
