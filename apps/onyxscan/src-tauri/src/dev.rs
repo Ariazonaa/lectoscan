@@ -46,12 +46,24 @@ fn own_host() -> Result<String, String> {
         .host_id_hex())
 }
 
+/// `ONYXSCAN_FAKE_REFILL=1,2,3`: the sheet counts, comma-separated; anything else is skipped.
+fn refill_counts(text: &str) -> Vec<u32> {
+    text.split(',')
+        .filter_map(|n| n.trim().parse().ok())
+        .collect()
+}
+
 /// Starts the fake if `ONYXSCAN_FAKE` is set.
 pub fn start() -> Option<(Endpoint, Dev)> {
     std::env::var_os("ONYXSCAN_FAKE")?;
     let (ep, h) = tauri::async_runtime::block_on(FakeScanner::start());
     let h = std::sync::Arc::new(h);
     h.pages(2);
+    if let Ok(counts) = std::env::var("ONYXSCAN_FAKE_REFILL") {
+        // a load test without the `dev_fake` command (e.g. in Windows Sandbox, no debug port):
+        // after every scan the feeder holds the next of these sheet counts
+        h.refill(&refill_counts(&counts));
+    }
     if let Some(dir) = std::env::var_os("ONYXSCAN_FAKE_IMAGES")
         && let Some((images, w, hgt)) = load_images(Path::new(&dir))
     {
@@ -187,4 +199,15 @@ pub fn secret_store() -> Option<std::sync::Arc<dyn onyxscan_app::secrets::Secret
             std::sync::Arc::new(MemoryStore::default())
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::refill_counts;
+
+    #[test]
+    fn refill_counts_skip_what_is_no_number() {
+        assert_eq!(refill_counts("1,2, 3,x,,5"), [1, 2, 3, 5]);
+        assert!(refill_counts("").is_empty());
+    }
 }

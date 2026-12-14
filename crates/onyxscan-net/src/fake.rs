@@ -57,6 +57,10 @@ struct State {
     hang_up: bool,
     /// Every feed is answered only after this long.
     feed_delay: Option<Duration>,
+    /// Sheet counts the feeder is refilled with, in turn, each time it runs empty (see
+    /// [`FakeHandle::refill`]), and the index of the next one.
+    refill: Vec<u32>,
+    refill_next: usize,
     /// Per side: next chunk expected and whether the side is finished, for the current sheet.
     read_state: [(u8, bool); 2],
     last_side: Option<u8>,
@@ -218,6 +222,8 @@ impl FakeScanner {
             drop_sheet: None,
             hang_up: false,
             feed_delay: None,
+            refill: Vec::new(),
+            refill_next: 0,
             read_state: [(0, false); 2],
             last_side: None,
             out_of_order: 0,
@@ -268,6 +274,15 @@ impl FakeHandle {
     /// Sets the number of sheets in the feeder.
     pub fn pages(&self, n: u32) {
         lock(&self.state).pages = n;
+    }
+    /// Loads `counts[0]` sheets now and, each time the feeder runs empty (the end of a scan),
+    /// the next count, cycling: like a person putting new paper in after every scan. `&[]`
+    /// stops it.
+    pub fn refill(&self, counts: &[u32]) {
+        let mut s = lock(&self.state);
+        s.pages = counts.first().copied().unwrap_or(s.pages);
+        s.refill = counts.to_vec();
+        s.refill_next = 1;
     }
     /// The button is pressed `d` from now (until the next D5..D6 run ends).
     pub fn button_after(&self, d: Duration) {
@@ -762,6 +777,10 @@ fn scsi(st: &mut State, cdb: &[u8], in_len: usize) -> Option<(u32, Vec<u8>)> {
         }
         0xE0 => {
             st.pending_sense = Some(FEEDER_EMPTY_SENSE.to_vec());
+            if !st.refill.is_empty() {
+                st.pages = st.refill[st.refill_next % st.refill.len()];
+                st.refill_next += 1;
+            }
             (2, vec![])
         }
         0x28 if cdb.get(2) == Some(&0x80) && st.short_info => (0, vec![0u8; 6]),

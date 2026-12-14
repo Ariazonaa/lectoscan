@@ -130,6 +130,18 @@ async fn feeder_empty_after_sheets_is_done() {
 }
 
 #[tokio::test]
+async fn refilled_feeder_gives_the_sheet_counts_in_turn() {
+    let (_ep, h, mut s) = open().await;
+    h.refill(&[1, 3]);
+    let mut got = Vec::new();
+    for _ in 0..3 {
+        got.push(s.scan(MODE, Trigger::Pc).await.unwrap().len());
+    }
+    assert_eq!(got, [2, 6, 2]);
+    assert_eq!(h.pages_left(), 3);
+}
+
+#[tokio::test]
 async fn multi_chunk_jpeg_is_reassembled() {
     let (_ep, h, mut s) = open().await;
     h.jpeg_chunks(3);

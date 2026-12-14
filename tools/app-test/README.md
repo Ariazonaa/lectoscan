@@ -7,6 +7,8 @@ Environment for `onyxscan-app.exe`:
 - `ONYXSCAN_FAKE=1` – talk to the in-process test scanner instead of the iX1600
 - `ONYXSCAN_FAKE_IMAGES=<folder>` – JPEGs delivered as pages (`cargo run -p onyxscan-cli
   --example test-pages -- simple <folder>` makes six numbered ones, `scans` eight made-up scans)
+- `ONYXSCAN_FAKE_REFILL=1,2,3,4,5` – the feeder holds the first count of sheets and, after every
+  scan, the next one, cycling (for load tests that cannot call `dev_fake`, e.g. `load.ps1`)
 - `ONYXSCAN_FAKE_PAIRED=1` – Onyxscan is already selected on the "panel"
 - `ONYXSCAN_FAKE_AUTOSELECT=1` – the "person at the scanner" selects Onyxscan 3 s after pairing
 - `APPDATA=<folder>` – keep settings and identity away from the real ones
@@ -96,6 +98,35 @@ Stress tests:
   pages per cycle at most, window reopened every 5 cycles): WebView2 stays at 240-265 MB while the
   window is open; the app process grows to about 35-40 MB with text recognition and levels off
   at about 14 MB without it (Windows OCR keeps its own memory).
+- App under load in Windows Sandbox (`load.ps1`, Windows PowerShell 5.1, no debug port): the same
+  cycles through UI Automation, so no window opens on the PC. It makes its own app folder below
+  `-Work` (made-up identity; `settings.json` with the PDFs in `<Work>\pdfs`, no autostart, no update
+  check, German texts, `-NoOcr` for text recognition off), starts the program with the test scanner
+  and `ONYXSCAN_FAKE_REFILL` (`-Sheets`, default 1-5 sheets in turn), and per cycle clicks
+  "Scannen", waits for the thumbnails and "Als PDF speichern", then for "Gespeichert". It writes
+  `memory.csv` (every `-Measure` cycles, after closing the window and after `-IdleSeconds` in the
+  tray), `cycles.csv` (sheets, pages shown, PDF) and `load.log`, and at the end counts `/Count`
+  and the text layers (`BT 3 Tr`) in the PDFs against the pages scanned. `-ThenOcrOff` afterwards
+  switches text recognition off in the window of the same process and measures the tray again.
+  Setup: a mapped folder holding a release test build with its own identifier
+  (`TAURI_CONFIG='{"identifier":"app.onyxscan.load"}' CARGO_TARGET_DIR=target/app-load cargo build
+  --release -p onyxscan-desktop --features fake`), the test pages and `load.ps1`; the `.wsb`
+  `LogonCommand` runs it (`powershell -ExecutionPolicy Bypass -File C:\onyx\load.ps1 -Exe ...
+  -Pages ... -Work C:\onyx\results\...`), networking can stay off. Do not read the result files
+  from the PC with `tail -f` while it runs (it locks them; the script retries for 10 s). The sandbox
+  has no text recognition (`OcrEngine.AvailableRecognizerLanguages` is empty and
+  `Add-WindowsCapability` fails with 0x80072ee6): copy the PC's `C:\Windows\OCR\de-de\MsOcrRes.orp`
+  into the mapped folder and, in the sandbox before the test, `takeown /f C:\Windows\OCR /a`,
+  `icacls C:\Windows\OCR /grant *S-1-5-32-544:(OI)(CI)F` and copy it to `C:\Windows\OCR\de-de\`.
+  Without it the test runs, but the PDFs carry no text layer and nothing about Windows OCR is
+  measured. Measured 2026-12-14 in the sandbox (release build, 400 cycles of 1-5 sheets = 2400
+  pages, window reopened 79 times, German Windows OCR): the app process with text recognition
+  22 MB at cycle 20, 27 MB at 100, 30 MB at 200, then 30-33 MB up to 400 (about 3 MB per 100
+  cycles at first, about 1 MB after cycle 200: it levels off); WebView2 147-157 MB while the window
+  is open (less than on the PC) and gone once it is closed. In the tray after 3 minutes 31 MB;
+  switched off in the same process 30 MB (Windows OCR keeps what it took); a fresh process without
+  text recognition 14-17 MB under load and 16 MB in the tray. The 400 PDFs hold 2400 pages, as
+  many as were shown and scanned, each with a text layer; no warnings in the app's log.
 
 Installer in Windows Sandbox:
 
