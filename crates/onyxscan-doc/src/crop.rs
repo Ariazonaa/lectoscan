@@ -12,7 +12,9 @@
 //! close to a side of the scan that no feeder shows beyond that side counts by its other side and
 //! the long straight line of its edge. A dark or colourful object (a plastic bank card) is not
 //! lighter than the feeder at all: it counts when each of its four edges is a clear step down
-//! from the light feeder, straight along most of its length. Without clear edges, or when the
+//! from the light feeder, straight along most of its length. A white envelope with handwriting
+//! on it (points but no straight line near its invisible leading edge) counts by its sides and
+//! the shadow under its trailing edge. Without clear edges, or when the
 //! paper sticks out of the scan at a side, the page stays as it is. The cut keeps about 1 mm of
 //! the feeder around a straight sheet and 3 mm around a turned one.
 
@@ -241,8 +243,17 @@ fn edge_points(gray: &GrayImage) -> (Vec<(f32, f32)>, Small) {
 }
 
 /// Outermost lines (start of the first, end of the last histogram bin with enough points) along
-/// one axis, plus how many points lie on each of them.
-fn lines(vals: &[f32], other_extent: f32, bin: f32) -> Option<(f32, f32, usize, usize)> {
+/// one axis, plus how far each of them runs: the number of bin-sized steps along the line
+/// (`along`, the points' other coordinate) that hold at least one of its points. A line counts
+/// by its length, not by its points: the dark shadow under a trailing edge gives two or three
+/// points per step (both its flanks), a thin side line one, and the turn is chosen by the most
+/// line length (see [`search`]).
+fn lines(
+    vals: &[f32],
+    along: &[f32],
+    other_extent: f32,
+    bin: f32,
+) -> Option<(f32, f32, usize, usize)> {
     let lo = vals.iter().copied().fold(f32::INFINITY, f32::min);
     let hi = vals.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let n = ((hi - lo) / bin).floor() as usize + 1;
@@ -254,13 +265,25 @@ fn lines(vals: &[f32], other_extent: f32, bin: f32) -> Option<(f32, f32, usize, 
     let first = hist.iter().position(|&c| c >= need)?;
     let last = hist.iter().rposition(|&c| c >= need)?;
     // a slanted edge spreads over neighbouring bins: count three of them
-    let near_first: usize = hist[first..(first + 3).min(n)].iter().sum();
-    let near_last: usize = hist[last.saturating_sub(2)..=last].iter().sum();
+    let a_lo = along.iter().copied().fold(f32::INFINITY, f32::min);
+    let steps = (extent(along) / bin).floor() as usize + 1;
+    let (mut at_first, mut at_last) = (vec![false; steps], vec![false; steps]);
+    for (v, a) in vals.iter().zip(along) {
+        let k = ((v - lo) / bin) as usize;
+        let step = ((a - a_lo) / bin) as usize;
+        if (first..first + 3).contains(&k) {
+            at_first[step] = true;
+        }
+        if (last.saturating_sub(2)..=last).contains(&k) {
+            at_last[step] = true;
+        }
+    }
+    let run = |hit: Vec<bool>| hit.into_iter().filter(|&h| h).count();
     Some((
         lo + first as f32 * bin,
         lo + (last + 1) as f32 * bin,
-        near_first,
-        near_last,
+        run(at_first),
+        run(at_last),
     ))
 }
 
@@ -283,9 +306,12 @@ struct Edges {
     sides_only: bool,
 }
 
-/// Tries every turn and keeps the one whose outermost lines carry the most edge points. With
-/// `length` (the scan's) only the side lines count and the edges span that length. Returns the
-/// edges with the line points on the weakest side and on the weaker of top and bottom.
+/// Tries every turn and keeps the one whose outermost lines run the longest together (see
+/// [`lines`]): at the paper's own turn its straight edges each fall into a few bins. A thick
+/// shadow line a little out of square with the sides (an envelope's trailing edge) must not
+/// outweigh both sides by its many points. With `length` (the scan's) only the side lines count
+/// and the edges span that length. Returns the edges with the line length (in bins) on the
+/// weakest side and on the weaker of top and bottom.
 fn search(pts: &[(f32, f32)], bin: f32, length: Option<f32>) -> Option<(Edges, usize, usize)> {
     let mut us = vec![0f32; pts.len()];
     let mut vs = vec![0f32; pts.len()];
@@ -300,12 +326,12 @@ fn search(pts: &[(f32, f32)], bin: f32, length: Option<f32>) -> Option<(Edges, u
             vs[i] = -x * s + y * c;
         }
         let (eu, ev) = (extent(&us), extent(&vs));
-        let Some((u0, u1, nu0, nu1)) = lines(&us, length.unwrap_or(ev), bin) else {
+        let Some((u0, u1, nu0, nu1)) = lines(&us, &vs, length.unwrap_or(ev), bin) else {
             continue;
         };
         let (v0, v1, nv0, nv1) = match length {
             Some(l) => (-l / 2.0, l / 2.0, 0, 0),
-            None => match lines(&vs, eu, bin) {
+            None => match lines(&vs, &us, eu, bin) {
                 Some(found) => found,
                 None => continue,
             },
@@ -375,6 +401,21 @@ fn locate(gray: &GrayImage) -> Option<Paper> {
     {
         // the end taken from the side lines stays where they end: a faint dip a little into
         // the paper behind the glow is no border
+        return finish(
+            tighten(widen(e, &small, full, settled), gray, settled),
+            full,
+        );
+    }
+    // the lines across are no edges, but the sides run from end to end: a white envelope with
+    // its leading edge in the glow and handwriting spread over its upper half, which gives a
+    // band of points but no straight line
+    if four.is_none()
+        && let Some((e, _, _)) = found
+        && e.u1 - e.u0 >= min_side
+        && let Some((e, settled)) = sides_and_end(e, &pts, &small, full)
+        && e.v1 - e.v0 >= min_side
+        && is_paper(&e, &pts, &small, full)
+    {
         return finish(
             tighten(widen(e, &small, full, settled), gray, settled),
             full,
@@ -701,13 +742,50 @@ fn one_end(
         v1: e.v1.max(bottom),
         ..e
     };
-    let real = sides_hold(&e, pts, small, full, |pos, inward| {
-        matches!(side_band(&e, small, full, pos, inward),
+    long_real_sides(&e, pts, small, full).then_some((e, settled))
+}
+
+/// Whether the side lines of `e` are a sheet's sides from one end of it to the other: real
+/// sides, judged along their whole length as in [`side_ends`], each a long straight line (see
+/// [`long_side`]).
+fn long_real_sides(e: &Edges, pts: &[(f32, f32)], small: &Small, full: (f32, f32)) -> bool {
+    sides_hold(e, pts, small, full, |pos, inward| {
+        matches!(side_band(e, small, full, pos, inward),
             Some((i, o)) if i - o >= MIN_ENDS_STEP)
-            || grey_side(&e, small, full, pos, inward)
-    });
-    (real && long_side(&e, pts, bin, full, true) && long_side(&e, pts, bin, full, false))
-        .then_some((e, settled))
+            || grey_side(e, small, full, pos, inward)
+    }) && long_side(e, pts, small.f, full, true)
+        && long_side(e, pts, small.f, full, false)
+}
+
+/// A sheet whose sides are clear lines from end to end but whose lines across are no edges:
+/// its leading edge cannot be seen (only the glow in front of it) and the print or handwriting
+/// on it gives no straight line there either, only a band of points that the line search takes
+/// for one. Its ends are taken from where the side lines end, as in [`side_ends`]: only for long
+/// real sides (see [`long_real_sides`]) whose ends both lie inside the scan, and only when at
+/// least one end is a clear line across (the shadow under the trailing edge, running along
+/// [`MIN_LINE`] of the width at least): without one, two lines along the page are no sheet.
+/// Returns the edges and which ends (top, bottom) were taken from the sides alone.
+fn sides_and_end(
+    e: Edges,
+    pts: &[(f32, f32)],
+    small: &Small,
+    full: (f32, f32),
+) -> Option<(Edges, [bool; 2])> {
+    let bin = small.f;
+    if scan_ends(&e, pts, bin, full) != [false, false] {
+        return None;
+    }
+    let (top, bottom) = side_span(&e, pts, bin);
+    let e = Edges {
+        v0: top,
+        v1: bottom,
+        ..e
+    };
+    let line = [2, 3].map(|k| edge_run(&e, pts, bin, k) >= MIN_LINE);
+    if line == [false, false] || !long_real_sides(&e, pts, small, full) {
+        return None;
+    }
+    Some((e, line.map(|l| !l)))
 }
 
 /// Moves each edge outwards while the strip just beyond it is still paper: lighter than the
@@ -2179,6 +2257,110 @@ mod tests {
             "{p:?} vs {plain:?}"
         );
         holds(&p, (652.0, 934.0, 1240.0, 1754.0, 1.5), 1304.0);
+    }
+
+    /// A white C5 envelope (162 x 229 mm) as the iX1600 scans it at 300 dpi, turned by `deg`:
+    /// bluish white paper that is no lighter than the feeder in grey (2-5 steps darker), the
+    /// bright glow in front of its leading edge and no line there, a shadow along each side
+    /// (darkest about 1 mm out), the closed flap's edge along the left side, creases across it and
+    /// handwriting in its upper half (strokes in three of every `cells` cells of 24 px). Its
+    /// edges are not quite straight, its trailing edge not quite square to its sides, and its
+    /// lower right corner is bent up off the feeder, so the shadow next to that corner grows wider.
+    /// A small dark mark on the feeder left of it.
+    fn envelope(deg: f32, cells: i32) -> ((f32, f32, f32, f32, f32), Vec<u8>) {
+        let (iw, ih) = (2608u32, 2920u32);
+        let (cx, cy, w, h) = (1500.0f32, 1420.0f32, 1913.0f32, 2704.0f32);
+        let (s, c) = deg.to_radians().sin_cos();
+        let img = RgbImage::from_fn(iw, ih, |x, y| {
+            let (dx, dy) = (x as f32 - cx, y as f32 - cy);
+            let u = dx * c + dy * s + w / 2.0;
+            let v = -dx * s + dy * c + h / 2.0;
+            let feeder = 244.0 + 3.0 * x as f32 / iw as f32;
+            // the trailing edge is not quite square to the sides (0.8 degrees)
+            let end = h + 0.014 * (u - w / 2.0);
+            // the sides are not quite straight either: they wave by up to 5 px
+            let (left, right_edge) = (5.0 * (v / 350.0).sin(), w + 5.0 * (v / 290.0 + 1.0).sin());
+            let paper = (left..right_edge).contains(&u) && (0.0..end).contains(&v);
+            // the shadow along a side, `d` outside it: a dip about 1 mm out, darkest at 210.
+            // The bent corner lifts the paper: the shadow along its side widens towards it.
+            let right = 1.0 + ((v - 0.6 * h) / (0.4 * h)).clamp(0.0, 1.0).powi(3);
+            let side = |d: f32, widen: f32| match d / widen {
+                d if d < 4.0 => 241.0,
+                d if d < 10.0 => 241.0 - 31.0 * (d - 4.0) / 6.0,
+                d => 210.0 + (feeder - 210.0) * (d - 10.0) / 28.0,
+            };
+            let grey = |g: f32| [g - 2.0, g, g + 2.0];
+            let rgb = if paper {
+                // strokes in cells of 24 px, each row of cells shifted: upright, across or none
+                let fv = v - 0.06 * h;
+                let cv = (fv / 24.0).floor();
+                let shift = (cv as i32 * 37).rem_euclid(97) as f32;
+                let fu = u - 0.3 * w + shift;
+                let cu = (fu / 24.0).floor();
+                let stroke = (cu as i32 * 7 + cv as i32 * 13).rem_euclid(cells);
+                let (iu, iv) = (fu - 24.0 * cu, fv - 24.0 * cv);
+                let writing = (2.0 * shift..0.6 * w + shift).contains(&fu)
+                    && (0.0..0.36 * h).contains(&fv)
+                    && match stroke {
+                        0 | 1 => (8.0..14.0).contains(&iu),
+                        2 => (8.0..14.0).contains(&iv),
+                        _ => false,
+                    };
+                let crease = (u + 0.7 * v) % 420.0;
+                let g = if writing {
+                    60.0
+                } else if (258.0..262.0).contains(&u) {
+                    // the flap's edge
+                    226.0
+                } else if crease < 5.0 {
+                    232.0
+                } else if crease < 10.0 {
+                    250.0
+                } else if u < 258.0 {
+                    243.5
+                } else {
+                    241.5
+                };
+                // bluish white
+                [g - 4.0, g, g + 6.0]
+            } else if (0.0..end + 10.0).contains(&v) && (left - 38.0..left).contains(&u) {
+                grey(side(left - u, 1.0))
+            } else if (0.0..end + 10.0).contains(&v)
+                && (right_edge..right_edge + 38.0 * right).contains(&u)
+            {
+                grey(side(u - right_edge, right))
+            } else if (-4.0..w + 4.0).contains(&u) && (end..end + 10.0).contains(&v) {
+                grey(70.0)
+            } else if (-4.0..w + 4.0).contains(&u) && (end + 10.0..end + 18.0).contains(&v) {
+                grey(70.0 + (feeder - 70.0) * (v - end - 10.0) / 8.0)
+            } else if (0.0..w).contains(&u) && (-28.0..0.0).contains(&v) {
+                grey((255.0 - ((v + 12.0).abs() - 4.0).max(0.0) * 0.8).max(feeder))
+            } else if (u + 160.0).hypot(v - 1100.0) < 16.0 {
+                grey(60.0)
+            } else {
+                grey(feeder)
+            };
+            Rgb(rgb.map(|k| k.round().clamp(0.0, 255.0) as u8))
+        });
+        ((cx, cy, w, h, deg), encode(&img))
+    }
+
+    #[test]
+    fn a_white_envelope_with_handwriting_and_a_bent_corner_is_cut() {
+        // dense handwriting gives a line across in the envelope, sparse only a band of points;
+        // either way the strong shadow under the trailing edge, a little out of square, must
+        // not turn the cut away from the sides
+        for cells in [5, 9] {
+            for deg in [2.2f32, -1.8] {
+                let (env, j) = envelope(deg, cells);
+                let p = find_paper(&j).unwrap().expect("envelope found");
+                assert!((p.angle - deg).abs() < 0.3, "{cells} {deg}: {p:?}");
+                let (dw, dh) = holds(&p, env, 2608.0);
+                // at most about 3 mm (36 px) larger than the envelope
+                assert!(dw <= 36.0 && dh <= 36.0, "{cells} {deg}: {dw} {dh} {p:?}");
+                assert!(crop_jpeg(&j).unwrap().is_some(), "{cells} {deg}");
+            }
+        }
     }
 
     #[test]

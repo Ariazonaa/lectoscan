@@ -29,6 +29,11 @@ installer for Windows and packages for Linux. Added since the first internal bui
   business cards instead of staying feeder-wide: a card whose four edges stand out clearly
   against the light feeder is cut to them, rounded corners included. A dark photo on a light
   sheet is still not taken for the sheet.
+- White envelopes with handwritten notes are now cropped and straightened instead of staying
+  feeder-wide: the turn now follows the envelope's sides even when the dark shadow under its
+  trailing edge runs a little out of square, and handwriting near its invisible top edge no
+  longer counts as that edge. Business cards also come out straighter (the turn now follows
+  their edges more closely, often by a few tenths of a degree).
 - A page whose only text is a number (a reference number with a page number, often printed
   sideways along the edge of a form) is no longer turned onto its side: the turn now needs some
   letters, digits alone are no evidence.
