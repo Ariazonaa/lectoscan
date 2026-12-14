@@ -11,6 +11,7 @@ cropping and straightening, automatic turning, searchable PDFs, blank page remov
 installer for Windows and packages for Linux. Added since the first internal build:
 
 - The diagnostics log names every page turned upright after a scan (sheet, side, angle).
+- An empty feeder (paper not far enough in) is logged as a note, not as an error.
 - The search sends all three ScanSnap discovery probes (`VENS`, `ssNR`, `V2ss`, as ScanSnap Home
   does) instead of only `ssNR`. Other ScanSnap models that answer (for example iX1300, iX500, iX100)
   are now listed in the settings' search as "not supported yet" instead of not at all; Onyxscan

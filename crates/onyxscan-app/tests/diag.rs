@@ -258,3 +258,36 @@ async fn the_diagnostics_tell_what_happened_without_private_data() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn an_empty_feeder_is_a_note_not_an_error() {
+    let dir = temp("empty-feeder");
+    std::fs::write(dir.join("identity.json"), IDENTITY).unwrap();
+    let (ep, h) = FakeScanner::start().await;
+    h.pages(0);
+    let core = Arc::new(Core::with_endpoint(AppDirs { base: dir.clone() }, ep));
+    core.connect().await;
+    let r = core.scan(Trigger::Button).await;
+    assert!(r.pages.is_empty());
+    assert!(r.error.is_some(), "the window still says there is no paper");
+    let text = core.diagnostics(&Environment {
+        os: "Testsystem 1 (build 7)".into(),
+        webview: None,
+    });
+    assert!(
+        text.contains("INFO  scan: no paper in the feeder"),
+        "missing note:
+{text}"
+    );
+    assert!(
+        !text.contains("ERROR"),
+        "an empty feeder is no error:
+{text}"
+    );
+    assert!(
+        !text.contains("scan finished: 0 pages"),
+        "no summary for a scan that did not start:
+{text}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

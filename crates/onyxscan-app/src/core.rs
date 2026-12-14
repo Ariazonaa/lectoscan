@@ -1001,7 +1001,12 @@ impl Core {
                 (pages, Some(net_error(&cause)))
             }
             Err(e) => {
-                self.log.error(format!("scan failed: {e}"));
+                if matches!(e, Error::FeederEmpty) {
+                    // the paper was not far enough in: the window says so, nothing went wrong
+                    self.log.info(format!("scan: {e}"));
+                } else {
+                    self.log.error(format!("scan failed: {e}"));
+                }
                 if matches!(e, Error::Unreachable(_) | Error::Timeout(_)) {
                     *slot = None;
                 }
@@ -1020,7 +1025,10 @@ impl Core {
         )
         .await;
         let pages = self.store(pages, settings.dpi);
-        self.log.info(scan_summary(&pages));
+        if !(pages.is_empty() && error.is_some()) {
+            // a scan that brought nothing has its line above already
+            self.log.info(scan_summary(&pages));
+        }
         ScanResult {
             pages,
             error,
