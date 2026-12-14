@@ -10,6 +10,11 @@ ScanSnap iX1600, from the PC and from the panel's Scan button: own pairing on th
 cropping and straightening, automatic turning, searchable PDFs, blank page removal, grey conversion,
 installer for Windows and packages for Linux. Added since the first internal build:
 
+- Tighter cropping: a sheet lying straight in the feeder keeps only about 1 mm of the feeder
+  around it (a turned sheet still 3 mm), and the scanner's bright glow in front of a sheet and
+  the shadows along its edges no longer count as paper (business cards come out about 3 mm
+  smaller). Folded letters on greyish paper, whose top edge does not show on the light feeder,
+  are now cropped too instead of staying uncut.
 - The diagnostics log names every page turned upright after a scan (sheet, side, angle).
 - An empty feeder (paper not far enough in) is logged as a note, not as an error.
 - The search sends all three ScanSnap discovery probes (`VENS`, `ssNR`, `V2ss`, as ScanSnap Home

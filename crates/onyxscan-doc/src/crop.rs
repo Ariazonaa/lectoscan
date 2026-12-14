@@ -3,9 +3,11 @@
 //! The iX1600 delivers the full feeder width (about 22 cm); a business card sits somewhere in it,
 //! often slightly askew. Paper and background are both nearly white, but the paper's edge shows as
 //! a thin line. We look for the four straight edge lines, turn the image so they are upright and
-//! cut along them. A blank back side shows only its two side edges (before and after the paper
-//! the background is as white as the paper): then only the width is cut. Without clear edges, or
-//! when the paper sticks out of the scan, the page stays as it is.
+//! cut along them. A sheet whose leading edge cannot be seen (only the scanner's glow in front of
+//! it) ends where its side lines end. A blank back side shows only its two side edges (before and
+//! after the paper the background is as white as the paper): then only the width is cut. Without
+//! clear edges, or when the paper sticks out of the scan, the page stays as it is. The cut keeps
+//! about 1 mm of the feeder around a straight sheet and 3 mm around a turned one.
 
 use image::{GrayImage, Rgb, RgbImage};
 
@@ -64,11 +66,27 @@ const MIN_SIDE_RUN: f32 = 0.5;
 /// Paper is at least this much lighter than the feeder around it (0..255): used to move an edge
 /// outwards past a faint paper border (white card on the light feeder).
 const MIN_PAPER_STEP: f32 = 3.0;
+/// The side lines show where the paper ends only if the paper is at least this much lighter
+/// than the feeder next to both (0..255; greyish recycled paper: 2-4, white paper: 5-13). Next to
+/// a text column there is paper on both sides.
+const MIN_ENDS_STEP: f32 = 1.5;
 /// An edge is moved outwards by at most this share of the paper's side.
 const MAX_WIDEN: f32 = 0.15;
 /// Feeder background left on each side of the paper when cutting, as a share of the scan's width
 /// (about 3 mm of the 221 mm feeder): a little background never hurts, a cut into the paper does.
+/// A residual error of 0.2 degrees in the turn moves a corner of an A4 sheet by about 1 mm.
 const MARGIN: f32 = 0.0136;
+/// An edge is moved inwards onto the dark line just outside the paper (see [`tighten`]) by at
+/// most this share of the scan's width (about 4 mm).
+const MAX_TIGHTEN: f32 = 0.018;
+/// That line must be at least this much darker (0..255) than the paper after it and than where
+/// the look starts.
+const DIP: f32 = 2.0;
+/// A sheet found turned by less than this (degrees) lies straight in the feeder…
+const STRAIGHT: f32 = 0.5;
+/// …and keeps only about 1 mm of the feeder on each side: there is no turn left to correct
+/// whose small error could move a corner.
+const STRAIGHT_MARGIN: f32 = 0.0045;
 
 fn decode(jpeg: &[u8]) -> Result<RgbImage, CropError> {
     image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
@@ -102,7 +120,12 @@ pub fn crop_jpeg(jpeg: &[u8]) -> Result<Option<(Vec<u8>, u32, u32)>, CropError> 
 /// [`crop_jpeg`] on a decoded scan: the cut-out, or `None` when the page should stay as it is.
 pub fn crop_image(rgb: &RgbImage) -> Option<RgbImage> {
     let mut p = locate(&image::DynamicImage::ImageRgb8(rgb.clone()).to_luma8())?;
-    let m = MARGIN * rgb.width() as f32;
+    let share = if p.angle.abs() < STRAIGHT {
+        STRAIGHT_MARGIN
+    } else {
+        MARGIN
+    };
+    let m = share * rgb.width() as f32;
     p.width += 2.0 * m;
     // a blank back keeps the scan's own length: there is nothing to add
     if p.height < 0.97 * rgb.height() as f32 {
@@ -313,10 +336,11 @@ fn locate(gray: &GrayImage) -> Option<Paper> {
             e
         }
     };
+    let (edges, settled) = side_ends(edges, &pts, &small, full);
     if !is_paper(&edges, &pts, &small, full) {
         return None;
     }
-    let edges = widen(edges, &small, full);
+    let edges = tighten(widen(edges, &small, full, settled), gray);
     let Edges {
         angle,
         u0,
@@ -341,21 +365,95 @@ fn locate(gray: &GrayImage) -> Option<Paper> {
     })
 }
 
+fn median(mut v: Vec<f32>) -> Option<f32> {
+    if v.len() < 8 {
+        return None;
+    }
+    v.sort_by(f32::total_cmp);
+    Some(v[v.len() / 2])
+}
+
+/// Median grey just inside and just outside a side line at `pos` (2-3 mm off it, past its
+/// shadow), along the paper's length.
+fn side_band(
+    e: &Edges,
+    small: &Small,
+    full: (f32, f32),
+    pos: f32,
+    inward: f32,
+) -> Option<(f32, f32)> {
+    let sc = e.angle.to_radians().sin_cos();
+    let bin = small.f;
+    let (mut inside, mut outside) = (Vec::new(), Vec::new());
+    for k in 1..40 {
+        let t = e.v0 + (e.v1 - e.v0) * (0.1 + 0.8 * k as f32 / 40.0);
+        for d in [6.0f32, 7.0, 8.0, 9.0] {
+            if let Some(g) = small.at(full, pos + inward * d * bin, t, sc) {
+                inside.push(g);
+            }
+            if let Some(g) = small.at(full, pos - inward * d * bin, t, sc) {
+                outside.push(g);
+            }
+        }
+    }
+    Some((median(inside)?, median(outside)?))
+}
+
+/// Takes the paper's top and bottom from where its side lines end. On the light feeder the
+/// leading edge of a sheet can be invisible (no shadow there, only the scanner's bright glow in
+/// front of it): then the outermost line found across is print, and print above it (a
+/// letterhead) makes the page look like no paper at all. The side lines still run from one end of
+/// the paper to the other. Only for real sides, the paper clearly lighter than the feeder next to
+/// both (a text column has no such step), and only where they reach the line found across or
+/// beyond it. Returns which ends (top, bottom) were taken from the sides: widening there would
+/// run on into the glow, which is lighter than the feeder too.
+fn side_ends(e: Edges, pts: &[(f32, f32)], small: &Small, full: (f32, f32)) -> (Edges, [bool; 2]) {
+    let real = !e.sides_only
+        && [(e.u0, 1.0), (e.u1, -1.0)]
+            .into_iter()
+            .all(|(pos, inward)| {
+                matches!(side_band(&e, small, full, pos, inward),
+                Some((i, o)) if i - o >= MIN_ENDS_STEP)
+            });
+    if !real {
+        return (e, [false, false]);
+    }
+    let bin = small.f;
+    let (s, c) = e.angle.to_radians().sin_cos();
+    let (mut top, mut bottom) = (f32::INFINITY, f32::NEG_INFINITY);
+    for (x, y) in pts {
+        let u = x * c + y * s;
+        // the points of each side line lie in the first bins from its outer border
+        if (e.u0 - bin..=e.u0 + 3.0 * bin).contains(&u)
+            || (e.u1 - 3.0 * bin..=e.u1 + bin).contains(&u)
+        {
+            let v = -x * s + y * c;
+            top = top.min(v);
+            bottom = bottom.max(v);
+        }
+    }
+    let mut out = e;
+    let mut settled = [false, false];
+    if top <= e.v0 + 2.0 * bin {
+        out.v0 = e.v0.min(top);
+        settled[0] = true;
+    }
+    if bottom >= e.v1 - 2.0 * bin {
+        out.v1 = e.v1.max(bottom);
+        settled[1] = true;
+    }
+    (out, settled)
+}
+
 /// Moves each edge outwards while the strip just beyond it is still paper: lighter than the
 /// feeder. A white card's border on the light feeder can be too faint to count as an edge; then
 /// the outermost line found is print close to the border (a text line), and cutting there would
 /// cut into the paper. A shadow under the paper is darker than the feeder and stops nothing.
-fn widen(e: Edges, small: &Small, full: (f32, f32)) -> Edges {
+/// The ends in `settled` (top, bottom) are already known from the side lines and stay.
+fn widen(e: Edges, small: &Small, full: (f32, f32), settled: [bool; 2]) -> Edges {
     let bin = small.f;
     let sc = e.angle.to_radians().sin_cos();
     let (s, c) = sc;
-    let median = |mut v: Vec<f32>| {
-        if v.len() < 8 {
-            return None;
-        }
-        v.sort_by(f32::total_cmp);
-        Some(v[v.len() / 2])
-    };
     // the feeder: everything a little away from the paper
     let mut outside = Vec::new();
     for sy in 0..small.h {
@@ -401,9 +499,81 @@ fn widen(e: Edges, small: &Small, full: (f32, f32)) -> Edges {
     let mut out = e;
     out.u0 -= reach(true, e.u0, -1.0, e.v0, e.v1, w);
     out.u1 += reach(true, e.u1, 1.0, e.v0, e.v1, w);
-    if !e.sides_only {
+    if !e.sides_only && !settled[0] {
         out.v0 -= reach(false, e.v0, -1.0, e.u0, e.u1, h);
+    }
+    if !e.sides_only && !settled[1] {
         out.v1 += reach(false, e.v1, 1.0, e.u0, e.u1, h);
+    }
+    out
+}
+
+/// Moves each edge inwards onto the dark line just outside the paper, where there is one: the
+/// shadow along a side or under the trailing edge, the faint border behind the glow at the
+/// leading edge. The edge lines found lie on the outer side of it (the blur, and a shadow is up
+/// to 2-3 mm wide); the paper starts right after its darkest point, so nothing of the paper is
+/// lost there. Looks at the full-resolution scan, at most [`MAX_TIGHTEN`] inwards, and only at a
+/// clear dip: darker than where the look starts and than what follows, and the paper after it
+/// differs from where the look starts (a printed frame close to a faint border has paper on both
+/// sides and is no dip).
+fn tighten(e: Edges, gray: &GrayImage) -> Edges {
+    let full = (gray.width() as f32, gray.height() as f32);
+    let (s, c) = e.angle.to_radians().sin_cos();
+    // median grey of a line parallel to an edge (its middle 80 %), at full resolution
+    let line = |across: bool, pos: f32, lo: f32, hi: f32| {
+        let mut g = Vec::new();
+        for k in 0..64 {
+            let t = lo + (hi - lo) * (0.1 + 0.8 * k as f32 / 63.0);
+            let (u, v) = if across { (pos, t) } else { (t, pos) };
+            let x = full.0 / 2.0 + u * c - v * s;
+            let y = full.1 / 2.0 + u * s + v * c;
+            if x >= 0.0 && y >= 0.0 && x < full.0 && y < full.1 {
+                g.push(f32::from(gray.get_pixel(x as u32, y as u32)[0]));
+            }
+        }
+        if g.len() < 16 { None } else { median(g) }
+    };
+    let steps = (MAX_TIGHTEN * full.0).ceil() as i32;
+    // after the dip, the paper is looked at this far further in (about 1 mm)
+    let past = (STRAIGHT_MARGIN * full.0).ceil();
+    // how far (full pixels) the dark line lies inside `pos`, going in direction `dir`
+    let dip = |across: bool, pos: f32, dir: f32, lo: f32, hi: f32| {
+        let Some(start) = line(across, pos, lo, hi) else {
+            return 0.0;
+        };
+        let (mut low, mut at) = (start, 0.0);
+        for k in 1..=steps {
+            let k = k as f32;
+            let Some(g) = line(across, pos + dir * k, lo, hi) else {
+                return 0.0;
+            };
+            let deep = low <= start - DIP;
+            if g < low {
+                (low, at) = (g, k);
+            } else if deep && g >= low + DIP.max((start - low) / 8.0) {
+                // out of the dip: the paper starts here. The innermost of its darkest points is
+                // still the line (a shadow is darkest right at the paper).
+                let paper = line(across, pos + dir * (k + past), lo, hi);
+                return match paper {
+                    Some(p) if p >= low + DIP && (p - start).abs() >= DIP => at,
+                    _ => 0.0,
+                };
+            } else if !deep && g >= start + DIP {
+                // lighter before any dip: the paper (or the glow) right away
+                return 0.0;
+            } else if g <= low + DIP {
+                // still the darkest part (a flat shadow)
+                at = k;
+            }
+        }
+        0.0
+    };
+    let mut out = e;
+    out.u0 += dip(true, e.u0, 1.0, e.v0, e.v1);
+    out.u1 -= dip(true, e.u1, -1.0, e.v0, e.v1);
+    if !e.sides_only {
+        out.v0 += dip(false, e.v0, 1.0, e.u0, e.u1);
+        out.v1 -= dip(false, e.v1, -1.0, e.u0, e.u1);
     }
     out
 }
@@ -476,29 +646,6 @@ fn is_paper(e: &Edges, pts: &[(f32, f32)], small: &Small, full: (f32, f32)) -> b
     // darker. At the edge of a text block the blurred text makes the inside darker, so a page
     // whose paper edges cannot be seen is not cut into its text. Dark paper (brown envelopes)
     // is not cut either, which is the safe side.
-    let median = |mut v: Vec<f32>| {
-        if v.len() < 8 {
-            return None;
-        }
-        v.sort_by(f32::total_cmp);
-        Some(v[v.len() / 2])
-    };
-    let band = |pos: f32, inward: f32| -> Option<(f32, f32)> {
-        let (mut inside, mut outside) = (Vec::new(), Vec::new());
-        for k in 1..40 {
-            let t = v0 + (v1 - v0) * (0.1 + 0.8 * k as f32 / 40.0);
-            // 2-3 mm off the line: past the edge's shadow
-            for d in [6.0f32, 7.0, 8.0, 9.0] {
-                if let Some(g) = small.at(full, pos + inward * d * bin, t, sc) {
-                    inside.push(g);
-                }
-                if let Some(g) = small.at(full, pos - inward * d * bin, t, sc) {
-                    outside.push(g);
-                }
-            }
-        }
-        Some((median(inside)?, median(outside)?))
-    };
     // only the sides: they run along the grey feeder. Before and after the paper the background
     // can be as white as paper, and text often sits right at a card's top edge.
     // Without top and bottom edges the sides alone decide, so there the paper must be clearly
@@ -507,7 +654,9 @@ fn is_paper(e: &Edges, pts: &[(f32, f32)], small: &Small, full: (f32, f32)) -> b
     let min_step = if sides_only { MIN_SIDE_STEP } else { MIN_STEP };
     [(u0, 1.0), (u1, -1.0)]
         .into_iter()
-        .all(|(pos, inward)| matches!(band(pos, inward), Some((i, o)) if i - o >= min_step))
+        .all(|(pos, inward)| {
+            matches!(side_band(e, small, full, pos, inward), Some((i, o)) if i - o >= min_step)
+        })
 }
 
 /// Samples the paper straight out of the scan (bilinear; outside the scan is white).
@@ -916,6 +1065,215 @@ mod tests {
             .encode_image(&img)
             .unwrap();
         assert_eq!(find_paper(&j).unwrap(), None);
+    }
+
+    /// Whether the cut (the paper found plus the margin) holds the whole real sheet (`w` x `h`
+    /// turned by `deg` around `cx`, `cy`), and how much larger than the sheet the paper found is
+    /// (width, height).
+    fn holds(p: &Paper, (cx, cy, w, h, deg): (f32, f32, f32, f32, f32), scan_w: f32) -> (f32, f32) {
+        let m = scan_w
+            * if p.angle.abs() < STRAIGHT {
+                STRAIGHT_MARGIN
+            } else {
+                MARGIN
+            };
+        let (s, c) = deg.to_radians().sin_cos();
+        let (ps, pc) = p.angle.to_radians().sin_cos();
+        for (a, b) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+            let (u, v) = (a * w / 2.0, b * h / 2.0);
+            let (x, y) = (cx + u * c - v * s, cy + u * s + v * c);
+            let (dx, dy) = (x - p.cx, y - p.cy);
+            let (pu, pv) = (dx * pc + dy * ps, -dx * ps + dy * pc);
+            assert!(
+                pu.abs() <= p.width / 2.0 + m && pv.abs() <= p.height / 2.0 + m,
+                "corner {a},{b} cut off: {p:?}"
+            );
+        }
+        (p.width - w, p.height - h)
+    }
+
+    /// A folded A4 letter as the iX1600 scans it at 300 dpi (values measured on a real scan):
+    /// greyish paper only about 4 steps lighter than the feeder (a little lighter next to its
+    /// sides), no line at the leading edge (only the scanner's bright glow in front of it and a
+    /// faint dip where the paper starts), shadow ramps along the sides (darkest at the paper) and
+    /// a shadow under the trailing edge, two folds across (a light crest next to a dark trough).
+    /// A few short lines of small print at the top, too short to count as a line, the body text
+    /// further down.
+    const LETTER: (f32, f32, f32, f32, f32) = (1307.0, 1844.0, 2480.0, 3508.0, 0.0);
+
+    fn folded_letter() -> Vec<u8> {
+        let (x0, x1, y0, y1) = (67i32, 2547i32, 90i32, 3598i32);
+        let img = RgbImage::from_fn(2608, 3688, |x, y| {
+            let (x, y) = (x as i32, y as i32);
+            let feeder = 241.0 + x as f32 / 2608.0;
+            let across = (x0 - 8..x1 + 8).contains(&x);
+            let along = (y0..y1 + 16).contains(&y);
+            let g = if along && (x0 - 30..x0).contains(&x) {
+                242.0 - 26.0 * (30 - (x0 - x)) as f32 / 30.0
+            } else if along && (x1..x1 + 30).contains(&x) {
+                214.0 + 27.0 * (x - x1) as f32 / 30.0
+            } else if across && (y1..y1 + 16).contains(&y) {
+                110.0
+            } else if across && (y1 + 16..y1 + 24).contains(&y) {
+                200.0
+            } else if across && (y0 - 46..y0).contains(&y) {
+                // the glow in front of the leading edge
+                (255.0 - (((y - (y0 - 26)).abs() - 8).max(0) as f32) * 0.8).max(feeder)
+            } else if !(x0..x1).contains(&x) || !(y0..y1).contains(&y) {
+                feeder
+            } else {
+                let (px, py) = (x - x0, y - y0);
+                let fold = |at: i32| match py - at {
+                    0..24 => Some(252.0),
+                    24..72 => Some(235.0),
+                    _ => None,
+                };
+                // sender and date: short lines, together too short to count as a line
+                let small_print = (60..380).contains(&py)
+                    && (py - 60) % 32 < 10
+                    && ((234..384).contains(&px) || (1600..1750).contains(&px))
+                    && px % 18 < 10;
+                let body = (440..1800).contains(&py)
+                    && (py - 440) % 60 < 18
+                    && (234..2134).contains(&px)
+                    && px % 26 < 16;
+                let side = (x - x0).min(x1 - 1 - x) as f32;
+                if py < 6 {
+                    242.0
+                } else if let Some(f) = fold(1170).or(fold(2340)) {
+                    f
+                } else if small_print {
+                    70.0
+                } else if body {
+                    50.0
+                } else {
+                    245.0 + 6.0 * (1.0 - side / 40.0).max(0.0)
+                }
+            };
+            let g = g.round() as u8;
+            Rgb([g, g, g])
+        });
+        encode(&img)
+    }
+
+    #[test]
+    fn a_folded_letter_on_the_light_feeder_is_cut() {
+        let j = folded_letter();
+        let p = find_paper(&j).unwrap().expect("letter found");
+        assert!(p.angle.abs() < 0.3, "{p:?}");
+        let (dw, dh) = holds(&p, LETTER, 2608.0);
+        // at most about 1 mm (12 px) larger than the sheet
+        assert!(dw <= 12.0 && dh <= 12.0, "{dw} {dh} {p:?}");
+        let (_, w, h) = crop_jpeg(&j).unwrap().unwrap();
+        // straight: about 1 mm of the feeder on every side
+        let m = 2.0 * STRAIGHT_MARGIN * 2608.0;
+        assert!(
+            (w as f32 - 2480.0 - m).abs() <= 14.0 && (h as f32 - 3508.0 - m).abs() <= 14.0,
+            "{w} x {h}"
+        );
+    }
+
+    /// A business card as the iX1600 scans it at 300 dpi (values measured on real scans): white
+    /// card on the light feeder, the bright glow in front of its leading edge and a faint dip
+    /// where the card starts, a text line just below it, a shadow ramp along both sides
+    /// (darkest at the card) and under the trailing edge, a light band after that.
+    fn real_card(deg: f32) -> ((f32, f32, f32, f32, f32), Vec<u8>) {
+        let (cx, cy, w, h) = (1300.0f32, 400.0f32, 1000.0f32, 640.0f32);
+        let (s, c) = deg.to_radians().sin_cos();
+        let img = RgbImage::from_fn(2608, 832, |x, y| {
+            let (dx, dy) = (x as f32 - cx, y as f32 - cy);
+            let u = dx * c + dy * s + w / 2.0;
+            let v = -dx * s + dy * c + h / 2.0;
+            let feeder = 237.0 + 4.0 * x as f32 / 2608.0;
+            let along = (0.0..h + 20.0).contains(&v);
+            let across = (-4.0..w + 4.0).contains(&u);
+            let g = if along && (-28.0..0.0).contains(&u) {
+                feeder - 43.0 * (28.0 + u) / 28.0
+            } else if along && (w..w + 30.0).contains(&u) {
+                205.0 + 36.0 * (u - w) / 30.0
+            } else if across && (h..h + 6.0).contains(&v) {
+                68.0
+            } else if across && (h + 6.0..h + 20.0).contains(&v) {
+                70.0 + 170.0 * (v - h - 6.0) / 14.0
+            } else if across && (h + 20.0..h + 40.0).contains(&v) {
+                243.0
+            } else if (0.0..w).contains(&u) && (-28.0..0.0).contains(&v) {
+                (255.0 - ((v + 10.0).abs() - 2.0).max(0.0) * 0.8).max(feeder)
+            } else if !(0.0..w).contains(&u) || !(0.0..h).contains(&v) {
+                feeder
+            } else if v < 3.0 {
+                244.0
+            } else if (40.0..60.0).contains(&v) && (200.0..800.0).contains(&u) && u % 26.0 < 10.0 {
+                30.0
+            } else if v < 40.0 {
+                248.0
+            } else {
+                250.0
+            };
+            let g = g.round() as u8;
+            Rgb([g, g, g])
+        });
+        ((cx, cy, w, h, deg), encode(&img))
+    }
+
+    #[test]
+    fn a_card_is_found_without_glow_and_shadows() {
+        for deg in [0.0f32, 1.5, -2.0] {
+            let (card, j) = real_card(deg);
+            let p = find_paper(&j).unwrap().expect("card found");
+            assert!((p.angle - deg).abs() < 0.3, "{deg}: {p:?}");
+            let (dw, dh) = holds(&p, card, 2608.0);
+            // at most about 1 mm (12 px) larger than the card
+            assert!(dw <= 12.0 && dh <= 12.0, "{deg}: {dw} {dh} {p:?}");
+        }
+    }
+
+    #[test]
+    fn a_straight_sheet_keeps_a_millimetre_a_skewed_one_three() {
+        let (_, straight) = real_card(0.0);
+        let (_, w, h) = crop_jpeg(&straight).unwrap().unwrap();
+        let m = 2.0 * STRAIGHT_MARGIN * 2608.0;
+        assert!(
+            (w as f32 - 1000.0 - m).abs() <= 14.0 && (h as f32 - 640.0 - m).abs() <= 14.0,
+            "{w} x {h}"
+        );
+        let (_, skewed) = real_card(1.5);
+        let (_, w, h) = crop_jpeg(&skewed).unwrap().unwrap();
+        let m = 2.0 * MARGIN * 2608.0;
+        assert!(
+            (w as f32 - 1000.0 - m).abs() <= 14.0 && (h as f32 - 640.0 - m).abs() <= 14.0,
+            "{w} x {h}"
+        );
+    }
+
+    #[test]
+    fn a_printed_frame_near_faint_borders_is_not_taken_for_them() {
+        // a card whose top and bottom border cannot be seen, with a printed frame 1.5 mm inside
+        // its border all around: the cut must keep the strip outside the frame
+        for deg in [0.0f32, 2.0] {
+            let (cx, cy, w, h) = (1300.0f32, 410.0f32, 1004.0f32, 650.0f32);
+            let (s, c) = deg.to_radians().sin_cos();
+            let img = RgbImage::from_fn(2608, 832, |x, y| {
+                let (dx, dy) = (x as f32 - cx, y as f32 - cy);
+                let u = (dx * c + dy * s).abs();
+                let v = (-dx * s + dy * c).abs();
+                let inside = u <= w / 2.0 && v <= h / 2.0;
+                let (fu, fv) = (w / 2.0 - 18.0 - u, h / 2.0 - 18.0 - v);
+                let frame = fu > -1.5 && fv > -1.5 && (fu < 1.5 || fv < 1.5);
+                let g = if inside && w / 2.0 - u < 2.5 {
+                    185
+                } else if inside && frame {
+                    40
+                } else if inside {
+                    250
+                } else {
+                    236 + (x * 7 / 2608) as u8
+                };
+                Rgb([g, g, g])
+            });
+            let p = find_paper(&encode(&img)).unwrap().expect("card found");
+            holds(&p, (cx, cy, w, h, deg), 2608.0);
+        }
     }
 
     #[test]
