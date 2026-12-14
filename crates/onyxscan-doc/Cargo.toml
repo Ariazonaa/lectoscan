@@ -16,6 +16,10 @@ cbc = { version = "0.2", features = ["alloc"] }
 sha2 = "0.11"
 getrandom = "0.3"
 
+[dev-dependencies]
+# the orientation tests draw made-up pages with the test page generator's fonts
+ab_glyph = "0.2"
+
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
     "Foundation",

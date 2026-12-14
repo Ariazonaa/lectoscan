@@ -2785,6 +2785,7 @@ dependencies = [
 name = "onyxscan-doc"
 version = "0.1.0"
 dependencies = [
+ "ab_glyph",
  "aes",
  "cbc",
  "getrandom 0.3.4",

@@ -22,6 +22,9 @@ installer for Windows and packages for Linux. Added since the first internal bui
   letters' holes near an edge, and short bars printed right at the paper's edge for the mailing
   machine, no longer make an empty back side count as content. Text, page numbers, signatures
   and pencil notes next to the holes still do.
+- Upside-down pages full of dates, amounts and tables (statements, forms) are now turned upright
+  on Windows too: read upside down, their digits came out as letter-like "words" that counted
+  almost as much as the real text, so the page was left as it was.
 - The diagnostics log names every page turned upright after a scan (sheet, side, angle).
 - An empty feeder (paper not far enough in) is logged as a note, not as an error.
 - The search sends all three ScanSnap discovery probes (`VENS`, `ssNR`, `V2ss`, as ScanSnap Home

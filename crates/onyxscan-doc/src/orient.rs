@@ -51,34 +51,102 @@ pub fn upright_rotation(jpeg: &[u8], dpi: u16) -> Result<Option<u16>, OrientErro
     }
 }
 
-/// Characters in words that look like real words: at least three characters, nearly all of them
-/// letters or digits. Text read upside down comes out as short fragments and punctuation.
+/// Letters and digits in the words that look like real words. Text read upside down comes out
+/// as short fragments and punctuation, but on pages full of dates and amounts also as many
+/// long "words" in which the turned digits stand for letters (6 for g, 1 for l, 0 for o).
 fn score(words: &[String]) -> usize {
-    words
-        .iter()
-        .map(|w| {
-            let total = w.chars().count();
-            let good = w.chars().filter(|c| c.is_alphanumeric()).count();
-            if total >= 3 && good * 10 >= total * 8 {
-                good
-            } else {
-                0
-            }
-        })
-        .sum()
+    words.iter().map(|w| plausible_chars(w)).sum()
+}
+
+/// Marks that join the parts of a real word: `E-Mail`, `z.B.`, `14.12.2026`, `1.234,56`,
+/// `12/2026`, `info@example.org`.
+const JOINERS: &[char] = &['-', '.', ',', '/', ':', '\'', '’', '&', '@', '+', '_'];
+
+/// The letters and digits of `word` if it looks like a real word, else 0. A real word has at
+/// least three characters, nearly all of them letters or digits; inside it (marks at its ends
+/// do not count) only joining marks, letters and digits not mixed back and forth (`AF-200`,
+/// `10kg`, but not `6un0e`), and no capital right after a small letter (`Straße`, `IBAN`, but
+/// not `uapuaJ`). A few real words fail the last two (`GmbH`, `MP3-Player`); that costs a page
+/// a little score, garbage passing would cost the turn.
+fn plausible_chars(word: &str) -> usize {
+    let total = word.chars().count();
+    let good = word.chars().filter(|c| c.is_alphanumeric()).count();
+    if total < 3 || good * 10 < total * 8 {
+        return 0;
+    }
+    let core = word.trim_matches(|c: char| !c.is_alphanumeric());
+    if core
+        .chars()
+        .any(|c| !c.is_alphanumeric() && !JOINERS.contains(&c))
+    {
+        return 0;
+    }
+    let kinds: Vec<bool> = core
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .map(char::is_numeric)
+        .collect();
+    let switches = kinds.windows(2).filter(|k| k[0] != k[1]).count();
+    let chars: Vec<char> = core.chars().collect();
+    let small_then_capital = chars
+        .windows(2)
+        .any(|c| c[0].is_lowercase() && c[1].is_uppercase());
+    if switches > 1 || small_then_capital {
+        return 0;
+    }
+    good
 }
 
 #[cfg(test)]
 mod tests {
-    use super::score;
+    use super::{plausible_chars, score};
+
+    fn words(w: &[&str]) -> Vec<String> {
+        w.iter().map(|s| s.to_string()).collect()
+    }
 
     #[test]
     fn real_words_score_fragments_do_not() {
-        let good: Vec<String> = ["Telefon", "Musterstraße", "12345"]
-            .map(String::from)
-            .into();
-        let junk: Vec<String> = ["'", "uoj", "Ǝ:", "~.", "ʇ"].map(String::from).into();
+        let good = words(&["Telefon", "Musterstraße", "12345"]);
+        let junk = words(&["'", "uoj", "Ǝ:", "~.", "ʇ"]);
         assert_eq!(score(&good), 7 + 12 + 5);
         assert!(score(&junk) <= 3);
+    }
+
+    #[test]
+    fn words_of_a_form_count() {
+        for (word, chars) in [
+            ("RE-2026-0417", 10),
+            ("AF-200", 5),
+            ("E-Mail", 5),
+            ("info@musterwerke.example", 22),
+            ("14.12.2026", 8),
+            ("89,00", 4),
+            ("(Musterstadt)", 11),
+            ("Geschäftsführung:", 16),
+            ("IBAN", 4),
+            ("DE00", 4),
+            ("10kg", 4),
+            ("Straße", 6),
+        ] {
+            assert_eq!(plausible_chars(word), chars, "{word}");
+        }
+    }
+
+    /// Made-up words as Windows OCR reads printed text upside down: turned digits inside words,
+    /// capitals at the end, stray marks inside.
+    #[test]
+    fn words_read_upside_down_do_not_count() {
+        for word in [
+            "6unueM",
+            "uapua610J",
+            "6ums!apqpMöD",
+            "L6'69E",
+            "9aaaA9!A9",
+            "HquuD",
+            "aa9aaa!aa",
+        ] {
+            assert_eq!(plausible_chars(word), 0, "{word}");
+        }
     }
 }
