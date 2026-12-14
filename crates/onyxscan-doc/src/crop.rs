@@ -4,7 +4,8 @@
 //! often slightly askew. Paper and background are both nearly white, but the paper's edge shows as
 //! a thin line. We look for the four straight edge lines, turn the image so they are upright and
 //! cut along them. A sheet whose leading edge cannot be seen (only the scanner's glow in front of
-//! it) ends where its side lines end. A blank back side shows only its two side edges (before and
+//! it) ends where its side lines end, also when its trailing edge is the only line across (the
+//! nearly empty back of a letter). A blank back side shows only its two side edges (before and
 //! after the paper the background is as white as the paper): then only the width is cut, as for a
 //! torn-off receipt, whose torn ends are no straight lines and can run out of the scan's end. Grey
 //! recycled paper, as dark as the feeder, shows its sides only as shadow lines. A sheet lying so
@@ -327,7 +328,8 @@ fn locate(gray: &GrayImage) -> Option<Paper> {
     // is 50.8 mm: anything narrower or shorter is not a sheet (a text block, a logo).
     let min_side = MIN_PAPER * w as f32;
     let full = (w as f32, h as f32);
-    let four = search(&pts, bin, None).filter(|&(e, nu, nv)| {
+    let found = search(&pts, bin, None);
+    let four = found.filter(|&(e, nu, nv)| {
         e.u1 - e.u0 >= min_side
             && e.v1 - e.v0 >= min_side
             // share of each side covered by its line, the weakest counts
@@ -337,8 +339,31 @@ fn locate(gray: &GrayImage) -> Option<Paper> {
     if let Some((e, _, _)) = four {
         let (e, settled) = side_ends(e, &pts, &small, full);
         if is_paper(&e, &pts, &small, full) {
-            return finish(tighten(widen(e, &small, full, settled), gray), full);
+            return finish(
+                tighten(widen(e, &small, full, settled), gray, [false; 2]),
+                full,
+            );
         }
+    }
+    // the only line across is one end of the sheet: the nearly empty back of a letter, with no
+    // print to give a line at its other end, where the light feeder shows no edge either (only
+    // the glow). Both lines found across are then the two sides of the shadow under the
+    // trailing edge, and the other end lies where the side lines end.
+    if four.is_none()
+        && let Some((e, _, nv)) = found
+        && e.u1 - e.u0 >= min_side
+        && e.v1 - e.v0 < min_side
+        && nv as f32 / ((e.u1 - e.u0) / bin) >= MIN_LINE
+        && let Some((e, settled)) = one_end(e, &pts, &small, full)
+        && e.v1 - e.v0 >= min_side
+        && is_paper(&e, &pts, &small, full)
+    {
+        // the end taken from the side lines stays where they end: a faint dip a little into
+        // the paper behind the glow is no border
+        return finish(
+            tighten(widen(e, &small, full, settled), gray, settled),
+            full,
+        );
     }
     // no usable top and bottom: a blank back side, where the feeder's leading and trailing
     // background is as white as the paper, or a torn-off receipt, whose torn ends are no
@@ -359,7 +384,7 @@ fn locate(gray: &GrayImage) -> Option<Paper> {
     if !is_paper(&e, &pts, &small, full) {
         return None;
     }
-    let e = tighten(widen(e, &small, full, [false, false]), gray);
+    let e = tighten(widen(e, &small, full, [false, false]), gray, [false; 2]);
     finish(cover_ends(e, full, reach), full)
 }
 
@@ -589,6 +614,22 @@ fn side_ends(e: Edges, pts: &[(f32, f32)], small: &Small, full: (f32, f32)) -> (
         return (e, [false, false]);
     }
     let bin = small.f;
+    let (top, bottom) = side_span(&e, pts, bin);
+    let mut out = e;
+    let mut settled = [false, false];
+    if top <= e.v0 + 2.0 * bin {
+        out.v0 = e.v0.min(top);
+        settled[0] = true;
+    }
+    if bottom >= e.v1 - 2.0 * bin {
+        out.v1 = e.v1.max(bottom);
+        settled[1] = true;
+    }
+    (out, settled)
+}
+
+/// Where the edge points of the two side lines start and end along the paper.
+fn side_span(e: &Edges, pts: &[(f32, f32)], bin: f32) -> (f32, f32) {
     let (s, c) = e.angle.to_radians().sin_cos();
     let (mut top, mut bottom) = (f32::INFINITY, f32::NEG_INFINITY);
     for (x, y) in pts {
@@ -602,17 +643,38 @@ fn side_ends(e: Edges, pts: &[(f32, f32)], small: &Small, full: (f32, f32)) -> (
             bottom = bottom.max(v);
         }
     }
-    let mut out = e;
-    let mut settled = [false, false];
-    if top <= e.v0 + 2.0 * bin {
-        out.v0 = e.v0.min(top);
-        settled[0] = true;
+    (top, bottom)
+}
+
+/// A sheet whose only line across is one of its ends (`e` spans just that line): the side lines
+/// run from it to the other end, which is taken from where they end. Only for real sides, judged
+/// along their whole length as in [`side_ends`], each a long straight line (see [`long_side`]),
+/// and only when the line across lies at one end of them. Returns the edges and which end (top,
+/// bottom) was taken from the sides.
+fn one_end(
+    e: Edges,
+    pts: &[(f32, f32)],
+    small: &Small,
+    full: (f32, f32),
+) -> Option<(Edges, [bool; 2])> {
+    let bin = small.f;
+    let (top, bottom) = side_span(&e, pts, bin);
+    let settled = [top < e.v0 - 2.0 * bin, bottom > e.v1 + 2.0 * bin];
+    if settled[0] == settled[1] {
+        return None;
     }
-    if bottom >= e.v1 - 2.0 * bin {
-        out.v1 = e.v1.max(bottom);
-        settled[1] = true;
-    }
-    (out, settled)
+    let e = Edges {
+        v0: e.v0.min(top),
+        v1: e.v1.max(bottom),
+        ..e
+    };
+    let real = sides_hold(&e, pts, small, full, |pos, inward| {
+        matches!(side_band(&e, small, full, pos, inward),
+            Some((i, o)) if i - o >= MIN_ENDS_STEP)
+            || grey_side(&e, small, full, pos, inward)
+    });
+    (real && long_side(&e, pts, bin, full, true) && long_side(&e, pts, bin, full, false))
+        .then_some((e, settled))
 }
 
 /// Moves each edge outwards while the strip just beyond it is still paper: lighter than the
@@ -685,8 +747,8 @@ fn widen(e: Edges, small: &Small, full: (f32, f32), settled: [bool; 2]) -> Edges
 /// lost there. Looks at the full-resolution scan, at most [`MAX_TIGHTEN`] inwards, and only at a
 /// clear dip: darker than where the look starts and than what follows, and the paper after it
 /// differs from where the look starts (a printed frame close to a faint border has paper on both
-/// sides and is no dip).
-fn tighten(e: Edges, gray: &GrayImage) -> Edges {
+/// sides and is no dip). The ends in `keep` (top, bottom) stay.
+fn tighten(e: Edges, gray: &GrayImage, keep: [bool; 2]) -> Edges {
     let full = (gray.width() as f32, gray.height() as f32);
     let (s, c) = e.angle.to_radians().sin_cos();
     // median grey of a line parallel to an edge (its middle 80 %), at full resolution
@@ -741,8 +803,10 @@ fn tighten(e: Edges, gray: &GrayImage) -> Edges {
     let mut out = e;
     out.u0 += dip(true, e.u0, 1.0, e.v0, e.v1);
     out.u1 -= dip(true, e.u1, -1.0, e.v0, e.v1);
-    if !e.sides_only {
+    if !e.sides_only && !keep[0] {
         out.v0 += dip(false, e.v0, 1.0, e.u0, e.u1);
+    }
+    if !e.sides_only && !keep[1] {
         out.v1 -= dip(false, e.v1, -1.0, e.u0, e.u1);
     }
     out
@@ -1697,6 +1761,107 @@ mod tests {
             assert_eq!(crop_jpeg(&j).unwrap(), None, "{cx}");
             let j = encode(&image::imageops::flip_horizontal(&decode(&j).unwrap()));
             assert_eq!(crop_jpeg(&j).unwrap(), None, "{cx} at the right");
+        }
+    }
+
+    /// The nearly empty back of a punched A4 letter at 300 dpi, turned by `deg` (values measured
+    /// on real scans): white paper about 2.5 steps lighter than the feeder at the left and a
+    /// little darker than it at the right (the feeder gets lighter to the right), about 5 mm from
+    /// both sides of the scan, shadow lines along its sides, the bright glow in front of its
+    /// leading edge and no line there, a faint dip a few millimetres into the paper, a shadow
+    /// under its trailing edge and a light band after that. On it only two punch holes, a small
+    /// square code near the left edge, a short column of print near the right edge and the
+    /// front's print shining through. The trailing edge is the only line across. Centred at `cx`
+    /// across.
+    fn nearly_empty_back(cx: f32, deg: f32) -> ((f32, f32, f32, f32, f32), Vec<u8>) {
+        let (iw, ih) = (2608u32, 3696u32);
+        let (cy, w, h) = (1834.0f32, 2480.0f32, 3508.0f32);
+        let (s, c) = deg.to_radians().sin_cos();
+        let img = RgbImage::from_fn(iw, ih, |x, y| {
+            let (dx, dy) = (x as f32 - cx, y as f32 - cy);
+            let u = dx * c + dy * s + w / 2.0;
+            let v = -dx * s + dy * c + h / 2.0;
+            let feeder = 242.5 + 3.5 * x as f32 / iw as f32;
+            let along = (0.0..h + 16.0).contains(&v);
+            let across = (-4.0..w + 4.0).contains(&u);
+            let hole = [h / 2.0 - 472.0, h / 2.0 + 472.0]
+                .iter()
+                .map(|&hv| (u - 142.0).hypot(v - hv))
+                .fold(f32::INFINITY, f32::min);
+            let side = (-u).max(u - w);
+            let g = if along && (0.0..25.0).contains(&side) {
+                205.0 + (feeder - 205.0) * side / 25.0
+            } else if across && (h..h + 12.0).contains(&v) {
+                94.0
+            } else if across && (h + 12.0..h + 20.0).contains(&v) {
+                190.0
+            } else if across && (h + 20.0..h + 50.0).contains(&v) {
+                248.0
+            } else if (0.0..w).contains(&u) && (-46.0..0.0).contains(&v) {
+                (255.0 - ((v + 26.0).abs() - 8.0).max(0.0) * 0.8).max(feeder)
+            } else if !(0.0..w).contains(&u) || !(0.0..h).contains(&v) || hole < 31.0 {
+                feeder
+            } else if hole < 34.0 {
+                215.0
+            } else {
+                // a square code of 4 px modules, 18 x 18 of them
+                let (qu, qv) = (u - 150.0, v - 3000.0);
+                let code = (0.0..72.0).contains(&qu)
+                    && (0.0..72.0).contains(&qv)
+                    && ((qu / 4.0) as u32 * 7 + (qv / 4.0) as u32 * 13) % 5 < 2;
+                // about 15 characters running down the page
+                let (lu, lv) = (u - (w - 130.0), v - 2400.0);
+                let column = (0.0..16.0).contains(&lu)
+                    && (0.0..330.0).contains(&lv)
+                    && lv % 22.0 < 15.0
+                    && (lv / 22.0) as u32 != 9;
+                // the front's print shining through
+                let through = (500.0..3000.0).contains(&v)
+                    && (v - 500.0) % 60.0 < 18.0
+                    && (230.0..2250.0).contains(&u)
+                    && u % 26.0 < 16.0;
+                if code || column {
+                    40.0
+                } else if through {
+                    238.0
+                } else if (20.0..40.0).contains(&v) {
+                    243.0
+                } else {
+                    245.0
+                }
+            };
+            let g = g.round() as u8;
+            Rgb([g, g, g])
+        });
+        ((cx, cy, w, h, deg), encode(&img))
+    }
+
+    #[test]
+    fn a_nearly_empty_back_is_cut_by_its_sides_and_trailing_edge() {
+        for deg in [0.0f32, 0.8, -1.2] {
+            let (sheet, j) = nearly_empty_back(1304.0, deg);
+            let p = find_paper(&j).unwrap().expect("back found");
+            assert!((p.angle - deg).abs() < 0.3, "{deg}: {p:?}");
+            let (dw, dh) = holds(&p, sheet, 2608.0);
+            // at most about 2 mm (24 px) larger than the sheet
+            assert!(dw <= 24.0 && dh <= 24.0, "{deg}: {dw} {dh} {p:?}");
+            assert!(crop_jpeg(&j).unwrap().is_some());
+        }
+    }
+
+    #[test]
+    fn the_same_back_sticking_out_at_the_side_is_left_alone() {
+        // its left edge 0.8 and 7.6 mm out of the scan, straight and turned
+        for (cx, deg) in [
+            (1230.0f32, 0.0f32),
+            (1150.0, 0.0),
+            (1230.0, 0.8),
+            (1150.0, -1.2),
+        ] {
+            let (_, j) = nearly_empty_back(cx, deg);
+            assert_eq!(crop_jpeg(&j).unwrap(), None, "{cx} {deg}");
+            let j = encode(&image::imageops::flip_horizontal(&decode(&j).unwrap()));
+            assert_eq!(crop_jpeg(&j).unwrap(), None, "{cx} {deg} at the right");
         }
     }
 

@@ -21,6 +21,13 @@ installer for Windows and packages for Linux. Added since the first internal bui
 - A sheet lying so close to a side of the scan that no feeder shows beyond its edge (an askew A4
   page with a corner right at the border) is now cropped instead of staying uncut. Sheets that
   really stick out of the scan still stay as they are.
+- Nearly empty back sides of letters (only punch holes, a small code, a short reference line,
+  the front shining through) are now cropped to the sheet: with no print at the top, the trailing
+  edge was the only line across, and the sheet's top is now taken from where its side edges end.
+  They no longer stay uncut.
+- A page whose only text is a number (a reference number with a page number, often printed
+  sideways along the edge of a form) is no longer turned onto its side: the turn now needs some
+  letters, digits alone are no evidence.
 - Blank page removal ignores punch holes: the dark rims, torn edges and bent flaps of filed
   letters' holes near an edge, and short bars printed right at the paper's edge for the mailing
   machine, no longer make an empty back side count as content. Text, page numbers, signatures

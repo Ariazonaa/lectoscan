@@ -19,8 +19,13 @@ pub use crate::ocr::OcrError as OrientError;
 const MAX_SIDE: u32 = 1800;
 /// The winner needs at least this many characters in plausible words…
 const MIN_SCORE: usize = 12;
-/// …and this many times the score of the runner-up.
+/// …and this many times the score of the runner-up…
 const MARGIN: f32 = 1.5;
+/// …and at least this many letters in them. Digits alone are no evidence: the only text on the
+/// back of a form is often a reference number with a page number, printed sideways along an
+/// edge, which reads as a plausible number when the page is turned onto its side; and digits
+/// say little about which way is up (0, 1 and 8 look the same turned, 6 and 9 swap).
+const MIN_LETTERS: usize = 8;
 /// The four clockwise turns tried.
 const TURNS: [u16; 4] = [0, 90, 180, 270];
 
@@ -40,15 +45,32 @@ pub fn upright_rotation(jpeg: &[u8], dpi: u16) -> Result<Option<u16>, OrientErro
     let Some(read) = backend::words_in(&views, dpi)? else {
         return Ok(None);
     };
-    let mut scores: Vec<(usize, u16)> = read.iter().map(|w| score(w)).zip(TURNS).collect();
+    Ok(decide(&read))
+}
+
+/// The turn whose reading (`read`, one list of words per turn in [`TURNS`]) is clearly the best,
+/// or `None` when it is not clear or there is too little text to tell.
+fn decide(read: &[Vec<String>]) -> Option<u16> {
+    let mut scores: Vec<(usize, &[String], u16)> = read
+        .iter()
+        .map(|w| (score(w), w.as_slice()))
+        .zip(TURNS)
+        .map(|((s, w), t)| (s, w, t))
+        .collect();
     scores.sort_by_key(|s| std::cmp::Reverse(s.0));
-    let (best, turn) = scores[0];
-    let second = scores[1].0;
-    if best >= MIN_SCORE && best as f32 >= MARGIN * second as f32 {
-        Ok(Some(turn))
-    } else {
-        Ok(None)
-    }
+    let (best, words, turn) = scores[0];
+    let second = scores.get(1).map_or(0, |s| s.0);
+    (best >= MIN_SCORE && best as f32 >= MARGIN * second as f32 && letters(words) >= MIN_LETTERS)
+        .then_some(turn)
+}
+
+/// The letters in the words that look like real words.
+fn letters(words: &[String]) -> usize {
+    words
+        .iter()
+        .filter(|w| plausible_chars(w) > 0)
+        .map(|w| w.chars().filter(|c| c.is_alphabetic()).count())
+        .sum()
 }
 
 /// Letters and digits in the words that look like real words. Text read upside down comes out
@@ -99,10 +121,62 @@ fn plausible_chars(word: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{plausible_chars, score};
+    use super::{decide, plausible_chars, score};
 
     fn words(w: &[&str]) -> Vec<String> {
         w.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn numbers_alone_are_no_evidence() {
+        // the only text read: a made-up reference number and a page number, in one turn only
+        let read = [
+            words(&[]),
+            words(&["l"]),
+            words(&[]),
+            words(&["20260417-0031", "2"]),
+        ];
+        assert_eq!(decide(&read), None);
+        // a few dates and amounts, nothing else
+        let read = [
+            words(&["14.12.2026", "1.234,56", "12/2026"]),
+            words(&[]),
+            words(&[]),
+            words(&[]),
+        ];
+        assert_eq!(decide(&read), None);
+    }
+
+    #[test]
+    fn a_few_lines_or_one_long_word_decide() {
+        let note = words(&[
+            "Musterstadt,",
+            "14.12.2026",
+            "Bitte",
+            "bis",
+            "Freitag",
+            "zurück",
+            "senden.",
+        ]);
+        let junk = words(&["'", "uoj", "Ǝ:"]);
+        let read = [words(&[]), junk.clone(), note, junk];
+        assert_eq!(decide(&read), Some(180));
+        // the side of a business card with only a long web address
+        let read = [
+            words(&["www.musterwerke-beispiel.example"]),
+            words(&[]),
+            words(&[]),
+            words(&[]),
+        ];
+        assert_eq!(decide(&read), Some(0));
+        // a reference with a few letters only is still a number
+        let read = [
+            words(&[]),
+            words(&["VS-2026041700", "2"]),
+            words(&[]),
+            words(&[]),
+        ];
+        assert_eq!(decide(&read), None);
     }
 
     #[test]

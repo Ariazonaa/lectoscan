@@ -209,3 +209,73 @@ fn a_page_without_text_gives_no_answer() {
     let blank = image::RgbImage::from_pixel(1004, 650, image::Rgb([250, 250, 250]));
     assert_eq!(upright_rotation(&jpeg(&blank), CARD_DPI).unwrap(), None);
 }
+
+/// An A4 page at 150 dpi whose only text is one short code line running up along its right
+/// edge, as printed on the back of a form: a reference number and a page number.
+fn back_with_a_code_line() -> image::RgbImage {
+    use draw::{Anchor, Canvas, Face, Fonts};
+    let fonts = Fonts::load();
+    let mm = |v: f32| (v * 150.0 / 25.4).round();
+    // drawn across a landscape page, then turned to stand along the edge
+    let mut c = Canvas::new(mm(297.0) as u32, mm(210.0) as u32, [250, 250, 247]);
+    let small = Face::new(&fonts.regular, 17.0);
+    c.text(
+        mm(150.0),
+        mm(200.0),
+        "20260417-0031 2",
+        small,
+        [30, 30, 36],
+        Anchor::LeftTop,
+    );
+    image::imageops::rotate270(&c.img)
+}
+
+#[test]
+fn a_single_number_line_gives_no_answer() {
+    if !ocr_available() {
+        return;
+    }
+    let page = back_with_a_code_line();
+    for turned in [
+        page.clone(),
+        image::imageops::rotate90(&page),
+        image::imageops::rotate180(&page),
+        image::imageops::rotate270(&page),
+    ] {
+        assert_eq!(upright_rotation(&jpeg(&turned), 150).unwrap(), None);
+    }
+}
+
+/// A short note at 150 dpi: three lines of a few words each.
+fn short_note() -> image::RgbImage {
+    use draw::{Anchor, Canvas, Face, Fonts};
+    let fonts = Fonts::load();
+    let mm = |v: f32| (v * 150.0 / 25.4).round();
+    let mut c = Canvas::new(mm(210.0) as u32, mm(148.0) as u32, [250, 250, 247]);
+    let body = Face::new(&fonts.regular, 21.0);
+    for (i, line) in [
+        "Musterstadt, 14.12.2026",
+        "Bitte bis Freitag zurück senden.",
+        "Danke und viele Grüße",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let y = mm(30.0) + i as f32 * 34.0;
+        c.text(mm(20.0), y, line, body, [30, 30, 36], Anchor::LeftTop);
+    }
+    c.img
+}
+
+#[test]
+fn a_short_note_of_a_few_lines_is_still_turned() {
+    if !ocr_available() {
+        return;
+    }
+    let note = short_note();
+    assert_eq!(upright_rotation(&jpeg(&note), 150).unwrap(), Some(0));
+    let j = jpeg(&image::imageops::rotate180(&note));
+    assert_eq!(upright_rotation(&j, 150).unwrap(), Some(180));
+    let j = jpeg(&image::imageops::rotate90(&note));
+    assert_eq!(upright_rotation(&j, 150).unwrap(), Some(270));
+}
