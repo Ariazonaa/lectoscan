@@ -1020,11 +1020,7 @@ impl Core {
         )
         .await;
         let pages = self.store(pages, settings.dpi);
-        self.log.info(format!(
-            "scan finished: {} pages, {} of them blank",
-            pages.len(),
-            pages.iter().filter(|p| p.blank).count()
-        ));
+        self.log.info(scan_summary(&pages));
         ScanResult {
             pages,
             error,
@@ -2126,9 +2122,67 @@ pub fn connection_message(c: &Connection) -> String {
     }
 }
 
+/// The log line after a scan: pages, blank ones, and every page turned upright (by sheet and side,
+/// so it can be matched with the paper).
+fn scan_summary(pages: &[PageInfo]) -> String {
+    let mut line = format!(
+        "scan finished: {} pages, {} of them blank",
+        pages.len(),
+        pages.iter().filter(|p| p.blank).count()
+    );
+    let turned: Vec<String> = pages
+        .iter()
+        .filter(|p| p.rotate != 0)
+        .map(|p| format!("sheet {} {} {}°", p.sheet, p.side, p.rotate))
+        .collect();
+    if !turned.is_empty() {
+        line.push_str("; turned: ");
+        line.push_str(&turned.join(", "));
+    }
+    line
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn page(sheet: u32, side: &'static str, rotate: u16, blank: bool) -> PageInfo {
+        PageInfo {
+            id: 0,
+            sheet,
+            side,
+            width: 10,
+            height: 10,
+            rotate,
+            blank,
+        }
+    }
+
+    #[test]
+    fn the_scan_summary_names_every_turned_page() {
+        let pages = [
+            page(1, "front", 0, false),
+            page(1, "back", 0, true),
+            page(2, "front", 180, false),
+            page(2, "back", 0, false),
+            page(3, "front", 0, false),
+            page(3, "back", 90, false),
+        ];
+        assert_eq!(
+            scan_summary(&pages),
+            "scan finished: 6 pages, 1 of them blank; turned: sheet 2 front 180°, sheet 3 back 90°"
+        );
+    }
+
+    #[test]
+    fn the_scan_summary_stays_short_without_turned_pages() {
+        let pages = [page(1, "front", 0, false), page(1, "back", 0, true)];
+        assert_eq!(
+            scan_summary(&pages),
+            "scan finished: 2 pages, 1 of them blank"
+        );
+        assert_eq!(scan_summary(&[]), "scan finished: 0 pages, 0 of them blank");
+    }
 
     #[test]
     fn the_scanners_resolutions_are_accepted() {
