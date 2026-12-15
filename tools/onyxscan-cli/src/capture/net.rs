@@ -427,13 +427,23 @@ pub fn tcp_streams(pkts: &[Packet], scanners: &[[u8; 4]]) -> Vec<Stream> {
     streams
 }
 
-/// Joins the segments from `start` on. Lost data is filled with zeros so offsets stay honest.
+/// Zeros filled in for lost data, at most this many times the payload bytes of the direction: a
+/// crafted capture with sequence numbers far apart would otherwise take gigabytes.
+const MAX_FILL_PER_BYTE: usize = 4;
+
+/// Joins the segments from `start` on. Lost data is filled with zeros so offsets stay honest; the
+/// stream ends at a gap larger than the zeros left (see [`MAX_FILL_PER_BYTE`]).
 /// Returns the bytes, the chunk marks and the relative position of the first byte.
 fn assemble(pkts: &[Packet], segs: &Segments, start: i64) -> (Vec<u8>, Vec<(usize, u64)>, i64) {
     let mut out = Vec::new();
     let mut marks = Vec::new();
     let mut next: Option<i64> = None;
     let mut first = 0;
+    let mut fill_left = segs
+        .range(start..)
+        .map(|(_, (_, _, r))| r.len())
+        .sum::<usize>()
+        .saturating_mul(MAX_FILL_PER_BYTE);
     for (&dist, (ts, pkt, range)) in segs.range(start..) {
         let seq = dist - start;
         let payload = &pkts[*pkt].data[range.clone()];
@@ -442,7 +452,12 @@ fn assemble(pkts: &[Packet], segs: &Segments, start: i64) -> (Vec<u8>, Vec<(usiz
             seq
         });
         let n = if seq > n {
-            out.resize(out.len() + (seq - n) as usize, 0);
+            let gap = usize::try_from(seq - n).unwrap_or(usize::MAX);
+            if gap > fill_left {
+                break;
+            }
+            fill_left -= gap;
+            out.resize(out.len() + gap, 0);
             seq
         } else {
             n
@@ -469,6 +484,52 @@ mod tests {
 
     fn packets(frames: &[Vec<u8>]) -> Vec<Packet> {
         parse(&pcapng(frames)).unwrap().packets
+    }
+
+    #[test]
+    fn a_huge_sequence_gap_is_not_filled() {
+        // two segments 1 GiB apart: filling the gap with zeros would take 1 GiB of memory
+        let a = ether(&ip_packet(
+            SCANNER,
+            HOST,
+            6,
+            &tcp(53218, 50000, 0, b"abc"),
+            1,
+        ));
+        let b = ether(&ip_packet(
+            SCANNER,
+            HOST,
+            6,
+            &tcp(53218, 50000, 0x4000_0000, b"def"),
+            2,
+        ));
+        let pk = packets(&[a, b]);
+        let streams = tcp_streams(&pk, &[SCANNER]);
+        assert_eq!(
+            streams[0].from_scanner, b"abc",
+            "the far segment is left out"
+        );
+    }
+
+    #[test]
+    fn a_small_gap_is_filled_with_zeros() {
+        let a = ether(&ip_packet(
+            SCANNER,
+            HOST,
+            6,
+            &tcp(53218, 50000, 0, b"abcd"),
+            1,
+        ));
+        let b = ether(&ip_packet(
+            SCANNER,
+            HOST,
+            6,
+            &tcp(53218, 50000, 8, b"efgh"),
+            2,
+        ));
+        let pk = packets(&[a, b]);
+        let streams = tcp_streams(&pk, &[SCANNER]);
+        assert_eq!(streams[0].from_scanner, b"abcd\0\0\0\0efgh");
     }
 
     #[test]

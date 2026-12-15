@@ -12,7 +12,7 @@ mod transport;
 mod watch;
 
 pub use error::{Error, Step};
-pub use find::{Found, discover, find_scanners, merge};
+pub use find::{Found, MAX_REPLIES, discover, find_scanners, merge};
 pub use identity::{HOST_PORT, Identity};
 pub use onyxscan_proto::scsi::Inquiry;
 pub use onyxscan_proto::users::{PanelProfile, SelectedProfile, panel_prof_id};
@@ -20,6 +20,6 @@ pub use onyxscan_proto::{ScanMode, ScanSettings};
 pub use pair::{
     PairReport, pair, pair_with_profiles, read_users, selected_profile, write_profiles,
 };
-pub use session::{Page, Session, Trigger};
+pub use session::{MAX_PAGE_BYTES, MAX_SHEETS, Page, Session, Trigger};
 pub use transport::{Endpoint, ScanChannel, control, reachable};
 pub use watch::{DEFAULT_POLL, wait_for_button};

@@ -10,3 +10,6 @@ yourself before reporting.
 
 Onyxscan talks to the scanner over the local network without encryption, because the scanner's
 protocol has none; use it in a network you trust.
+
+What a device on the network can and cannot make Onyxscan do, and how the code that reads its
+data was reviewed and fuzzed: [docs/security-review.md](docs/security-review.md).

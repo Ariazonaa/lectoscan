@@ -202,14 +202,27 @@ fn port_at(b: &[u8], o: usize) -> Option<u16> {
     u16::try_from(v).ok()
 }
 
-/// A text field padded with NUL or spaces; `None` if the field is missing.
+/// A text field padded with NUL or spaces; `None` if the field is missing. Any device on the
+/// network can answer a probe, and the name reaches the window, the log and the terminal: every
+/// byte that is not printable ASCII becomes `?`.
 fn text_at(b: &[u8], o: usize, len: usize) -> Option<String> {
     let raw = b.get(o..o + len)?;
     let end = raw
         .iter()
         .rposition(|&c| c != 0 && c != b' ')
         .map_or(0, |i| i + 1);
-    Some(String::from_utf8_lossy(&raw[..end]).into_owned())
+    Some(
+        raw[..end]
+            .iter()
+            .map(|&c| {
+                if c.is_ascii_graphic() || c == b' ' {
+                    char::from(c)
+                } else {
+                    '?'
+                }
+            })
+            .collect(),
+    )
 }
 
 /// Parses a discovery reply of any dialect; `None` only for datagrams shorter than a tag.
@@ -351,6 +364,19 @@ mod tests {
         let mut r2 = reply();
         r2[119] = 0;
         assert_eq!(parse_probe_reply(&r2).unwrap().model, "ScanSnap iX1600");
+    }
+
+    #[test]
+    fn model_names_keep_only_printable_ascii() {
+        // a device could put terminal escapes, line breaks or other text into the name
+        let mut r = reply();
+        r[104..120].copy_from_slice(b"Sc\x1b[2J\nSnap\xe2\x80\xae X");
+        let want = "Sc?[2J?Snap??? X";
+        assert_eq!(parse_probe_reply(&r).unwrap().model, want);
+        assert_eq!(
+            parse_discovery_reply(&r).unwrap().model.as_deref(),
+            Some(want)
+        );
     }
 
     #[test]

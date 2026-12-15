@@ -181,6 +181,18 @@ mod tests {
     use image::Rgb;
 
     #[test]
+    fn a_jpeg_claiming_a_huge_size_is_refused_before_decoding() {
+        // the scanner's JPEG comes from the network: 60000 x 60000 px would need about 10 GB;
+        // the image crate's default limit (512 MiB per image) refuses it without allocating
+        let mut j = jpeg(&colour_page());
+        let sof = j.windows(2).position(|w| w == [0xff, 0xc0]).unwrap();
+        j[sof + 5..sof + 9].copy_from_slice(&[0xea, 0x60, 0xea, 0x60]);
+        let started = std::time::Instant::now();
+        assert!(decode(&j).is_err());
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
     fn an_unturned_page_stays_byte_for_byte() {
         let j = jpeg(&colour_page());
         assert_eq!(turned_jpeg(&j, 0).unwrap(), j);

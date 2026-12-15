@@ -161,3 +161,7 @@ installer for Windows and packages for Linux. Added since the first internal bui
   stay). Pages, order, turns, name and folder are kept for when it opens again.
 - Cropping keeps about 3 mm of the scanner background around the paper and finds faint paper
   edges (white card on the light feeder) instead of cutting at the nearest text line.
+- Safer against other devices on the network: a scan stops after 1000 sheets or a page side of
+  more than 128 MiB (the pages read so far are kept), a search keeps at most 256 replies, and
+  names a device announces show only printable characters. `onyxscan capture analyse` and
+  `capture redact` no longer crash or take gigabytes on damaged or crafted capture files.

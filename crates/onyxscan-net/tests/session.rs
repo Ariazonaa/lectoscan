@@ -461,3 +461,21 @@ async fn short_image_info_without_size_in_the_jpeg_is_an_error() {
     );
     assert_eq!(h.cdbs().last(), Some(&cdb::release()), "session released");
 }
+
+#[tokio::test]
+async fn a_feeder_that_never_runs_empty_stops_after_the_sheet_limit() {
+    // a device that keeps saying "sheet fed" would otherwise fill the memory with pages
+    let (_ep, h, mut s) = open().await;
+    let limit = onyxscan_net::MAX_SHEETS;
+    h.pages(limit + 5);
+    let e = s.scan(MODE, Trigger::Button).await.unwrap_err();
+    match e {
+        Error::Partial { pages, cause } => {
+            assert_eq!(pages.len(), 2 * limit as usize);
+            assert!(matches!(*cause, Error::Protocol(_)), "{cause:?}");
+        }
+        other => panic!("expected Partial, got {other:?}"),
+    }
+    assert_eq!(h.sheets_fed(), limit, "no sheet is fed past the limit");
+    assert_eq!(h.cdbs().last(), Some(&cdb::release()));
+}

@@ -1,0 +1,74 @@
+# Fuzz targets for everything Onyxscan reads from the network or from capture files.
+# Not part of the workspace: needs nightly and cargo-fuzz (see README.md).
+[package]
+name = "onyxscan-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+onyxscan-proto = { path = "../crates/onyxscan-proto" }
+onyxscan-net = { path = "../crates/onyxscan-net" }
+onyxscan-doc = { path = "../crates/onyxscan-doc" }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+
+# its own workspace: the main build never compiles the fuzz targets
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "frame"
+path = "fuzz_targets/frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "status_sense"
+path = "fuzz_targets/status_sense.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "users_json"
+path = "fuzz_targets/users_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "discovery"
+path = "fuzz_targets/discovery.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jpeg_header"
+path = "fuzz_targets/jpeg_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jpeg_decode"
+path = "fuzz_targets/jpeg_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pcap"
+path = "fuzz_targets/pcap.rs"
+test = false
+doc = false
+bench = false

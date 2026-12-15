@@ -554,6 +554,17 @@ mod tests {
     }
 
     #[test]
+    fn numbers_of_other_entries_are_written_back_as_read() {
+        // found by fuzzing: a long number in another user's entry came back as a different one
+        let text = r#"{"conn_user":{"select":{"id":"aaaaaaaaaaaaaaaa","kind":1},"users":[
+            {"app_ver":55555555555555555555555555555555555555555555555551,"host_id":"aaaaaaaaaaaaaaaa","name":"PC-A","x":0.30000000000000004}]},
+            "profiles":[],"version":3}"#;
+        let cur = parse(text);
+        let out = parse(&build_list(&cur, &me(), None).unwrap());
+        assert_eq!(out["conn_user"]["users"][0], cur["conn_user"]["users"][0]);
+    }
+
+    #[test]
     fn appends_user_and_keeps_old_entries_in_place() {
         let cur = list("aaaaaaaaaaaaaaaa");
         let out = parse(&build_list(&cur, &me(), None).unwrap());
