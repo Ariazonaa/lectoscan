@@ -118,6 +118,24 @@ async fn pdfs_are_pdf_a_unless_the_profile_has_a_password() {
     let jpeg = core.page_jpeg(ids[0]).unwrap();
     assert!(!contains(&pdf, &jpeg));
 
+    // nor in the backup or the diagnostics, which leave the PC
+    let outside = temp("both-export");
+    core.export_backup(&outside.join("sicherung.json")).unwrap();
+    let backup = std::fs::read_to_string(outside.join("sicherung.json")).unwrap();
+    assert!(
+        backup.contains("\"pdf_protection\": \"password\""),
+        "{backup}"
+    );
+    assert!(!backup.contains(SECRET), "{backup}");
+    let env = onyxscan_app::diag::Environment {
+        os: "Testsystem".into(),
+        webview: None,
+    };
+    let diag = core.diagnostics(&env);
+    assert!(diag.contains("PDF with password"), "{diag}");
+    assert!(!diag.contains(SECRET), "{diag}");
+    let _ = std::fs::remove_dir_all(&outside);
+
     // the password is in no file of the app folder
     for entry in walk(&dir) {
         let bytes = std::fs::read(&entry).unwrap();

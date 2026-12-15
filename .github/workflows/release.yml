@@ -10,8 +10,11 @@ on:
   push:
     tags: ["v*"]
 
+# Read only for the build jobs, which run third-party build scripts; only the release job, which
+# creates the draft, may write. Checkouts keep no token, actions are pinned by commit SHA (tag in
+# the comment).
 permissions:
-  contents: write
+  contents: read
 
 env:
   # local builds leave the update files out; only releases make and sign them
@@ -28,7 +31,9 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - id: v
         name: Tag matches the version in Cargo.toml
         run: |
@@ -44,7 +49,9 @@ jobs:
     needs: version
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
       - name: Install cargo-deny, cargo-about and cargo-cyclonedx
@@ -72,7 +79,7 @@ jobs:
             # cargo-cyclonedx writes one file per workspace crate; the app's is the one shipped
             mv "apps/onyxscan/src-tauri/$name.json" sbom/
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: sbom
           path: sbom/*.cdx.json
@@ -82,8 +89,10 @@ jobs:
     needs: [version, licenses]
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
       - name: Rust toolchain from rust-toolchain.toml
@@ -109,7 +118,7 @@ jobs:
         run: |
           cargo auditable build --release --locked -p onyxscan-cli
           mkdir -p cli && cp target/release/onyxscan.exe "cli/onyxscan-cli-$VERSION-windows-x86_64.exe"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows
           path: |
@@ -135,7 +144,9 @@ jobs:
             build-essential ca-certificates curl file git pkg-config \
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev \
             nodejs npm rpm xdg-utils
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Rust toolchain from rust-toolchain.toml
         run: |
           curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
@@ -162,7 +173,7 @@ jobs:
         run: |
           cargo auditable build --release --locked -p onyxscan-cli
           mkdir -p cli && cp target/release/onyxscan "cli/onyxscan-cli-$VERSION-linux-x86_64"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux
           path: |
@@ -178,9 +189,13 @@ jobs:
   release:
     needs: [version, licenses, windows, linux]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: dist
           merge-multiple: true
@@ -190,6 +205,20 @@ jobs:
           find dist -mindepth 2 -type f -exec mv -t dist {} +
           find dist -mindepth 1 -type d -empty -delete
           ls -la dist
+      - name: Every update signature is bound to this version
+        # the app sets `requireSignedVersion`: a signature without this version would make the
+        # release impossible to update to
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          cd dist
+          for sig in *.sig; do
+            if ! base64 -d "$sig" | grep -qP "^trusted comment: .*\tversion:\Q$VERSION\E(\t|$)"; then
+              echo "::error::$sig is not bound to version $VERSION"
+              base64 -d "$sig" | grep "^trusted comment:" >&2 || true
+              exit 1
+            fi
+          done
       - name: latest.json for the in-app updater
         env:
           VERSION: ${{ needs.version.outputs.version }}

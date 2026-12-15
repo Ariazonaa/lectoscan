@@ -4,7 +4,10 @@
 //! `.rpm` on Linux). Before running it the app checks its minisign signature against the public
 //! key compiled in from `tauri.conf.json` (`plugins.updater.pubkey`): a download swapped on the
 //! way never reaches the installer. The private key lives only in the release workflow's
-//! secrets. `latest.json` on the release names the version and where its files are.
+//! secrets. `latest.json` on the release names the version and where its files are; it is not
+//! signed itself, so the signature also carries the version it was made for
+//! (`requireSignedVersion`): an older, genuinely signed installer cannot pose as a new version.
+//! Versions not newer than the running one are never offered (no downgrades).
 //!
 //! The rules:
 //!
@@ -90,9 +93,11 @@ fn message(e: &Error) -> String {
     match e {
         Error::ReleaseNotFound => t("update.no_release"),
         Error::Reqwest(_) | Error::Network(_) => t("update.no_connection"),
-        Error::Minisign(_) | Error::Base64(_) | Error::SignatureUtf8(_) => {
-            t("update.bad_signature")
-        }
+        Error::Minisign(_)
+        | Error::Base64(_)
+        | Error::SignatureUtf8(_)
+        | Error::MissingSignedVersion
+        | Error::SignedVersionMismatch { .. } => t("update.bad_signature"),
         Error::AuthenticationFailed => t("update.password_cancelled"),
         Error::TargetNotFound(_) | Error::TargetsNotFound(_) => t("update.no_package"),
         other => tf("update.failed", &[("error", &other.to_string())]),
@@ -224,6 +229,13 @@ mod tests {
         );
         assert!(message(&Error::Network("x".into())).starts_with("Keine Verbindung"));
         assert!(message(&Error::SignatureUtf8("x".into())).contains("Signatur stimmt nicht"));
+        // an installer signed for another version than announced counts as a wrong signature
+        assert!(message(&Error::MissingSignedVersion).contains("Signatur stimmt nicht"));
+        let swapped = Error::SignedVersionMismatch {
+            signed: "0.1.0".into(),
+            announced: "9.0.0".into(),
+        };
+        assert!(message(&swapped).contains("Signatur stimmt nicht"));
         assert!(message(&Error::AuthenticationFailed).contains("Passwortabfrage"));
         assert!(message(&Error::TargetNotFound("windows-x86_64".into())).contains("kein Paket"));
         assert!(message(&Error::EmptyEndpoints).starts_with("Update fehlgeschlagen"));
@@ -254,8 +266,51 @@ mod tests {
             "{endpoint}"
         );
         assert!(up["pubkey"].as_str().is_some_and(|k| !k.is_empty()));
-        assert!(up.get("dangerousInsecureTransportProtocol").is_none());
+        for weaker in [
+            "dangerousInsecureTransportProtocol",
+            "dangerousAcceptInvalidCerts",
+            "dangerousAcceptInvalidHostnames",
+            "allowDowngrades",
+        ] {
+            assert!(up.get(weaker).is_none(), "{weaker}");
+        }
+        // `latest.json` is not signed: only the version inside the signature ties the announced
+        // version to its installer, so an old signed installer cannot pose as a new version
+        assert_eq!(up["requireSignedVersion"], true);
         // no installer window to click through
         assert_eq!(up["windows"]["installMode"], "quiet");
+    }
+
+    #[test]
+    fn the_workflows_pin_their_actions_and_only_the_release_job_writes() {
+        // checkouts on Windows may have CRLF line ends
+        let release = include_str!("../../../../.github/workflows/release.yml").replace('\r', "");
+        let release = release.as_str();
+        for file in [
+            release,
+            include_str!("../../../../.github/workflows/pages.yml"),
+            include_str!("../../../../.github/workflows/pdfa.yml"),
+        ] {
+            for line in file.lines().filter(|l| l.contains("uses: ")) {
+                // a commit SHA cannot be moved like a tag
+                let action = line.split("uses: ").nth(1).unwrap();
+                let sha = action.split('@').nth(1).unwrap_or("");
+                let sha = sha.split_whitespace().next().unwrap_or("");
+                assert!(
+                    sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()),
+                    "{line}"
+                );
+            }
+        }
+        // the build jobs run third-party build scripts with a read-only token, kept nowhere
+        assert!(release.contains("\npermissions:\n  contents: read\n"));
+        assert_eq!(release.matches("contents: write").count(), 1);
+        assert_eq!(
+            release.matches("uses: actions/checkout@").count(),
+            release.matches("persist-credentials: false").count()
+        );
+        assert!(!release.contains("pull_request"));
+        // the signatures carry the version the app requires
+        assert!(release.contains("version:\\Q$VERSION\\E"));
     }
 }

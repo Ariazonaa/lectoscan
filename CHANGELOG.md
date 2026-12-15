@@ -143,10 +143,14 @@ installer for Windows and packages for Linux. Added since the first internal bui
   once. The installer speaks English or German too. File name patterns also accept `{date}` and
   `{time}`. The command-line tool speaks English; its German option names still work.
 - In-app updates: Onyxscan looks for a new version at start and once a day (can be turned off) and
-  installs it only on a click. Updates are signed; a changed download is refused. Before
+  installs it only on a click. Updates are signed, and each signature names its version: a changed
+  download, or an older version passed off as a new one, is refused. Before
   installing, the app's files are copied to `backups/vor-update-…`, and never while a scan runs or
   scanned pages wait unsaved. On Windows the installer runs silently and the new version starts on
   its own and says it was updated; a progress line shows the download.
+- A file name that is a Windows device name (`NUL`, `CON`, `COM1`, `LPT1`, …) gets a `_` after it
+  (`NUL_.pdf`): Windows 10 took `NUL.pdf` for the device, and the scan was gone without an error.
+  "Open" in the window opens only saved PDF and JPEG files and existing folders.
 - Reconnects within about 2 seconds after the scanner is back on the network (before: up to
   14 seconds): a quick look at the remembered address first, a search for a new address at most
   every 30 seconds.

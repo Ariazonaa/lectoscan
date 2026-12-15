@@ -830,6 +830,23 @@ mod tests {
     }
 
     #[test]
+    fn a_file_with_a_dtd_is_refused() {
+        // no entities at all: neither external ones (XXE) nor nested ones (billion laughs)
+        let profiles = "<Profiles><Profile><ProfileName>&x;</ProfileName></Profile></Profiles>";
+        for dtd in [
+            r#"<!DOCTYPE ProfileRoot [<!ENTITY x SYSTEM "file:///C:/Windows/win.ini">]>"#,
+            r#"<!DOCTYPE ProfileRoot [<!ENTITY a "aaaaaaaa"><!ENTITY x "&a;&a;&a;&a;&a;&a;">]>"#,
+            "<!DOCTYPE ProfileRoot>",
+        ] {
+            let xml = format!("<?xml version=\"1.0\"?>{dtd}<ProfileRoot>{profiles}</ProfileRoot>");
+            assert!(
+                matches!(parse(&xml, None), Err(ImportError::Xml(_))),
+                "{dtd}"
+            );
+        }
+    }
+
+    #[test]
     fn a_file_without_profiles_gives_an_empty_list() {
         assert!(parse(&file(&[], None), None).unwrap().is_empty());
     }

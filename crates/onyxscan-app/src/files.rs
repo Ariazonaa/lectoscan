@@ -219,8 +219,58 @@ pub fn write_unique(dir: &Path, stem: &str, ext: &str, data: &[u8]) -> std::io::
     )))
 }
 
+/// Device names Windows reserves in every folder (compared without case).
+const DEVICES: [&str; 32] = [
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    "CONIN$",
+    "CONOUT$",
+    "COM0",
+    "COM1",
+    "COM2",
+    "COM3",
+    "COM4",
+    "COM5",
+    "COM6",
+    "COM7",
+    "COM8",
+    "COM9",
+    "COM\u{b9}",
+    "COM\u{b2}",
+    "COM\u{b3}",
+    "LPT0",
+    "LPT1",
+    "LPT2",
+    "LPT3",
+    "LPT4",
+    "LPT5",
+    "LPT6",
+    "LPT7",
+    "LPT8",
+    "LPT9",
+    "LPT\u{b9}",
+    "LPT\u{b2}",
+    "LPT\u{b3}",
+];
+
+/// `stem` with `_` after a Windows device name at its start (`NUL` → `NUL_`, `con.alt` →
+/// `con_.alt`): Windows 10 takes `NUL.pdf` for the device itself, and the data would vanish
+/// without an error. Done on every system, so the files can be copied to Windows later.
+fn not_a_device(stem: &str) -> std::borrow::Cow<'_, str> {
+    let base = stem.split('.').next().unwrap_or("").trim_end();
+    let device = DEVICES.iter().any(|d| d.eq_ignore_ascii_case(base));
+    if device {
+        format!("{base}_{}", &stem[base.len()..]).into()
+    } else {
+        stem.into()
+    }
+}
+
 /// Writes `data` to `<dir>/<stem>.<ext>` if no such file exists yet (`Ok(None)` if one does);
-/// creates `dir` if needed. A failed write removes the partial file.
+/// creates `dir` if needed. A failed write removes the partial file. A stem that would name a
+/// Windows device gets a `_` (see [`not_a_device`]).
 pub fn write_new(
     dir: &Path,
     stem: &str,
@@ -228,7 +278,7 @@ pub fn write_new(
     data: &[u8],
 ) -> std::io::Result<Option<PathBuf>> {
     std::fs::create_dir_all(dir)?;
-    let path = dir.join(format!("{stem}.{ext}"));
+    let path = dir.join(format!("{}.{ext}", not_a_device(stem)));
     match std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -286,6 +336,31 @@ mod tests {
         assert_eq!(a, Some(dir.join("x.jpg")));
         assert_eq!(write_new(&dir, "x", "jpg", b"two").unwrap(), None);
         assert_eq!(std::fs::read(dir.join("x.jpg")).unwrap(), b"one");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn device_names_of_windows_never_become_file_names() {
+        // `NUL.pdf` is the null device on Windows 10: the scan would vanish without an error
+        let dir = tmp("devices");
+        for (stem, file) in [
+            ("NUL", "NUL_.pdf"),
+            ("con", "con_.pdf"),
+            ("Aux ", "Aux_ .pdf"),
+            ("COM1", "COM1_.pdf"),
+            ("lpt9.alt", "lpt9_.alt.pdf"),
+            ("COM\u{b2}", "COM\u{b2}_.pdf"),
+            ("CONIN$", "CONIN$_.pdf"),
+        ] {
+            let p = write_new(&dir, stem, "pdf", b"x").unwrap().unwrap();
+            assert_eq!(p, dir.join(file), "{stem}");
+            assert_eq!(std::fs::read(&p).unwrap(), b"x");
+        }
+        // names that only start like a device stay as they are
+        for stem in ["Console", "NUL-Brief", "COM10", "Auxiliar", "Scan NUL"] {
+            let p = write_new(&dir, stem, "pdf", b"x").unwrap().unwrap();
+            assert_eq!(p, dir.join(format!("{stem}.pdf")));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

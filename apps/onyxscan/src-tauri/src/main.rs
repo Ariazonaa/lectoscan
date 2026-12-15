@@ -1159,14 +1159,37 @@ fn open_path(path: &str) {
     let _ = cmd.spawn();
 }
 
+/// Whether the window may open `path`: an existing folder (`folder`), or an existing PDF or
+/// JPEG file. The system's file manager would also start programs, follow links and take
+/// switches, so nothing else is handed to it.
+fn openable(path: &str, folder: bool) -> bool {
+    let path = std::path::Path::new(path);
+    if !path.is_absolute() {
+        return false;
+    }
+    if folder {
+        return path.is_dir();
+    }
+    let scan = path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        ["pdf", "jpg", "jpeg"]
+            .iter()
+            .any(|x| e.eq_ignore_ascii_case(x))
+    });
+    scan && path.is_file()
+}
+
 #[tauri::command]
 fn open_folder(path: String) {
-    open_path(&path);
+    if openable(&path, true) {
+        open_path(&path);
+    }
 }
 
 #[tauri::command]
 fn open_file(path: String) {
-    open_path(&path);
+    if openable(&path, false) {
+        open_path(&path);
+    }
 }
 
 /// Steers the built-in test scanner (only in builds with the `fake` feature).
@@ -1538,6 +1561,39 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_saved_scans_and_folders_are_opened() {
+        // the window may only open what Onyxscan saves: never a program, a link or a switch of
+        // the file manager, even if a script in the window were not ours
+        let dir = std::env::temp_dir().join(format!("onyxscan-open-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Ordner.pdf")).unwrap();
+        for name in ["Brief.pdf", "Seite_01.JPG", "Werkzeug.exe", "Brief.pdf.lnk"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        let file = |name: &str| super::openable(&dir.join(name).display().to_string(), false);
+        assert!(file("Brief.pdf"));
+        assert!(file("Seite_01.JPG"));
+        assert!(!file("Werkzeug.exe"));
+        assert!(!file("Brief.pdf.lnk"));
+        assert!(!file("fehlt.pdf"), "missing");
+        assert!(!file("Ordner.pdf"), "a folder is no scan");
+        let folder = |p: &str| super::openable(p, true);
+        assert!(folder(&dir.display().to_string()));
+        assert!(!folder(&dir.join("Brief.pdf").display().to_string()));
+        assert!(!folder(&dir.join("fehlt").display().to_string()));
+        for odd in [
+            "https://example.com/x.pdf",
+            "/select,C:\\x.pdf",
+            "",
+            "-x.pdf",
+        ] {
+            assert!(!super::openable(odd, false), "{odd}");
+            assert!(!super::openable(odd, true), "{odd}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn only_real_builds_touch_the_autostart_entry() {
         // a build with the test scanner must leave the installed app's entry alone
