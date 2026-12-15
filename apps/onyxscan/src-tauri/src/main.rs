@@ -1180,6 +1180,18 @@ fn dev_fake(app: AppHandle, action: String, n: u32, text: String) -> Result<(), 
     Err("test scanner not active".into())
 }
 
+/// A page's answer to an `eval` from the control folder (only in builds with the `fake`
+/// feature and `ONYXSCAN_FAKE_CONTROL`).
+#[tauri::command]
+fn dev_eval_done(id: String, value: String) -> Result<(), String> {
+    #[cfg(feature = "fake")]
+    if dev::control_dir().is_some() {
+        return dev::answer(&id, &value);
+    }
+    let _ = (id, value);
+    Err("test scanner not active".into())
+}
+
 /// The tray menu's texts as the system shows them (only in builds with the `fake` feature), so
 /// the test driver can check that they follow a language switch.
 #[tauri::command]
@@ -1424,6 +1436,8 @@ fn main() {
                 show_main(app.handle());
             }
             tauri::async_runtime::spawn(watch(app.handle().clone()));
+            #[cfg(feature = "fake")]
+            dev::spawn_control(app.handle().clone());
             updater::check_in_background(
                 app.handle().clone(),
                 |app| app.state::<AppState>().core.settings().update_check,
@@ -1510,6 +1524,7 @@ fn main() {
             open_folder,
             open_file,
             dev_fake,
+            dev_eval_done,
             dev_tray_texts,
             ocr_missing,
             main_restore,
