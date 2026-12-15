@@ -15,7 +15,7 @@ libfuzzer-sys = "0.4"
 onyxscan-proto = { path = "../crates/onyxscan-proto" }
 onyxscan-net = { path = "../crates/onyxscan-net" }
 onyxscan-doc = { path = "../crates/onyxscan-doc" }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 
 # its own workspace: the main build never compiles the fuzz targets
 [workspace]
