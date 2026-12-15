@@ -20,6 +20,13 @@ Environment for `onyxscan-app.exe`:
   store); `ONYXSCAN_FAKE_KEYRING_BROKEN=1` makes the store unreachable, to see its messages
 - `ONYXSCAN_FAKE_SSHOME_PROFILES=<file>` – "Aus ScanSnap Home übernehmen" reads this
   `PfuSsHome.xml` (made-up profiles) instead of the installed ScanSnap Home's
+- `ONYXSCAN_FAKE_CONTROL=<folder>` – steering without the debug port (Windows Sandbox): the app
+  reads every `<id>.cmd` file appearing there (one line; `<id>` of letters, digits, `-`, `_`),
+  deletes it and writes the answer to `<id>.done`. `fake <action> [n] [text]` is `dev_fake`
+  (answer `ok` or `error: ...`); `eval <window> <expression>` evaluates a JavaScript expression in
+  the window `main` or `quick`, awaits it if it is a promise, and answers its value as JSON
+  (`error: no window quick` while that window is not open). Write the file under another name
+  first and rename it, so the app never reads half a line
 
 A running Onyxscan (the installed one) takes over every further start (single instance, by the
 app identifier). To test next to it, build the test app with its own identifier and target folder:
@@ -35,8 +42,9 @@ Driving the window:
 - On the PC: `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333`, then
   `node cdp.mjs 9333 steps.json` (click, eval, wait, screenshot; `dev_fake` steers the test scanner:
   `pages`, `button`, `jam`, `slow` (each sheet is fed only after `n` ms), `drop` (the connection
-  drops while the `n`-th next sheet is read), `select`, `deselect`, `busy`, `free`, `noprofile`;
-  `busy` and `noprofile` show after the next connect, e.g. `invoke('test_connection')`). The main
+  drops while the `n`-th next sheet is read), `select`, `deselect`, `busy`, `free`, `noprofile`,
+  `panel` (`text`: the `panel_id` of the profile chosen on the panel, which the next Scan button
+  press uses); `busy` and `noprofile` show after the next connect, e.g. `invoke('test_connection')`). The main
   window's page is `{"page":"=http://tauri.localhost/"}`. `invoke('dev_tray_texts')` returns the tray
   menu's texts as Windows holds them (to check a language switch).
 - Several test apps at once: give each its own identifier and debug port. Test apps with the same
@@ -46,8 +54,12 @@ Driving the window:
 - Never run window-opening test apps (load tests, repeated open/close) on someone's working desktop:
   the windows pop up and take the focus. Use Windows Sandbox or a Linux VM with Xvfb.
 - In Windows Sandbox the debug port stays closed; `ui.ps1` clicks through UI Automation instead
-  (`steps.txt`). The sandbox has WebView2 only as a folder, not registered: `start-app.cmd` points
-  `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` at it.
+  (`steps.txt`), and `ONYXSCAN_FAKE_CONTROL` runs JavaScript in the windows (as
+  `screenshots/sandbox-shots.ps1` does). The sandbox has WebView2 only as a folder, not
+  registered: `start-app.cmd` points `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` at it.
+- Screenshots in the sandbox: copy the window from the screen (`Graphics.CopyFromScreen`).
+  `PrintWindow` waits for the app's window thread, and after it the app sometimes stopped
+  answering.
 - `{"cdp":"Emulation.setDeviceMetricsOverride","params":{...}}` sends any DevTools command, e.g. a
   fixed 1280 x 840 viewport at scale 1, so screenshots do not depend on the display scaling.
 
@@ -60,15 +72,34 @@ README screenshots (`docs/screenshots`), all from `screenshots/`:
 2. Test build with its own identifier (another test app may be running with `app.onyxscan.test`):
    `TAURI_CONFIG='{"identifier":"app.onyxscan.shots"}' CARGO_TARGET_DIR=target/app-test cargo
    build -p onyxscan-desktop --features fake`.
-3. In Git Bash: `bash tools/app-test/screenshots/shoot.sh target/app-test/debug/onyxscan-app.exe
-   <pages> <out>`. It starts the app twice (German, English) with a temporary app folder holding a
-   made-up identity and `settings-de.json` / `settings-en.json` (folders like `D:\Scans\Dokumente`,
-   nothing is saved there), the ScanSnap Home file `PfuSsHome.xml`, and runs `steps-de.json` /
-   `steps-en.json`; the last step quits the app. `PORT` changes the debug port (default 9347).
+3. Take them, in either way (both run `steps-de.json` and `steps-en.json`, each in a fresh
+   temporary app folder holding a made-up identity, `settings-de.json` / `settings-en.json`
+   (folders like `D:\Scans\Dokumente`, nothing is saved there) and the ScanSnap Home file
+   `PfuSsHome.xml`):
+   - In Windows Sandbox, so no window opens on the PC (Windows PowerShell or pwsh):
+     `tools/app-test/screenshots/shoot-sandbox.ps1 -Exe target/app-test/release/onyxscan-app.exe
+     -Pages <pages> -Out <out>` (a release build scans faster). It copies the build, the pages and
+     `screenshots/` into a staging folder (`-Stage`, default `%TEMP%\onyx-shots-sandbox`), starts
+     one sandbox with it as `C:\onyx` (networking off; refuses when a sandbox already runs) and
+     waits up to `-TimeoutMinutes` (20) for `sandbox-shots.ps1` there. That one carries out the
+     steps through `ONYXSCAN_FAKE_CONTROL` (`cdp` steps are skipped: the windows open at 1280 x 840
+     and 460 x 540, the sandbox runs at 100 % scaling), copies the client area of the main or small
+     window from the screen and shuts the sandbox down. `<out>` gets the pictures, `shots.log`
+     (`RESULT ok` at the end), `control-<lang>/control.log` (what the app received and answered)
+     and `app-<lang>.log`. Do not open files in the staging folder while it runs (the sandbox
+     writes them through the mapped folder). About two minutes.
+   - On a PC nobody works at, in Git Bash: `bash tools/app-test/screenshots/shoot.sh
+     target/app-test/release/onyxscan-app.exe <pages> <out>` drives the windows through the
+     WebView2 debug port with `cdp.mjs`; the last step quits the app. `PORT` changes the debug port
+     (default 9347). The windows pop up on that desktop.
+   Per language: the main window after a scan (German the two-page invoice, English invoice,
+   receipt and business card in one go), the settings, the profile editor, the ScanSnap Home
+   import, and the small window after the Scan button, while it scans (`quick-scanning-*`, the
+   test scanner feeds slowly) and with the receipt (`quick-*`).
 4. Look at every picture (nothing cut off, no test texts), shrink them losslessly in a container
    (`optipng -o5 -strip all`; each stays under about 300 KB; `pngquant` shifts the colours) and
-   copy them to `docs/screenshots`. Delete `%LOCALAPPDATA%\app.onyxscan.shots` afterwards
-   (WebView2 data of the test app).
+   copy them to `docs/screenshots` (`*-de.png`, `*-en.png`). After `shoot.sh` delete
+   `%LOCALAPPDATA%\app.onyxscan.shots` (WebView2 data of the test app); the sandbox leaves nothing.
 
 Stress tests:
 

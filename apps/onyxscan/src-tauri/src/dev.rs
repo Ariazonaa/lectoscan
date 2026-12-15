@@ -106,7 +106,8 @@ pub fn start() -> Option<(Endpoint, Dev)> {
 /// Steers the fake: `pages n`, `button`, `jam k` (the k-th next sheet jams), `slow ms` (each
 /// sheet is fed only after this long), `drop k` (the connection drops while the k-th next sheet
 /// is read), `select <host id>`, `deselect`, `busy` / `free` (registration refused as with
-/// ScanSnap Home, or accepted again), `noprofile` (Onyxscan selected, its profile list empty).
+/// ScanSnap Home, or accepted again), `noprofile` (Onyxscan selected, its profile list empty),
+/// `panel <panel id>` (that profile is chosen on the panel).
 /// The app notices `busy` and `noprofile` at its next connect (e.g. `test_connection`).
 pub fn command(dev: &Dev, action: &str, n: u32, text: &str) -> Result<(), String> {
     let h = &dev.0;
@@ -125,6 +126,8 @@ pub fn command(dev: &Dev, action: &str, n: u32, text: &str) -> Result<(), String
             h.set_selected(&host);
         }
         "deselect" => h.not_selected(),
+        // the profile chosen on the panel, by its panel id (`panel_id` of an Onyxscan profile)
+        "panel" => h.select_profile(text),
         "busy" => h.reject_registration(),
         "free" => h.accept_registration(),
         "noprofile" => {
@@ -201,13 +204,225 @@ pub fn secret_store() -> Option<std::sync::Arc<dyn onyxscan_app::secrets::Secret
     )
 }
 
+/// `ONYXSCAN_FAKE_CONTROL=<folder>`: a test driver without the WebView2 debug port (Windows
+/// Sandbox) steers the app through files in this folder (only with the test scanner on), see
+/// [`spawn_control`].
+pub fn control_dir() -> Option<PathBuf> {
+    std::env::var_os("ONYXSCAN_FAKE")?;
+    std::env::var_os("ONYXSCAN_FAKE_CONTROL").map(PathBuf::from)
+}
+
+/// One line of a control file.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Control {
+    /// `fake <action> [n] [text]`: as the `dev_fake` command.
+    Fake {
+        action: String,
+        n: u32,
+        text: String,
+    },
+    /// `eval <window> <js expression>`: evaluates the expression (awaited if it is a promise)
+    /// in the window's page; the answer is its value as JSON.
+    Eval { window: String, js: String },
+}
+
+/// Reads a control line (see [`Control`]).
+pub fn parse_control(line: &str) -> Result<Control, String> {
+    let line = line.trim();
+    let (cmd, rest) = line.split_once(' ').unwrap_or((line, ""));
+    let rest = rest.trim();
+    match cmd {
+        "fake" => {
+            let mut parts = rest.splitn(3, ' ');
+            let action = parts.next().unwrap_or("").to_owned();
+            if action.is_empty() {
+                return Err("fake: action missing".into());
+            }
+            let n = match parts.next() {
+                Some(n) => n.parse().map_err(|_| format!("fake: not a number: {n}"))?,
+                None => 0,
+            };
+            let text = parts.next().unwrap_or("").to_owned();
+            Ok(Control::Fake { action, n, text })
+        }
+        "eval" => {
+            let (window, js) = rest.split_once(' ').unwrap_or((rest, ""));
+            if window.is_empty() || js.trim().is_empty() {
+                return Err("eval: window and expression needed".into());
+            }
+            Ok(Control::Eval {
+                window: window.to_owned(),
+                js: js.trim().to_owned(),
+            })
+        }
+        other => Err(format!("unknown control command: {other}")),
+    }
+}
+
+/// A request id names the answer file: letters, digits, `-` and `_` only, so it stays inside
+/// the control folder.
+pub fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// The script that evaluates `js` in a page and hands the value to `dev_eval_done`.
+pub fn eval_script(id: &str, js: &str) -> String {
+    let id = serde_json::to_string(id).unwrap_or_default();
+    format!(
+        "(async () => {{ let v; try {{ v = await ({js}\n); v = JSON.stringify(v === undefined ? null : v); }} \
+         catch (e) {{ v = 'error: ' + e; }} \
+         window.__TAURI__.core.invoke('dev_eval_done', {{ id: {id}, value: String(v) }}); }})();"
+    )
+}
+
+/// Writes the answer `<id>.done` into the control folder (written aside and renamed, so the
+/// driver never reads half a file).
+pub fn answer(id: &str, value: &str) -> Result<(), String> {
+    let dir = control_dir().ok_or("no control folder")?;
+    if !valid_id(id) {
+        return Err(format!("bad id: {id}"));
+    }
+    note(&dir, &format!("{id} > {value}"));
+    let tmp = dir.join(format!("{id}.part"));
+    std::fs::write(&tmp, value).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, dir.join(format!("{id}.done"))).map_err(|e| e.to_string())
+}
+
+/// Appends a line to `control.log` in the control folder (what came in, what went out).
+fn note(dir: &Path, line: &str) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("control.log"))
+    {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
+/// Watches the control folder: every `<id>.cmd` file (one line, see [`Control`]) is read,
+/// deleted and carried out; the answer lands in `<id>.done` (`ok`, a JSON value or
+/// `error: ...`). For `eval` the page writes it through `dev_eval_done`.
+pub fn spawn_control(app: tauri::AppHandle) {
+    use tauri::Manager;
+    let Some(dir) = control_dir() else { return };
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            let mut files: Vec<PathBuf> = entries
+                .filter_map(Result::ok)
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|e| e == "cmd"))
+                .collect();
+            files.sort();
+            for file in files {
+                let id = file
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or_default()
+                    .to_owned();
+                let Ok(line) = std::fs::read_to_string(&file) else {
+                    continue;
+                };
+                let _ = std::fs::remove_file(&file);
+                if !valid_id(&id) {
+                    continue;
+                }
+                note(&dir, &format!("{id} < {}", line.trim()));
+                let result = match parse_control(&line) {
+                    Ok(Control::Fake { action, n, text }) => match app.try_state::<Dev>() {
+                        Some(d) => command(&d, &action, n, &text).map(|()| "ok".to_owned()),
+                        None => Err("test scanner not active".into()),
+                    },
+                    Ok(Control::Eval { window, js }) => match app.get_webview_window(&window) {
+                        // the page answers through `dev_eval_done`
+                        Some(w) => match w.eval(eval_script(&id, &js)) {
+                            Ok(()) => {
+                                note(&dir, &format!("{id}: sent to {window}"));
+                                continue;
+                            }
+                            Err(e) => Err(e.to_string()),
+                        },
+                        None => Err(format!("no window {window}")),
+                    },
+                    Err(e) => Err(e),
+                };
+                let text = result.unwrap_or_else(|e| format!("error: {e}"));
+                let _ = answer(&id, &text);
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
-    use super::refill_counts;
+    use super::{Control, eval_script, parse_control, refill_counts, valid_id};
 
     #[test]
     fn refill_counts_skip_what_is_no_number() {
         assert_eq!(refill_counts("1,2, 3,x,,5"), [1, 2, 3, 5]);
         assert!(refill_counts("").is_empty());
+    }
+
+    #[test]
+    fn control_lines() {
+        assert_eq!(
+            parse_control("fake pages 4\r\n"),
+            Ok(Control::Fake {
+                action: "pages".into(),
+                n: 4,
+                text: String::new()
+            })
+        );
+        assert_eq!(
+            parse_control("fake button"),
+            Ok(Control::Fake {
+                action: "button".into(),
+                n: 0,
+                text: String::new()
+            })
+        );
+        assert_eq!(
+            parse_control("fake select 0 abc def"),
+            Ok(Control::Fake {
+                action: "select".into(),
+                n: 0,
+                text: "abc def".into()
+            })
+        );
+        assert_eq!(
+            parse_control("eval quick document.title + ' x'"),
+            Ok(Control::Eval {
+                window: "quick".into(),
+                js: "document.title + ' x'".into()
+            })
+        );
+        assert!(parse_control("fake").is_err());
+        assert!(parse_control("fake pages many").is_err());
+        assert!(parse_control("eval main").is_err());
+        assert!(parse_control("click #scanBtn").is_err());
+    }
+
+    #[test]
+    fn ids_stay_in_the_folder() {
+        assert!(valid_id("0001-shot_a"));
+        assert!(!valid_id(""));
+        assert!(!valid_id("../x"));
+        assert!(!valid_id("a.b"));
+        assert!(!valid_id(&"a".repeat(65)));
+    }
+
+    #[test]
+    fn eval_script_quotes_the_id() {
+        let s = eval_script("a1", "ui.busy");
+        assert!(s.contains("await (ui.busy\n)"));
+        assert!(s.contains("id: \"a1\""));
     }
 }
