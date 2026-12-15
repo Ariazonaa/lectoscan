@@ -100,7 +100,8 @@ pub fn json_reply(reply: &[u8]) -> Option<&[u8]> {
         return None;
     }
     let n = u32::from_le_bytes(reply[32..36].try_into().ok()?) as usize;
-    let end = reply.len().min(36 + n);
+    // the field is the device's word: never more than was received (and no overflow on 32 bit)
+    let end = reply.len().min(n.saturating_add(36));
     Some(&reply[36..end])
 }
 

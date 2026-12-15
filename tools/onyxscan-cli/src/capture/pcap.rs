@@ -234,9 +234,9 @@ fn parse_pcapng(data: &[u8]) -> Result<Capture, String> {
             }
             3 => {
                 // Simple packet block: no time, interface 0 of the section.
-                let orig = u32_at(body, 0, le).unwrap_or(0);
-                match interfaces.get(section_base) {
-                    Some(iface) => {
+                let orig = u32_at(body, 0, le);
+                match (interfaces.get(section_base), orig) {
+                    (Some(iface), Some(orig)) => {
                         let cap = (orig as usize).min(body.len().saturating_sub(4));
                         let cap = match iface.snaplen {
                             0 => cap,
@@ -251,7 +251,8 @@ fn parse_pcapng(data: &[u8]) -> Result<Capture, String> {
                             iface: section_base,
                         });
                     }
-                    None => dropped += 1,
+                    // no interface, or a block too short for its length field
+                    _ => dropped += 1,
                 }
             }
             _ => dropped += 1,
@@ -428,6 +429,23 @@ mod tests {
             assert_eq!(out.packets[0].ts_us, c.packets[1].ts_us);
             assert_eq!(out.packets[0].data, c.packets[1].data);
         }
+    }
+
+    #[test]
+    fn simple_packet_block_without_body_is_skipped() {
+        // an interface, then a simple packet block of only 12 bytes (no room for its length field)
+        let mut file = Vec::new();
+        block(&mut file, 0x0a0d_0d0a, {
+            let mut b = 0x1a2b_3c4du32.to_le_bytes().to_vec();
+            b.extend_from_slice(&[1, 0, 0, 0]);
+            b.extend_from_slice(&(-1i64).to_le_bytes());
+            b
+        });
+        block(&mut file, 1, vec![1, 0, 0, 0, 0, 0, 0, 0]);
+        block(&mut file, 3, Vec::new());
+        let c = parse(&file).unwrap();
+        assert!(c.packets.is_empty());
+        assert_eq!(c.dropped_metadata, 1);
     }
 
     #[test]

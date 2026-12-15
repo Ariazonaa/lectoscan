@@ -26,6 +26,12 @@ const CHUNK: u32 = 0x30_0000;
 /// Limit for the two `0x12` calls, whose reply is unused.
 pub(crate) const QUICK_T: Duration = Duration::from_millis(300);
 const HEARTBEAT: Duration = Duration::from_millis(500);
+/// Sheets one scan reads at most. The feeder holds 50; a device that never reports an empty
+/// feeder would otherwise fill the memory with pages.
+pub const MAX_SHEETS: u32 = 1000;
+/// Largest JPEG accepted for one side of a sheet (128 MiB). Far above any real page (a business
+/// card at 600 dpi is about 0.3 MB); without it a device could send 256 chunks of 64 MiB each.
+pub const MAX_PAGE_BYTES: usize = 128 << 20;
 
 /// One scanned side of a sheet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -371,6 +377,11 @@ impl Session {
 
         let mut sheet = 0u32;
         loop {
+            if sheet >= MAX_SHEETS {
+                return Err(Error::Protocol(format!(
+                    "more than {MAX_SHEETS} sheets in one scan; scan stopped"
+                )));
+            }
             let r = self.ch()?.cmd(&cdb::feed(), 0, &[], FEED_T).await?;
             if r.status != 0 {
                 let sense = self.sense().await?;
@@ -412,7 +423,7 @@ impl Session {
                         r.data.get(..2).unwrap_or_default()
                     )));
                 }
-                jpeg[i].extend_from_slice(&r.data[2..]);
+                add_chunk(&mut jpeg[i], &r.data[2..], MAX_PAGE_BYTES)?;
                 chunk[i] = chunk[i]
                     .checked_add(1)
                     .ok_or_else(|| Error::Protocol("too many image chunks".into()))?;
@@ -470,9 +481,34 @@ impl Session {
     }
 }
 
+/// Appends one READ chunk to a side's JPEG, refusing a JPEG of more than `limit` bytes.
+fn add_chunk(jpeg: &mut Vec<u8>, chunk: &[u8], limit: usize) -> Result<(), Error> {
+    if chunk.len() > limit.saturating_sub(jpeg.len()) {
+        return Err(Error::Protocol(format!(
+            "page larger than {} MiB; scan stopped",
+            limit >> 20
+        )));
+    }
+    jpeg.extend_from_slice(chunk);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::registration_fields;
+    use super::{Error, add_chunk, registration_fields};
+
+    #[test]
+    fn a_page_stops_growing_at_the_limit() {
+        let mut j = Vec::new();
+        add_chunk(&mut j, &[1; 6], 10).unwrap();
+        add_chunk(&mut j, &[2; 4], 10).unwrap();
+        assert_eq!(j.len(), 10, "exactly the limit is fine");
+        assert!(matches!(
+            add_chunk(&mut j, &[3], 10),
+            Err(Error::Protocol(_))
+        ));
+        assert_eq!(j.len(), 10, "the refused chunk is not kept");
+    }
     use time::{Date, Month, PrimitiveDateTime, Time, UtcOffset};
 
     fn at(offset_h: i8) -> time::OffsetDateTime {

@@ -691,6 +691,17 @@ async fn open_session(cli: &Cli, id: Identity) -> Result<Session, Failure> {
     }
 }
 
+/// A name from the scanner fit for the terminal: control and direction characters (escape
+/// sequences, line breaks, right-to-left overrides) become `?`; letters such as umlauts stay.
+fn printable(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            let bidi = matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+            if c.is_control() || bidi { '?' } else { c }
+        })
+        .collect()
+}
+
 /// Prints users and the selected user's profiles; marks this PC's entry. Reads only.
 async fn run_list(cli: &Cli) -> Result<(), Failure> {
     let id = Identity::load(&cli.identity)?;
@@ -710,7 +721,7 @@ async fn run_list(cli: &Cli) -> Result<(), Failure> {
         if host == me {
             marks.push("this PC");
         }
-        let name = u["name"].as_str().unwrap_or("?");
+        let name = printable(u["name"].as_str().unwrap_or("?"));
         if marks.is_empty() {
             println!("  {name}");
         } else {
@@ -720,7 +731,7 @@ async fn run_list(cli: &Cli) -> Result<(), Failure> {
     let profiles = v["profiles"].as_array().map_or(0, Vec::len);
     println!("Profiles of the selected user: {profiles}");
     for p in v["profiles"].as_array().into_iter().flatten() {
-        println!("  {}", p["prof_name"].as_str().unwrap_or("?"));
+        println!("  {}", printable(p["prof_name"].as_str().unwrap_or("?")));
     }
     Ok(())
 }
@@ -943,6 +954,12 @@ async fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_from_the_scanner_lose_control_characters() {
+        assert_eq!(printable("Büro\x1b[2J\r\nX\u{202e}"), "Büro?[2J??X?");
+        assert_eq!(printable("PC-A"), "PC-A");
+    }
 
     #[test]
     fn the_older_german_names_still_work() {

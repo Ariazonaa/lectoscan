@@ -1,0 +1,1 @@
+{"profiles": [{"classification_type": 1, "color_id": 1, "disp_order": 1, "feed": "normal", "host_address": "192.0.2.9", "prof_id": "p1", "prof_name": "P", "scan_info": [{"color_mode": "color", "paper_handling": "both", "resolution": "superfine"}], "user_id": "ua", "user_name": "U"}], "version": 1}

@@ -525,6 +525,22 @@ fn texts_in_binary_data_keep_vendor_and_model_names() {
 }
 
 #[test]
+fn a_segment_far_behind_the_stream_is_blanked() {
+    // sequence numbers 1 GiB apart: the far segment is not part of the reassembled stream
+    let seg = |seq: u32, data: &[u8], ident: u16| {
+        eth(
+            S_IP,
+            H_IP,
+            &ipv4_packet(S_IP, H_IP, 6, &tcp(53218, 50300, seq, data), ident),
+        )
+    };
+    let frames = vec![seg(0, b"near", 1), seg(0x4000_0000, b"Erika Musterfrau", 2)];
+    let mut cap = parse(&super::testcap::pcapng(&frames)).unwrap();
+    let (out, _) = redact(&mut cap, &[]).unwrap();
+    assert!(!contains(&out, b"Erika Musterfrau"));
+}
+
+#[test]
 fn a_large_reply_without_its_request_is_blanked_as_image() {
     let mut id = 0;
     let big = [&[0u8, 0][..], &jpeg(), &[b'P'; 400]].concat();

@@ -27,6 +27,11 @@ fn local_ip_for(target: SocketAddr) -> Ipv4Addr {
 const ROUNDS: u32 = 3;
 const ROUND_GAP: Duration = Duration::from_millis(300);
 
+/// Different replies kept per search at most. Any device on the network can answer, also with
+/// a flood of datagrams that all differ; a real network has a handful of scanners with up to
+/// three replies each.
+pub const MAX_REPLIES: usize = 256;
+
 /// One scanner found by [`find_scanners`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
@@ -49,6 +54,7 @@ impl Found {
 /// target (unicast or broadcast addresses) and returns every different reply that arrives within
 /// `wait`, with the address it came from. Replies of any kind are kept, unknown ones too; a
 /// scanner that answers the repeated probes with the same bytes appears once per kind of reply.
+/// At most [`MAX_REPLIES`] replies are kept; later ones are ignored.
 pub async fn discover(targets: &[SocketAddr], wait: Duration) -> Vec<(Ipv4Addr, Discovery)> {
     let Ok(sock) = UdpSocket::bind("0.0.0.0:0").await else {
         return Vec::new();
@@ -89,7 +95,7 @@ pub async fn discover(targets: &[SocketAddr], wait: Duration) -> Vec<(Ipv4Addr, 
         };
         let SocketAddr::V4(from) = from else { continue };
         // only answers from a discovery port count (the socket gets nothing else, but be sure)
-        if !ports.contains(&from.port()) {
+        if !ports.contains(&from.port()) || replies.len() >= MAX_REPLIES {
             continue;
         }
         let Some(reply) = parse_discovery_reply(&buf[..n]) else {

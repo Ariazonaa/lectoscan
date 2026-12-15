@@ -123,3 +123,25 @@ async fn an_unknown_reply_is_kept() {
         "{all:?}"
     );
 }
+
+#[tokio::test]
+async fn a_flood_of_different_replies_is_capped() {
+    // a device that answers one probe with thousands of different datagrams
+    let flooder = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let t = flooder.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut buf = [0u8; 64];
+        let Ok((_, prober)) = flooder.recv_from(&mut buf).await else {
+            return;
+        };
+        for i in 0u32..2000 {
+            let mut reply = vec![0u8; 144];
+            reply[0..4].copy_from_slice(b"ssNR");
+            reply[140..144].copy_from_slice(&i.to_be_bytes());
+            let _ = flooder.send_to(&reply, prober).await;
+        }
+    });
+    let all = discover(&[t], Duration::from_millis(600)).await;
+    assert!(!all.is_empty());
+    assert!(all.len() <= onyxscan_net::MAX_REPLIES, "{}", all.len());
+}

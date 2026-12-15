@@ -1058,10 +1058,14 @@ pub fn redact(cap: &mut Capture, scanners: &[[u8; 4]]) -> Result<(Vec<u8>, Summa
             for pl in s.placements(dir) {
                 let payload = &mut cap.packets[pl.pkt].data[pl.range.clone()];
                 match pl.offset {
+                    // bytes past the stream's end (behind a gap too large to fill) are blanked
                     Some(o) => {
-                        let n = payload.len().min(buf.data.len().saturating_sub(o));
-                        payload[..n].copy_from_slice(&buf.data[o..o + n]);
-                        zero(&mut payload[n..]);
+                        let src = buf.data.get(o..).unwrap_or_default();
+                        let n = payload.len().min(src.len());
+                        payload[..n].copy_from_slice(&src[..n]);
+                        if zero(&mut payload[n..]) && n == 0 {
+                            sum.blanked_payloads += 1;
+                        }
                     }
                     None => {
                         if zero(payload) {
