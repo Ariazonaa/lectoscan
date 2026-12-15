@@ -58,7 +58,17 @@ tests).
 Targets in `fuzz/` (how to run: `fuzz/README.md`), run with cargo-fuzz in a Linux container,
 one process per target, `-rss_limit_mb=2048`, debug assertions on (overflow checks):
 
-FUZZ_TABLE
+| Target | Time | Runs | Crashes |
+|---|---|---|---|
+| `frame` | 25 min | 13.4 million | none |
+| `discovery` | 25 min | 26.0 million | none |
+| `status_sense` | 15 min | 7.9 million | none |
+| `jpeg_header` | 15 min | 36.6 million | none |
+| `users_json` | 47 min | 4.2 million | 1 (numbers written back changed, see above; fixed, then 25 min clean) |
+| `jpeg_decode` | 50 min (25 min with inputs up to 4 KB) | 0.22 million | none; peak memory 687 MB |
+| `pcap` | 105 CPU minutes (30 min, then 3 processes for 25 min) | 1.37 million | none (the two capture bugs above were found by review and tests first) |
+
+About 4.7 CPU hours in all (December 2026, nightly 1.102). No target exceeded 700 MB.
 
 ## Residual risks
 
