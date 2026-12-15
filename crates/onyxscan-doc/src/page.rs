@@ -112,7 +112,7 @@ pub fn prepare(jpeg: &[u8], opt: Options) -> Result<Prepared, PageError> {
         img = cut;
         changed = true;
     }
-    let blank = crate::blank::is_blank(&img, opt.dpi);
+    let blank = is_blank_page(&img, opt);
     let jpeg = if opt.gray {
         Some(encode_gray(&img)?)
     } else if changed {
@@ -130,6 +130,23 @@ pub fn prepare(jpeg: &[u8], opt: Options) -> Result<Prepared, PageError> {
         height: img.height(),
         blank,
     })
+}
+
+/// Whether a page is blank (see [`crate::blank`]). A page that is not cut keeps the feeder
+/// around the paper, and coloured paper on it (a sticky note) is a large area darker than white
+/// paper, which always counts. With such an area on a scan with colour the paper is looked for
+/// as for cutting: if it is found, the page is blank when the paper alone is (as when it is
+/// cut; dust on the feeder beside it does not count either). Where the cut finds no sheet, the
+/// area still counts: a plain coloured area is then no different from one printed on a page.
+fn is_blank_page(img: &RgbImage, opt: Options) -> bool {
+    let ink = crate::blank::ink(img, opt.dpi);
+    if ink.is_blank() {
+        return true;
+    }
+    if opt.crop || ink.dark < crate::blank::MAX_INK_MM2 || !crate::crop::has_colour(img) {
+        return false;
+    }
+    crate::crop::crop_image(img).is_some_and(|paper| crate::blank::is_blank(&paper, opt.dpi))
 }
 
 /// Number of colour components in a JPEG's frame header (1 grey, 3 colour, 4 CMYK); `None` if

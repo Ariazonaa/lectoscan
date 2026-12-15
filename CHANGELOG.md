@@ -29,6 +29,12 @@ installer for Windows and packages for Linux. Added since the first internal bui
   business cards instead of staying feeder-wide: a card whose four edges stand out clearly
   against the light feeder is cut to them, rounded corners included. A dark photo on a light
   sheet is still not taken for the sheet.
+- Coloured paper (sticky notes in light cyan, yellow or pink, coloured forms) is now cropped and
+  straightened instead of staying feeder-wide: it was hardly darker than the feeder in grey, its
+  colour now counts too. A plain coloured sheet now counts as a blank page (its colour is no
+  content); writing on it still counts, measured against the paper's own colour. With cropping
+  switched off, a blank sticky note on the feeder counts as blank too. White pages with large
+  coloured areas are still cut as the whole sheet.
 - White envelopes with handwritten notes are now cropped and straightened instead of staying
   feeder-wide: the turn now follows the envelope's sides even when the dark shadow under its
   trailing edge runs a little out of square, and handwriting near its invisible top edge no

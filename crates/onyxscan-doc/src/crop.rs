@@ -12,7 +12,10 @@
 //! close to a side of the scan that no feeder shows beyond that side counts by its other side and
 //! the long straight line of its edge. A dark or colourful object (a plastic bank card) is not
 //! lighter than the feeder at all: it counts when each of its four edges is a clear step down
-//! from the light feeder, straight along most of its length. A white envelope with handwriting
+//! from the light feeder, straight along most of its length. Coloured paper (a light cyan
+//! sticky note, a pale green form) can be only a little darker than the feeder in grey: where
+//! grey finds nothing, the same search runs again on a grey that also shows colour, in which such
+//! paper is a clear step down from the neutral feeder, as a card. A white envelope with handwriting
 //! on it (points but no straight line near its invisible leading edge) counts by its sides and
 //! the shadow under its trailing edge. Without clear edges, or when the
 //! paper sticks out of the scan at a side, the page stays as it is. The cut keeps about 1 mm of
@@ -112,6 +115,17 @@ const DARK_STEP: f32 = 30.0;
 /// Each edge line of a dark object runs along at least this share of its side: a card's
 /// rounded corners (3 mm on 54 mm) leave out only its ends.
 const MIN_DARK_RUN: f32 = 0.6;
+/// Colour (largest minus smallest channel, 0..255) up to this is neutral: the feeder measured
+/// 5-10, white and grey paper about the same, JPEG noise at sharp edges a little more.
+const NEUTRAL_CHROMA: f32 = 20.0;
+/// The colour grey (see [`colour_grey`]) is this much darker for every step of colour beyond
+/// [`NEUTRAL_CHROMA`]: a light cyan sticky note (colour about 80) becomes about 120 darker, a
+/// pale yellow or pink sheet (colour 35-65) 30-90, so each lies a clear [`DARK_STEP`] below
+/// the feeder.
+const CHROMA_WEIGHT: f32 = 2.0;
+/// The colour grey is looked at only when at least this share of the scan is coloured (a 76 mm
+/// sticky note fills about a quarter of a 221 x 91 mm scan).
+const MIN_COLOURED: f32 = 0.01;
 
 fn decode(jpeg: &[u8]) -> Result<RgbImage, CropError> {
     image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
@@ -122,9 +136,55 @@ fn decode(jpeg: &[u8]) -> Result<RgbImage, CropError> {
 /// Finds the paper in a scanned page; `None` if there are no clear paper edges or the paper
 /// already fills the page.
 pub fn find_paper(jpeg: &[u8]) -> Result<Option<Paper>, CropError> {
-    Ok(locate(
-        &image::DynamicImage::ImageRgb8(decode(jpeg)?).to_luma8(),
-    ))
+    Ok(locate_rgb(&decode(jpeg)?))
+}
+
+/// The paper in a decoded scan: looked for in grey first, then (only where that finds nothing
+/// and the scan holds clearly coloured parts) in the colour grey (see [`colour_grey`]). Neutral
+/// pages and everything found in grey come out exactly as before.
+fn locate_rgb(rgb: &RgbImage) -> Option<Paper> {
+    let luma = image::DynamicImage::ImageRgb8(rgb.clone()).to_luma8();
+    locate(&luma).or_else(|| locate(&colour_grey(rgb, &luma)?))
+}
+
+/// Whether at least [`MIN_COLOURED`] of a scan is coloured (see [`colour_grey`]), judged on
+/// every eighth pixel each way: a scan without colour holds no coloured paper.
+pub(crate) fn has_colour(rgb: &RgbImage) -> bool {
+    let (mut seen, mut coloured) = (0usize, 0usize);
+    for y in (0..rgb.height()).step_by(8) {
+        for x in (0..rgb.width()).step_by(8) {
+            let [r, g, b] = rgb.get_pixel(x, y).0;
+            seen += 1;
+            if f32::from(r.max(g).max(b) - r.min(g).min(b)) > NEUTRAL_CHROMA {
+                coloured += 1;
+            }
+        }
+    }
+    coloured as f32 >= MIN_COLOURED * seen as f32
+}
+
+/// Grey that also shows colour: each pixel's grey, darkened by [`CHROMA_WEIGHT`] for every step
+/// of colour (the largest minus the smallest of its three channels) beyond [`NEUTRAL_CHROMA`].
+/// Coloured paper (a light cyan sticky note: grey about 212, colour about 80, on the feeder at
+/// 236-245 with colour 5-10) is barely darker than the feeder in grey but far darker in this:
+/// its edges become clear steps down from the feeder, as a plastic card's. Neutral pixels keep
+/// their grey. `None` when less than [`MIN_COLOURED`] of the scan is coloured: then it is the
+/// grey image itself.
+fn colour_grey(rgb: &RgbImage, luma: &GrayImage) -> Option<GrayImage> {
+    let mut coloured = 0usize;
+    let out = GrayImage::from_fn(rgb.width(), rgb.height(), |x, y| {
+        let [r, g, b] = rgb.get_pixel(x, y).0;
+        let chroma = f32::from(r.max(g).max(b) - r.min(g).min(b));
+        let excess = chroma - NEUTRAL_CHROMA;
+        let grey = f32::from(luma.get_pixel(x, y)[0]);
+        if excess <= 0.0 {
+            return image::Luma([grey as u8]);
+        }
+        coloured += 1;
+        image::Luma([(grey - CHROMA_WEIGHT * excess).max(0.0) as u8])
+    });
+    let total = rgb.width() as f32 * rgb.height() as f32;
+    (coloured as f32 >= MIN_COLOURED * total).then_some(out)
 }
 
 /// Cuts the paper out straight. Returns the new JPEG with its size, or `None` when the page
@@ -144,7 +204,7 @@ pub fn crop_jpeg(jpeg: &[u8]) -> Result<Option<(Vec<u8>, u32, u32)>, CropError> 
 
 /// [`crop_jpeg`] on a decoded scan: the cut-out, or `None` when the page should stay as it is.
 pub fn crop_image(rgb: &RgbImage) -> Option<RgbImage> {
-    let mut p = locate(&image::DynamicImage::ImageRgb8(rgb.clone()).to_luma8())?;
+    let mut p = locate_rgb(rgb)?;
     let share = if p.angle.abs() < STRAIGHT {
         STRAIGHT_MARGIN
     } else {
@@ -2361,6 +2421,222 @@ mod tests {
                 assert!(crop_jpeg(&j).unwrap().is_some(), "{cells} {deg}");
             }
         }
+    }
+
+    /// Paper colours of sticky notes as the iX1600 scans them: light cyan (measured: grey about
+    /// 212, only 25-30 below the feeder), yellow and pink.
+    const NOTES: [[f32; 3]; 3] = [
+        [160.0, 232.0, 238.0],
+        [250.0, 236.0, 135.0],
+        [250.0, 188.0, 208.0],
+    ];
+
+    /// A sticky note (76 x 76 mm) as the iX1600 scans it at 300 dpi, turned by `deg`: paper of
+    /// colour `rgb` with a fine texture and a slightly lighter band where it curled, on the light
+    /// feeder with the bright glow in front of its leading edge, light shadow ramps along its
+    /// sides and a dark shadow under its trailing edge (as on the scan of a light cyan note).
+    /// With `writing`, a row of handwritten loops in blue ballpoint across its middle.
+    fn sticky_note(deg: f32, rgb: [f32; 3], writing: bool) -> ((f32, f32, f32, f32, f32), Vec<u8>) {
+        let (cx, cy, w, h) = (1230.0f32, 530.0f32, 898.0f32, 898.0f32);
+        let (s, c) = deg.to_radians().sin_cos();
+        let img = RgbImage::from_fn(2608, 1072, |x, y| {
+            let (dx, dy) = (x as f32 - cx, y as f32 - cy);
+            let u = dx * c + dy * s + w / 2.0;
+            let v = -dx * s + dy * c + h / 2.0;
+            let feeder = 236.0 + 6.0 * x as f32 / 2608.0;
+            let along = (0.0..h + 20.0).contains(&v);
+            let across = (0.0..w).contains(&u);
+            let grey = |g: f32| [g; 3];
+            // overlapping loops 2 x 3 mm, written in one stroke of 0.5 mm
+            let loops = writing
+                && (0..14).any(|k| {
+                    let (lx, ly) = (u - (180.0 + 41.0 * k as f32), v - 450.0);
+                    (((lx / 24.0).powi(2) + (ly / 35.0).powi(2)).sqrt() - 1.0).abs() < 0.1
+                });
+            let px = if across && (0.0..h).contains(&v) {
+                if loops {
+                    [40.0, 55.0, 150.0]
+                } else {
+                    let texture = 3.0 * (u * 0.9).sin() * (v * 1.3).cos();
+                    let curl = if (600.0..700.0).contains(&v) {
+                        4.0
+                    } else {
+                        0.0
+                    };
+                    rgb.map(|k| k + texture + curl)
+                }
+            } else if along && (-28.0..0.0).contains(&u) {
+                grey(feeder - 36.0 * (28.0 + u) / 28.0)
+            } else if along && (w..w + 30.0).contains(&u) {
+                grey(205.0 + 36.0 * (u - w) / 30.0)
+            } else if across && (h..h + 10.0).contains(&v) {
+                grey(100.0)
+            } else if across && (h + 10.0..h + 22.0).contains(&v) {
+                grey(100.0 + (feeder - 100.0) * (v - h - 10.0) / 12.0)
+            } else if across && (-28.0..0.0).contains(&v) {
+                grey((255.0 - ((v + 10.0).abs() - 2.0).max(0.0) * 0.8).max(feeder))
+            } else {
+                grey(feeder)
+            };
+            Rgb(px.map(|k| k.round().clamp(0.0, 255.0) as u8))
+        });
+        ((cx, cy, w, h, deg), encode(&img))
+    }
+
+    #[test]
+    fn coloured_sticky_notes_are_cut() {
+        // barely darker than the feeder in grey, but clearly coloured: cut like a card, blank
+        // or written on, straight or a little turned
+        for rgb in NOTES {
+            for (deg, writing) in [(0.0f32, false), (1.2, true), (-0.8, false)] {
+                let (note, j) = sticky_note(deg, rgb, writing);
+                let p = find_paper(&j).unwrap().expect("note found");
+                assert!((p.angle - deg).abs() < 0.3, "{rgb:?} {deg}: {p:?}");
+                let (dw, dh) = holds(&p, note, 2608.0);
+                // at most about 2 mm (the trailing shadow) larger than the note
+                assert!(
+                    (0.0..=24.0).contains(&dw) && (0.0..=24.0).contains(&dh),
+                    "{rgb:?} {deg}: {dw} {dh} {p:?}"
+                );
+                let (out, w, h) = crop_jpeg(&j).unwrap().expect("note cut");
+                assert!(w < 1000 && h < 1000, "{rgb:?} {deg}: {w} x {h}");
+                // the note fills the middle, the feeder shows in the corners
+                let i = image::load_from_memory(&out).unwrap().to_rgb8();
+                let chroma = |p: Rgb<u8>| p.0.iter().max().unwrap() - p.0.iter().min().unwrap();
+                assert!(chroma(*i.get_pixel(w / 2, h / 4)) > 40, "{rgb:?} {deg}");
+                for (x, y) in [(1, 1), (w - 2, 1)] {
+                    assert!(
+                        chroma(*i.get_pixel(x, y)) < 25,
+                        "{rgb:?} {deg} {x},{y}: {:?}",
+                        i.get_pixel(x, y)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_plain_sticky_note_is_blank_and_a_written_one_is_not() {
+        // cut or not: the plain note is blank paper, its colour is no content; writing is
+        for rgb in NOTES {
+            for crop in [true, false] {
+                let opt = crate::page::Options {
+                    dpi: 300,
+                    crop,
+                    gray: false,
+                };
+                let plain = crate::page::prepare(&sticky_note(0.8, rgb, false).1, opt).unwrap();
+                assert!(plain.blank, "{rgb:?} crop {crop}: {plain:?}");
+                let written = crate::page::prepare(&sticky_note(0.8, rgb, true).1, opt).unwrap();
+                assert!(!written.blank, "{rgb:?} crop {crop}");
+            }
+        }
+    }
+
+    /// An A4 sheet at 150 dpi turned by 1.5 degrees, as [`a4`] but in colour: paper `paper`
+    /// with a shadow line along its border, and `block` (colour, from the left, top, right and
+    /// bottom as shares of the sheet) filled in. With `print`, a printed frame and rows of text.
+    fn colour_sheet(paper: [f32; 3], block: Option<([f32; 3], [f32; 4])>, print: bool) -> Vec<u8> {
+        let (cx, cy, w, h) = (652.0f32, 934.0f32, 1240.0f32, 1754.0f32);
+        let (s, c) = 1.5f32.to_radians().sin_cos();
+        let img = RgbImage::from_fn(1304, 1868, |x, y| {
+            let (dx, dy) = (x as f32 - cx, y as f32 - cy);
+            let u = dx * c + dy * s + w / 2.0;
+            let v = -dx * s + dy * c + h / 2.0;
+            let inside = (0.0..w).contains(&u) && (0.0..h).contains(&v);
+            let edge = inside && (u.min(w - u) < 2.0 || v.min(h - v) < 2.0);
+            let frame = print && {
+                let (fu, fv) = (u.min(w - u) - 40.0, v.min(h - v) - 40.0);
+                inside && fu > -1.5 && fv > -1.5 && (fu < 1.5 || fv < 1.5)
+            };
+            let text = print
+                && (200.0..1000.0).contains(&u)
+                && (300.0..1500.0).contains(&v)
+                && (v / 30.0).fract() < 0.35
+                && (u / 13.0).fract() < 0.6;
+            let filled = block.filter(|(_, [l, t, r, b])| {
+                (l * w..r * w).contains(&u) && (t * h..b * h).contains(&v)
+            });
+            let px = if edge {
+                [185.0; 3]
+            } else if frame || text {
+                [50.0; 3]
+            } else if let Some((rgb, _)) = filled {
+                rgb
+            } else if inside {
+                paper
+            } else {
+                [236.0 + 7.0 * x as f32 / 1304.0; 3]
+            };
+            Rgb(px.map(|k| k.round().clamp(0.0, 255.0) as u8))
+        });
+        encode(&img)
+    }
+
+    #[test]
+    fn a_coloured_form_is_cut_and_not_blank() {
+        // light green paper, about 12 darker than the feeder in grey, with a printed frame and
+        // text; plain, the same paper is blank
+        let green = [200.0, 235.0, 200.0];
+        for print in [true, false] {
+            let j = colour_sheet(green, None, print);
+            let p = find_paper(&j).unwrap().expect("form found");
+            assert!((p.angle - 1.5).abs() < 0.3, "{print}: {p:?}");
+            let (dw, dh) = holds(&p, (652.0, 934.0, 1240.0, 1754.0, 1.5), 1304.0);
+            assert!(dw <= 12.0 && dh <= 12.0, "{print}: {dw} {dh} {p:?}");
+            let opt = crate::page::Options {
+                dpi: 150,
+                crop: true,
+                gray: false,
+            };
+            let page = crate::page::prepare(&j, opt).unwrap();
+            assert_eq!(page.blank, !print, "{print}: {page:?}");
+        }
+    }
+
+    #[test]
+    fn a_white_sheet_with_a_large_coloured_block_is_cut_as_the_whole_sheet() {
+        // a logo or photo block in strong blue or a pale cyan like a sticky note, large or
+        // reaching close to the sheet's edge: the sheet's own edges are found, not the block's
+        let plain = find_paper(&colour_sheet([250.0; 3], None, false))
+            .unwrap()
+            .expect("sheet found");
+        for rgb in [[47.0, 107.0, 255.0], NOTES[0], [240.0, 150.0, 40.0]] {
+            for area in [[0.15, 0.1, 0.85, 0.6], [0.03, 0.02, 0.97, 0.3]] {
+                let j = colour_sheet([250.0; 3], Some((rgb, area)), true);
+                let p = find_paper(&j).unwrap().expect("sheet with block found");
+                assert!(
+                    (p.angle - plain.angle).abs() < 0.15
+                        && (p.width - plain.width).abs() < 4.0
+                        && (p.height - plain.height).abs() < 4.0
+                        && (p.cx - plain.cx).abs() < 4.0
+                        && (p.cy - plain.cy).abs() < 4.0,
+                    "{rgb:?} {area:?}: {p:?} vs {plain:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_coloured_sheet_sticking_out_is_left_alone() {
+        // the light green form turned so far that a corner lies outside the scan, and a white
+        // sheet with a pale coloured block in the same place: neither is cut to a guess
+        let turned = |j: Vec<u8>| {
+            let img = image::load_from_memory(&j).unwrap().to_rgb8();
+            // shift the page 30 px to the left: its left edge runs out of the scan
+            let out = RgbImage::from_fn(img.width(), img.height(), |x, y| {
+                *img.get_pixel((x + 30).min(img.width() - 1), y)
+            });
+            encode(&out)
+        };
+        let green = turned(colour_sheet([200.0, 235.0, 200.0], None, true));
+        assert_eq!(crop_jpeg(&green).unwrap(), None);
+        let block = turned(colour_sheet(
+            [250.0; 3],
+            Some((NOTES[0], [0.2, 0.2, 0.8, 0.6])),
+            true,
+        ));
+        assert_eq!(crop_jpeg(&block).unwrap(), None);
     }
 
     #[test]

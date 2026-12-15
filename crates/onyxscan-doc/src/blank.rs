@@ -10,6 +10,12 @@
 //! 8 pt text covers about 9 mm², a lone page number 2–4 mm², stamp dots soaked through 2–3 mm².
 //! Large dark areas (a photo, dark paper) always count: there the "paper around" is dark too.
 //!
+//! Coloured paper (a sticky note, a coloured form) is first balanced to its own colour: when most
+//! of the page is one plain, light colour, each channel is scaled so that colour becomes neutral.
+//! The paper then looks white, and marks are measured against it as on white paper: a plain
+//! coloured sheet is blank, writing on it is not. Pages on neutral paper, photos and pages of
+//! many colours are looked at as they are.
+//!
 //! Filed letters have punch holes near one edge: the feeder shows through grey, and the rim's
 //! shadow, torn fibres or a bent flap leave dark marks of about 5–15 mm² each. Compact marks of hole
 //! size with their centre near an edge do not count, as long as there are only a few of them
@@ -60,6 +66,18 @@ const HOLE_LONG_MM: std::ops::RangeInclusive<f32> = 4.0..=12.0;
 const HOLE_WIDE_MM: f32 = 1.5;
 /// …do not count while a page has at most this many: four holes, each torn into two marks.
 const MAX_HOLES: usize = 8;
+/// Paper whose colour (largest minus smallest channel, 0..255) is at least this is coloured: the
+/// feeder and white paper measured 5-10, a light cyan sticky note about 80, pale yellow or pink
+/// paper 35-65.
+const COLOURED_PAPER: f32 = 20.0;
+/// The page is on coloured paper when at least this share of it lies within [`PLAIN`] of its
+/// middle colour (a form's print or a few lines of writing leave most of it paper; a photo or a
+/// page of many colours does not)…
+const PAPER_SHARE: f32 = 0.5;
+/// …in each channel (0..255; paper texture and the shading of a curled note stay within 10).
+const PLAIN: f32 = 20.0;
+/// A channel is scaled by at most this much (saturated yellow paper: blue about 2).
+const MAX_GAIN: f32 = 2.5;
 /// Bars right at the edge: marks lying within this distance of an edge of the image…
 const BAR_EDGE_MM: f32 = 10.0;
 /// …covering at least this (smaller ones are left to the ink limit)…
@@ -192,9 +210,12 @@ fn is_hole(m: &Mark, w: usize, h: usize, px_mm: f32) -> bool {
 }
 
 /// Grey values (darkest of the three channels, so coloured ink counts like black) averaged over
-/// `f` × `f` blocks.
+/// `f` × `f` blocks. On coloured paper (see [`paper_gains`]) each channel is scaled first so the
+/// paper's own colour becomes neutral.
 fn shrink(img: &RgbImage, f: u32, w: usize, h: usize) -> Vec<f32> {
     let mut out = vec![0.0f32; w * h];
+    // the paper's colour, from the middle pixel of every fourth block each way
+    let mut colour = Vec::with_capacity(w.div_ceil(4) * h.div_ceil(4));
     let n = (f * f) as f32;
     for (y, row) in out.chunks_mut(w).enumerate() {
         for (x, v) in row.iter_mut().enumerate() {
@@ -206,9 +227,67 @@ fn shrink(img: &RgbImage, f: u32, w: usize, h: usize) -> Vec<f32> {
                 }
             }
             *v = sum as f32 / n;
+            if x % 4 == 0 && y % 4 == 0 {
+                let p = img.get_pixel(x as u32 * f + f / 2, y as u32 * f + f / 2).0;
+                colour.push(p.map(f32::from));
+            }
+        }
+    }
+    let Some(gain) = paper_gains(&colour) else {
+        return out;
+    };
+    for (y, row) in out.chunks_mut(w).enumerate() {
+        for (x, v) in row.iter_mut().enumerate() {
+            let mut sum = 0.0f32;
+            for dy in 0..f {
+                for dx in 0..f {
+                    let p = img.get_pixel(x as u32 * f + dx, y as u32 * f + dy).0;
+                    sum += (0..3)
+                        .map(|c| (f32::from(p[c]) * gain[c]).min(255.0))
+                        .fold(f32::MAX, f32::min);
+                }
+            }
+            *v = sum / n;
         }
     }
     out
+}
+
+/// How much to scale each channel so that the page's paper becomes neutral; `None` when the
+/// page is not on coloured paper: its middle colour (the median of each channel) is neutral or
+/// dark, or less than [`PAPER_SHARE`] of the page lies within [`PLAIN`] of it.
+fn paper_gains(colour: &[[f32; 3]]) -> Option<[f32; 3]> {
+    if colour.is_empty() {
+        return None;
+    }
+    let paper: [f32; 3] = std::array::from_fn(|c| {
+        let mut hist = [0usize; 256];
+        for p in colour {
+            hist[p[c].round().clamp(0.0, 255.0) as usize] += 1;
+        }
+        let (mut seen, half) = (0, colour.len() / 2);
+        hist.iter()
+            .position(|&k| {
+                seen += k;
+                seen > half
+            })
+            .unwrap_or(255) as f32
+    });
+    let (lo, hi) = (
+        paper.iter().copied().fold(f32::MAX, f32::min),
+        paper.iter().copied().fold(f32::MIN, f32::max),
+    );
+    if hi - lo < COLOURED_PAPER || hi < DARK_PAPER {
+        return None;
+    }
+    let plain = colour
+        .iter()
+        .filter(|p| (0..3).all(|c| (p[c] - paper[c]).abs() <= PLAIN))
+        .count();
+    if (plain as f32) < PAPER_SHARE * colour.len() as f32 {
+        return None;
+    }
+    Some(paper.map(|v| (hi / v.max(1.0)).min(MAX_GAIN)))
 }
 
 /// Nearest odd window size, at least 3.
@@ -683,6 +762,96 @@ mod tests {
             s.rect(60.0, 40.0 + k as f32 * 4.0, 3.5, 1.6, 220);
         }
         assert!(!s.ink().is_blank(), "{:?}", s.ink());
+    }
+
+    /// The shaded, noisy paper of [`Scan::paper`] in colour `rgb` (its plain colour).
+    fn coloured(dpi: u16, w_mm: f32, h_mm: f32, rgb: [f32; 3]) -> Scan {
+        let mut s = Scan::paper(dpi, w_mm, h_mm);
+        for p in s.img.pixels_mut() {
+            for c in 0..3 {
+                p.0[c] = (f32::from(p.0[c]) * rgb[c] / 244.0).min(255.0) as u8;
+            }
+        }
+        s
+    }
+
+    /// Light cyan, yellow, pink and light green paper.
+    const COLOURS: [[f32; 3]; 4] = [
+        [160.0, 232.0, 238.0],
+        [250.0, 236.0, 135.0],
+        [250.0, 188.0, 208.0],
+        [200.0, 235.0, 200.0],
+    ];
+
+    #[test]
+    fn plain_coloured_paper_is_blank() {
+        for rgb in COLOURS {
+            for dpi in [150, 300] {
+                let i = coloured(dpi, 76.0, 76.0, rgb).ink();
+                assert!(i.is_blank(), "{rgb:?} {dpi} dpi: {i:?}");
+            }
+            let mut s = coloured(150, 148.0, 210.0, rgb);
+            s.crumple(148.0, 210.0);
+            assert!(s.ink().is_blank(), "{rgb:?} crumpled: {:?}", s.ink());
+        }
+    }
+
+    #[test]
+    fn writing_or_a_short_line_on_coloured_paper_is_not_blank() {
+        for rgb in COLOURS {
+            // a few words by hand in blue ballpoint on a sticky note
+            let mut s = coloured(300, 76.0, 76.0, rgb);
+            s.paint(220, Some([20, 40, 160]), |u, v| {
+                (0..10).any(|k| {
+                    let (cx, cy) = (15.0 + k as f32 * 3.5, 38.0);
+                    let r = (((u - cx) / 2.0).powi(2) + ((v - cy) / 3.0).powi(2)).sqrt();
+                    (r - 1.0).abs() < 0.12
+                })
+            });
+            assert!(!s.ink().is_blank(), "{rgb:?} writing: {:?}", s.ink());
+            // one short line of 8 pt print on a coloured form, in black and in grey
+            for dark in [230, 150] {
+                let mut s = coloured(150, 148.0, 210.0, rgb);
+                s.text(20.0, 100.0, 2.2, 8, dark, None);
+                assert!(!s.ink().is_blank(), "{rgb:?} print {dark}: {:?}", s.ink());
+            }
+        }
+    }
+
+    #[test]
+    fn a_colourful_picture_is_not_blank() {
+        // a photo of many colours over most of the page is not taken for coloured paper
+        let mut s = Scan::paper(150, 148.0, 210.0);
+        let k = 150.0 / 25.4;
+        for (x, y, p) in s.img.enumerate_pixels_mut() {
+            let (u, v) = (x as f32 / k, y as f32 / k);
+            if (10.0..138.0).contains(&u) && (10.0..190.0).contains(&v) {
+                let hue = |t: f32| (150.0 + 90.0 * t.sin()).clamp(0.0, 255.0) as u8;
+                p.0 = [hue(u / 9.0), hue(v / 13.0 + 1.0), hue((u + v) / 17.0 + 2.0)];
+            }
+        }
+        let i = s.ink();
+        assert!(!i.is_blank(), "{i:?}");
+    }
+
+    #[test]
+    fn neutral_paper_is_looked_at_as_before() {
+        // white paper with a coloured header band: no colour balance, the band counts
+        let mut s = crumpled_back(150);
+        s.paint(255, Some([40, 90, 200]), |_, v| v < 30.0);
+        assert_eq!(paper_gains_of(&s), None);
+        assert!(!s.ink().is_blank(), "{:?}", s.ink());
+    }
+
+    /// [`paper_gains`] of a scan, sampled as [`shrink`] does at 150 dpi.
+    fn paper_gains_of(s: &Scan) -> Option<[f32; 3]> {
+        let colour: Vec<[f32; 3]> = s
+            .img
+            .pixels()
+            .step_by(7)
+            .map(|p| p.0.map(f32::from))
+            .collect();
+        paper_gains(&colour)
     }
 
     #[test]
