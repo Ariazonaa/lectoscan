@@ -22,6 +22,18 @@
 //! (a few handwritten words in the margin have more). Neither do short bars right at the edge:
 //! marks printed there for the mailing machine and pieces of the paper's dark edge where the
 //! scan was not cut. Text near an edge still counts: its letters are smaller than a hole.
+//!
+//! A note in pencil or light ballpoint is thin, light grey and often no darker than a crease, so
+//! its strokes alone look like crease pieces or faint marks. Thin marks clearly darker than
+//! shine-through are therefore looked at once more as strokes: strokes close together form a
+//! group, and a group is writing when its strokes turn often and run in several directions
+//! (letters bend; creases, fold lines and edges run straight and cross only now and then), or
+//! when its strokes run in different directions and one of them is as dark as print along a
+//! stretch (no crease gets that dark). A long crease or fold line the writing touches keeps not
+//! counting itself. A lone short tick does not make a page content: it says too little to tell
+//! it from a speck or a piece of a crease.
+
+use std::collections::{BTreeMap, HashMap};
 
 use image::RgbImage;
 
@@ -84,6 +96,44 @@ const BAR_EDGE_MM: f32 = 10.0;
 const BAR_MIN_MM2: f32 = 2.0;
 /// …and filling at least this share of their bounding box (letters fill 0.3–0.6).
 const BAR_FILL: f32 = 0.6;
+/// Handwriting in pencil or light ballpoint is thin and often no darker than a crease, so it
+/// would be taken for lines or faint marks. Such marks are looked at as strokes when they are at
+/// least this much darker than the paper (pencil on a real back measured 60–155, shine-through
+/// stayed below 50)…
+const STROKE_DARK: f32 = 65.0;
+/// …and at least this long (shorter ones have no direction).
+const STROKE_MIN_MM: f32 = 1.5;
+/// Strokes are cut into pieces by squares of this size and of twice this size (letters of
+/// handwriting are 3–15 mm tall)…
+const CELL_MM: f32 = 3.0;
+/// …and a piece turns (a corner, a curve, a crossing) when it spreads across its main direction
+/// by at least this share of its spread along it (a straight stroke 0.1, a corner 0.5, a loop 1).
+const TURN: f32 = 0.35;
+/// A crossing of two strokes (three or more ends leave the square) counts this much of a turn:
+/// creases cross each other too, but only letters bend.
+const CROSS_WEIGHT: f32 = 0.5;
+/// Strokes whose boxes are at most this far apart belong to the same word or group of words…
+const WORD_GAP_MM: f32 = 4.0;
+/// …which is writing when its pieces turn at least this often (in pieces of one grid)…
+const MIN_TURNS: f32 = 2.0;
+/// …its straight pieces run in at least this many of four directions (bins of 45 degrees)…
+const MIN_DIRS: usize = 3;
+/// …each holding at least this share of them…
+const DIR_SHARE: f32 = 0.05;
+/// …and, unless they run in all four, at least this share of its pieces turn (a card's outline
+/// or two creases crossing turn at a few points along a long way; small letters turn all the
+/// time, large ones are seen turning in the larger squares). A sheet crumpled into dozens of
+/// creases running every way can pass for writing: such a page is kept rather than a note lost.
+const TURN_SHARE: f32 = 0.12;
+/// Strokes that do not turn are writing too when at least two of them lie close together, one is
+/// as dark as print ([`DARK`]) along at least this much of it (where creases cross, their shadows
+/// add up in a spot; creases measured below 115)…
+const DARK_STRETCH_MM2: f32 = 0.3;
+/// …and two of them run at least this far apart (degrees): the strokes of a word written large.
+const APART_DEG: f32 = 30.0;
+/// Straight pieces of a long line within this angle (degrees) of its direction are its body (a
+/// crease, fold line or paper edge), not writing.
+const ALONG_DEG: f32 = 25.0;
 
 /// What was found on a page, in mm² of paper.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -154,26 +204,51 @@ pub fn ink(img: &RgbImage, dpi: u16) -> Ink {
         .filter(|&i| paper[i] < DARK_PAPER)
         .count();
     out.dark = dark_px as f32 / mm2;
-    let mut holes = Vec::new();
-    for m in marks(&diff, w, h) {
-        if m.x0 < border || m.y0 < border || m.x1 + border >= w || m.y1 + border >= h {
-            continue;
+    let all = marks(&diff, w, h);
+    let mut kinds: Vec<Option<Kind>> = all
+        .iter()
+        .map(|m| {
+            if m.x0 < border || m.y0 < border || m.x1 + border >= w || m.y1 + border >= h {
+                return None;
+            }
+            let (mw, mh) = ((m.x1 - m.x0 + 1) as f32, (m.y1 - m.y0 + 1) as f32);
+            let (long, thick) = (mw.max(mh), m.area as f32 / (mw + mh));
+            Some(
+                if (long >= LINE_MM * px_mm && thick < LINE_THICK_MM * px_mm)
+                    || (long >= SLIVER_MM * px_mm && thick < SLIVER_THICK_MM * px_mm)
+                {
+                    Kind::Line
+                } else if m.peak < DARK {
+                    Kind::Faint
+                } else if is_edge_bar(m, w, h, px_mm) {
+                    Kind::Edge
+                } else if is_hole(m, w, h, px_mm) {
+                    Kind::Hole
+                } else {
+                    Kind::Content
+                },
+            )
+        })
+        .collect();
+    // pixels of long lines that are writing touching them
+    let mut part = vec![0usize; all.len()];
+    for (i, px) in writing(&all, &kinds, &diff, w, px_mm) {
+        match px {
+            None => kinds[i] = Some(Kind::Content),
+            Some(px) => part[i] = (px / 4).min(all[i].area),
         }
-        let (mw, mh) = ((m.x1 - m.x0 + 1) as f32, (m.y1 - m.y0 + 1) as f32);
-        let area = m.area as f32 / mm2;
-        let (long, thick) = (mw.max(mh), m.area as f32 / (mw + mh));
-        if (long >= LINE_MM * px_mm && thick < LINE_THICK_MM * px_mm)
-            || (long >= SLIVER_MM * px_mm && thick < SLIVER_THICK_MM * px_mm)
-        {
-            out.lines += area;
-        } else if m.peak < DARK {
-            out.faint += area;
-        } else if is_edge_bar(&m, w, h, px_mm) {
-            out.edge += area;
-        } else if is_hole(&m, w, h, px_mm) {
-            holes.push(area);
-        } else {
-            out.content += area;
+    }
+    let mut holes = Vec::new();
+    for ((m, kind), part) in all.iter().zip(kinds).zip(part) {
+        out.content += part as f32 / mm2;
+        let area = (m.area - part) as f32 / mm2;
+        match kind {
+            None => {}
+            Some(Kind::Line) => out.lines += area,
+            Some(Kind::Faint) => out.faint += area,
+            Some(Kind::Edge) => out.edge += area,
+            Some(Kind::Hole) => holes.push(area),
+            Some(Kind::Content) => out.content += area,
         }
     }
     let sum: f32 = holes.iter().sum();
@@ -183,6 +258,283 @@ pub fn ink(img: &RgbImage, dpi: u16) -> Ink {
         out.content += sum;
     }
     out
+}
+
+/// What a mark is taken for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Kind {
+    /// Long thin marks: creases, fold lines, paper edges.
+    Line,
+    /// Marks that never get dark enough to be print.
+    Faint,
+    /// Bars printed at the edge.
+    Edge,
+    /// Possibly a punch hole (decided by how many there are).
+    Hole,
+    Content,
+}
+
+/// A piece of a thin mark within one square of a grid.
+struct Piece {
+    mark: usize,
+    /// 0 for squares of [`CELL_MM`], 1 for squares twice as large.
+    scale: usize,
+    /// Its centre, in pixels.
+    x: f32,
+    y: f32,
+    /// Its number of pixels.
+    px: usize,
+    /// The direction it runs in (degrees, 0..180, y pointing down), `None` when it turns.
+    angle: Option<f32>,
+    /// Where it turns: whether strokes cross there (three or more ends leave the square) rather
+    /// than one stroke bending.
+    cross: bool,
+}
+
+/// The thin marks (taken for lines or faint) that are handwriting. Strokes of at least
+/// [`STROKE_DARK`] are cut into pieces by grids of two sizes; strokes close together form a group
+/// (see [`WORD_GAP_MM`]). A group is writing when its pieces often turn and run in several
+/// directions (see [`is_writing`]), or when one of its strokes is as dark as print and they run
+/// in different directions (see [`APART_DEG`]). Gives each such mark with `None` when it counts
+/// as a whole, or with the number of its pixels that count when it is a long line (a crease or
+/// fold line the writing touches: only its pieces that leave its direction are writing).
+fn writing(
+    marks: &[Mark],
+    kinds: &[Option<Kind>],
+    diff: &[f32],
+    w: usize,
+    px_mm: f32,
+) -> Vec<(usize, Option<usize>)> {
+    let cell = (CELL_MM * px_mm).round().max(2.0) as usize;
+    let mut pieces: Vec<Piece> = Vec::new();
+    let mut long = vec![false; marks.len()];
+    // each stroke as a whole: spread across its direction, direction, dark along a stretch
+    let mut whole = vec![(0.0f32, 0.0f32, false); marks.len()];
+    for (i, (m, kind)) in marks.iter().zip(kinds).enumerate() {
+        if !matches!(kind, Some(Kind::Line | Kind::Faint)) || m.peak < STROKE_DARK {
+            continue;
+        }
+        let (mw, mh) = ((m.x1 - m.x0 + 1) as f32, (m.y1 - m.y0 + 1) as f32);
+        if mw.max(mh) < STROKE_MIN_MM * px_mm || m.area as f32 / (mw + mh) >= LINE_THICK_MM * px_mm
+        {
+            continue;
+        }
+        // the stroke's core: faint print shining through next to a crease does not bend it
+        let mut core: Vec<(usize, usize)> =
+            m.px.iter()
+                .filter(|&&j| diff[j] >= STROKE_DARK)
+                .map(|&j| (j % w, j / w))
+                .collect();
+        let (_, _, sig, angle) = shape(&core);
+        // dark along a stretch, not just in a spot: where creases cross, their shadows add up
+        let dark = m.px.iter().filter(|&&j| diff[j] >= DARK).count() as f32
+            >= DARK_STRETCH_MM2 * px_mm * px_mm;
+        whole[i] = (sig, angle, dark);
+        let first = pieces.len();
+        for (scale, cell) in [cell, 2 * cell].into_iter().enumerate() {
+            // four grids shifted by half a square: a corner cut by one grid is whole in another
+            for (ox, oy) in [(0, 0), (cell / 2, 0), (0, cell / 2), (cell / 2, cell / 2)] {
+                let at = |&(x, y): &(usize, usize)| ((x + ox) / cell, (y + oy) / cell);
+                core.sort_unstable_by_key(|p| (at(p).1, at(p).0));
+                for p in core.chunk_by(|a, b| at(a) == at(b)) {
+                    if p.len() <= cell / 2 {
+                        continue;
+                    }
+                    let (x, y, sig, angle) = shape(p);
+                    let (cx, cy) = at(&p[0]);
+                    let origin = (
+                        (cx * cell) as i64 - ox as i64,
+                        (cy * cell) as i64 - oy as i64,
+                    );
+                    pieces.push(Piece {
+                        mark: i,
+                        scale,
+                        x,
+                        y,
+                        px: p.len(),
+                        angle: (sig < TURN).then_some(angle),
+                        cross: sig >= TURN && exits(p, origin, cell) >= 3,
+                    });
+                }
+            }
+        }
+        if mw.max(mh) >= LINE_MM * px_mm {
+            // a long line's body runs along its main direction: a crease, fold line or edge
+            long[i] = true;
+            let mut k = 0;
+            pieces.retain(|p| {
+                k += 1;
+                k <= first || p.angle.is_none_or(|a| turn_deg(a, angle) >= ALONG_DEG)
+            });
+        }
+    }
+
+    // groups (union-find): a stroke's pieces belong together, and so do strokes whose boxes are
+    // close (the letters of a word); a long line joins by those of its pieces that are near others
+    let mut parent: Vec<usize> = (0..pieces.len()).collect();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    fn join(parent: &mut [usize], a: usize, b: usize) {
+        let (ra, rb) = (root(parent, a), root(parent, b));
+        parent[ra] = rb;
+    }
+    // the first piece of each stroke that is not a long line
+    let firsts: Vec<usize> = (0..pieces.len())
+        .filter(|&k| !long[pieces[k].mark] && (k == 0 || pieces[k - 1].mark != pieces[k].mark))
+        .collect();
+    for k in 1..pieces.len() {
+        if !long[pieces[k].mark] && pieces[k - 1].mark == pieces[k].mark {
+            join(&mut parent, k, k - 1);
+        }
+    }
+    let gap = (WORD_GAP_MM * px_mm).round() as usize;
+    for (i, &a) in firsts.iter().enumerate() {
+        for &b in &firsts[i + 1..] {
+            let (p, q) = (&marks[pieces[a].mark], &marks[pieces[b].mark]);
+            if p.x0 <= q.x1 + gap && q.x0 <= p.x1 + gap && p.y0 <= q.y1 + gap && q.y0 <= p.y1 + gap
+            {
+                join(&mut parent, a, b);
+            }
+        }
+    }
+    let reach = cell as f32 + WORD_GAP_MM * px_mm;
+    let bucket = reach.ceil() as usize;
+    let mut grid: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    for (k, p) in pieces.iter().enumerate() {
+        grid.entry((p.x as usize / bucket, p.y as usize / bucket))
+            .or_default()
+            .push(k);
+    }
+    for (a, p) in pieces.iter().enumerate() {
+        let (bx, by) = (p.x as usize / bucket, p.y as usize / bucket);
+        for gy in by.saturating_sub(1)..=by + 1 {
+            for gx in bx.saturating_sub(1)..=bx + 1 {
+                for &b in grid.get(&(gx, gy)).into_iter().flatten() {
+                    let q = &pieces[b];
+                    if b > a && (p.x - q.x).abs() <= reach && (p.y - q.y).abs() <= reach {
+                        join(&mut parent, a, b);
+                    }
+                }
+            }
+        }
+    }
+
+    // per group and grid size: how much its pieces turn, and its straight pieces in each of four
+    // directions
+    let mut turning: BTreeMap<usize, [(f32, [usize; 4]); 2]> = BTreeMap::new();
+    for (k, p) in pieces.iter().enumerate() {
+        let g = &mut turning.entry(root(&mut parent, k)).or_default()[p.scale];
+        match p.angle {
+            None if p.cross => g.0 += CROSS_WEIGHT,
+            None => g.0 += 1.0,
+            Some(a) => g.1[((a + 22.5) / 45.0) as usize % 4] += 1,
+        }
+    }
+    // per group: its strokes that are no long lines
+    let mut strokes: BTreeMap<usize, Vec<(f32, f32, bool)>> = BTreeMap::new();
+    for &k in &firsts {
+        let r = root(&mut parent, k);
+        strokes.entry(r).or_default().push(whole[pieces[k].mark]);
+    }
+    let dark_strokes = |r: usize| {
+        strokes.get(&r).is_some_and(|s| {
+            s.len() >= 2
+                && s.iter().any(|a| a.2)
+                && (s.iter().any(|a| a.0 >= TURN)
+                    || s.iter()
+                        .any(|a| s.iter().any(|b| turn_deg(a.1, b.1) >= APART_DEG)))
+        })
+    };
+    let mut out: BTreeMap<usize, Option<usize>> = BTreeMap::new();
+    for (k, p) in pieces.iter().enumerate() {
+        let r = root(&mut parent, k);
+        if !turning[&r].iter().any(|&(t, dirs)| is_writing(t, dirs)) && !dark_strokes(r) {
+            continue;
+        }
+        let e = out
+            .entry(p.mark)
+            .or_insert(if long[p.mark] { Some(0) } else { None });
+        // every pixel is in four pieces of the small squares
+        if let (Some(px), 0) = (e, p.scale) {
+            *px += p.px;
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// How many times the pixels `p` of a square of `cell` pixels at `origin` leave it: the number
+/// of runs of them along its rim.
+fn exits(p: &[(usize, usize)], origin: (i64, i64), cell: usize) -> usize {
+    let mut inside = vec![false; cell * cell];
+    for &(x, y) in p {
+        let (u, v) = (x as i64 - origin.0, y as i64 - origin.1);
+        inside[v as usize * cell + u as usize] = true;
+    }
+    let c = cell - 1;
+    let rim: Vec<bool> = (0..c)
+        .map(|k| (k, 0))
+        .chain((0..c).map(|k| (c, k)))
+        .chain((0..c).map(|k| (c - k, c)))
+        .chain((0..c).map(|k| (0, c - k)))
+        .map(|(u, v)| inside[v * cell + u])
+        .collect();
+    (0..rim.len())
+        .filter(|&k| rim[k] && !rim[(k + rim.len() - 1) % rim.len()])
+        .count()
+}
+
+/// Whether a group of pieces of one grid size (every pixel is in four pieces, one of each
+/// shifted grid) is writing: `turns` says how much they turn ([`CROSS_WEIGHT`] for a crossing),
+/// `dirs` how many straight pieces run in each of four directions.
+fn is_writing(turns: f32, dirs: [usize; 4]) -> bool {
+    let straight: usize = dirs.iter().sum();
+    let ways = dirs
+        .iter()
+        .filter(|&&n| n > 0 && n as f32 >= DIR_SHARE * straight as f32)
+        .count();
+    turns >= 4.0 * MIN_TURNS
+        && ways >= MIN_DIRS
+        && (ways == 4 || turns >= TURN_SHARE * (turns + straight as f32))
+}
+
+/// Centre, spread across the main direction as a share of the spread along it, and the main
+/// direction (degrees, 0..180, y pointing down) of a set of pixels.
+fn shape(px: &[(usize, usize)]) -> (f32, f32, f32, f32) {
+    let n = px.len().max(1) as f64;
+    let (mx, my) = (
+        px.iter().map(|p| p.0 as f64).sum::<f64>() / n,
+        px.iter().map(|p| p.1 as f64).sum::<f64>() / n,
+    );
+    let (mut sxx, mut syy, mut sxy) = (0.0, 0.0, 0.0);
+    for &(x, y) in px {
+        let (dx, dy) = (x as f64 - mx, y as f64 - my);
+        sxx += dx * dx;
+        syy += dy * dy;
+        sxy += dx * dy;
+    }
+    let (sxx, syy, sxy) = (sxx / n, syy / n, sxy / n);
+    let d = ((sxx - syy).powi(2) / 4.0 + sxy * sxy).sqrt();
+    let (major, minor) = ((sxx + syy) / 2.0 + d, ((sxx + syy) / 2.0 - d).max(0.0));
+    let angle = (0.5 * (2.0 * sxy).atan2(sxx - syy))
+        .to_degrees()
+        .rem_euclid(180.0);
+    (
+        mx as f32,
+        my as f32,
+        (minor / major.max(1e-9)).sqrt() as f32,
+        angle as f32,
+    )
+}
+
+/// The angle between two directions (degrees, 0..90).
+fn turn_deg(a: f32, b: f32) -> f32 {
+    let d = (a - b).rem_euclid(180.0);
+    d.min(180.0 - d)
 }
 
 /// Whether a mark is a short dark bar right at an edge of the image (see [`BAR_EDGE_MM`]).
@@ -353,6 +705,8 @@ struct Mark {
     y1: usize,
     /// Largest darkness of its pixels.
     peak: f32,
+    /// Its pixels (index y * w + x).
+    px: Vec<usize>,
 }
 
 /// Groups the pixels darker than [`MARK`] into 8-connected marks.
@@ -373,10 +727,12 @@ fn marks(diff: &[f32], w: usize, h: usize) -> Vec<Mark> {
             x1: 0,
             y1: 0,
             peak: 0.0,
+            px: Vec::new(),
         };
         while let Some(i) = stack.pop() {
             let (x, y) = (i % w, i / w);
             m.area += 1;
+            m.px.push(i);
             m.x0 = m.x0.min(x);
             m.x1 = m.x1.max(x);
             m.y0 = m.y0.min(y);
@@ -529,6 +885,57 @@ mod tests {
                         && (u - cx).abs() < a * (1.0 - (v - cy - b) / 3.0)
                 });
                 self.line((cx - a, cy + b), (cx + a, cy + b + 0.3), 0.7, 160);
+            }
+        }
+
+        /// Strokes written by hand: polylines in letter units (1 = `size` mm), turned by `deg`
+        /// (negative: rising) around their origin placed at (x, y), `t` mm thick.
+        fn hand(
+            &mut self,
+            (x, y): (f32, f32),
+            size: f32,
+            deg: f32,
+            lines: &[Vec<(f32, f32)>],
+            t: f32,
+            dark: u8,
+        ) {
+            let (sin, cos) = deg.to_radians().sin_cos();
+            let at = |(u, v): (f32, f32)| {
+                let (u, v) = (u * size, v * size);
+                (x + u * cos - v * sin, y + u * sin + v * cos)
+            };
+            let segs: Vec<((f32, f32), (f32, f32))> = lines
+                .iter()
+                .flat_map(|l| l.windows(2).map(|p| (at(p[0]), at(p[1]))))
+                .collect();
+            let pts = segs.iter().flat_map(|s| [s.0, s.1]);
+            let (x0, x1) = (
+                pts.clone().map(|p| p.0).fold(f32::MAX, f32::min) - t,
+                pts.clone().map(|p| p.0).fold(f32::MIN, f32::max) + t,
+            );
+            let (y0, y1) = (
+                pts.clone().map(|p| p.1).fold(f32::MAX, f32::min) - t,
+                pts.map(|p| p.1).fold(f32::MIN, f32::max) + t,
+            );
+            self.paint(dark, None, |u, v| {
+                (x0..x1).contains(&u)
+                    && (y0..y1).contains(&v)
+                    && segs.iter().any(|&((ax, ay), (bx, by))| {
+                        let (dx, dy) = (bx - ax, by - ay);
+                        let s = (((u - ax) * dx + (v - ay) * dy) / (dx * dx + dy * dy).max(1e-6))
+                            .clamp(0.0, 1.0);
+                        let (px, py) = (ax + s * dx - u, ay + s * dy - v);
+                        px * px + py * py <= t * t / 4.0
+                    })
+            });
+        }
+
+        /// Faint mirrored print of the front shining through: rows of letters over the page.
+        fn shine_through(&mut self, w: f32, h: f32) {
+            let rows = ((h - 40.0) / 5.5) as usize;
+            for row in 0..rows {
+                let letters = ((w - 30.0) / 2.1) as usize;
+                self.text(15.0, 20.0 + row as f32 * 5.5, 2.6, letters, 45, None);
             }
         }
 
@@ -852,6 +1259,148 @@ mod tests {
             .map(|p| p.0.map(f32::from))
             .collect();
         paper_gains(&colour)
+    }
+
+    /// Points on an arc around (cx, cy) with radius r from angle a0 to a1 (degrees, y down).
+    fn arc(cx: f32, cy: f32, r: f32, a0: f32, a1: f32) -> Vec<(f32, f32)> {
+        (0..=16)
+            .map(|k| {
+                let a = (a0 + (a1 - a0) * k as f32 / 16.0).to_radians();
+                (cx + r * a.cos(), cy + r * a.sin())
+            })
+            .collect()
+    }
+
+    /// The word "Test" written by hand, in letter units (1 tall, about 2.3 long).
+    fn test_word() -> Vec<Vec<(f32, f32)>> {
+        let mut e = vec![(0.85, 0.65), (1.36, 0.65)];
+        e.extend(arc(1.1, 0.65, 0.26, 0.0, -300.0));
+        vec![
+            vec![(0.0, 0.02), (0.7, 0.0)],
+            vec![(0.35, 0.0), (0.37, 1.0)],
+            e,
+            arc(1.72, 0.52, 0.16, -20.0, -270.0),
+            arc(1.72, 0.84, 0.16, -90.0, 160.0),
+            vec![(2.1, 0.15), (2.1, 0.92), (2.25, 1.0)],
+            vec![(1.95, 0.45), (2.3, 0.44)],
+        ]
+    }
+
+    /// An A4 back as in a filed letter: folded twice, the front's print shining through faintly.
+    fn letter_back(dpi: u16) -> Scan {
+        let mut s = a4_back(dpi);
+        s.shine_through(210.0, 297.0);
+        s
+    }
+
+    /// Light grey pencil on white paper: grey values 170 and 150.
+    const PENCIL: [u8; 2] = [77, 98];
+
+    #[test]
+    fn a_pencil_word_on_a_folded_back_with_shine_through_is_not_blank() {
+        assert!(
+            letter_back(300).ink().is_blank(),
+            "{:?}",
+            letter_back(300).ink()
+        );
+        for dpi in [150, 300] {
+            for dark in PENCIL {
+                // "Test" written diagonally across the middle, letters 15 mm tall, 0.25 mm strokes
+                let mut s = letter_back(dpi);
+                s.hand((70.0, 160.0), 15.0, -35.0, &test_word(), 0.25, dark);
+                let i = s.ink();
+                assert!(!i.is_blank(), "{dpi} dpi, diagonal, {dark}: {i:?}");
+                // the same word small and level, 6 mm tall, 0.3 mm strokes
+                let mut s = letter_back(dpi);
+                s.hand((90.0, 120.0), 6.0, 0.0, &test_word(), 0.3, dark);
+                let i = s.ink();
+                assert!(!i.is_blank(), "{dpi} dpi, level, {dark}: {i:?}");
+                // written across a fold line: the word is still seen, the fold is not
+                let mut s = letter_back(dpi);
+                s.hand((80.0, 95.0), 8.0, -10.0, &test_word(), 0.3, dark);
+                let i = s.ink();
+                assert!(!i.is_blank(), "{dpi} dpi, across the fold, {dark}: {i:?}");
+                assert!(i.content < 60.0, "the fold does not count: {i:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_single_short_pencil_tick_is_blank() {
+        // a tick of 2.5 mm says too little to tell it from a speck or a piece of a crease, and
+        // covers far less than MAX_INK_MM2 anyway: the back stays blank
+        for dark in PENCIL {
+            let mut s = letter_back(300);
+            s.hand(
+                (100.0, 150.0),
+                1.0,
+                0.0,
+                &[vec![(0.0, 1.0), (0.8, 2.0), (2.5, 0.0)]],
+                0.3,
+                dark,
+            );
+            let i = s.ink();
+            assert!(i.is_blank(), "{dark}: {i:?}");
+        }
+    }
+
+    #[test]
+    fn a_pencil_signature_is_not_blank() {
+        // overlapping loops in one stroke, then a line under them
+        let loops: Vec<(f32, f32)> = (0..=160)
+            .map(|k| {
+                let s = k as f32 * 8.0 * std::f32::consts::PI / 160.0;
+                (1.2 * s - 3.0 * s.sin(), -3.0 * s.cos())
+            })
+            .collect();
+        for dpi in [150, 300] {
+            for dark in PENCIL {
+                let mut s = letter_back(dpi);
+                s.hand(
+                    (70.0, 230.0),
+                    1.0,
+                    -8.0,
+                    &[loops.clone(), vec![(-2.0, 5.0), (32.0, 4.0)]],
+                    0.25,
+                    dark,
+                );
+                let i = s.ink();
+                assert!(!i.is_blank(), "{dpi} dpi, {dark}: {i:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn crossing_and_branching_creases_are_blank() {
+        // a sheet crumpled hard: creases crossing each other and meeting in a fork
+        let mut s = letter_back(300);
+        s.line((30.0, 40.0), (150.0, 130.0), 0.3, 95);
+        s.line((40.0, 125.0), (160.0, 45.0), 0.3, 95);
+        s.line((120.0, 200.0), (150.0, 230.0), 0.25, 90);
+        s.line((150.0, 230.0), (185.0, 228.0), 0.25, 90);
+        s.line((150.0, 230.0), (140.0, 270.0), 0.25, 90);
+        s.line((60.0, 220.0), (75.0, 226.0), 0.2, 85);
+        s.line((66.0, 216.0), (70.0, 232.0), 0.2, 85);
+        let i = s.ink();
+        assert!(i.is_blank(), "{i:?}");
+        // twenty creases of 5-30 mm running every way, some crossing
+        for seed in 0..3u32 {
+            let mut s = a4_back(150);
+            let mut r = seed.wrapping_mul(2_654_435_761).wrapping_add(20);
+            let mut rnd = || {
+                r = r.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                ((r >> 8) & 0xffff) as f32 / 65535.0
+            };
+            for _ in 0..20 {
+                let (x, y) = (15.0 + rnd() * 180.0, 15.0 + rnd() * 267.0);
+                let a = rnd() * std::f32::consts::PI;
+                let l = 5.0 + rnd() * 25.0;
+                let (t, dark) = (0.15 + rnd() * 0.15, (85.0 + rnd() * 30.0) as u8);
+                s.line((x, y), (x + l * a.cos(), y + l * a.sin()), t, dark);
+            }
+            let i = s.ink();
+            assert!(i.is_blank(), "seed {seed}: {i:?}");
+        }
     }
 
     #[test]

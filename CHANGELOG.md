@@ -47,6 +47,11 @@ installer for Windows and packages for Linux. Added since the first internal bui
   letters' holes near an edge, and short bars printed right at the paper's edge for the mailing
   machine, no longer make an empty back side count as content. Text, page numbers, signatures
   and pencil notes next to the holes still do.
+- Blank page removal keeps back sides with a note in pencil or light ballpoint: a word written
+  in light grey, thin strokes was taken for creases and the page left out. Strokes close together
+  that bend and run in several directions, or that run in different directions with one as dark
+  as print, now count as writing; creases, fold lines, paper edges and shine-through still do not.
+  A single short tick alone still leaves a page blank.
 - Pages are ready much sooner after a scan: each page is cut, checked and turned as soon as its
   sheet has been read, several pages side by side, while the scanner feeds the next sheet (32
   made-up pages at 300 dpi: about 2 s instead of 11 s; with sheets fed at the iX1600's pace the
