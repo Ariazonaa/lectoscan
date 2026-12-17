@@ -558,11 +558,23 @@ fn protect_values(r: &mut Redactor, key: Option<&str>, v: &serde_json::Value) {
     }
 }
 
+/// Whether `name` (from the environment or the home folder's name) is worth blanking as the
+/// user's name. Short names and words that are path parts in their own right (`/home`, `/root`,
+/// the Windows users folder, CI homes) are not: blanking "home" everywhere would break the path
+/// redaction.
+fn worth_protecting_as_user(name: &str) -> bool {
+    const PATH_WORDS: [&str; 6] = ["home", "root", "users", "user", "runner", "github"];
+    name.chars().count() >= 2 && !PATH_WORDS.contains(&name.to_ascii_lowercase().as_str())
+}
+
 /// The user's and the computer's names and the home folder.
 fn protect_environment(r: &mut Redactor) {
     for var in ["USERNAME", "USER", "LOGNAME"] {
         if let Some(name) = std::env::var_os(var) {
-            r.protect(Secret::User, &name.to_string_lossy());
+            let name = name.to_string_lossy();
+            if worth_protecting_as_user(&name) {
+                r.protect(Secret::User, &name);
+            }
         }
     }
     for var in ["COMPUTERNAME", "HOSTNAME"] {
@@ -571,7 +583,9 @@ fn protect_environment(r: &mut Redactor) {
         }
     }
     if let Some(home) = dirs::home_dir() {
-        if let Some(name) = home.file_name() {
+        if let Some(name) = home.file_name()
+            && worth_protecting_as_user(&name.to_string_lossy())
+        {
             r.protect(Secret::User, &name.to_string_lossy());
         }
         r.protect_path(&home);
@@ -803,4 +817,23 @@ pub(crate) fn report(
     // the lines were redacted when written; redacting again only catches values registered later
     out.push_str(&log.redact(&log.text()));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn path_words_are_no_user_names() {
+        // in a container HOME can be /github/home or /root: "home" must not be blanked
+        // everywhere, or paths like /home/erika/... are no longer recognised as paths
+        for w in [
+            "home", "Home", "root", "users", "user", "runner", "github", "", "a",
+        ] {
+            assert!(!worth_protecting_as_user(w), "{w:?}");
+        }
+        for w in ["erika", "Erika Musterfrau", "windoof", "jo"] {
+            assert!(worth_protecting_as_user(w), "{w:?}");
+        }
+    }
 }
