@@ -1,8 +1,8 @@
 //! Text recognition: the words on a page and where they stand.
 //!
-//! Used for the PDF's invisible text layer ([`read_text`]) and, words only, for finding which way
-//! up a page is ([`crate::orient`]). Windows uses its built-in OCR (the user's profile
-//! languages). Other systems use the `tesseract` program if it is installed; without it there is
+//! Used for the PDF's invisible text layer ([`read_text`]), for the file name from the first page
+//! ([`crate::fields`]) and for finding which way up a page is ([`crate::orient`]). Windows uses
+//! its built-in OCR (the user's profile languages). Other systems use the `tesseract` program if it is installed; without it there is
 //! no text recognition and callers carry on without text.
 
 use image::{GrayImage, imageops};
@@ -47,6 +47,29 @@ pub struct TextLine {
 pub fn read_text(jpeg: &[u8], rotate: u16, dpi: u16) -> Result<Option<Vec<TextLine>>, OcrError> {
     let img = decode(jpeg)?;
     backend::lines(&turned(&img, rotate), dpi)
+}
+
+/// Like [`read_text`] on the page scaled down to at most `max_side` pixels on its longer side:
+/// quicker, and enough for print of normal size. The boxes are in pixels of that smaller page.
+pub fn read_text_scaled(
+    jpeg: &[u8],
+    rotate: u16,
+    dpi: u16,
+    max_side: u32,
+) -> Result<Option<Vec<TextLine>>, OcrError> {
+    lines_scaled(decode(jpeg)?, rotate, dpi, max_side)
+}
+
+/// The lines of `img` turned by `rotate`, read at most `max_side` pixels large.
+pub(crate) fn lines_scaled(
+    img: GrayImage,
+    rotate: u16,
+    dpi: u16,
+    max_side: u32,
+) -> Result<Option<Vec<TextLine>>, OcrError> {
+    let long = img.width().max(img.height());
+    let small = shrink(img, max_side);
+    backend::lines(&turned(&small, rotate), scaled_dpi(dpi, long, max_side))
 }
 
 /// The resolution of a page of `dpi` scaled from `from` to `to` pixels on its longer side
@@ -174,22 +197,34 @@ pub(crate) mod backend {
         Ok(None)
     }
 
-    /// The words in each view, one view after the other; `None` if no OCR language is installed.
-    /// Windows OCR takes no resolution.
-    pub fn words_in(views: &[GrayImage], _dpi: u16) -> Result<Option<Vec<Vec<String>>>, OcrError> {
+    /// The lines in each view with every word and its box, one view after the other; `None` if
+    /// no OCR language is installed. Windows OCR takes no resolution.
+    pub fn words_in(
+        views: &[GrayImage],
+        _dpi: u16,
+    ) -> Result<Option<Vec<Vec<TextLine>>>, OcrError> {
         let Some(engine) = engine() else {
             return Ok(None);
         };
         let mut out = Vec::with_capacity(views.len());
         for view in views {
             let result = recognize(&engine, view)?;
-            let mut words = Vec::new();
+            let mut lines = Vec::new();
             for line in result.Lines().map_err(err)? {
+                let mut words = Vec::new();
                 for word in line.Words().map_err(err)? {
-                    words.push(word.Text().map_err(err)?.to_string());
+                    let r = word.BoundingRect().map_err(err)?;
+                    words.push(TextWord {
+                        text: word.Text().map_err(err)?.to_string(),
+                        left: r.X,
+                        top: r.Y,
+                        width: r.Width,
+                        height: r.Height,
+                    });
                 }
+                lines.push(TextLine { words });
             }
-            out.push(words);
+            out.push(lines);
         }
         Ok(Some(out))
     }
@@ -490,16 +525,16 @@ pub(crate) mod backend {
         (conf >= MIN_ORIENT_CONF && matches!(turn, 0 | 90 | 180 | 270)).then_some(turn)
     }
 
-    /// The words in each view, read side by side (one Tesseract per processor core); `None` if
-    /// Tesseract or a language for it is not installed.
-    pub fn words_in(views: &[GrayImage], dpi: u16) -> Result<Option<Vec<Vec<String>>>, OcrError> {
+    /// The lines in each view with their words and boxes, read side by side (one Tesseract per
+    /// processor core); `None` if Tesseract or a language for it is not installed.
+    pub fn words_in(views: &[GrayImage], dpi: u16) -> Result<Option<Vec<Vec<TextLine>>>, OcrError> {
         let Some(langs) = tesseract().and_then(|t| t.langs.as_deref()) else {
             return Ok(None);
         };
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
         let mut out = Vec::with_capacity(views.len());
         for batch in views.chunks(cores) {
-            let read: Vec<Result<Vec<String>, OcrError>> = std::thread::scope(|s| {
+            let read: Vec<Result<Vec<TextLine>, OcrError>> = std::thread::scope(|s| {
                 let jobs: Vec<_> = batch
                     .iter()
                     .map(|view| s.spawn(move || words(view, dpi, langs)))
@@ -518,16 +553,13 @@ pub(crate) mod backend {
         Ok(Some(out))
     }
 
-    /// The words Tesseract reads in `img` as one block of lines.
-    fn words(img: &GrayImage, dpi: u16, langs: &str) -> Result<Vec<String>, OcrError> {
+    /// The lines Tesseract reads in `img` as one block of lines (columns side by side end up in
+    /// one line).
+    fn words(img: &GrayImage, dpi: u16, langs: &str) -> Result<Vec<TextLine>, OcrError> {
         // `--psm 6`: the automatic layout would also read sideways text by turning it.
         let out = run(img, dpi, &["-l", langs, "--psm", "6", "tsv"])?
             .ok_or_else(|| OcrError::Ocr("Tesseract stopped".into()))?;
-        Ok(parse_tsv(&out, MIN_WORD_CONF)
-            .into_iter()
-            .flat_map(|l| l.words)
-            .map(|w| w.text)
-            .collect())
+        Ok(parse_tsv(&out, MIN_WORD_CONF))
     }
 
     /// The lines in `img` with their word boxes (automatic layout: columns and blocks are kept

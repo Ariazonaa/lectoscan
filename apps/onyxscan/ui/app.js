@@ -82,7 +82,8 @@ function errText(e) { return typeof e === 'string' ? e : (e && e.message) || Str
 
 async function refreshName(force) {
   if (force || !ui.nameTouched || !$('name').value.trim()) {
-    $('name').value = await invoke('suggested_name');
+    // the pages in their order: the name may take text from the scan's first page
+    $('name').value = await invoke('suggested_name', { pages: ui.pages.map((p) => p.id) });
     ui.nameTouched = false;
   }
 }
@@ -475,13 +476,22 @@ function note(text, bad) {
   if (!bad) note.t = setTimeout(() => { n.textContent = ''; }, 2500);
 }
 
-// the file name a pattern gives now; the German and English placeholder names both work
+// the file name a pattern gives now; the German and English placeholder names both work. The
+// placeholders filled from the document's text show made-up example values.
 function example(pattern, ext) {
   const d = new Date();
   const pad = (x) => String(x).padStart(2, '0');
   const date = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const time = `${pad(d.getHours())}-${pad(d.getMinutes())}`;
-  return (pattern || '')
+  const doc = [
+    [['{docdate}', '{dokdatum}'], date],
+    [['{sender}', '{absender}'], T('pattern.example_sender')],
+    [['{type}', '{typ}'], T('pattern.example_type')],
+    [['{subject}', '{betreff}'], T('pattern.example_subject')],
+  ];
+  let name = pattern || '';
+  for (const [tags, value] of doc) for (const tag of tags) name = name.replaceAll(tag, value);
+  return name
     .replaceAll('{datum}', date).replaceAll('{date}', date)
     .replaceAll('{zeit}', time).replaceAll('{time}', time)
     .replaceAll('{nr}', '1') + '.' + (ext || 'pdf');
@@ -493,6 +503,18 @@ function patternHint() {
   return T('settings.files.pattern_hint', {
     date: name(T('pattern.date')), time: name(T('pattern.time')), nr: name(T('pattern.nr')),
   });
+}
+
+// the placeholders filled from the document's text, one line each with what it gives
+function docPatternHint() {
+  const tag = (word) => '{' + word + '}';
+  return [
+    T('pattern.doc_hint'),
+    T('pattern.docdate_hint', { tag: tag(T('pattern.docdate')) }),
+    T('pattern.sender_hint', { tag: tag(T('pattern.sender')), example: T('pattern.example_sender') }),
+    T('pattern.type_hint', { tag: tag(T('pattern.type')), example: T('pattern.example_type') }),
+    T('pattern.subject_hint', { tag: tag(T('pattern.subject')), example: T('pattern.example_subject') }),
+  ].join('\n');
 }
 
 function updateBusyText(u) {
@@ -717,6 +739,7 @@ function renderEditor() {
   const jpeg = p.format === 'jpeg';
   $('peExample').textContent = T('settings.files.pattern_example', { name: example($('pePattern').value, jpeg ? 'jpg' : 'pdf') });
   $('peHint').textContent = patternHint();
+  $('peDocHint').textContent = docPatternHint();
   // the scanner's own steps only: the slider snaps to them
   const step = DPI_STEPS.indexOf(p.dpi);
   $('peDpi').value = String(step < 0 ? 2 : step);

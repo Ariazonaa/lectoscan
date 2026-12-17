@@ -55,7 +55,8 @@ pub struct Profile {
     pub name: String,
     /// Folder the files go to.
     pub folder: PathBuf,
-    /// File name pattern with `{datum}`, `{zeit}`, `{nr}`.
+    /// File name pattern with `{datum}`, `{zeit}`, `{nr}` and the document's `{docdate}`,
+    /// `{sender}`, `{type}`, `{subject}` (see [`crate::files::with_doc_parts`]).
     pub name_pattern: String,
     /// Resolution: 150, 200, 300 or 600.
     pub dpi: u16,

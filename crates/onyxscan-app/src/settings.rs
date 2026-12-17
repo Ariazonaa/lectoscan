@@ -56,7 +56,8 @@ impl Language {
 pub struct Settings {
     /// Default folder for PDFs.
     pub folder: PathBuf,
-    /// File name pattern with `{datum}` (or `{date}`), `{zeit}` (or `{time}`), `{nr}`.
+    /// File name pattern with `{datum}` (or `{date}`), `{zeit}` (or `{time}`), `{nr}` and the
+    /// document's `{docdate}`, `{sender}`, `{type}`, `{subject}`.
     pub name_pattern: String,
     /// Behaviour of the panel's Scan button.
     pub after_button: AfterButton,

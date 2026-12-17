@@ -5,6 +5,11 @@ release notes, which the app also shows in its update note.
 
 ## Unreleased
 
+- **File names from the document**: new placeholders for a profile's file name take the text of the
+  first page, read on your PC: `{docdate}` (the letter or invoice date, else the scan date),
+  `{sender}` (such as "Musterwerke GmbH"), `{type}` (Rechnung, Kontoauszug, Bescheid …) and
+  `{subject}` (the subject line). In German `{dokdatum}`, `{absender}`, `{typ}`, `{betreff}`. What
+  is not found drops out of the name cleanly; your existing patterns stay as they are.
 - README and website: a short demo animation, from the Scan button on the scanner to a searchable
   PDF.
 

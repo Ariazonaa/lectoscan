@@ -10,13 +10,13 @@
 
 use image::GrayImage;
 
-use crate::ocr::{backend, decode, scaled_dpi, shrink, turned};
+use crate::ocr::{TextLine, backend, decode, lines_scaled, scaled_dpi, shrink, turned};
 
 /// Why a page could not be read (the same as for the text layer).
 pub use crate::ocr::OcrError as OrientError;
 
 /// Longest side handed to the OCR: enough for print at 150 dpi, quick to read.
-const MAX_SIDE: u32 = 1800;
+pub const MAX_SIDE: u32 = 1800;
 /// The winner needs at least this many characters in plausible words…
 const MIN_SCORE: usize = 12;
 /// …and this many times the score of the runner-up…
@@ -33,19 +33,61 @@ const TURNS: [u16; 4] = [0, 90, 180, 270];
 /// (no text, unclear result, or no text recognition on this system). `dpi` is the page's
 /// resolution (0: unknown).
 pub fn upright_rotation(jpeg: &[u8], dpi: u16) -> Result<Option<u16>, OrientError> {
+    upright_reading(jpeg, dpi, false).map(|r| r.turn)
+}
+
+/// The turn a page needs and, where the reading gave them, its lines.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Reading {
+    /// As [`upright_rotation`] returns it.
+    pub turn: Option<u16>,
+    /// The lines of the page turned by `turn` (as scanned when that is unclear), with boxes in
+    /// pixels of the page scaled to at most [`MAX_SIDE`]; `None` without text recognition.
+    pub lines: Option<Vec<TextLine>>,
+}
+
+/// Like [`upright_rotation`], keeping the lines read in the winning turn: the text of the page
+/// comes without a second reading. When the turn is known without reading the page
+/// (Tesseract's own orientation detection), the page is read once more only with `text`.
+pub fn upright_reading(jpeg: &[u8], dpi: u16, text: bool) -> Result<Reading, OrientError> {
     let img = decode(jpeg)?;
     // Before shrinking: Tesseract's detection misjudges small print at 1800 px.
     if let Some(turn) = backend::orientation(&img, dpi)? {
-        return Ok(Some(turn));
+        let lines = if text {
+            lines_scaled(img, turn, dpi, MAX_SIDE)?
+        } else {
+            None
+        };
+        return Ok(Reading {
+            turn: Some(turn),
+            lines,
+        });
     }
     let long = img.width().max(img.height());
     let img = shrink(img, MAX_SIDE);
     let dpi = scaled_dpi(dpi, long, MAX_SIDE);
     let views: Vec<GrayImage> = TURNS.iter().map(|turn| turned(&img, *turn)).collect();
     let Some(read) = backend::words_in(&views, dpi)? else {
-        return Ok(None);
+        return Ok(Reading::default());
     };
-    Ok(decide(&read))
+    let words: Vec<Vec<String>> = read
+        .iter()
+        .map(|lines| {
+            lines
+                .iter()
+                .flat_map(|l| l.words.iter().map(|w| w.text.clone()))
+                .collect()
+        })
+        .collect();
+    let turn = decide(&words);
+    let shown = TURNS
+        .iter()
+        .position(|t| *t == turn.unwrap_or(0))
+        .unwrap_or(0);
+    Ok(Reading {
+        turn,
+        lines: read.into_iter().nth(shown),
+    })
 }
 
 /// The turn whose reading (`read`, one list of words per turn in [`TURNS`]) is clearly the best,

@@ -2,6 +2,7 @@
 
 pub mod blank;
 pub mod crop;
+pub mod fields;
 pub mod ocr;
 pub mod orient;
 pub mod page;

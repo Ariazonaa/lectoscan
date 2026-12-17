@@ -242,7 +242,7 @@ async fn jpeg_profiles_save_one_file_per_page_in_order() {
     s.name_pattern = "Fotos_{nr}".into();
     core.set_settings(s).unwrap();
     std::fs::write(out.join("Fotos_1.jpg"), b"x").unwrap();
-    assert_eq!(core.suggested_name(), "Fotos_2");
+    assert_eq!(core.suggested_name(&[]), "Fotos_2");
 
     // back to PDF: one file
     set_format(&core, Format::Pdf);
@@ -267,7 +267,7 @@ async fn jpeg_pages_take_the_next_free_numbers_of_the_pattern() {
 
     // number 2 is taken already: the pages take 1, 3 and 4, nothing is overwritten
     let out = dir.join("out");
-    let name = core.suggested_name();
+    let name = core.suggested_name(&[]);
     let stem = name
         .strip_suffix("_1")
         .expect("the pattern starts at 1")
@@ -294,11 +294,11 @@ async fn jpeg_pages_take_the_next_free_numbers_of_the_pattern() {
         core.page_jpeg(id[2]).unwrap()
     );
     assert!(!out.join(format!("{stem}_1_01.jpg")).exists());
-    assert_eq!(core.suggested_name(), format!("{stem}_5"));
+    assert_eq!(core.suggested_name(&[]), format!("{stem}_5"));
 
     // one page: one file with the plain name
     let one = core
-        .save_pdf(&[(id[3], 0)], Some(&core.suggested_name()))
+        .save_pdf(&[(id[3], 0)], Some(&core.suggested_name(&[])))
         .await
         .unwrap();
     assert_eq!(one, out.join(format!("{stem}_5.jpg")));
@@ -500,7 +500,7 @@ async fn a_scan_bound_to_a_profile_saves_with_it_after_switching() {
     assert!(!gone);
     assert_eq!(p.id, a);
     assert!(p.drop_blank);
-    assert_eq!(core.suggested_name_for(&p), "Alpha 1");
+    assert_eq!(core.suggested_name_for(&p, &[]), "Alpha 1");
     let order: Vec<(u64, u16)> = r.pages.iter().map(|p| (p.id, 0)).collect();
     let path = core.save_as(&order, None, &p).await.unwrap();
     assert_eq!(path, dir.join("a").join("Alpha 1.pdf"));

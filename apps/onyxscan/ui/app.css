@@ -111,6 +111,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .folder { min-width: 0; display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 6px 0 14px; border: 1px solid var(--field); border-radius: 14px; }
 .folder span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hint { font-size: 13px; color: var(--dim); }
+.hint.lines { white-space: pre-line; }
 .ocrlang { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
 .cmd { display: block; padding: 10px 12px; border: 1px solid var(--field); border-radius: 12px; background: #000000; color: var(--text); font-family: 'Cascadia Mono', Consolas, monospace; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 select.input { padding: 0 12px; appearance: auto; }

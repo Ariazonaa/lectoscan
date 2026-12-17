@@ -7,18 +7,176 @@ use std::path::{Path, PathBuf};
 /// from 1 for which no `<name>.pdf` exists in `dir` yet. Characters Windows does not allow become
 /// `_`; an empty result becomes `Scan`. `now` is (year, month, day, hour, minute).
 pub fn file_name(pattern: &str, now: (i32, u8, u8, u8, u8), dir: &Path) -> String {
-    file_name_with(pattern, now, |name| {
+    file_name_with(pattern, now, &DocParts::default(), |name| {
         dir.join(format!("{name}.pdf")).exists()
     })
 }
 
-/// Like [`file_name`], with `taken` telling whether a name is in use already (`{nr}` counts on
+/// What a document says about itself, ready for its file name (see
+/// [`onyxscan_doc::fields`]): the kind already in the user's language.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DocParts {
+    /// The document's own date.
+    pub date: Option<(i32, u8, u8)>,
+    /// The sender.
+    pub sender: Option<String>,
+    /// The kind of document ("Rechnung").
+    pub doc_type: Option<String>,
+    /// The subject line.
+    pub subject: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DocTag {
+    Date,
+    Sender,
+    Type,
+    Subject,
+}
+
+/// The placeholders filled from the document, German and English names.
+const DOC_TAGS: [(&str, DocTag); 8] = [
+    ("{docdate}", DocTag::Date),
+    ("{dokdatum}", DocTag::Date),
+    ("{sender}", DocTag::Sender),
+    ("{absender}", DocTag::Sender),
+    ("{type}", DocTag::Type),
+    ("{typ}", DocTag::Type),
+    ("{subject}", DocTag::Subject),
+    ("{betreff}", DocTag::Subject),
+];
+
+/// The placeholders of the scan itself.
+const SCAN_TAGS: [&str; 5] = ["{datum}", "{date}", "{zeit}", "{time}", "{nr}"];
+
+/// Whether `pattern` has a placeholder filled from the document's text (`{docdate}`,
+/// `{sender}`, `{type}`, `{subject}` or their German names).
+pub fn uses_doc_parts(pattern: &str) -> bool {
+    DOC_TAGS.iter().any(|(tag, _)| pattern.contains(tag))
+}
+
+/// Characters that separate the parts of a name: one of them is dropped with a missing part.
+fn is_separator(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '_' | '-' | '–' | '—' | '.' | ',' | ';' | '·' | '+')
+}
+
+/// A value from the document fit for a file name: slashes become `-`, characters Windows does
+/// not allow and braces (no placeholder can sneak in) become spaces, spaces collapse; `None`
+/// when nothing is left.
+fn name_part(value: &str) -> Option<String> {
+    let mapped: String = value
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' => '-',
+            '<' | '>' | ':' | '"' | '|' | '?' | '*' | '{' | '}' => ' ',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .collect();
+    let joined = mapped.split_whitespace().collect::<Vec<_>>().join(" ");
+    let part = joined.trim_matches(|c: char| is_separator(c) && c != '.');
+    let part = part.trim_end_matches(|c: char| is_separator(c));
+    (!part.is_empty()).then(|| part.to_owned())
+}
+
+/// `pattern` with the document's placeholders filled from `doc`. `{docdate}` without a date
+/// found becomes `{date}` (the scan date). A missing part is left out together with one of the
+/// separators around it (`{date}_{sender}_{nr}` without a sender gives `{date}_{nr}`, never
+/// `__`); empty brackets go too. A pattern whose parts are all missing and that has nothing
+/// else in it behaves like `{date}`. The scan's own placeholders stay for [`file_name_with`].
+pub fn with_doc_parts(pattern: &str, doc: &DocParts) -> String {
+    if !uses_doc_parts(pattern) {
+        return pattern.to_owned();
+    }
+    let value = |tag: DocTag| -> Option<String> {
+        match tag {
+            DocTag::Date => Some(match doc.date {
+                Some((y, m, d)) => format!("{y:04}-{m:02}-{d:02}"),
+                None => "{date}".to_owned(),
+            }),
+            DocTag::Sender => doc.sender.as_deref().and_then(name_part),
+            DocTag::Type => doc.doc_type.as_deref().and_then(name_part),
+            DocTag::Subject => doc.subject.as_deref().and_then(name_part),
+        }
+    };
+    let mut out = String::new();
+    // a part was left out right before what comes next
+    let mut dropped = false;
+    let push = |out: &mut String, text: &str, dropped: &mut bool| {
+        let mut text = text;
+        if *dropped {
+            let lead = text.len() - text.trim_start_matches(is_separator).len();
+            let trail = out.len() - out.trim_end_matches(is_separator).len();
+            if out.trim_end_matches(is_separator).is_empty() {
+                out.clear();
+                text = &text[lead..];
+            } else if lead > 0 && trail > 0 {
+                text = &text[lead..];
+            }
+            *dropped = false;
+        }
+        out.push_str(text);
+    };
+    let mut rest = pattern;
+    while !rest.is_empty() {
+        let next = DOC_TAGS
+            .iter()
+            .filter_map(|(tag, kind)| rest.find(tag).map(|at| (at, *tag, *kind)))
+            .min_by_key(|(at, _, _)| *at);
+        let Some((at, tag, kind)) = next else {
+            push(&mut out, rest, &mut dropped);
+            break;
+        };
+        if at > 0 {
+            push(&mut out, &rest[..at], &mut dropped);
+        }
+        match value(kind) {
+            Some(v) => push(&mut out, &v, &mut dropped),
+            None => dropped = true,
+        }
+        rest = &rest[at + tag.len()..];
+    }
+    if dropped {
+        let kept = out.trim_end_matches(is_separator).len();
+        out.truncate(kept);
+    }
+    for empty in ["()", "[]", "( )", "[ ]"] {
+        while let Some(at) = out.find(empty) {
+            out.replace_range(at..at + empty.len(), "");
+            // the space before the brackets would now stand doubled or at the end
+            if out[..at].ends_with(' ') && (out[at..].starts_with(' ') || at == out.len()) {
+                out.remove(at - 1);
+            }
+        }
+    }
+    let bare = SCAN_TAGS
+        .iter()
+        .fold(out.clone(), |s, tag| s.replace(tag, ""));
+    let dated = ["{datum}", "{date}", "{zeit}", "{time}"]
+        .iter()
+        .any(|t| out.contains(t));
+    if !dated && !bare.chars().any(char::is_alphanumeric) {
+        let rest = out.trim_matches(is_separator);
+        return if rest.is_empty() {
+            "{date}".to_owned()
+        } else {
+            format!("{{date}} {rest}")
+        };
+    }
+    out
+}
+
+/// Like [`file_name`], with `doc` for the placeholders filled from the document (see
+/// [`with_doc_parts`]) and `taken` telling whether a name is in use already (`{nr}` counts on
 /// past it): for JPEG files, whose names differ from the PDF's.
 pub fn file_name_with(
     pattern: &str,
     now: (i32, u8, u8, u8, u8),
+    doc: &DocParts,
     taken: impl Fn(&str) -> bool,
 ) -> String {
+    let pattern = with_doc_parts(pattern, doc);
+    let pattern = pattern.as_str();
     let (y, mo, d, h, mi) = now;
     let date = format!("{y:04}-{mo:02}-{d:02}");
     let time = format!("{h:02}-{mi:02}");
@@ -408,6 +566,117 @@ mod tests {
             "2026-12-13 Scan 2"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn invoice() -> DocParts {
+        DocParts {
+            date: Some((2026, 12, 8)),
+            sender: Some("Musterwerke GmbH".into()),
+            doc_type: Some("Rechnung".into()),
+            subject: Some("Rechnung Nr. RE-2026-0417".into()),
+        }
+    }
+
+    const NOW: (i32, u8, u8, u8, u8) = (2026, 12, 13, 9, 5);
+
+    fn named(pattern: &str, doc: &DocParts) -> String {
+        file_name_with(pattern, NOW, doc, |_| false)
+    }
+
+    #[test]
+    fn the_documents_own_text_fills_its_placeholders() {
+        let doc = invoice();
+        assert_eq!(
+            named("{docdate} {sender} {type} {subject}", &doc),
+            "2026-12-08 Musterwerke GmbH Rechnung Rechnung Nr. RE-2026-0417"
+        );
+        // the German names work the same, next to the scan's own placeholders
+        assert_eq!(
+            named("{dokdatum}_{absender}_{typ}_{nr}", &doc),
+            "2026-12-08_Musterwerke GmbH_Rechnung_1"
+        );
+        assert_eq!(
+            named("{betreff} (gescannt {datum})", &doc),
+            "Rechnung Nr. RE-2026-0417 (gescannt 2026-12-13)"
+        );
+        // patterns without them stay as they were
+        assert_eq!(named("{datum} Scan {nr}", &doc), "2026-12-13 Scan 1");
+        assert!(uses_doc_parts("{datum} {absender}"));
+        assert!(!uses_doc_parts("{datum} Scan {nr}"));
+    }
+
+    #[test]
+    fn missing_parts_drop_out_cleanly() {
+        let mut doc = invoice();
+        doc.sender = None;
+        assert_eq!(named("{docdate}_{sender}_{nr}", &doc), "2026-12-08_1");
+        assert_eq!(
+            named("{docdate} - {sender} - {subject}", &doc),
+            "2026-12-08 - Rechnung Nr. RE-2026-0417"
+        );
+        assert_eq!(named("{sender} {type}", &doc), "Rechnung");
+        assert_eq!(named("{type} {sender}", &doc), "Rechnung");
+        assert_eq!(named("{type} ({sender})", &doc), "Rechnung");
+        assert_eq!(
+            named("{type}, {sender}, {docdate}", &doc),
+            "Rechnung, 2026-12-08"
+        );
+        // no date in the document: the scan date
+        doc.date = None;
+        assert_eq!(named("{docdate} {type}", &doc), "2026-12-13 Rechnung");
+        // nothing found at all: like {date}, never an empty name
+        let none = DocParts::default();
+        assert_eq!(named("{sender} {type}", &none), "2026-12-13");
+        assert_eq!(named("{sender}_{subject}", &none), "2026-12-13");
+        assert_eq!(named("{sender} {nr}", &none), "2026-12-13 1");
+        assert_eq!(named("{docdate}", &none), "2026-12-13");
+        assert_eq!(named("Brief {sender}", &none), "Brief");
+        assert_eq!(named("{sender} {time}", &none), "09-05");
+    }
+
+    #[test]
+    fn document_text_is_made_safe_for_a_file_name() {
+        let doc = DocParts {
+            date: None,
+            sender: Some("A/B <Handel> GmbH".into()),
+            doc_type: Some("Rechnung".into()),
+            subject: Some("Abrechnung 12/2026: Strom? {nr} \"neu\"\t.".into()),
+        };
+        assert_eq!(
+            named("{sender} {subject}", &doc),
+            "A-B Handel GmbH Abrechnung 12-2026 Strom nr neu"
+        );
+        // a value that is only marks counts as missing
+        let doc = DocParts {
+            subject: Some(" ** ".into()),
+            ..invoice()
+        };
+        assert_eq!(named("{type}_{subject}", &doc), "Rechnung");
+        // a Windows device name from the document still gets its `_` when written
+        let doc = DocParts {
+            sender: Some("CON".into()),
+            ..DocParts::default()
+        };
+        assert_eq!(named("{sender}", &doc), "CON");
+        let dir = tmp("doc-device");
+        let p = write_new(&dir, &named("{sender}", &doc), "pdf", b"x")
+            .unwrap()
+            .unwrap();
+        assert_eq!(p, dir.join("CON_.pdf"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn numbered_names_from_document_text_count_on() {
+        // JPEG pages each take the next number: the filled pattern reads the name back
+        let doc = invoice();
+        let pattern = with_doc_parts("{docdate} {sender} {nr}", &doc);
+        let name = named("{docdate} {sender} {nr}", &doc);
+        let n = NumberedName::parse(&pattern, &name).unwrap();
+        assert_eq!(n.with(2), "2026-12-08 Musterwerke GmbH 2");
+        let none = with_doc_parts("{sender} {nr}", &DocParts::default());
+        let n = NumberedName::parse(&none, "2026-12-13 4").unwrap();
+        assert_eq!(n.with(5), "2026-12-13 5");
     }
 
     #[test]

@@ -1,0 +1,134 @@
+//! File names from the document's own text, end to end: the made-up test pages (the test page
+//! generator's invoice and till receipt) come through the test scanner, are cut, turned and read
+//! like real scans, and the name comes from what the first page says. Windows only, like the
+//! other tests that need text recognition here (Windows OCR is always there).
+#![cfg(windows)]
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+use onyxscan_app::core::{AppDirs, Core};
+use onyxscan_net::Trigger;
+use onyxscan_net::fake::{FakeHandle, FakeScanner};
+
+/// The text drawing of the test page generator (bundled Go fonts), shared rather than copied.
+#[allow(dead_code)]
+#[path = "../../../tools/onyxscan-cli/examples/test-pages/draw.rs"]
+mod draw;
+/// The made-up scans of `test-pages scans`.
+#[allow(dead_code)]
+#[path = "../../../tools/onyxscan-cli/examples/test-pages/scans.rs"]
+mod scans;
+
+const IDENTITY: &str = r#"{
+  "host_id": "1122334455667788",
+  "host_mac": "020000000001",
+  "host_port": 55265,
+  "json_calls": [
+    {"sub": "0x0410", "request": {"current_user_id": "user-1"}},
+    {"sub": "0x0610", "request": {"prof_id": "prof-1"}}
+  ]
+}"#;
+
+async fn setup(name: &str) -> (Arc<Core>, FakeHandle, PathBuf) {
+    let dir = std::env::temp_dir().join(format!("onyxscan-docname-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("identity.json"), IDENTITY).unwrap();
+    let (ep, h) = FakeScanner::start().await;
+    let core = Arc::new(Core::with_endpoint(AppDirs { base: dir.clone() }, ep));
+    let mut s = core.settings();
+    s.folder = dir.join("out");
+    // the test pages are drawn at 150 dpi
+    s.dpi = 150;
+    core.set_settings(s).unwrap();
+    (core, h, dir)
+}
+
+/// The test pages `p01.jpg` … `p08.jpg` as JPEGs, with their size.
+fn pages() -> Vec<(Vec<u8>, u32, u32)> {
+    let fonts = draw::Fonts::load();
+    scans::pages(&fonts)
+        .into_iter()
+        .map(|(_, img)| {
+            let mut out = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 88)
+                .encode_image(&img)
+                .unwrap();
+            (out, img.width(), img.height())
+        })
+        .collect()
+}
+
+/// Scans one sheet, `front` and `back`; returns the page ids.
+async fn scan_sheet(
+    core: &Core,
+    h: &FakeHandle,
+    front: &(Vec<u8>, u32, u32),
+    back: &(Vec<u8>, u32, u32),
+) -> Vec<u64> {
+    h.pages(1);
+    h.images(vec![front.0.clone(), back.0.clone()], front.1, front.2);
+    core.connect().await;
+    let start = Instant::now();
+    let r = core.scan(Trigger::Pc).await;
+    eprintln!(
+        "scan and preparation: {:.2} s",
+        start.elapsed().as_secs_f64()
+    );
+    assert!(r.error.is_none(), "{:?}", r.error);
+    r.pages.iter().map(|p| p.id).collect()
+}
+
+#[tokio::test]
+async fn the_invoice_is_named_after_its_date_sender_kind_and_subject() {
+    let pages = pages();
+    let (core, h, dir) = setup("invoice").await;
+    let mut s = core.settings();
+    s.name_pattern = "{dokdatum} {absender} {typ} {betreff}".into();
+    core.set_settings(s).unwrap();
+    let ids = scan_sheet(&core, &h, &pages[0], &pages[1]).await;
+    let name = core.suggested_name(&ids);
+    eprintln!("invoice: {name}");
+    assert_eq!(
+        name,
+        "2026-12-08 Musterwerke GmbH Rechnung Rechnung Nr. RE-2026-0417"
+    );
+    // saved without a name typed, the file gets the same one
+    let path = core.save_pdf(&[(ids[0], 0)], None).await.unwrap();
+    assert_eq!(path, dir.join("out").join(format!("{name}.pdf")));
+    // a page without the first one of the scan: nothing from the document, the scan date
+    let other = core.suggested_name(&ids[1..]);
+    assert!(other.starts_with("20"), "{other}");
+    assert_ne!(other, name);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn the_receipt_is_named_after_the_shop_also_without_turning_pages() {
+    let pages = pages();
+    let (core, h, dir) = setup("receipt").await;
+    let mut s = core.settings();
+    s.name_pattern = "{docdate} {sender} {type} {subject}".into();
+    // no orientation: the first page is read for its text alone
+    s.auto_rotate = false;
+    core.set_settings(s).unwrap();
+    let ids = scan_sheet(&core, &h, &pages[4], &pages[5]).await;
+    let name = core.suggested_name(&ids);
+    eprintln!("receipt: {name}");
+    assert_eq!(name, "2026-12-12 Bäckerei Musterkorn Beleg");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn patterns_without_document_text_stay_as_they_were() {
+    let pages = pages();
+    let (core, h, dir) = setup("plain").await;
+    let mut s = core.settings();
+    s.name_pattern = "Scan {nr}".into();
+    core.set_settings(s).unwrap();
+    let ids = scan_sheet(&core, &h, &pages[0], &pages[1]).await;
+    assert_eq!(core.suggested_name(&ids), "Scan 1");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -361,8 +361,10 @@ async fn on_button(app: &AppHandle) {
                     Err(e) => result.error = Some(e),
                 }
             }
+            // from the scan's first page, unless the pages were saved already
+            let ids: Vec<u64> = result.pages.iter().map(|p| p.id).collect();
             let mut view = QuickView {
-                name: core.suggested_name_for(&profile),
+                name: core.suggested_name_for(&profile, &ids),
                 folder: String::new(),
                 profile: String::new(),
                 format: profile.format,
@@ -471,9 +473,11 @@ fn discard(st: State<'_, AppState>, ids: Vec<u64>) {
     st.core.discard(&ids);
 }
 
+/// The file name for the main window's `pages` (in their order), from the active profile's
+/// pattern and, for its document placeholders, the text of the scan's first page.
 #[tauri::command]
-fn suggested_name(st: State<'_, AppState>) -> String {
-    st.core.suggested_name()
+fn suggested_name(st: State<'_, AppState>, pages: Option<Vec<u64>>) -> String {
+    st.core.suggested_name(pages.as_deref().unwrap_or_default())
 }
 
 #[tauri::command]

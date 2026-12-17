@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use onyxscan_doc::fields::{DocType, Fields};
 use onyxscan_doc::{PdfDate, PdfMeta, PdfPage, Protection, TextLine, write_pdf_with};
 use onyxscan_net::{
     Endpoint, Error, Identity, Inquiry, Page, PanelProfile, ScanSettings, Session, Trigger,
@@ -19,7 +20,10 @@ use serde::Serialize;
 
 use crate::backup::{self, BackupFile, BackupInfo, IdentityPlan, ImportOutcome, ScannerEntry};
 use crate::diag::{self, Environment, Log, folder_name};
-use crate::files::{NumberedName, file_name_with, numbered_stems, write_new, write_unique};
+use crate::files::{
+    DocParts, NumberedName, file_name_with, numbered_stems, uses_doc_parts, with_doc_parts,
+    write_new, write_unique,
+};
 use crate::i18n::{self, Lang, t, tf};
 use crate::messages::net_error;
 use crate::panel;
@@ -191,6 +195,8 @@ struct StoredPage {
     width: u32,
     height: u32,
     dpi: u16,
+    /// What the first page of its scan says about the document, for the file name.
+    doc: Option<Arc<Fields>>,
 }
 
 /// Resets the scan flag when a scan ends, also when its future is dropped.
@@ -1008,11 +1014,16 @@ impl Core {
         progress(ScanProgress::Scanning);
         // each page is prepared as soon as its sheet is read, while the scanner feeds the next
         let tracker = Arc::new(Tracker::new(progress));
+        let today = now_local();
         let prep = Prep {
             dpi: settings.dpi,
             crop: s.crop,
             gray: settings.needs_gray_conversion(),
             orient: s.auto_rotate,
+            // any profile may save these pages (the main window can switch)
+            doc_text: uses_doc_parts(&s.name_pattern)
+                || s.profiles.iter().any(|p| uses_doc_parts(&p.name_pattern)),
+            today: (today.year(), today.month().into(), today.day()),
         };
         let (tx, rx) = std::sync::mpsc::channel::<(usize, Page)>();
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
@@ -1074,7 +1085,7 @@ impl Core {
         let pages = prepared
             .into_iter()
             .zip(turns)
-            .map(|(p, turn)| (p.page, turn, p.blank))
+            .map(|(p, turn)| (p.page, turn, p.blank, p.fields))
             .collect();
         let pages = self.store(pages, settings.dpi);
         if !(pages.is_empty() && error.is_some()) {
@@ -1088,11 +1099,11 @@ impl Core {
         }
     }
 
-    fn store(&self, pages: Vec<(Page, u16, bool)>, dpi: u16) -> Vec<PageInfo> {
+    fn store(&self, pages: Vec<(Page, u16, bool, Option<Fields>)>, dpi: u16) -> Vec<PageInfo> {
         let mut map = self.pages.lock().unwrap_or_else(|p| p.into_inner());
         pages
             .into_iter()
-            .map(|(p, rotate, blank)| {
+            .map(|(p, rotate, blank, fields)| {
                 let id = self.next_id.fetch_add(1, Ordering::SeqCst);
                 let info = PageInfo {
                     id,
@@ -1113,6 +1124,7 @@ impl Core {
                         width: p.width,
                         height: p.height,
                         dpi,
+                        doc: fields.map(Arc::new),
                     },
                 );
                 info
@@ -1139,27 +1151,49 @@ impl Core {
         self.pages.lock().unwrap_or_else(|p| p.into_inner()).len()
     }
 
-    /// The file name the next scan would get (`name` empty → from the pattern); `{nr}` counts
-    /// past the files of the active profile's format already in its folder.
-    pub fn suggested_name(&self) -> String {
-        self.suggested_in(&Target::active(&self.settings()))
+    /// The file name for the held `pages` (in their order; none: the next scan) from the
+    /// active profile's pattern; `{nr}` counts past the files of its format already in its
+    /// folder. The document's placeholders (`{docdate}`, `{sender}` …) come from the first of
+    /// `pages` that was the first page of its scan.
+    pub fn suggested_name(&self, pages: &[u64]) -> String {
+        self.suggested_in(&Target::active(&self.settings()), &self.doc_parts(pages))
     }
 
     /// Like [`suggested_name`](Self::suggested_name) with the profile `p`'s folder, pattern and
     /// format.
-    pub fn suggested_name_for(&self, p: &Profile) -> String {
-        self.suggested_in(&Target::of(p))
+    pub fn suggested_name_for(&self, p: &Profile, pages: &[u64]) -> String {
+        self.suggested_in(&Target::of(p), &self.doc_parts(pages))
     }
 
-    fn suggested_in(&self, target: &Target) -> String {
+    /// What the document of `pages` says about itself, the kind in the user's language: from
+    /// the first of them that holds it (the first page of a scan).
+    fn doc_parts(&self, pages: &[u64]) -> DocParts {
+        let fields = {
+            let map = self.pages.lock().unwrap_or_else(|p| p.into_inner());
+            pages
+                .iter()
+                .find_map(|id| map.get(id).and_then(|p| p.doc.clone()))
+        };
+        let Some(f) = fields else {
+            return DocParts::default();
+        };
+        DocParts {
+            date: f.date,
+            sender: f.sender.clone(),
+            doc_type: f.doc_type.map(doc_type_name),
+            subject: f.subject.clone(),
+        }
+    }
+
+    fn suggested_in(&self, target: &Target, doc: &DocParts) -> String {
         let t = now_local();
         let now = (t.year(), t.month().into(), t.day(), t.hour(), t.minute());
         let dir = &target.folder;
         match target.format {
-            Format::Pdf => file_name_with(&target.name_pattern, now, |n| {
+            Format::Pdf => file_name_with(&target.name_pattern, now, doc, |n| {
                 dir.join(format!("{n}.pdf")).exists()
             }),
-            Format::Jpeg => file_name_with(&target.name_pattern, now, |n| {
+            Format::Jpeg => file_name_with(&target.name_pattern, now, doc, |n| {
                 dir.join(format!("{n}.jpg")).exists() || dir.join(format!("{n}_01.jpg")).exists()
             }),
         }
@@ -1270,9 +1304,11 @@ impl Core {
         folder: &Path,
         target: &Target,
     ) -> Result<PathBuf, String> {
+        let ids: Vec<u64> = order.iter().map(|(id, _)| *id).collect();
+        let doc = self.doc_parts(&ids);
         let name = match name.map(str::trim).filter(|n| !n.is_empty()) {
             Some(n) => n.to_owned(),
-            None => self.suggested_in(target),
+            None => self.suggested_in(target, &doc),
         };
         let format = target.format;
         let ext = match format {
@@ -1323,9 +1359,10 @@ impl Core {
                 let files = tokio::task::spawn_blocking(move || build_jpegs(&pages))
                     .await
                     .map_err(|e| tf("error.jpeg_failed", &[("error", &e.to_string())]))??;
-                let pattern = &target.name_pattern;
+                // the pattern as filled for this document, so its text reads back
+                let pattern = with_doc_parts(&target.name_pattern, &doc);
                 let numbered = (files.len() > 1)
-                    .then(|| NumberedName::parse(pattern, &name))
+                    .then(|| NumberedName::parse(&pattern, &name))
                     .flatten();
                 let mut first = None;
                 match numbered {
@@ -2122,6 +2159,11 @@ struct Prep {
     gray: bool,
     /// Find the turn that makes the page readable.
     orient: bool,
+    /// A file name pattern takes text from the document: the first page is read even when
+    /// finding its turn does not read it.
+    doc_text: bool,
+    /// For telling dates far in the future apart.
+    today: (i32, u8, u8),
 }
 
 /// Pages prepared side by side at most: each holds its decoded page and the text recognition's
@@ -2153,11 +2195,17 @@ struct Prepared {
     blank: bool,
     /// The turn its text asks for; `None` when that cannot be told (or was not looked for).
     turn: Option<u16>,
+    /// What the first page of a scan says about the document (see `onyxscan_doc::fields`).
+    fields: Option<Fields>,
+    /// How long reading the first page again for its text took, when that was needed.
+    text_read: Option<Duration>,
 }
 
 /// Cuts a page to its paper, checks whether it is blank, converts it to grey and finds the turn
-/// that makes it readable. A page that cannot be read stays as it is: no turn, not blank.
-fn prepare(mut p: Page, opt: Prep) -> Prepared {
+/// that makes it readable. A page that cannot be read stays as it is: no turn, not blank. The
+/// `first` page of a scan also gives what the document says about itself: from the reading for
+/// its turn, read again (reduced in size) only when that gave no text and a pattern needs it.
+fn prepare(mut p: Page, opt: Prep, first: bool) -> Prepared {
     let done = onyxscan_doc::page::prepare(
         &p.jpeg,
         onyxscan_doc::page::Options {
@@ -2178,17 +2226,37 @@ fn prepare(mut p: Page, opt: Prep) -> Prepared {
         Err(_) => false,
     };
     // a blank page has nothing to read
-    let turn = if opt.orient && !blank {
-        onyxscan_doc::orient::upright_rotation(&p.jpeg, opt.dpi)
-            .ok()
-            .flatten()
+    let reading = if opt.orient && !blank {
+        onyxscan_doc::orient::upright_reading(&p.jpeg, opt.dpi, first && opt.doc_text)
+            .unwrap_or_default()
     } else {
-        None
+        onyxscan_doc::orient::Reading::default()
     };
+    let mut text_read = None;
+    let lines = match reading.lines {
+        Some(lines) if first => Some(lines),
+        _ if first && opt.doc_text && !blank && !opt.orient => {
+            let start = Instant::now();
+            let lines = onyxscan_doc::ocr::read_text_scaled(
+                &p.jpeg,
+                0,
+                opt.dpi,
+                onyxscan_doc::orient::MAX_SIDE,
+            )
+            .ok()
+            .flatten();
+            text_read = Some(start.elapsed());
+            lines
+        }
+        _ => None,
+    };
+    let fields = lines.map(|l| onyxscan_doc::fields::suggest(&l, opt.today));
     Prepared {
         page: p,
         blank,
-        turn,
+        turn: reading.turn,
+        fields,
+        text_read,
     }
 }
 
@@ -2215,15 +2283,20 @@ fn prepare_all(
                         break;
                     };
                     let kept = page.clone();
-                    let done =
-                        std::panic::catch_unwind(move || prepare(page, opt)).unwrap_or_else(|_| {
+                    let done = std::panic::catch_unwind(move || prepare(page, opt, i == 0))
+                        .unwrap_or_else(|_| {
                             log.error(format!("page preparation crashed on page {}", i + 1));
                             Prepared {
                                 page: kept,
                                 blank: false,
                                 turn: None,
+                                fields: None,
+                                text_read: None,
                             }
                         });
+                    if i == 0 && opt.doc_text {
+                        log.info(doc_text_log(&done));
+                    }
                     out.lock()
                         .unwrap_or_else(|p| p.into_inner())
                         .push((i, done));
@@ -2235,6 +2308,55 @@ fn prepare_all(
     let mut out = out.into_inner().unwrap_or_else(|p| p.into_inner());
     out.sort_by_key(|(i, _)| *i);
     out.into_iter().map(|(_, p)| p).collect()
+}
+
+/// The name of a kind of document in the user's language, for file names.
+pub fn doc_type_name(kind: DocType) -> String {
+    match kind {
+        DocType::Invoice => t("doctype.invoice"),
+        DocType::Reminder => t("doctype.reminder"),
+        DocType::CreditNote => t("doctype.credit_note"),
+        DocType::Quote => t("doctype.quote"),
+        DocType::OrderConfirmation => t("doctype.order_confirmation"),
+        DocType::DeliveryNote => t("doctype.delivery_note"),
+        DocType::Contract => t("doctype.contract"),
+        DocType::Termination => t("doctype.termination"),
+        DocType::Notice => t("doctype.notice"),
+        DocType::BankStatement => t("doctype.bank_statement"),
+        DocType::Receipt => t("doctype.receipt"),
+        DocType::InsurancePolicy => t("doctype.insurance_policy"),
+        DocType::Payslip => t("doctype.payslip"),
+        DocType::MedicalLetter => t("doctype.medical_letter"),
+    }
+}
+
+/// What the first page gave for the file name, for the log: which parts were found (never their
+/// text, which can name people), and how long reading it again took.
+fn doc_text_log(p: &Prepared) -> String {
+    let found = p.fields.as_ref().map(|f| {
+        [
+            ("date", f.date.is_some()),
+            ("sender", f.sender.is_some()),
+            ("type", f.doc_type.is_some()),
+            ("subject", f.subject.is_some()),
+        ]
+        .iter()
+        .filter(|(_, has)| *has)
+        .map(|(name, _)| *name)
+        .collect::<Vec<_>>()
+    });
+    let what = match found {
+        None => "no text".to_owned(),
+        Some(f) if f.is_empty() => "nothing found".to_owned(),
+        Some(f) => f.join(", "),
+    };
+    match p.text_read {
+        Some(d) => format!(
+            "file name from the document: {what} (read in {:.1} s)",
+            d.as_secs_f64()
+        ),
+        None => format!("file name from the document: {what}"),
+    }
 }
 
 /// The turn for each page: its own, and for a back side whose text tells nothing (and that is
@@ -2389,6 +2511,21 @@ mod tests {
             },
             blank,
             turn,
+            fields: None,
+            text_read: None,
+        }
+    }
+
+    #[test]
+    fn every_kind_of_document_has_a_name_in_both_languages() {
+        for kind in DocType::ALL {
+            let key = format!("doctype.{}", kind.key());
+            for lang in [Lang::De, Lang::En] {
+                let name = i18n::text(lang, &key);
+                assert_ne!(name, key, "{lang:?}");
+                assert!(!name.contains(['/', ':', '{']), "{name}");
+            }
+            assert!(!doc_type_name(kind).starts_with("doctype."));
         }
     }
 
