@@ -55,6 +55,24 @@ pub fn uses_doc_parts(pattern: &str) -> bool {
     DOC_TAGS.iter().any(|(tag, _)| pattern.contains(tag))
 }
 
+/// `text` without `word` at its start (any case, whole word only) and the separators after it.
+fn without_leading_word<'a>(text: &'a str, word: &str) -> &'a str {
+    let t = text.trim_start();
+    match t.get(..word.len()) {
+        Some(head)
+            if head.eq_ignore_ascii_case(word) || head.to_lowercase() == word.to_lowercase() =>
+        {
+            let rest = &t[word.len()..];
+            if rest.is_empty() || rest.starts_with(|c: char| !c.is_alphanumeric()) {
+                rest.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, ':' | '-' | ','))
+            } else {
+                text
+            }
+        }
+        _ => text,
+    }
+}
+
 /// Characters that separate the parts of a name: one of them is dropped with a missing part.
 fn is_separator(c: char) -> bool {
     c.is_whitespace() || matches!(c, '_' | '-' | '–' | '—' | '.' | ',' | ';' | '·' | '+')
@@ -96,7 +114,18 @@ pub fn with_doc_parts(pattern: &str, doc: &DocParts) -> String {
             }),
             DocTag::Sender => doc.sender.as_deref().and_then(name_part),
             DocTag::Type => doc.doc_type.as_deref().and_then(name_part),
-            DocTag::Subject => doc.subject.as_deref().and_then(name_part),
+            DocTag::Subject => {
+                let subject = doc.subject.as_deref()?;
+                // "{type} {subject}" with the subject "Rechnung Nr. 17": say "Rechnung" once
+                let uses_type = DOC_TAGS
+                    .iter()
+                    .any(|(t, kind)| *kind == DocTag::Type && pattern.contains(t));
+                let subject = match doc.doc_type.as_deref() {
+                    Some(ty) if uses_type => without_leading_word(subject, ty),
+                    _ => subject,
+                };
+                name_part(subject)
+            }
         }
     };
     let mut out = String::new();
@@ -588,8 +617,16 @@ mod tests {
         let doc = invoice();
         assert_eq!(
             named("{docdate} {sender} {type} {subject}", &doc),
-            "2026-12-08 Musterwerke GmbH Rechnung Rechnung Nr. RE-2026-0417"
+            "2026-12-08 Musterwerke GmbH Rechnung Nr. RE-2026-0417"
         );
+        // the subject repeats the type: said once; a subject that is only the type goes
+        let only_type = DocParts {
+            subject: Some("rechnung".into()),
+            ..invoice()
+        };
+        assert_eq!(named("{type} {subject}", &only_type), "Rechnung");
+        // without {type} in the pattern the subject stays whole
+        assert_eq!(named("{subject}", &doc), "Rechnung Nr. RE-2026-0417");
         // the German names work the same, next to the scan's own placeholders
         assert_eq!(
             named("{dokdatum}_{absender}_{typ}_{nr}", &doc),
