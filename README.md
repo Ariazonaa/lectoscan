@@ -18,9 +18,7 @@ out, saved as a searchable PDF (or as JPEG images) in the folder of the profile 
 Screenshots with made-up pages and profiles, mostly of the German interface (all of them in
 English: `docs/screenshots/*-en.png`); how they are made: `tools/app-test/README.md`.
 
-<!-- After publishing (the site goes live once the repository is public):
 Website: [ariazonaa.github.io/onyxscan](https://ariazonaa.github.io/onyxscan/)
--->
 
 ## What it does
 
