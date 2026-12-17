@@ -93,7 +93,7 @@ async fn the_invoice_is_named_after_its_date_sender_kind_and_subject() {
     eprintln!("invoice: {name}");
     assert_eq!(
         name,
-        "2026-12-08 Musterwerke GmbH Rechnung Rechnung Nr. RE-2026-0417"
+        "2026-12-08 Musterwerke GmbH Rechnung Nr. RE-2026-0417"
     );
     // saved without a name typed, the file gets the same one
     let path = core.save_pdf(&[(ids[0], 0)], None).await.unwrap();
