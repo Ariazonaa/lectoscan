@@ -3,6 +3,11 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
+## Unreleased
+
+- README and website: a short demo animation, from the Scan button on the scanner to a searchable
+  PDF.
+
 ## 0.1.0 – 2026-12-17
 
 First public release. Onyxscan scans with the ScanSnap iX1600 over Wi-Fi, without ScanSnap Home,

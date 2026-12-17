@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; media-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Onyxscan – ScanSnap iX1600 on Linux and Windows, a ScanSnap Home alternative</title>
 <meta name="description" content="Onyxscan is a free, open-source ScanSnap Home alternative: scan with the ScanSnap iX1600 over Wi-Fi on Linux and Windows, without ScanSnap Home, without an account, without a cloud. Searchable PDFs, ready for Paperless-ngx.">
@@ -23,6 +23,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="style.css">
 <script src="downloads.js" defer></script>
+<script src="demo.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -56,8 +57,11 @@
         <li>Free, MIT or Apache-2.0</li>
       </ul>
       <figure class="shot">
-        <img src="screenshots/main-en.png" width="1280" height="840" alt="Onyxscan's main window: an invoice, a receipt and a business card scanned in one go, each cut to the paper and straightened; profiles at the bottom, file name, folder and Save as PDF on the right">
-        <figcaption>The main window after one scan: pages cut to the paper, turned upright, blank backs left out.</figcaption>
+        <video id="demo" width="960" height="708" autoplay muted loop playsinline aria-label="Demo: the Scan button is pressed on the scanner, Onyxscan's small window shows the scan and the pages, cut to the paper, turned upright, blank backs left out; the PDF is named and saved, then a word is found in it in a PDF viewer">
+          <source src="media/demo.mp4" type="video/mp4">
+          <img src="media/demo.webp" width="960" height="708" alt="Demo: the Scan button is pressed on the scanner, Onyxscan's small window shows the scan and the pages; the PDF is named, saved and searched">
+        </video>
+        <figcaption>From the Scan button on the scanner to a searchable PDF, with made-up pages.</figcaption>
       </figure>
     </div>
   </div>
@@ -96,6 +100,8 @@
       <p class="sub">The app speaks English and German and follows your system language; these screenshots
         show the English interface with made-up pages and profiles.</p>
       <div class="gallery">
+        <figure><img src="screenshots/main-en.png" width="1280" height="840" loading="lazy" alt="Onyxscan's main window: an invoice, a receipt and a business card scanned in one go, each cut to the paper and straightened; profiles at the bottom, file name, folder and Save as PDF on the right">
+          <figcaption>The main window after one scan: pages cut to the paper, turned upright, blank backs left out.</figcaption></figure>
         <figure><img src="screenshots/settings-en.png" width="1280" height="840" loading="lazy" alt="Settings: scanner address, what the Scan button does, the list of profiles and whether they show on the scanner's panel">
           <figcaption>Settings: the scanner, the Scan button, your profiles.</figcaption></figure>
         <figure><img src="screenshots/profile-editor-en.png" width="1280" height="840" loading="lazy" alt="Editing a profile: name, folder, file name, icon on the panel, resolution, colour, sides, format, PDF protection and processing">

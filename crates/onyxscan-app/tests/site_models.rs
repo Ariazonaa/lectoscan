@@ -161,6 +161,70 @@ fn every_site_page_is_in_the_sitemap_with_its_canonical_address() {
     );
 }
 
+/// The `media/...` files a page names (`src="media/demo.mp4"`); `tools/site/assemble.sh` copies
+/// them from `docs/media`.
+fn media_in(html: &str) -> Vec<String> {
+    html.split("src=\"media/")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn site_media_exist_and_the_pages_may_play_them() {
+    let pages: Vec<String> = std::fs::read_dir(repo().join("site"))
+        .expect("site/")
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".html"))
+        .collect();
+    let mut shown = 0;
+    for page in &pages {
+        let html = read(&format!("site/{page}"));
+        for file in media_in(&html) {
+            shown += 1;
+            assert!(
+                repo().join("docs/media").join(&file).is_file(),
+                "site/{page} shows media/{file}, which is not in docs/media"
+            );
+        }
+        // default-src 'none' blocks a video unless media-src allows it
+        if html.contains("<video") {
+            assert!(
+                html.contains("media-src 'self'"),
+                "site/{page} has a video, but its Content-Security-Policy lacks media-src 'self'"
+            );
+        }
+    }
+    assert!(shown > 0, "no page shows the demo from docs/media");
+    let readme = read("README.md");
+    let in_readme: Vec<&str> = readme
+        .split("docs/media/")
+        .skip(1)
+        .filter_map(|rest| {
+            rest.split(|c: char| c == ')' || c == '"' || c.is_whitespace())
+                .next()
+        })
+        .collect();
+    assert!(
+        !in_readme.is_empty(),
+        "README.md shows no demo from docs/media"
+    );
+    for file in in_readme {
+        assert!(
+            repo().join("docs/media").join(file).is_file(),
+            "README.md shows docs/media/{file}, which does not exist"
+        );
+    }
+}
+
+#[test]
+fn media_names_in_a_page() {
+    let html = r#"<video><source src="media/demo.mp4" type="video/mp4"><img src="media/demo.webp" alt=""></video><img src="x.png">"#;
+    assert_eq!(media_in(html), ["demo.mp4", "demo.webp"]);
+}
+
 #[test]
 fn readme_table_parsing() {
     let readme = "# X\n\n## Supported scanners\n\n| Model | Status |\n| --- | --- |\n\

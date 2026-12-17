@@ -5,17 +5,23 @@
 # pictures and shots.log to <Out>. The sandbox shuts itself down at the end.
 #
 #   pwsh -File shoot-sandbox.ps1 -Exe <onyxscan-app.exe> -Pages <jpeg folder> -Out <folder>
-#       [-Langs de,en] [-Stage <folder>] [-TimeoutMinutes 20]
+#       [-Langs de,en] [-Stage <folder>] [-TimeoutMinutes 20] [-Demo]
 #
 # <onyxscan-app.exe>: test build with `--features fake` and its own identifier (see ../README.md);
 # <jpeg folder>: p01.jpg .. p08.jpg from `cargo run -p onyxscan-cli --example test-pages -- scans`.
+#
+# -Demo records the frames of the demo animation instead (demo-frames.ps1, in English): <Out>
+# then gets frames\ (PNG, frames.csv, marks.csv), demo.log, demo.pdf and app.log; the PC's
+# text recognition files (C:\Windows\OCR\<lang>\MsOcrRes.orp) go along into the sandbox, which
+# has none. Turn the frames into the animation with demo-assemble.py (see ../README.md).
 param(
     [Parameter(Mandatory)][string]$Exe,
     [Parameter(Mandatory)][string]$Pages,
     [Parameter(Mandatory)][string]$Out,
     [string[]]$Langs = @('de', 'en'),
     [string]$Stage = (Join-Path ([System.IO.Path]::GetTempPath()) 'onyx-shots-sandbox'),
-    [int]$TimeoutMinutes = 20
+    [int]$TimeoutMinutes = 20,
+    [switch]$Demo
 )
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -31,8 +37,32 @@ New-Item -ItemType Directory -Force -Path "$Stage\app", "$Stage\pages", "$Stage\
 Copy-Item $Exe "$Stage\app\onyxscan-app.exe"
 Copy-Item (Join-Path $Pages '*.jpg') "$Stage\pages"
 Copy-Item (Join-Path $here '*') "$Stage\tools"
-
 $langList = ($Langs | ForEach-Object { "'$_'" }) -join ','
+$maps = ''
+$run = "C:\onyx\tools\sandbox-shots.ps1 -Exe C:\onyx\app\onyxscan-app.exe -Pages C:\onyx\pages -Out C:\onyx\out -Langs $langList -Shutdown"
+if ($Demo) {
+    foreach ($orp in Get-ChildItem "$env:WINDIR\OCR\*\MsOcrRes.orp" -ErrorAction SilentlyContinue) {
+        $lang = Split-Path -Leaf (Split-Path -Parent $orp.FullName)
+        New-Item -ItemType Directory -Force -Path "$Stage\ocr\$lang" | Out-Null
+        Copy-Item $orp.FullName "$Stage\ocr\$lang\"
+    }
+    $run = 'C:\onyx\tools\demo-frames.ps1 -Exe C:\onyx\app\onyxscan-app.exe -Pages C:\onyx\pages -Out C:\onyx\out -Ocr C:\onyx\ocr -Shutdown'
+    # the PDF is shown in Edge, which the sandbox may lack: the PC's Edge program folder goes
+    # along read-only as C:\edge (newer Edge keeps msedge.exe in EdgeCore\<version>)
+    $edgeExe = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe") +
+        @(Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\EdgeCore\*\msedge.exe" -ErrorAction SilentlyContinue |
+            Sort-Object { [version](Split-Path -Leaf $_.DirectoryName) } -Descending | ForEach-Object FullName) |
+        Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $edgeExe) { throw 'no msedge.exe on this PC for the demo' }
+    $maps += @"
+    <MappedFolder>
+      <HostFolder>$(Split-Path -Parent $edgeExe)</HostFolder>
+      <SandboxFolder>C:\edge</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
+"@
+}
+
 $wsb = @"
 <Configuration>
   <Networking>Disable</Networking>
@@ -43,9 +73,9 @@ $wsb = @"
       <SandboxFolder>C:\onyx</SandboxFolder>
       <ReadOnly>false</ReadOnly>
     </MappedFolder>
-  </MappedFolders>
+$maps  </MappedFolders>
   <LogonCommand>
-    <Command>powershell -WindowStyle Hidden -ExecutionPolicy Bypass -Command "&amp; C:\onyx\tools\sandbox-shots.ps1 -Exe C:\onyx\app\onyxscan-app.exe -Pages C:\onyx\pages -Out C:\onyx\out -Langs $langList -Shutdown"</Command>
+    <Command>powershell -WindowStyle Hidden -ExecutionPolicy Bypass -Command "&amp; $run"</Command>
   </LogonCommand>
 </Configuration>
 "@

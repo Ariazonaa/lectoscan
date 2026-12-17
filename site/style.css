@@ -70,7 +70,8 @@ h1 .blue { color: var(--accent); }
 .facts li::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 8px; border-radius: 50%; background: var(--accent); vertical-align: 2px; }
 
 .shot { margin: 34px auto 0; max-width: 1000px; }
-.shot img { display: block; border: 1px solid var(--line2); border-radius: 14px; }
+.shot img, .shot video { display: block; margin: 0 auto; border: 1px solid var(--line2); border-radius: 14px; }
+.shot video { max-width: 100%; height: auto; background: #000000; }
 figure { margin: 0; }
 figcaption { margin-top: 10px; color: var(--muted); font-size: 14px; text-align: center; }
 

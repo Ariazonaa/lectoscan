@@ -101,6 +101,36 @@ README screenshots (`docs/screenshots`), all from `screenshots/`:
    copy them to `docs/screenshots` (`*-de.png`, `*-en.png`). After `shoot.sh` delete
    `%LOCALAPPDATA%\app.onyxscan.shots` (WebView2 data of the test app); the sandbox leaves nothing.
 
+Demo animation (`docs/media`: `demo.webp` in the README, `demo.mp4` on the website, with the WebP
+as fallback), about 20 seconds in English, looping:
+
+1. Pages and test build as for the screenshots (steps 1 and 2).
+2. Record in Windows Sandbox: `tools/app-test/screenshots/shoot-sandbox.ps1 -Demo -Exe
+   target/app-test/release/onyxscan-app.exe -Pages <pages> -Out <out>`. The sandbox runs
+   `demo-frames.ps1`: a made-up identity, `settings-en.json` with the folders below `C:\Scans`, the
+   invoice (`p01`-`p04`) at twice the size (300 dpi, as the profile says, so the pages take as long
+   to prepare as real ones) with its second page upside down. The main window waits; the Scan
+   button is pressed through `dev_fake` (first sheet after 1.8 s, the second right after it); the
+   small window shows "Scanning ...", "Preparing pages (x of y)" and the pages; the name is typed,
+   Save, "Saved"; then the PDF opens in Edge (dark, English) in the main window's place and
+   "Musterwerke" is searched. Ten times a second the main window's visible frame (1282 x 872, title
+   bar included) is copied from the sandbox's own screen into `<out>\frames` (`f*.png`,
+   `frames.csv`); `marks.csv` notes when each step happened. The sandbox has neither text
+   recognition nor Edge: `shoot-sandbox.ps1 -Demo` hands it the PC's
+   `C:\Windows\OCR\<lang>\MsOcrRes.orp` and maps the PC's Edge program folder read-only as
+   `C:\edge` (newer Edge keeps `msedge.exe` in `EdgeCore\<version>`). About two minutes;
+   `demo.log` ends with `RESULT ok`.
+3. Assemble in a throwaway container, e.g. on a Linux VM, with a folder holding `frames/`,
+   `demo-assemble.py` and `fonts/` (from `tools/onyxscan-cli/examples/test-pages/fonts`):
+   `docker run --rm -v <folder>:/w python:3.13-slim sh -c 'apt-get update -qq && apt-get install
+   -y -qq --no-install-recommends ffmpeg >/dev/null && pip install -q pillow && python
+   /w/demo-assemble.py /w/frames /w/out /w/fonts'`, then remove the image. It leaves out Edge's
+   start and shortens the waits, zooms in on the small window (shown at its real size), adds a
+   caption line per step and fades the end into the start: 960 x 708, 15 frames a second; the MP4
+   (H.264) is about 0.4 MB, the WebP about 1.2 MB.
+4. Look at every frame in `<out>/seq` (made-up data only, nothing but the test app and Edge),
+   then copy `demo.mp4` and `demo.webp` to `docs/media`.
+
 Stress tests:
 
 - Core (`crates/onyxscan-app/tests/stress.rs`): many scans of one to five sheets with blank backs,
