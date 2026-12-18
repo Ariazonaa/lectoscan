@@ -167,7 +167,12 @@ pub fn tray_texts(menu: &tauri::menu::Menu<tauri::Wry>) -> Result<Vec<String>, S
         menu.items()
             .map_err(|e| e.to_string())?
             .iter()
-            .filter_map(|i| i.as_menuitem().map(|m| m.text().map_err(|e| e.to_string())))
+            .filter_map(|i| {
+                i.as_menuitem()
+                    .map(|m| m.text())
+                    .or_else(|| i.as_submenu().map(|m| m.text()))
+                    .map(|t| t.map_err(|e| e.to_string()))
+            })
             .collect()
     }
 }

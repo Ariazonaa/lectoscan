@@ -454,13 +454,19 @@ const DEVICES: [&str; 32] = [
     "LPT\u{b3}",
 ];
 
+/// Whether Windows takes the file name `stem` (without extension) for a device: its part before
+/// the first dot is one of [`DEVICES`] (`NUL`, `con.alt`, `Com1 `).
+pub(crate) fn is_device(stem: &str) -> bool {
+    let base = stem.split('.').next().unwrap_or("").trim_end();
+    DEVICES.iter().any(|d| d.eq_ignore_ascii_case(base))
+}
+
 /// `stem` with `_` after a Windows device name at its start (`NUL` → `NUL_`, `con.alt` →
 /// `con_.alt`): Windows 10 takes `NUL.pdf` for the device itself, and the data would vanish
 /// without an error. Done on every system, so the files can be copied to Windows later.
 fn not_a_device(stem: &str) -> std::borrow::Cow<'_, str> {
     let base = stem.split('.').next().unwrap_or("").trim_end();
-    let device = DEVICES.iter().any(|d| d.eq_ignore_ascii_case(base));
-    if device {
+    if is_device(stem) {
         format!("{base}_{}", &stem[base.len()..]).into()
     } else {
         stem.into()

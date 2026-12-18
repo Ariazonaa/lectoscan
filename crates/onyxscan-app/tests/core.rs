@@ -732,3 +732,99 @@ async fn search_offers_only_ssnr_scanners_and_lists_the_others() {
     assert_eq!(all[0].reply.model.as_deref(), Some("ScanSnap iX500"));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn saved_documents_are_listed_and_can_be_renamed_moved_and_removed() {
+    use onyxscan_app::profiles::{Destination, Format};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (core, _h, dir) = setup("history", true).await;
+    let changes = Arc::new(AtomicUsize::new(0));
+    let seen = changes.clone();
+    core.on_history_change(move || {
+        seen.fetch_add(1, Ordering::SeqCst);
+    });
+    assert!(core.recent().is_empty());
+    core.connect().await;
+    let r = core.scan(Trigger::Pc).await;
+    let order: Vec<(u64, u16)> = r.pages.iter().map(|p| (p.id, 0)).collect();
+    let pdf = core
+        .save_pdf(&order, Some("Brief"))
+        .await
+        .unwrap()
+        .path
+        .unwrap();
+    // a profile that saves JPEGs into a folder of its own: one file per page, one entry
+    let mut jpeg = core.settings().active().unwrap().clone();
+    jpeg.id = String::new();
+    jpeg.name = "Fotos".into();
+    jpeg.format = Format::Jpeg;
+    jpeg.folder = dir.join("fotos");
+    let s = core.save_profile(jpeg).unwrap();
+    let jpeg = s
+        .profiles
+        .iter()
+        .find(|p| p.name == "Fotos")
+        .unwrap()
+        .clone();
+    core.save_as(&order, Some("Urlaub"), &jpeg).await.unwrap();
+    assert_eq!(changes.load(Ordering::SeqCst), 2);
+
+    let list = core.recent();
+    assert_eq!(list.len(), 2);
+    let (photos, letter) = (&list[0], &list[1]);
+    assert_eq!(photos.name, "Urlaub_01.jpg");
+    assert_eq!(photos.entry.files.len(), 2);
+    assert_eq!(photos.entry.pages, 2);
+    assert_eq!(photos.entry.profile_name, "Fotos");
+    assert_eq!(letter.entry.files, vec![pdf.clone()]);
+    assert_eq!(letter.entry.title, "Brief");
+    assert_eq!(letter.entry.destination, Destination::Folder);
+    assert_eq!(letter.entry.paperless_task, None);
+    assert!(letter.entry.time > 1_700_000_000);
+    assert!(!letter.missing);
+
+    // renamed on the disk and in the list
+    let renamed = core
+        .recent_rename(letter.entry.id, "Stromrechnung")
+        .unwrap();
+    assert_eq!(renamed.name, "Stromrechnung.pdf");
+    assert!(!pdf.exists());
+    assert!(dir.join("out").join("Stromrechnung.pdf").is_file());
+    assert!(core.recent_rename(letter.entry.id, "CON").is_err());
+    // moved into the JPEG profile's folder
+    let moved = core.recent_move(letter.entry.id, &jpeg.id).unwrap();
+    assert_eq!(
+        moved.entry.files,
+        vec![dir.join("fotos").join("Stromrechnung.pdf")]
+    );
+    assert!(moved.entry.files[0].is_file());
+    assert_eq!(
+        core.recent_move(letter.entry.id, "no-such-profile")
+            .unwrap_err(),
+        onyxscan_app::i18n::t("recent.profile_gone")
+    );
+    // deleted outside Onyxscan: missing, and taken off the list
+    std::fs::remove_file(&moved.entry.files[0]).unwrap();
+    assert!(core.recent()[1].missing);
+    assert!(core.recent_rename(letter.entry.id, "Neu").is_err());
+    core.recent_remove(letter.entry.id).unwrap();
+    assert!(core.recent_remove(letter.entry.id).is_err());
+    assert_eq!(core.recent().len(), 1);
+    assert_eq!(changes.load(Ordering::SeqCst), 5);
+
+    // kept across a restart; the diagnostics tell how many, never which
+    let again = Core::new(AppDirs { base: dir.clone() });
+    assert_eq!(again.recent_entries(), core.recent_entries());
+    let diag = again.diagnostics(&onyxscan_app::diag::Environment {
+        os: "Testsystem".into(),
+        webview: None,
+    });
+    let line = diag.lines().find(|l| l.starts_with("Recently saved"));
+    assert_eq!(
+        line.map(|l| l.split_whitespace().last()),
+        Some(Some("1")),
+        "{diag}"
+    );
+    assert!(!diag.contains("Urlaub"), "{diag}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

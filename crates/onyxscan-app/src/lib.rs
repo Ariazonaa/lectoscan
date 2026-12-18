@@ -6,6 +6,7 @@ pub mod core;
 pub mod diag;
 pub mod extract;
 pub mod files;
+pub mod history;
 pub mod i18n;
 pub mod messages;
 pub mod panel;
