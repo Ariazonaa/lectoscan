@@ -2733,7 +2733,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "onyxscan-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ab_glyph",
  "dirs 6.0.0",
@@ -2756,7 +2756,7 @@ dependencies = [
 
 [[package]]
 name = "onyxscan-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ab_glyph",
  "clap",
@@ -2771,7 +2771,7 @@ dependencies = [
 
 [[package]]
 name = "onyxscan-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "auto-launch",
  "onyxscan-app",
@@ -2792,7 +2792,7 @@ dependencies = [
 
 [[package]]
 name = "onyxscan-doc"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ab_glyph",
  "aes",
@@ -2807,7 +2807,7 @@ dependencies = [
 
 [[package]]
 name = "onyxscan-net"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "if-addrs",
  "mac_address",
@@ -2822,7 +2822,7 @@ dependencies = [
 
 [[package]]
 name = "onyxscan-proto"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde_json",
  "thiserror 2.0.21",

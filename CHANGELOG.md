@@ -3,7 +3,9 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
-## Unreleased
+## 0.1.1 – 2026-12-18
+
+First update: smarter file names, cleaner pages, smaller files, and Paperless-ngx.
 
 - **File names from the document**: new placeholders for a profile's file name take the text of the
   first page, read on your PC: `{docdate}` (the letter or invoice date, else the scan date),
@@ -27,8 +29,6 @@ release notes, which the app also shows in its update note.
   PDF/A and searchable). *Black and white* does that for every page. Pencil and light print stay
   visible. JPEG files of black and white pages are grey. ScanSnap Home profiles with automatic
   colour or black and white are taken over as such.
-- README and website: a short demo animation, from the Scan button on the scanner to a searchable
-  PDF.
 
 ## 0.1.0 – 2026-12-17
 
