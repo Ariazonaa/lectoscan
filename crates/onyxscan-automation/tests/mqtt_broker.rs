@@ -43,7 +43,6 @@ fn temp(name: &str) -> PathBuf {
 struct Seen {
     topic: String,
     payload: Vec<u8>,
-    retain: bool,
 }
 
 impl Seen {
@@ -74,7 +73,6 @@ impl Watcher {
                             seen.lock().unwrap().push(Seen {
                                 topic: p.topic.clone(),
                                 payload: p.payload.to_vec(),
-                                retain: p.retain,
                             });
                         }
                         Ok(_) => {}
@@ -130,6 +128,33 @@ impl Watcher {
         tokio::time::sleep(Duration::from_millis(500)).await;
         self.task.abort();
     }
+}
+
+/// What the broker keeps for `topic` (retained), as a client that subscribes now gets it; live
+/// messages reach the subscribers without the retain flag, so only a new subscriber tells.
+async fn retained(host: &str, port: u16, topic: &str) -> Option<Vec<u8>> {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let opts = MqttOptions::new(format!("probe-{}-{n}", std::process::id()), host, port);
+    let (client, mut eventloop) = AsyncClient::new(opts, 10);
+    client.subscribe(topic, QoS::AtLeastOnce).await.unwrap();
+    let got = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            match eventloop.poll().await {
+                Ok(MqttEvent::Incoming(Packet::Publish(p))) if p.retain => {
+                    return Some(p.payload.to_vec());
+                }
+                Ok(_) => {}
+                Err(_) => return None,
+            }
+        }
+    })
+    .await
+    .ok()
+    .flatten();
+    let _ = client.disconnect().await;
+    let _ = tokio::time::timeout(Duration::from_secs(1), eventloop.poll()).await;
+    got
 }
 
 fn pdfs(dir: &Path) -> Vec<PathBuf> {
@@ -204,7 +229,14 @@ async fn home_assistant_sees_the_scanner_and_its_buttons_scan() {
             s.topic == topics.availability() && s.payload == b"online"
         })
         .await;
-    assert!(online.retain);
+    assert_eq!(online.payload, b"online");
+    assert_eq!(
+        retained(host, port, &topics.availability())
+            .await
+            .as_deref(),
+        Some(&b"online"[..]),
+        "online is retained"
+    );
     let profiles = hub.profiles();
     assert_eq!(profiles.len(), 5);
     for p in &profiles {
@@ -260,7 +292,6 @@ async fn home_assistant_sees_the_scanner_and_its_buttons_scan() {
             s.topic == topics.event() && s.json()["event_type"] == "scan_saved"
         })
         .await;
-    assert!(!event.retain);
     let e = event.json();
     assert_eq!(e["profile"], "Grau");
     assert_eq!(e["pages"], 4);
@@ -275,12 +306,23 @@ async fn home_assistant_sees_the_scanner_and_its_buttons_scan() {
         !text.contains(&dir.display().to_string()),
         "no path: {text}"
     );
-    let last = watcher
+    watcher
         .wait("last", |s| {
             s.topic == topics.last() && s.json()["pages"] == 4
         })
         .await;
-    assert!(last.retain);
+    let last: Value = serde_json::from_slice(
+        &retained(host, port, &topics.last())
+            .await
+            .expect("the last document is retained"),
+    )
+    .unwrap();
+    assert_eq!(last["profile"], "Grau");
+    assert_eq!(
+        retained(host, port, &topics.event()).await,
+        None,
+        "events are not retained"
+    );
     assert_eq!(core.settings().active().unwrap().name, "Dokument");
 
     // an empty feeder: scan_failed
@@ -333,16 +375,22 @@ async fn home_assistant_sees_the_scanner_and_its_buttons_scan() {
         .await;
     watcher.clear();
     running.kill();
-    let will = watcher
+    watcher
         .wait("the last will", |s| {
             s.topic == topics.availability() && s.payload == b"offline"
         })
         .await;
-    assert!(will.retain);
+    assert_eq!(
+        retained(host, port, &topics.availability())
+            .await
+            .as_deref(),
+        Some(&b"offline"[..]),
+        "the last will is retained"
+    );
 
-    let mut retained = vec![topics.availability(), topics.state(), topics.last()];
+    let mut kept = vec![topics.availability(), topics.state(), topics.last()];
     for p in &profiles {
-        retained.push(topics.config("button", &button_object(&profile_key(&p.id))));
+        kept.push(topics.config("button", &button_object(&profile_key(&p.id))));
     }
     for (component, object) in [
         ("binary_sensor", "scanning"),
@@ -351,9 +399,9 @@ async fn home_assistant_sees_the_scanner_and_its_buttons_scan() {
         ("sensor", "last_document"),
         ("event", "scan"),
     ] {
-        retained.push(topics.config(component, object));
+        kept.push(topics.config(component, object));
     }
-    watcher.clean_up(&retained).await;
+    watcher.clean_up(&kept).await;
     core.shutdown().await;
     drop(h);
     let _ = std::fs::remove_dir_all(&dir);
