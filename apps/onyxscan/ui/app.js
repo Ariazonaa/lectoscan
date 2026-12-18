@@ -21,7 +21,10 @@ const ui = {
   view: 'main',
   conn: { state: 'searching', text: '', scanning: false },
   settings: null,
-  pages: [],          // { id, rot, blank, keep }: blank pages are left out unless kept
+  pages: [],          // { id, rot, blank, keep, orig?, joined? }: blank pages are left out unless kept;
+                      // orig: the page as prepared automatically before a frame of the user's own,
+                      // joined: the two pages a joined page was made of
+
   sel: 0,             // index into pages
   undo: [],           // stack of { pages, sel }, newest last
   dropped: [],        // ids removed from the document, freed on save / next
@@ -55,6 +58,9 @@ const ui = {
   recentFocus: false, // the edit box was just opened: focus it
   autoDocs: { key: '', docs: [] }, // the automatic profile's documents (see auto_docs)
   choices: {},        // profile chosen by hand per document of the automatic profile, by first page
+  marked: new Set(),  // pages chosen besides the selected one (Ctrl+click), for joining
+  editing: false,     // a page edit asks the app (join, add, move)
+  editError: '',      // why the last page edit failed
 };
 
 // ---------- helpers ----------
@@ -288,8 +294,10 @@ function renderStrip(gone) {
     if (!out) n++;
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = 'thumb' + (i === ui.sel ? ' on' : '') + (out ? ' gone' : '') + (cuts.has(p.id) ? ' cut' : '');
-    if (cuts.has(p.id)) b.title = T('strip.new_document');
+    const marked = ui.marked.has(p.id);
+    b.className = 'thumb' + (i === ui.sel ? ' on' : '') + (marked ? ' mark' : '') + (out ? ' gone' : '') + (cuts.has(p.id) ? ' cut' : '');
+    b.title = cuts.has(p.id) ? T('strip.new_document') + '\n' + T('strip.hint') : T('strip.hint');
+    b.setAttribute('aria-pressed', String(marked));
     b.draggable = true;
     b.setAttribute('aria-label', out ? T('strip.show_gone') : T('strip.show_page', { n }));
     const paper = document.createElement('span');
@@ -305,14 +313,24 @@ function renderStrip(gone) {
     // numbers as in the PDF; a left-out page has none
     label.textContent = out ? T('strip.gone') : String(n);
     b.append(paper, label);
-    b.onclick = () => { ui.sel = i; render(); };
+    b.onclick = (e) => {
+      // Ctrl+click (or Shift) adds a page to the one selected, for joining
+      if (e.ctrlKey || e.metaKey || e.shiftKey) { toggleMark(i); return; }
+      ui.sel = i;
+      ui.marked.clear();
+      render();
+    };
+    b.ondblclick = () => openViewer(i);
+    b.onkeydown = (e) => {
+      if ((e.key === ' ' || e.key === 'Enter') && e.ctrlKey) { e.preventDefault(); toggleMark(i); }
+    };
     b.ondragstart = (e) => { e.dataTransfer.setData('text/plain', String(i)); };
     b.ondragover = (e) => { e.preventDefault(); b.classList.add('drop'); };
     b.ondragleave = () => b.classList.remove('drop');
     b.ondrop = (e) => {
       e.preventDefault();
       const from = Number(e.dataTransfer.getData('text/plain'));
-      if (Number.isInteger(from) && from !== i) movePage(from, i);
+      if (Number.isInteger(from) && from !== i && ui.pages[from]) dropPage(from, i);
     };
     strip.append(b);
   });
@@ -427,7 +445,10 @@ function render() {
   }
   // keep the space reserved: a button appearing would shift the row under the mouse
   $('undo').style.visibility = ui.undo.length ? 'visible' : 'hidden';
-  $('undo').disabled = !ui.undo.length;
+  $('undo').disabled = !ui.undo.length || ui.editing;
+  for (const id of [...ui.marked]) if (!ui.pages.some((p) => p.id === id)) ui.marked.delete(id);
+  renderEditTools(gone);
+  renderViewer();
 
   $('strip').hidden = !has;
   if (has) renderStrip(gone);
@@ -590,6 +611,669 @@ async function save() {
     ui.savingLong = false;
   }
   render();
+}
+
+// ---------- page editor: join, split, add from files, move between documents ----------
+
+// The chosen pages in strip order: the selected one and those added with Ctrl+click.
+function chosenPages() {
+  return ui.pages.filter((p, i) => i === ui.sel || ui.marked.has(p.id));
+}
+
+function toggleMark(i) {
+  const p = ui.pages[i];
+  if (!p || i === ui.sel) return;
+  if (ui.marked.has(p.id)) ui.marked.delete(p.id);
+  else ui.marked.add(p.id);
+  render();
+}
+
+// Runs an edit that asks the app (a moment per page): the tools wait, a failure shows below them.
+async function editRun(work) {
+  if (ui.editing) return;
+  ui.editing = true;
+  ui.editError = '';
+  render();
+  try {
+    await work();
+  } catch (e) {
+    ui.editError = errText(e);
+  } finally {
+    ui.editing = false;
+    render();
+  }
+}
+
+async function joinPages(sideBySide) {
+  const chosen = chosenPages();
+  if (chosen.length !== 2) return;
+  const [a, b] = chosen;
+  await editRun(async () => {
+    const info = await invoke('page_join', { first: [a.id, rot(a.rot)], second: [b.id, rot(b.rot)], sideBySide });
+    remember();
+    // the pages as they were: "Split again" brings them back
+    const joined = { id: info.id, rot: 0, blank: !!info.blank, keep: false, joined: [{ ...a }, { ...b }] };
+    ui.pages.splice(ui.pages.indexOf(a), 1, joined);
+    ui.pages.splice(ui.pages.indexOf(b), 1);
+    ui.dropped.push(info.id, a.id, b.id);
+    ui.sel = ui.pages.indexOf(joined);
+    ui.marked.clear();
+  });
+}
+
+function splitPage() {
+  const p = ui.pages[ui.sel];
+  if (!p || !p.joined) return;
+  remember();
+  ui.pages.splice(ui.sel, 1, ...p.joined.map((q) => ({ ...q })));
+  ui.marked.clear();
+  render();
+}
+
+// Pages from image and PDF files, put after the chosen page (into its document).
+async function addFiles() {
+  if (ui.editing) return;
+  let files;
+  try {
+    // file dialogs cannot be clicked headless: the test driver sets the paths (fake builds only)
+    files = await invoke('pick_page_files', { paths: window.__onyxTestPaths || null });
+  } catch (e) {
+    ui.editError = errText(e);
+    render();
+    return;
+  }
+  if (!files || !files.length) return;
+  await editRun(async () => {
+    const at = ui.pages.length ? ui.sel : -1;
+    const like = at >= 0 ? ui.pages[at].id : null;
+    const added = await invoke('pages_add', { files, like });
+    if (!added.length) return;
+    const wasEmpty = ui.pages.length === 0;
+    remember();
+    ui.pages.splice(at + 1, 0, ...added.map((p) => ({ id: p.id, rot: 0, blank: !!p.blank, keep: false })));
+    for (const p of added) ui.dropped.push(p.id);
+    ui.sel = at + 1;
+    ui.marked.clear();
+    if (wasEmpty) {
+      ui.saved = null;
+      ui.undo = [];
+      await refreshName(false);
+    }
+  });
+}
+
+// Whether pages can move between the documents of a split scan: the documents follow separator
+// sheets or sheets (a page takes over its new document's); counted pages only reorder.
+function movesBetweenDocs() {
+  const p = activeProfile();
+  return !!p && p.format !== 'jpeg' && (p.split === 'separator' || p.split === 'sheet');
+}
+
+// The documents saving makes, as lists of page ids (pages left out belong to none).
+function documents(gone) {
+  if (isAutomatic()) return ui.autoDocs.docs.map((d) => d.pages);
+  const sizes = ui.parts.sizes;
+  if (sizes.length < 2) return [];
+  const kept = ui.pages.filter((p) => !gone.has(p.id));
+  const out = [];
+  let at = 0;
+  for (const n of sizes) {
+    out.push(kept.slice(at, at + n).map((p) => p.id));
+    at += n;
+  }
+  return out;
+}
+const docOf = (docs, id) => docs.findIndex((d) => d.includes(id));
+
+// Moves the page `p` into the document of the page `likeId`, right after it (`after`) or before.
+async function moveBetween(p, likeId, after) {
+  await editRun(async () => {
+    const info = await invoke('page_move', { id: p.id, like: likeId });
+    remember();
+    ui.pages.splice(ui.pages.indexOf(p), 1);
+    const moved = { ...p, id: info.id };
+    const at = ui.pages.findIndex((q) => q.id === likeId);
+    ui.pages.splice(after ? at + 1 : at, 0, moved);
+    ui.dropped.push(p.id, info.id);
+    ui.sel = ui.pages.indexOf(moved);
+    ui.marked.clear();
+  });
+}
+
+// "Move to document …": to the end of document number `target` (from 0).
+function moveToDoc(target) {
+  const docs = documents(goneSet());
+  const p = ui.pages[ui.sel];
+  if (!p || !docs[target] || docOf(docs, p.id) === target) return;
+  moveBetween(p, docs[target][docs[target].length - 1], true);
+}
+
+// Dropped in the strip: into another document of a split scan, or just to another place.
+function dropPage(from, to) {
+  const docs = movesBetweenDocs() ? documents(goneSet()) : [];
+  const a = ui.pages[from], b = ui.pages[to];
+  const da = docOf(docs, a.id), db = docOf(docs, b.id);
+  if (da >= 0 && db >= 0 && da !== db) moveBetween(a, b.id, from < to);
+  else movePage(from, to);
+}
+
+function renderEditTools(gone) {
+  const has = ui.pages.length > 0;
+  const p = ui.pages[ui.sel];
+  const two = chosenPages().length === 2;
+  $('joinSide').hidden = !two;
+  $('joinStack').hidden = !two;
+  $('splitPage').hidden = !(p && p.joined);
+  for (const id of ['viewPage', 'addPages', 'joinSide', 'joinStack', 'splitPage', 'moveTo']) $(id).disabled = ui.editing;
+  $('viewPage').disabled = ui.editing || !has;
+  $('addFirst').disabled = ui.editing;
+  const docs = movesBetweenDocs() ? documents(gone) : [];
+  const from = p ? docOf(docs, p.id) : -1;
+  const box = $('moveTo');
+  box.hidden = !(docs.length > 1 && from >= 0);
+  if (!box.hidden && document.activeElement !== box) {
+    const first = document.createElement('option');
+    first.value = '';
+    first.textContent = T('page.move_to');
+    const options = [first];
+    docs.forEach((d, i) => {
+      if (i === from) return;
+      const o = document.createElement('option');
+      o.value = String(i);
+      o.textContent = T('page.move_doc', { n: i + 1 });
+      options.push(o);
+    });
+    box.replaceChildren(...options);
+    box.value = '';
+  }
+  $('editError').hidden = !ui.editError;
+  $('editError').textContent = ui.editError;
+}
+
+// ---------- large view and frame editor ----------
+
+const viewer = {
+  open: false,
+  id: null,         // the page shown
+  zoom: 1,          // image pixels to screen pixels
+  fit: 1,           // the zoom that fits the page
+  x: 0, y: 0,       // the page's middle relative to the stage's middle
+  pointers: new Map(),
+  pinch: null,      // { dist, zoom } while two fingers zoom
+  crop: null,       // the frame editor's state while it is open
+  busy: false,
+  back: null,       // where the focus returns to
+};
+
+function openViewer(i) {
+  if (!ui.pages.length) return;
+  if (Number.isInteger(i)) ui.sel = i;
+  viewer.open = true;
+  viewer.back = document.activeElement;
+  $('viewer').hidden = false;
+  $('vError').hidden = true;
+  showViewerPage(true);
+  render();
+  $('vClose').focus();
+}
+
+function closeViewer() {
+  if (viewer.crop) closeCrop();
+  viewer.open = false;
+  viewer.id = null;
+  $('viewer').hidden = true;
+  render();
+  if (viewer.back && viewer.back.isConnected) viewer.back.focus();
+}
+
+// Shows the selected page (from the start, fitted, when `reset` or another page).
+function showViewerPage(reset) {
+  const p = ui.pages[ui.sel];
+  if (!p) { closeViewer(); return; }
+  const img = $('vImg');
+  if (viewer.id !== p.id) {
+    viewer.id = p.id;
+    reset = true;
+    img.removeAttribute('style');
+    img.src = pageUrl(p.id);
+  }
+  if (reset) fitViewer();
+  renderViewer();
+}
+
+function viewerSize() {
+  const img = $('vImg');
+  const p = ui.pages[ui.sel];
+  const side = p && rot(p.rot) % 180 !== 0;
+  return side ? [img.naturalHeight, img.naturalWidth] : [img.naturalWidth, img.naturalHeight];
+}
+
+function fitViewer() {
+  const [w, h] = viewerSize();
+  const st = $('vStage');
+  if (!w || !h) return;
+  viewer.fit = Math.min((st.clientWidth - 32) / w, (st.clientHeight - 32) / h);
+  viewer.zoom = viewer.fit;
+  viewer.x = 0;
+  viewer.y = 0;
+  applyView();
+}
+
+function applyView() {
+  const img = $('vImg');
+  const p = ui.pages[ui.sel];
+  if (!img.naturalWidth || !p) return;
+  img.style.width = img.naturalWidth + 'px';
+  img.style.height = img.naturalHeight + 'px';
+  img.style.transform = `translate(-50%, -50%) translate(${viewer.x}px, ${viewer.y}px) rotate(${rot(p.rot)}deg) scale(${viewer.zoom})`;
+}
+
+// Zooms by `factor` keeping the point (`cx`, `cy`) (from the stage's middle) in place.
+function zoomAt(factor, cx, cy) {
+  const z = Math.min(Math.max(viewer.zoom * factor, Math.min(viewer.fit, 1) / 4), 8);
+  const f = z / viewer.zoom;
+  viewer.x = cx - (cx - viewer.x) * f;
+  viewer.y = cy - (cy - viewer.y) * f;
+  viewer.zoom = z;
+  applyView();
+}
+
+function stagePoint(e) {
+  const r = $('vStage').getBoundingClientRect();
+  return [e.clientX - r.left, e.clientY - r.top];
+}
+
+function viewerStep(d) {
+  const i = ui.sel + d;
+  if (viewer.crop || i < 0 || i >= ui.pages.length) return;
+  ui.sel = i;
+  showViewerPage(true);
+  render();
+}
+
+function renderViewer() {
+  if (!viewer.open) return;
+  const p = ui.pages[ui.sel];
+  if (!p) { closeViewer(); return; }
+  // the page changed under the view (undone, joined, removed): show the one selected now
+  if (!viewer.crop && viewer.id !== p.id) showViewerPage(true);
+  $('vPage').textContent = T('viewer.page', { n: ui.sel + 1, total: ui.pages.length });
+  $('vPrev').disabled = ui.sel === 0 || !!viewer.crop;
+  $('vNext').disabled = ui.sel === ui.pages.length - 1 || !!viewer.crop;
+  $('vCrop').disabled = viewer.busy || ui.editing;
+  const crop = !!viewer.crop;
+  $('vTools').hidden = crop;
+  $('cTools').hidden = !crop;
+  $('vImg').hidden = crop;
+  $('cCanvas').hidden = !crop;
+  $('cHandles').hidden = !crop;
+  $('vStage').classList.toggle('crop', crop);
+  for (const id of ['cAuto', 'cOriginal', 'cApply', 'cAngle']) $(id).disabled = viewer.busy;
+  $('vHint').textContent = viewer.busy ? T('crop.working') : crop ? T('crop.hint') : T('viewer.hint');
+}
+
+function viewerError(text) {
+  $('vError').textContent = text || '';
+  $('vError').hidden = !text;
+}
+
+// --- the frame editor: the page as scanned, the frame on it, turned with the slider ---
+
+const CORNERS = () => [T('crop.corner_tl'), T('crop.corner_tr'), T('crop.corner_br'), T('crop.corner_bl')];
+const EDGES = () => [T('crop.edge_top'), T('crop.edge_right'), T('crop.edge_bottom'), T('crop.edge_left')];
+
+// (x, y) turned clockwise by `r` degrees (0, 90, 180, 270) on screen (y grows downwards).
+function turn90(x, y, r) {
+  if (r === 90) return [-y, x];
+  if (r === 180) return [-x, -y];
+  if (r === 270) return [y, -x];
+  return [x, y];
+}
+
+// A point of the turned scan on the stage, and back.
+function toScreen(c, [x, y]) {
+  const [rx, ry] = turn90(x - c.w / 2, y - c.h / 2, c.rot);
+  return [c.cx + rx * c.k, c.cy + ry * c.k];
+}
+function toScan(c, sx, sy) {
+  const [x, y] = turn90((sx - c.cx) / c.k, (sy - c.cy) / c.k, (360 - c.rot) % 360);
+  // the app takes corners up to half the page outside it
+  return [Math.min(Math.max(x + c.w / 2, -0.45 * c.w), 1.45 * c.w), Math.min(Math.max(y + c.h / 2, -0.45 * c.h), 1.45 * c.h)];
+}
+
+async function openCrop() {
+  const p = ui.pages[ui.sel];
+  if (!p || viewer.busy || ui.editing) return;
+  viewer.busy = true;
+  viewerError('');
+  renderViewer();
+  try {
+    const frame = await invoke('page_frame', { id: p.id });
+    const img = new Image();
+    img.src = PAGE_BASE + 'raw/' + p.id;
+    await img.decode();
+    viewer.crop = {
+      id: p.id, img, w: frame.width, h: frame.height, rot: rot(p.rot),
+      angle: frame.angle, quad: frame.quad.map((q) => [q[0], q[1]]),
+      autoKey: null,   // the automatic frame as loaded by "Automatic", while unchanged
+      k: 1, cx: 0, cy: 0,
+    };
+  } catch (e) {
+    viewerError(errText(e));
+    return;
+  } finally {
+    viewer.busy = false;
+  }
+  buildHandles();
+  $('cAngle').value = String(viewer.crop.angle);
+  renderViewer();
+  layoutCrop();
+  $('cHandles').querySelector('.handle').focus();
+}
+
+function closeCrop() {
+  viewer.crop = null;
+  $('cHandles').replaceChildren();
+  renderViewer();
+  if (viewer.open) $('vCrop').focus();
+}
+
+function cropKey(c) { return JSON.stringify([c.angle, c.quad]); }
+
+function changed(c) {
+  c.autoKey = c.autoKey && cropKey(c) === c.autoKey ? c.autoKey : null;
+  drawCrop();
+}
+
+function buildHandles() {
+  const box = $('cHandles');
+  const names = CORNERS(), edges = EDGES();
+  const make = (kind, i, label) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'handle' + (kind === 'edge' ? ' edge' : '');
+    b.dataset.kind = kind;
+    b.dataset.i = String(i);
+    b.setAttribute('aria-label', label);
+    b.title = label;
+    b.onpointerdown = (e) => {
+      e.preventDefault();
+      b.setPointerCapture(e.pointerId);
+      b.focus();
+      b.drag = stagePoint(e);
+    };
+    b.onpointermove = (e) => {
+      if (!b.drag || !viewer.crop) return;
+      const now = stagePoint(e);
+      moveHandle(kind, i, b.drag, now);
+      b.drag = now;
+    };
+    b.onpointerup = () => { b.drag = null; };
+    b.onpointercancel = () => { b.drag = null; };
+    b.onkeydown = (e) => {
+      const step = e.shiftKey ? 10 : 1;
+      const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+      if (!d) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const c = viewer.crop;
+      const at = toScreen(c, kind === 'corner' ? c.quad[i] : mid(c.quad[i], c.quad[(i + 1) % 4]));
+      moveHandle(kind, i, at, [at[0] + d[0], at[1] + d[1]]);
+    };
+    box.append(b);
+  };
+  box.replaceChildren();
+  names.forEach((n, i) => make('corner', i, n));
+  edges.forEach((n, i) => make('edge', i, n));
+}
+
+function mid(a, b) { return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; }
+
+// Moves a corner to the pointer, or an edge (both its corners) across itself by the pointer's
+// way from `from` to `to` (stage points).
+function moveHandle(kind, i, from, to) {
+  const c = viewer.crop;
+  if (kind === 'corner') {
+    const [ox, oy] = toScreen(c, c.quad[i]);
+    c.quad[i] = toScan(c, ox + to[0] - from[0], oy + to[1] - from[1]);
+  } else {
+    const a = c.quad[i], b = c.quad[(i + 1) % 4];
+    const p0 = toScan(c, from[0], from[1]), p1 = toScan(c, to[0], to[1]);
+    const ex = b[0] - a[0], ey = b[1] - a[1];
+    const len = Math.hypot(ex, ey) || 1;
+    const nx = -ey / len, ny = ex / len;
+    const d = (p1[0] - p0[0]) * nx + (p1[1] - p0[1]) * ny;
+    c.quad[i] = [a[0] + d * nx, a[1] + d * ny];
+    c.quad[(i + 1) % 4] = [b[0] + d * nx, b[1] + d * ny];
+  }
+  changed(c);
+}
+
+function layoutCrop() {
+  const c = viewer.crop;
+  if (!c) return;
+  const st = $('vStage');
+  const cw = st.clientWidth, ch = st.clientHeight;
+  const side = c.rot % 180 !== 0;
+  const dw = side ? c.h : c.w, dh = side ? c.w : c.h;
+  // room around the page for corners dragged a little outside it
+  c.k = Math.min(cw / dw, ch / dh) * 0.86;
+  c.cx = cw / 2;
+  c.cy = ch / 2;
+  const canvas = $('cCanvas');
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(cw * dpr);
+  canvas.height = Math.round(ch * dpr);
+  drawCrop();
+}
+
+function drawCrop() {
+  const c = viewer.crop;
+  if (!c) return;
+  const canvas = $('cCanvas');
+  const ctx = canvas.getContext('2d');
+  const dpr = window.devicePixelRatio || 1;
+  const cw = canvas.width / dpr, ch = canvas.height / dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, cw, ch);
+  // the page as scanned, turned as shown in the strip and by the slider
+  ctx.save();
+  ctx.translate(c.cx, c.cy);
+  ctx.rotate(((c.rot + c.angle) * Math.PI) / 180);
+  ctx.scale(c.k, c.k);
+  ctx.drawImage(c.img, -c.w / 2, -c.h / 2, c.w, c.h);
+  ctx.restore();
+  const pts = c.quad.map((q) => toScreen(c, q));
+  // outside the frame darker
+  ctx.beginPath();
+  ctx.rect(0, 0, cw, ch);
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (const q of pts.slice(1)) ctx.lineTo(q[0], q[1]);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
+  ctx.fill('evenodd');
+  // a straight grid to line the text up with
+  // in the accent colour: seen on the paper and on the black around it
+  ctx.strokeStyle = 'rgba(47, 107, 255, 0.35)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x = 0.5 + (c.cx % 40); x < cw; x += 40) { ctx.moveTo(x, 0); ctx.lineTo(x, ch); }
+  for (let y = 0.5 + (c.cy % 40); y < ch; y += 40) { ctx.moveTo(0, y); ctx.lineTo(cw, y); }
+  ctx.stroke();
+  // the frame
+  ctx.strokeStyle = '#2f6bff';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (const q of pts.slice(1)) ctx.lineTo(q[0], q[1]);
+  ctx.closePath();
+  ctx.stroke();
+  for (const b of $('cHandles').children) {
+    const i = Number(b.dataset.i);
+    const at = b.dataset.kind === 'corner' ? pts[i] : mid(pts[i], pts[(i + 1) % 4]);
+    b.style.left = at[0] + 'px';
+    b.style.top = at[1] + 'px';
+  }
+  const deg = (Math.round(c.angle * 10) / 10).toLocaleString(I18N.lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  $('cAngleOut').textContent = T('crop.degrees', { deg });
+}
+
+// "Automatic": the frame of the automatic cut, taken from the page as prepared automatically.
+async function cropAuto() {
+  const c = viewer.crop;
+  const p = ui.pages[ui.sel];
+  if (!c || !p || viewer.busy) return;
+  try {
+    const f = await invoke('page_frame', { id: p.orig != null ? p.orig : p.id });
+    c.angle = f.angle;
+    c.quad = f.quad.map((q) => [q[0], q[1]]);
+    c.autoKey = cropKey(c);
+  } catch (e) {
+    viewerError(errText(e));
+    return;
+  }
+  $('cAngle').value = String(c.angle);
+  drawCrop();
+}
+
+function cropOriginal() {
+  const c = viewer.crop;
+  if (!c) return;
+  c.angle = 0;
+  c.quad = [[0, 0], [c.w, 0], [c.w, c.h], [0, c.h]];
+  $('cAngle').value = '0';
+  changed(c);
+}
+
+async function cropApply() {
+  const c = viewer.crop;
+  const p = ui.pages[ui.sel];
+  if (!c || !p || viewer.busy || p.id !== c.id) return;
+  // "Automatic" left as it was: the page as prepared automatically comes back
+  if (c.autoKey && cropKey(c) === c.autoKey) {
+    if (p.orig != null) {
+      remember();
+      p.id = p.orig;
+      delete p.orig;
+    }
+    closeCrop();
+    showViewerPage(true);
+    render();
+    return;
+  }
+  viewer.busy = true;
+  viewerError('');
+  renderViewer();
+  try {
+    const info = await invoke('page_recrop', { id: p.id, angle: c.angle, quad: c.quad });
+    remember();
+    ui.dropped.push(p.id, info.id);
+    // the page as prepared automatically, for "Automatic"
+    if (p.orig == null) p.orig = p.id;
+    p.id = info.id;
+    p.blank = !!info.blank;
+    viewer.busy = false;
+    closeCrop();
+    showViewerPage(true);
+  } catch (e) {
+    viewerError(errText(e));
+  } finally {
+    viewer.busy = false;
+    render();
+  }
+}
+
+// The Tab key stays inside the large view.
+function trapFocus(e) {
+  const items = [...$('viewer').querySelectorAll('button, input, [tabindex]')]
+    .filter((el) => !el.disabled && el.offsetParent !== null);
+  if (!items.length) return;
+  const first = items[0], last = items[items.length - 1];
+  if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+}
+
+function viewerKey(e) {
+  if (e.key === 'Tab') { trapFocus(e); return; }
+  if (e.key === 'Escape') { e.preventDefault(); if (viewer.crop) closeCrop(); else closeViewer(); return; }
+  if (viewer.crop || e.target.tagName === 'INPUT') return;
+  if (e.key === 'ArrowLeft') viewerStep(-1);
+  else if (e.key === 'ArrowRight') viewerStep(1);
+  else if (e.key === '+' || e.key === '=') zoomAt(1.25, 0, 0);
+  else if (e.key === '-') zoomAt(0.8, 0, 0);
+  else if (e.key === '0') fitViewer();
+  else if (e.key === '1') zoomAt(1 / viewer.zoom, 0, 0);
+  else if (e.key === 'z' && e.ctrlKey) $('undo').onclick();
+  else return;
+  e.preventDefault();
+}
+
+function wireViewer() {
+  const st = $('vStage');
+  $('vImg').onload = () => fitViewer();
+  $('vClose').onclick = closeViewer;
+  $('vPrev').onclick = () => viewerStep(-1);
+  $('vNext').onclick = () => viewerStep(1);
+  $('vFit').onclick = fitViewer;
+  $('vActual').onclick = () => zoomAt(1 / viewer.zoom, 0, 0);
+  $('vCrop').onclick = openCrop;
+  $('cCancel').onclick = closeCrop;
+  $('cApply').onclick = cropApply;
+  $('cAuto').onclick = cropAuto;
+  $('cOriginal').onclick = cropOriginal;
+  $('cAngle').oninput = () => {
+    if (!viewer.crop) return;
+    viewer.crop.angle = Number($('cAngle').value);
+    changed(viewer.crop);
+  };
+  // mouse wheel and touchpad pinch (a wheel with Ctrl) zoom around the pointer
+  st.addEventListener('wheel', (e) => {
+    if (viewer.crop) return;
+    e.preventDefault();
+    const [x, y] = stagePoint(e);
+    zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), x - st.clientWidth / 2, y - st.clientHeight / 2);
+  }, { passive: false });
+  // drag to move, two fingers to zoom
+  st.addEventListener('pointerdown', (e) => {
+    if (viewer.crop) return;
+    st.setPointerCapture(e.pointerId);
+    viewer.pointers.set(e.pointerId, stagePoint(e));
+    st.classList.add('dragging');
+    if (viewer.pointers.size === 2) {
+      const [a, b] = [...viewer.pointers.values()];
+      viewer.pinch = { dist: Math.hypot(a[0] - b[0], a[1] - b[1]), zoom: viewer.zoom };
+    }
+  });
+  st.addEventListener('pointermove', (e) => {
+    if (viewer.crop || !viewer.pointers.has(e.pointerId)) return;
+    const before = viewer.pointers.get(e.pointerId);
+    const now = stagePoint(e);
+    viewer.pointers.set(e.pointerId, now);
+    if (viewer.pointers.size === 2 && viewer.pinch) {
+      const [a, b] = [...viewer.pointers.values()];
+      const dist = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      const want = viewer.pinch.zoom * dist / (viewer.pinch.dist || 1);
+      zoomAt(want / viewer.zoom, (a[0] + b[0]) / 2 - st.clientWidth / 2, (a[1] + b[1]) / 2 - st.clientHeight / 2);
+    } else if (viewer.pointers.size === 1) {
+      viewer.x += now[0] - before[0];
+      viewer.y += now[1] - before[1];
+      applyView();
+    }
+  });
+  const up = (e) => {
+    viewer.pointers.delete(e.pointerId);
+    if (viewer.pointers.size < 2) viewer.pinch = null;
+    if (!viewer.pointers.size) st.classList.remove('dragging');
+  };
+  st.addEventListener('pointerup', up);
+  st.addEventListener('pointercancel', up);
+  st.addEventListener('dblclick', () => { if (!viewer.crop) fitViewer(); });
+  window.addEventListener('resize', () => {
+    if (!viewer.open) return;
+    if (viewer.crop) layoutCrop();
+    else fitViewer();
+  });
 }
 
 // ---------- settings ----------
@@ -1820,7 +2504,21 @@ function wire() {
     render();
   };
   $('dropBlank').onchange = () => saveSettings({ drop_blank: $('dropBlank').checked });
+  $('viewPage').onclick = () => openViewer(ui.sel);
+  $('frame').ondblclick = () => openViewer(ui.sel);
+  $('addPages').onclick = addFiles;
+  $('addFirst').onclick = addFiles;
+  $('joinSide').onclick = () => joinPages(true);
+  $('joinStack').onclick = () => joinPages(false);
+  $('splitPage').onclick = splitPage;
+  $('moveTo').onchange = () => {
+    const v = $('moveTo').value;
+    $('moveTo').value = '';
+    if (v !== '') moveToDoc(Number(v));
+  };
+  wireViewer();
   $('undo').onclick = () => {
+    if (ui.editing) return;
     const last = ui.undo.pop();
     if (!last) return;
     ui.pages = last.pages;
@@ -1848,7 +2546,9 @@ function wire() {
   $('nextDoc').onclick = () => { ui.saved = null; render(); };
 
   document.addEventListener('keydown', (e) => {
-    if (ui.view !== 'main' || e.target.tagName === 'INPUT' || !ui.pages.length) return;
+    // the large view has its own keys
+    if (viewer.open) { viewerKey(e); return; }
+    if (ui.view !== 'main' || e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || !ui.pages.length) return;
     if (e.key === 'ArrowLeft' && ui.sel > 0) { ui.sel--; render(); }
     else if (e.key === 'ArrowRight' && ui.sel < ui.pages.length - 1) { ui.sel++; render(); }
     else if (e.key === 'Delete') $('remove').onclick();

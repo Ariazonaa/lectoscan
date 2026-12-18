@@ -17,16 +17,26 @@ fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// The files with one of the extensions `ext` in `dir` and its subfolders.
 fn files_in(dir: &str, ext: &[&str]) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = std::fs::read_dir(repo().join(dir))
-        .unwrap_or_else(|e| panic!("{dir}: {e}"))
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| {
-            p.extension()
+    let mut out = Vec::new();
+    let mut folders = vec![repo().join(dir)];
+    while let Some(folder) = folders.pop() {
+        let entries = std::fs::read_dir(&folder)
+            .unwrap_or_else(|e| panic!("{}: {e}", folder.display()))
+            .filter_map(Result::ok)
+            .map(|e| e.path());
+        for p in entries {
+            if p.is_dir() {
+                folders.push(p);
+            } else if p
+                .extension()
                 .is_some_and(|x| ext.iter().any(|e| x.eq_ignore_ascii_case(e)))
-        })
-        .collect();
+            {
+                out.push(p);
+            }
+        }
+    }
     out.sort();
     out
 }

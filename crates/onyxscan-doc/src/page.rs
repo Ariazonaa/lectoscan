@@ -26,6 +26,9 @@ pub enum PageError {
     /// The result could not be written as JPEG.
     #[error("image cannot be encoded: {0}")]
     Encode(String),
+    /// The user's frame cannot be cut (see [`crate::edit::Frame::check`]).
+    #[error("{0}")]
+    Frame(String),
 }
 
 /// What to do with a page.
@@ -139,6 +142,47 @@ pub fn prepare(jpeg: &[u8], opt: Options) -> Result<Prepared, PageError> {
         changed = true;
         cut_by_edges = true;
     }
+    finish(img, opt, changed, cut_by_edges)
+}
+
+/// The options a page cut by hand is prepared with: counted as cut (for telling blank pages), not
+/// straightened by its text lines (the user's frame decides), as `opt` otherwise.
+pub fn by_hand(opt: Options) -> Options {
+    Options {
+        crop: true,
+        straighten_text: false,
+        ..opt
+    }
+}
+
+/// Like [`prepare`] with the user's frame instead of the automatic cut (see
+/// [`crate::edit::warp`]): then checked for a blank page, cleaned and converted as `opt` says, never
+/// straightened by its text lines. Always gives a new JPEG.
+pub fn prepare_framed(
+    jpeg: &[u8],
+    frame: &crate::edit::Frame,
+    opt: Options,
+) -> Result<Prepared, PageError> {
+    let img =
+        crate::edit::warp(&decode(jpeg)?, frame).map_err(|e| PageError::Frame(e.to_string()))?;
+    prepare_image(img, opt)
+}
+
+/// Like [`prepare`] for a page that needs no cut (two pages joined, a picture from a file): the
+/// rest as with the user's frame (see [`prepare_framed`]).
+pub fn prepare_image(img: RgbImage, opt: Options) -> Result<Prepared, PageError> {
+    finish(img, by_hand(opt), true, false)
+}
+
+/// The steps of [`prepare`] after the cut: blank page, cleaning, straightening by the text lines
+/// (with `opt.crop` and `opt.straighten_text`), tone and the JPEG (`None` when the page did not
+/// change and stays in colour).
+fn finish(
+    mut img: RgbImage,
+    opt: Options,
+    mut changed: bool,
+    cut_by_edges: bool,
+) -> Result<Prepared, PageError> {
     let blank = is_blank_page(&img, opt);
     if opt.clean && crate::clean::clean(&mut img, opt.dpi) {
         changed = true;

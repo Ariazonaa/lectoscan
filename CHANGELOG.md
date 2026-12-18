@@ -121,6 +121,19 @@ First update: smarter file names, cleaner pages, smaller files, and Paperless-ng
   password, so anyone on the local network can scan; connections from outside it and requests from
   web pages are refused, and `--escl off` switches it off. Port 8080 (or a free one), address and
   name can be set.
+- **Fix pages before saving**: the main window's review got a page editor. Double-click a page (or
+  "View large") for a large view: fit, 100 %, zoom with the mouse wheel or by pinching, drag to
+  move, arrow keys for the other pages, Esc to close. "Crop and straighten" there shows the page as
+  scanned with the frame the automatic cut took: drag its corners or edges (also with the arrow
+  keys), turn the page by up to 10 degrees in steps of 0.1 against a grid, or go back to the
+  automatic cut or the whole page uncut. Two pages chosen with Ctrl+click join into one, side by
+  side or one above the other (a folded A3 sheet, both sides of a card), and split again until
+  saved. "Add pages" puts JPEG and PNG files, and on Windows the pages of PDF files, after the
+  chosen page; they are saved like scanned pages (text recognition, metadata). In a scan split
+  into several documents a page moves to another document by dragging it there or with "Move to
+  document …". Every change can be undone with Ctrl+Z until the document is saved. Onyxscan now
+  holds each page as scanned next to the prepared one while it waits in the window: about 0.7 MB
+  more per colour page at 300 dpi (measured on made-up pages: 50 pages 36 MB more, 62 MB in all).
 
 ## 0.1.0 – 2026-12-17
 

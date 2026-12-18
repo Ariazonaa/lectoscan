@@ -42,6 +42,9 @@ use crate::secrets::{Kind, SecretStore, SystemStore};
 use crate::settings::Settings;
 use crate::split::{self, Mark, Part, Piece, ScanPage};
 
+mod edit;
+pub use edit::{Frame, FrameView, MAX_FILE_MB, can_add_pdf};
+
 /// Where the app keeps its files (`settings.json`, `identity.json`, `scanner.json`, `backups/`).
 #[derive(Debug, Clone)]
 pub struct AppDirs {
@@ -300,16 +303,19 @@ struct StoredPage {
     /// What the first page of its scan says about the document, for the file name (with a
     /// profile that splits: what each page says, as each may start a document).
     doc: Option<Arc<Fields>>,
-    /// The scan (counted in this run) and sheet it came from.
+    /// The scan (counted in this run) and sheet it came from…
     sheet: (u64, u32),
+    /// …and its side (`front` or `back`).
+    side: &'static str,
     /// The document between separator sheets it belongs to (see [`split::find_separators`]).
     part: u64,
     /// The name a separator code gave that document.
     part_name: Option<Arc<str>>,
     /// What the document is when it starts with this page (automatic profile only).
     kind: Option<DocKind>,
-    /// The page as scanned and how it was prepared (automatic profile only): saved with
-    /// another profile's processing, it is prepared again from this.
+    /// The page as scanned and how it was prepared: saved with another profile's processing
+    /// (automatic profile), it is prepared again from this; cut again by hand from it (see
+    /// [`Core::recrop`]). Held as long as the page; `None` only when its preparation crashed.
     raw: Option<Raw>,
     /// When it was scanned (the PDF's creation time).
     scanned: time::OffsetDateTime,
@@ -321,6 +327,8 @@ struct Raw {
     jpeg: Arc<[u8]>,
     /// How the page was prepared from it.
     made_with: onyxscan_doc::page::Options,
+    /// The frame the user cut it with, instead of the automatic cut (see [`Core::recrop`]).
+    frame: Option<onyxscan_doc::edit::Frame>,
 }
 
 /// A prepared page for [`Core::store`].
@@ -1658,6 +1666,7 @@ impl Core {
                     raw: p.raw.map(|jpeg| Raw {
                         jpeg: jpeg.into(),
                         made_with: prep.page_options(),
+                        frame: None,
                     }),
                 }),
             })
@@ -1723,13 +1732,14 @@ impl Core {
                     }),
                 };
                 let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+                let side = match p.side {
+                    Side::Front => "front",
+                    Side::Back => "back",
+                };
                 let info = PageInfo {
                     id,
                     sheet: p.sheet,
-                    side: match p.side {
-                        Side::Front => "front",
-                        Side::Back => "back",
-                    },
+                    side,
                     width: p.width,
                     height: p.height,
                     rotate,
@@ -1745,6 +1755,7 @@ impl Core {
                         dpi,
                         doc: fields.map(Arc::new),
                         sheet: (scan, p.sheet),
+                        side,
                         part: current,
                         part_name,
                         kind,
@@ -3551,17 +3562,26 @@ fn build_pdf(
     Ok((bytes, if keep_text { texts } else { Vec::new() }))
 }
 
-/// `p` prepared from the page as scanned with `opt` (its own resolution), when it was kept
-/// (automatic profile) and prepared otherwise; else as it is. When that fails it stays as it is.
+/// `p` prepared from the page as scanned with `opt` (its own resolution; with the user's frame
+/// when it was cut by hand), when it was prepared otherwise; else as it is. When that fails it
+/// stays as it is.
 fn prepare_again(p: StoredPage, opt: onyxscan_doc::page::Options) -> StoredPage {
     let Some(raw) = &p.raw else {
         return p;
     };
     let opt = onyxscan_doc::page::Options { dpi: p.dpi, ..opt };
-    if raw.made_with == opt {
+    let wanted = match raw.frame {
+        Some(_) => onyxscan_doc::page::by_hand(opt),
+        None => opt,
+    };
+    if raw.made_with == wanted {
         return p;
     }
-    let Ok(done) = onyxscan_doc::page::prepare(&raw.jpeg, opt) else {
+    let done = match &raw.frame {
+        Some(frame) => onyxscan_doc::page::prepare_framed(&raw.jpeg, frame, opt),
+        None => onyxscan_doc::page::prepare(&raw.jpeg, opt),
+    };
+    let Ok(done) = done else {
         return p;
     };
     StoredPage {
@@ -3643,8 +3663,7 @@ struct Prep {
     separators: bool,
     /// For telling dates far in the future apart.
     today: (i32, u8, u8),
-    /// A scan with the automatic profile: tell what each page is (see `onyxscan_doc::kind`)
-    /// and keep it as scanned, to prepare it again for the profile it is saved with.
+    /// A scan with the automatic profile: tell what each page is (see `onyxscan_doc::kind`).
     automatic: bool,
 }
 
@@ -3715,7 +3734,8 @@ struct Prepared {
     codes: Vec<String>,
     /// What a document starting with it is (automatic profile; not for blank pages).
     kind: Option<DocKind>,
-    /// The page as scanned (automatic profile).
+    /// The page as scanned, to prepare it again for another profile (automatic profile) or to
+    /// cut it by hand (see [`Core::recrop`]).
     raw: Option<Vec<u8>>,
 }
 
@@ -3726,7 +3746,7 @@ struct Prepared {
 /// pattern needs it.
 fn prepare(mut p: Page, opt: Prep, first: bool) -> Prepared {
     let first = first || opt.every_text;
-    let raw = opt.automatic.then(|| p.jpeg.clone());
+    let raw = Some(p.jpeg.clone());
     let done = onyxscan_doc::page::prepare(&p.jpeg, opt.page_options());
     let (blank, tone, ccitt, size) = match done {
         Ok(d) => {

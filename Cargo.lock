@@ -1930,6 +1930,7 @@ dependencies = [
  "byteorder-lite",
  "moxcms",
  "num-traits",
+ "png",
  "zune-core",
  "zune-jpeg",
 ]
@@ -2873,6 +2874,7 @@ dependencies = [
  "fax",
  "getrandom 0.3.4",
  "image",
+ "png",
  "qrcode",
  "rqrr",
  "sha2",

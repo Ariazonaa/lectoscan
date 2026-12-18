@@ -204,6 +204,12 @@ pub fn crop_jpeg(jpeg: &[u8]) -> Result<Option<(Vec<u8>, u32, u32)>, CropError> 
 
 /// [`crop_jpeg`] on a decoded scan: the cut-out, or `None` when the page should stay as it is.
 pub fn crop_image(rgb: &RgbImage) -> Option<RgbImage> {
+    Some(cut(rgb, &paper_cut(rgb)?))
+}
+
+/// What [`crop_image`] cuts out of a decoded scan: the paper with its margin; `None` when the
+/// page stays as it is.
+pub fn paper_cut(rgb: &RgbImage) -> Option<Paper> {
     let mut p = locate_rgb(rgb)?;
     let share = if p.angle.abs() < STRAIGHT {
         STRAIGHT_MARGIN
@@ -216,7 +222,7 @@ pub fn crop_image(rgb: &RgbImage) -> Option<RgbImage> {
     if p.height < 0.97 * rgb.height() as f32 {
         p.height += 2.0 * m;
     }
-    Some(cut(rgb, &p))
+    Some(p)
 }
 
 /// Edge points of a downscaled copy, in full-resolution units relative to the image centre.

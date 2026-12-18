@@ -7,6 +7,7 @@
 #[cfg(feature = "fake")]
 mod dev;
 mod main_window;
+mod page_edit;
 #[cfg(target_os = "linux")]
 mod tray_host;
 mod updater;
@@ -1824,10 +1825,18 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Serves `http://page.localhost/<id>`: the JPEG of a scanned page.
+/// Serves `http://page.localhost/<id>`: the JPEG of a scanned page; `…/raw/<id>`: the page as
+/// scanned, for the frame editor.
 fn page_response(app: &AppHandle, path: &str) -> tauri::http::Response<Cow<'static, [u8]>> {
-    let id = path.trim_start_matches('/').parse::<u64>().ok();
-    let jpeg = id.and_then(|id| app.state::<AppState>().core.page_jpeg(id));
+    let path = path.trim_start_matches('/');
+    let core = &app.state::<AppState>().core;
+    let jpeg = match path.strip_prefix("raw/") {
+        Some(raw) => raw
+            .parse::<u64>()
+            .ok()
+            .and_then(|id| core.page_raw_jpeg(id)),
+        None => path.parse::<u64>().ok().and_then(|id| core.page_jpeg(id)),
+    };
     let b = tauri::http::Response::builder().header("Access-Control-Allow-Origin", "*");
     match jpeg {
         Some(data) => b
@@ -2038,7 +2047,13 @@ fn main() {
             update_known,
             update_check,
             update_install,
-            update_seen
+            update_seen,
+            page_edit::page_frame,
+            page_edit::page_recrop,
+            page_edit::page_join,
+            page_edit::page_move,
+            page_edit::pick_page_files,
+            page_edit::pages_add
         ])
         .build(tauri::generate_context!())
         .map(|app| {
