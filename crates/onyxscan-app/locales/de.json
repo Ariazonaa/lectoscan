@@ -328,7 +328,7 @@
   "settings.auto.token_once": "Dein Token. Es wird nur jetzt angezeigt, kopier es dir. Ein neues Token macht das alte ungültig.",
   "settings.auto.api_running": "Läuft auf {addr}",
   "settings.auto.mqtt": "Home Assistant (MQTT)",
-  "settings.auto.mqtt_hint": "Onyxscan meldet sich beim MQTT-Broker und erscheint in Home Assistant als Gerät: Scan läuft, Papier im Einzug, zuletzt gespeichert, ein Ereignis je Scan und ein Knopf je Profil. Mit mqtts:// verschlüsselt. Es geht nie ein Dokumentinhalt hinaus.",
+  "settings.auto.mqtt_hint": "Onyxscan meldet sich beim MQTT-Broker und erscheint in Home Assistant als Gerät: Scan läuft, Papier im Einzug, zuletzt gespeichert, ein Ereignis je Scan und ein Knopf je Profil. Mit mqtts:// läuft die Verbindung verschlüsselt. Es geht nie ein Dokumentinhalt hinaus.",
   "settings.auto.mqtt_url": "Broker",
   "settings.auto.mqtt_user": "Benutzer",
   "settings.auto.mqtt_password": "Passwort",
