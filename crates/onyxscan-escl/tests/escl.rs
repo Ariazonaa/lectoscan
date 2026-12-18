@@ -358,3 +358,42 @@ async fn refuses_bad_settings() {
     assert_eq!(rig.post(&huge).await.status, 413);
     rig.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn web_pages_cannot_scan() {
+    let rig = start("browser").await;
+    rig.h.pages(1);
+    let port = rig.server.port;
+    let xml = settings("image/jpeg", "RGB24", false);
+    // a web page's request carries an Origin
+    let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let req = format!(
+        "POST /eSCL/ScanJobs HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://example.com\r\n\
+         Connection: close\r\nContent-Length: {}\r\n\r\n{xml}",
+        xml.len()
+    );
+    s.write_all(req.as_bytes()).await.unwrap();
+    let mut raw = Vec::new();
+    s.read_to_end(&mut raw).await.unwrap();
+    assert!(
+        raw.starts_with(b"HTTP/1.1 403"),
+        "{}",
+        String::from_utf8_lossy(&raw)
+    );
+    // a public name pointed at a local address (DNS rebinding)
+    let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    s.write_all(
+        b"GET /eSCL/ScannerStatus HTTP/1.1\r\nHost: scan.example.com\r\nConnection: close\r\n\r\n",
+    )
+    .await
+    .unwrap();
+    let mut raw = Vec::new();
+    s.read_to_end(&mut raw).await.unwrap();
+    assert!(
+        raw.starts_with(b"HTTP/1.1 403"),
+        "{}",
+        String::from_utf8_lossy(&raw)
+    );
+    assert_eq!(rig.h.sheets_fed(), 0);
+    rig.stop().await;
+}

@@ -9,9 +9,9 @@ use std::time::Duration;
 
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Bytes, Incoming};
-use hyper::header::{CONTENT_TYPE, HOST, LOCATION, RETRY_AFTER};
+use hyper::header::{CONTENT_TYPE, HOST, LOCATION, ORIGIN, RETRY_AFTER};
 use hyper::{Method, Request, Response, StatusCode};
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioIo, TokioTimer};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
@@ -23,6 +23,10 @@ use crate::xml::{self, Device, Refusal};
 const MAX_BODY: usize = 64 * 1024;
 /// How long a `NextDocument` request waits for a running scan before it says "not yet".
 pub const LONG_POLL: Duration = Duration::from_secs(60);
+/// Longest wait for a client's request header or body.
+const CLIENT_WAIT: Duration = Duration::from_secs(10);
+/// Connections served at once; more wait until one ends.
+const MAX_CONNECTIONS: usize = 32;
 /// How often jobs nobody fetches are looked for.
 const EXPIRE_EVERY: Duration = Duration::from_secs(30);
 /// The app icon, offered to clients.
@@ -106,6 +110,46 @@ fn own_networks() -> Vec<(IpAddr, u8)> {
         .unwrap_or_default()
 }
 
+/// Name endings of home networks (the router's local names) taken as `Host`.
+const LOCAL_SUFFIXES: [&str; 8] = [
+    ".local",
+    ".lan",
+    ".home",
+    ".home.arpa",
+    ".internal",
+    ".localdomain",
+    ".intranet",
+    ".fritz.box",
+];
+
+/// Whether a `Host` header names this machine the way local clients do: by address, by a
+/// single-label name, or by a name of the local network (`.local` and the like). Any other DNS
+/// name is refused: it would be a public name pointed at a local address (DNS rebinding).
+pub fn local_host(host: &str) -> bool {
+    if host.is_empty() || !host.chars().all(|c| c.is_ascii_graphic()) {
+        return false;
+    }
+    // without the port; an IPv6 address comes in brackets
+    let name = if let Some(rest) = host.strip_prefix('[') {
+        return rest
+            .split_once(']')
+            // a link-local address may carry its zone (`%25eth0`)
+            .is_some_and(|(ip, _)| {
+                ip.split_once('%')
+                    .map_or(ip, |(ip, _)| ip)
+                    .parse::<Ipv6Addr>()
+                    .is_ok()
+            });
+    } else {
+        host.rsplit_once(':').map_or(host, |(n, _)| n)
+    };
+    if name.parse::<IpAddr>().is_ok() {
+        return true;
+    }
+    let name = name.trim_end_matches('.').to_ascii_lowercase();
+    !name.is_empty() && (!name.contains('.') || LOCAL_SUFFIXES.iter().any(|s| name.ends_with(s)))
+}
+
 /// The job id in `/eSCL/ScanJobs/<id>` and what follows it.
 fn job_path(path: &str) -> Option<(&str, &str)> {
     let rest = path.strip_prefix("/eSCL/ScanJobs/")?;
@@ -124,12 +168,16 @@ impl Site {
 
     /// Answers one request.
     pub async fn handle(&self, req: Request<Incoming>) -> Response<Body> {
-        let host = req
-            .headers()
-            .get(HOST)
-            .and_then(|h| h.to_str().ok())
-            .filter(|h| !h.is_empty() && h.chars().all(|c| c.is_ascii_graphic()))
-            .map(str::to_owned);
+        // eSCL clients are no web browsers: a request a web page makes (it carries an Origin)
+        // must not start scans or read them, also not through a DNS name that points here
+        if req.headers().contains_key(ORIGIN) {
+            return empty(StatusCode::FORBIDDEN);
+        }
+        let host = match req.headers().get(HOST).map(|h| h.to_str()) {
+            None => None,
+            Some(Ok(h)) if local_host(h) => Some(h.to_owned()),
+            Some(_) => return empty(StatusCode::FORBIDDEN),
+        };
         let path = req.uri().path().to_owned();
         let method = req.method().clone();
         match (method, path.as_str()) {
@@ -180,9 +228,14 @@ impl Site {
     }
 
     async fn new_job(&self, req: Request<Incoming>, host: Option<&str>) -> Response<Body> {
-        let body = match Limited::new(req.into_body(), MAX_BODY).collect().await {
-            Ok(b) => b.to_bytes(),
-            Err(_) => return empty(StatusCode::PAYLOAD_TOO_LARGE),
+        let read = tokio::time::timeout(
+            CLIENT_WAIT,
+            Limited::new(req.into_body(), MAX_BODY).collect(),
+        );
+        let body = match read.await {
+            Ok(Ok(b)) => b.to_bytes(),
+            Ok(Err(_)) => return empty(StatusCode::PAYLOAD_TOO_LARGE),
+            Err(_) => return empty(StatusCode::REQUEST_TIMEOUT),
         };
         let Ok(text) = std::str::from_utf8(&body) else {
             return empty(StatusCode::BAD_REQUEST);
@@ -279,7 +332,7 @@ pub async fn serve(
             _ = expire.tick() => site.jobs.expire(),
             // finished connections are collected here
             Some(_) = conns.join_next(), if !conns.is_empty() => {}
-            accepted = listener.accept() => {
+            accepted = listener.accept(), if conns.len() < MAX_CONNECTIONS => {
                 let Ok((stream, peer)) = accepted else {
                     continue;
                 };
@@ -300,7 +353,11 @@ pub async fn serve(
                         let site = site.clone();
                         async move { Ok::<_, Infallible>(site.handle(req).await) }
                     });
+                    // a client that sends nothing (or trickles) is cut off; an idle kept-alive
+                    // connection too
                     let _ = hyper::server::conn::http1::Builder::new()
+                        .timer(TokioTimer::new())
+                        .header_read_timeout(CLIENT_WAIT)
                         .keep_alive(true)
                         .serve_connection(TokioIo::new(stream), svc)
                         .await;
@@ -343,6 +400,35 @@ mod tests {
         assert!(!local_source(ip("2001:db8:1:3::99"), &own));
         assert!(local_source(ip("198.51.100.200"), &own));
         assert!(!local_source(ip("198.51.101.1"), &own));
+    }
+
+    #[test]
+    fn local_host_names() {
+        for h in [
+            "192.0.2.10:8080",
+            "192.0.2.10",
+            "[fe80::1]:8080",
+            "[fe80::1%25eth0]:8080",
+            "[2001:db8::1]",
+            "onyxscan-4f1c2d3e.local:8080",
+            "onyxscan-4f1c2d3e.local.:8080",
+            "raspberrypi:8080",
+            "nas.fritz.box:8080",
+            "server.home.arpa",
+            "Scanner.LAN",
+        ] {
+            assert!(local_host(h), "{h}");
+        }
+        for h in [
+            "",
+            "evil.example.com:8080",
+            "192.0.2.10.nip.io:8080",
+            "[not-an-address]:8080",
+            "local.example.org",
+            "bad host",
+        ] {
+            assert!(!local_host(h), "{h}");
+        }
     }
 
     #[test]

@@ -79,6 +79,16 @@ First update: smarter file names, cleaner pages, smaller files, and Paperless-ng
   from a `secrets.json` only its owner can read or from the environment. With a systemd unit
   (`packaging/linux/onyxscan.service`) and a Dockerfile (`packaging/docker/Dockerfile`, with
   Tesseract); see "Without a PC" in the guide.
+- **Scan from phone, Mac and Linux (AirScan/eSCL)**: `onyxscan-service` also offers the scanner on
+  the local network as an AirScan (eSCL) scanner, found by itself as "ScanSnap iX1600 (Onyxscan)":
+  macOS Image Capture and Preview, SANE's `airscan` backend on Linux (Simple Scan, `scanimage`),
+  eSCL apps on phones and tablets, Windows 11 (best effort). Feeder single or double sided, 150 to
+  600 dpi, colour, grey or black and white, JPEG per page or one searchable PDF, with the app's
+  cropping and turning; nothing is saved on the service's machine. One scan at a time: busy while
+  the button or another computer scans, and the button waits for an AirScan scan. AirScan has no
+  password, so anyone on the local network can scan; connections from outside it and requests from
+  web pages are refused, and `--escl off` switches it off. Port 8080 (or a free one), address and
+  name can be set.
 
 ## 0.1.0 – 2026-12-17
 

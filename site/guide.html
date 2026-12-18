@@ -247,6 +247,38 @@ journalctl -u onyxscan -f</code></pre>
       Set up and pair with the same image:
       <code>docker compose run --rm onyxscan import /config/backup.json --folder /scans</code>, then
       <code>docker compose run --rm onyxscan pair</code>.</p>
+    <h3 id="airscan">Scan from phone, Mac and Linux (AirScan/eSCL)</h3>
+    <p>The service also offers the scanner on your local network as an <strong>AirScan (eSCL)</strong>
+      scanner. Devices without ScanSnap software then scan through Onyxscan: on a Mac with
+      <em>Image Capture</em> or <em>Preview</em> (<em>File &gt; Import from scanner</em>), on Linux with
+      SANE's <code>airscan</code> backend (Simple Scan, Skanlite, NAPS2, <code>scanimage</code>), on
+      phones and tablets with an eSCL scan app (on Android Mopria Scan), and on Windows 11 with
+      <em>Printers &amp; scanners &gt; Add device</em> (best effort). The scanner shows up as
+      <strong>ScanSnap iX1600 (Onyxscan)</strong> by itself; nothing to type in.</p>
+    <ul>
+      <li>The feeder single or double sided, 150 to 600 dpi, colour, grey or black and white, as JPEG
+        (one per page) or PDF (the whole stack, searchable when Tesseract is installed). Pages are cut
+        to the paper and turned upright as in the app; empty back sides of a double-sided scan are left
+        out. The scan goes only to the device that asked for it: nothing is saved on the service's
+        machine.</li>
+      <li>One at a time: while a scan runs (from the Scan button, AirScan, or another computer that
+        holds the scanner) the scanner answers "busy", and the Scan button waits while an AirScan scan
+        runs.</li>
+      <li><strong>No password:</strong> AirScan has none. Anyone on your local network can scan, with
+        paper in the feeder, and fetch that scan. Nothing else can be reached through it: no saved files,
+        no settings. Connections from outside the local network and requests from web pages are refused.
+        If that does not suit your network, switch it off.</li>
+    </ul>
+    <p>Options, also as environment variables (Docker, systemd's <code>Environment=</code>):</p>
+    <pre><code>--escl off              # ONYXSCAN_ESCL=off: no AirScan
+--escl-port 8080        # ONYXSCAN_ESCL_PORT; without it 8080, or a free port when 8080 is taken
+--escl-bind 192.0.2.5   # ONYXSCAN_ESCL_BIND: only this address of the machine
+--escl-name "Office"    # ONYXSCAN_ESCL_NAME: the name devices show
+--escl-any-source       # ONYXSCAN_ESCL_ANY_SOURCE=true: also clients outside the local network (VPN)</code></pre>
+    <p>Devices find the scanner by multicast DNS, which needs the host's network in Docker
+      (<code>network_mode: host</code>, as above). With a firewall on the machine, allow TCP 8080 and
+      UDP 5353 from the local network. Avahi on the same machine can keep running. <code>check</code>
+      shows how AirScan is set; the service's log says the port it took.</p>
   </div>
 </main>
 
