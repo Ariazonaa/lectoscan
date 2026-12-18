@@ -195,6 +195,36 @@ Without `--ip` the service searches the network and remembers the address it fou
 means the configuration is wrong (the message says what); systemd does not restart it then. More
 in the [guide](https://ariazonaa.github.io/onyxscan/guide.html#headless).
 
+### Scan from phone, Mac and Linux (AirScan/eSCL)
+
+The service also offers the scanner on the local network as an **AirScan (eSCL) scanner**, so
+devices without ScanSnap software scan through Onyxscan: macOS Image Capture and Preview
+(*Import from scanner*), Linux with SANE's `airscan` backend (`sane-airscan`: `scanimage -L`,
+Simple Scan, Skanlite, NAPS2), phones and tablets with an eSCL scan app (on Android Mopria Scan),
+and Windows 11 (*Add device* in *Printers & scanners*, best effort). They find it by multicast DNS
+(`_uscan._tcp`) under the name "ScanSnap iX1600 (Onyxscan)".
+
+- The feeder single or double sided, 150 / 200 / 300 / 600 dpi, colour, grey or black and white,
+  JPEG (one per page) or PDF (one for the stack, searchable where Tesseract is installed). Pages are
+  cut to the paper and turned upright as in the app; empty back sides of a double-sided scan stay
+  out. Nothing is saved on the service's machine. SANE puts each page into the scan area chosen
+  (by default the largest, 216 x 360 mm): choose the paper size in the scan program, such as
+  `scanimage -x 210 -y 297` for A4.
+- One host at a time: while any scan runs (from the button, AirScan or another computer holding
+  the scanner) a new AirScan job is refused with "busy", and the Scan button waits while an
+  AirScan job scans.
+- **No password**: eSCL has none. Anyone on the local network can scan (with paper in the feeder)
+  and fetch that scan. Nothing else is reachable: no saved files, no settings. Connections from
+  outside the local network are refused, as are requests from web pages.
+- Options (also as environment variables): `--escl off` (`ONYXSCAN_ESCL=off`) switches it off;
+  `--escl-port` (default 8080, or a free port when 8080 is taken), `--escl-bind <address>` (only
+  that address, e.g. the LAN side of a machine with several networks), `--escl-name <name>`,
+  `--escl-any-source` (let in clients outside the local network, e.g. over a VPN). The UUID
+  clients know the scanner by is kept in `escl.json` in the configuration folder.
+- Multicast DNS needs the host's network in Docker (`--network host`, needed anyway); open TCP
+  8080 and UDP 5353 in a firewall on the machine. Avahi on the same machine does not get in the
+  way.
+
 ## Building from source
 
 ```

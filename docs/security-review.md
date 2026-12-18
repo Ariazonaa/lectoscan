@@ -289,3 +289,49 @@ About 4.7 CPU hours in all (December 2026, nightly 1.102). No target exceeded 70
   several GB for a moment.
 - **Pairing backup**: the list read before pairing is stored as a backup file as it came (up to
   the 64 MiB frame limit).
+
+## AirScan (eSCL) server in the service
+
+`onyxscan-service` offers the scanner as an eSCL scanner (`crates/onyxscan-escl`): an HTTP server
+(hyper 1, HTTP/1.1, no TLS) and a multicast DNS responder (`mdns-sd`). December 2026, branch `escl`.
+
+### By design
+
+- **No authentication**: eSCL v1 has none, and the clients (macOS, SANE `airscan`, Windows, Mopria)
+  offer none. Anyone on the local network can start a scan (it needs paper in the feeder), read the
+  status with the job addresses, and fetch a scan that runs, also one somebody else started (as with
+  any network scanner). The guide says so; `--escl off` switches the server off.
+- **What is reachable**: capabilities, status, the icon, and the documents of the jobs, built in
+  memory from the pages just scanned. No saved files, no settings, no log, no file paths: nothing
+  of the request reaches a path, and the pages of a job are dropped once fetched, cancelled, or after
+  5 minutes unfetched.
+
+### Measures
+
+- **Local network only**: connections from addresses outside the private ranges (RFC 1918, link-local,
+  IPv6 unique local, loopback) and outside the networks of the machine's own interfaces are closed
+  without an answer (`--escl-any-source` lets them in, e.g. over a VPN). The address is not logged.
+  `--escl-bind` limits listening and the announcement to one address.
+- **Web pages**: a request with an `Origin` header (every cross-site POST of a browser and every
+  request of a page's script) is refused with 403, and so is a `Host` that is a DNS name outside the
+  local network (DNS rebinding: a public name pointed at the local address). Accepted are addresses,
+  single-label names and the usual local endings (`.local`, `.lan`, `.home.arpa`, `.fritz.box` …);
+  a client set up by hand with another DNS name gets 403 and has to use the address.
+- **Limits**: request header and body within 10 s each, scan settings at most 64 KiB (413 above),
+  at most 32 connections at a time, DTDs refused when reading the settings (roxmltree, no external
+  entities). One job at a time; a job while any scan runs, or while the scanner is held by another
+  program or computer, gets 503. A client that never fetches holds the pages of one scan for at most
+  5 minutes.
+- **No fight for the scanner**: jobs use the core's scan lock, so the Scan button, the app's own
+  scans and eSCL never run at once; the button waits while an eSCL job scans.
+- No `unsafe`. Tests: `crates/onyxscan-escl/tests/escl.rs` (job life cycle, busy, cancel, Origin,
+  Host), `src/server.rs` (source addresses, Host names).
+
+### Residual risks
+
+- Plain HTTP: anyone who can read the local network's traffic sees the scans. eSCL over TLS
+  (`_uscans._tcp`) needs a certificate the clients trust; not offered.
+- A device on the local network can scan whatever is left in the feeder, and keep the scanner busy
+  with jobs one after the other (each needs paper).
+- The multicast DNS responder answers on every network adapter (or the one of `--escl-bind`); its
+  announcement names the port, the UUID of the installation (`escl.json`) and the name set.

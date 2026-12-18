@@ -18,6 +18,7 @@ fake = ["onyxscan-net/fake"]
 [dependencies]
 clap = { version = "4", features = ["derive", "env"] }
 onyxscan-app = { path = "../../crates/onyxscan-app" }
+onyxscan-escl = { path = "../../crates/onyxscan-escl" }
 onyxscan-net = { path = "../../crates/onyxscan-net" }
 onyxscan-proto = { path = "../../crates/onyxscan-proto" }
 serde.workspace = true

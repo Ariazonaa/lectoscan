@@ -9,6 +9,8 @@
 # machine's address, which inside a bridge network would be the container's own:
 #   docker run -d --name onyxscan --network host --restart unless-stopped --stop-timeout 120 \
 #     -v /srv/onyxscan:/config -v /srv/scans:/scans onyxscan-service
+# The host's network also lets phones, Macs and Linux find the scanner as AirScan (eSCL): TCP 8080
+# (or a free port, see the log) and multicast DNS. -e ONYXSCAN_ESCL=off switches that off.
 
 # ---- build ---------------------------------------------------------------------------------
 FROM debian:bookworm AS build

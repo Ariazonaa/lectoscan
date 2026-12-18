@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -34,8 +34,8 @@ use crate::messages::net_error;
 use crate::panel;
 use crate::paperless;
 use crate::profiles::{
-    AUTOMATIC_DPI, Destination, Format, MAX_PANEL_ICON, MAX_SPLIT_PAGES, PdfProtection, Profile,
-    Split, UseFor, choose, derive_uses, new_id,
+    AUTOMATIC_DPI, ColorMode, Destination, Format, MAX_PANEL_ICON, MAX_SPLIT_PAGES, PdfProtection,
+    Profile, Split, UseFor, choose, derive_uses, new_id,
 };
 use crate::scansnap_profiles::{self, ImportError, Imported, Note};
 use crate::secrets::{Kind, SecretStore, SystemStore};
@@ -201,6 +201,54 @@ pub struct ScanResult {
     pub profile: String,
 }
 
+/// Scan values asked for by another program, such as an eSCL/AirScan client (see
+/// [`Core::scan_values`]). The pages are cut to the paper and turned upright as in the app; the
+/// profiles, their file names and their splitting play no part.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScanValues {
+    pub dpi: u16,
+    pub mode: ColorMode,
+    pub duplex: bool,
+    /// Photos: no background cleaning and no straightening by text lines.
+    pub photo: bool,
+}
+
+/// The id of the stand-in profile a [`ScanValues`] scan runs with.
+const VALUES_PROFILE: &str = "scan-values";
+
+impl ScanValues {
+    /// `base` with these values and one stand-in profile, which neither splits nor reads the
+    /// document for a file name.
+    fn settings(&self, base: &Settings) -> Settings {
+        let profile = Profile {
+            id: VALUES_PROFILE.to_owned(),
+            dpi: self.dpi,
+            color: self.mode,
+            duplex: self.duplex,
+            // a JPEG profile counts as photos (see `Profile::is_document`)
+            format: if self.photo {
+                Format::Jpeg
+            } else {
+                Format::Pdf
+            },
+            name_pattern: String::new(),
+            split: Split::Off,
+            ..Profile::default()
+        };
+        Settings {
+            dpi: self.dpi,
+            color: self.mode.is_colour(),
+            duplex: self.duplex,
+            crop: true,
+            auto_rotate: true,
+            name_pattern: String::new(),
+            profile: profile.id.clone(),
+            profiles: vec![profile],
+            ..base.clone()
+        }
+    }
+}
+
 /// What [`Core::sync_panel`] did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PanelSync {
@@ -309,6 +357,8 @@ pub struct Core {
     settings: Mutex<Settings>,
     session: tokio::sync::Mutex<Option<Session>>,
     scanning: AtomicBool,
+    /// Paper in the feeder as the last status poll said: 0 not polled yet, 1 no, 2 yes.
+    paper: AtomicU8,
     /// Set when the session opened: Onyxscan is selected on the panel but has no profile.
     profile_missing: AtomicBool,
     pages: Mutex<BTreeMap<u64, StoredPage>>,
@@ -659,6 +709,7 @@ impl Core {
             settings: Mutex::new(settings),
             session: tokio::sync::Mutex::new(None),
             scanning: AtomicBool::new(false),
+            paper: AtomicU8::new(0),
             profile_missing: AtomicBool::new(false),
             pages: Mutex::new(BTreeMap::new()),
             next_id: AtomicU64::new(1),
@@ -1370,7 +1421,11 @@ impl Core {
             return Err(t("error.not_connected"));
         };
         match s.status().await {
-            Ok(st) => Ok(st.button_requested()),
+            Ok(st) => {
+                let paper = if st.paper_loaded() { 2 } else { 1 };
+                self.paper.store(paper, Ordering::SeqCst);
+                Ok(st.button_requested())
+            }
             Err(e) => {
                 *slot = None;
                 self.log
@@ -1394,6 +1449,38 @@ impl Core {
         &self,
         trigger: Trigger,
         progress: impl Fn(ScanProgress) + Send + Sync + 'static,
+    ) -> ScanResult {
+        self.scan_in(trigger, progress, None).await
+    }
+
+    /// Scans everything in the feeder from the PC with `values` instead of the settings' scan
+    /// values and profiles (an eSCL/AirScan client's request); the pages are prepared as usual
+    /// (cut, turned, cleaned) and held like any scan's, see [`ScanValues`].
+    pub async fn scan_values(&self, values: ScanValues) -> ScanResult {
+        let s = values.settings(&self.settings());
+        self.scan_in(Trigger::Pc, |_| {}, Some(s)).await
+    }
+
+    /// Whether a scan runs right now (from the PC, the button or an eSCL client).
+    pub fn is_scanning(&self) -> bool {
+        self.scanning.load(Ordering::SeqCst)
+    }
+
+    /// Whether paper is in the feeder, as the last status poll said (`None` before the first).
+    pub fn paper_loaded(&self) -> Option<bool> {
+        match self.paper.load(Ordering::SeqCst) {
+            1 => Some(false),
+            2 => Some(true),
+            _ => None,
+        }
+    }
+
+    /// [`scan_with`](Self::scan_with) with `values` in place of the settings when given.
+    async fn scan_in(
+        &self,
+        trigger: Trigger,
+        progress: impl Fn(ScanProgress) + Send + Sync + 'static,
+        values: Option<Settings>,
     ) -> ScanResult {
         if self
             .scanning
@@ -1423,7 +1510,7 @@ impl Core {
         if trigger == Trigger::Button {
             self.follow_panel().await;
         }
-        let s = self.settings();
+        let s = values.unwrap_or_else(|| self.settings());
         self.log.info(format!(
             "scan started ({}): {}, {} dpi, {}, {}",
             match trigger {
@@ -1676,6 +1763,38 @@ impl Core {
     pub fn page_jpeg(&self, id: u64) -> Option<Vec<u8>> {
         let map = self.pages.lock().unwrap_or_else(|p| p.into_inner());
         map.get(&id).map(|p| p.jpeg.to_vec())
+    }
+
+    /// The pages in `order` (id, clockwise turn) built in memory, nothing saved: one PDF (with
+    /// a text layer when `ocr` is on and text recognition is there) or one JPEG per page, turned
+    /// upright. For handing a scan to another program (eSCL); the pages stay held.
+    pub async fn render(
+        &self,
+        order: &[(u64, u16)],
+        format: Format,
+        ocr: bool,
+    ) -> Result<Vec<Vec<u8>>, String> {
+        let pages: Vec<(StoredPage, u16)> = {
+            let map = self.pages.lock().unwrap_or_else(|p| p.into_inner());
+            order
+                .iter()
+                .map(|(id, turn)| {
+                    map.get(id)
+                        .map(|p| (p.clone(), *turn))
+                        .ok_or_else(|| t("error.page_gone"))
+                })
+                .collect::<Result<_, _>>()?
+        };
+        let log = self.log.clone();
+        tokio::task::spawn_blocking(move || match format {
+            Format::Pdf => {
+                let meta = plain_pdf_meta("Scan", &pages);
+                build_pdf(&pages, ocr, false, &meta, None, &log).map(|(pdf, _)| vec![pdf])
+            }
+            Format::Jpeg => build_jpegs(&pages),
+        })
+        .await
+        .map_err(|e| tf("error.pdf_failed", &[("error", &e.to_string())]))?
     }
 
     /// Forgets pages (after saving or discarding).
@@ -3341,22 +3460,32 @@ fn pdf_date(t: time::OffsetDateTime) -> PdfDate {
 /// metadata on, also what the document says about itself (`doc`): the title `{type} {sender}`
 /// when both are known (else the file name), the sender as author, the subject line as subject,
 /// and as keywords the kind, the profile's name and the document's date (else the scan date).
-fn pdf_meta(name: &str, pages: &[(StoredPage, u16)], doc: &DocParts, target: &Target) -> PdfMeta {
+/// Title, times and program only: no data read from the document.
+fn plain_pdf_meta(name: &str, pages: &[(StoredPage, u16)]) -> PdfMeta {
     let now = now_local();
     let scanned = pages.iter().map(|(p, _)| p.scanned).min().unwrap_or(now);
     let version = env!("CARGO_PKG_VERSION");
     let dpi = pages.first().map_or(0, |(p, _)| p.dpi);
-    let plain = PdfMeta {
+    PdfMeta {
         title: name.to_owned(),
         created: pdf_date(scanned),
         modified: Some(pdf_date(now)),
         creator: format!("Onyxscan {version} (ScanSnap iX1600, {dpi} dpi)"),
         producer: format!("Onyxscan {version}"),
         ..PdfMeta::default()
-    };
+    }
+}
+
+fn pdf_meta(name: &str, pages: &[(StoredPage, u16)], doc: &DocParts, target: &Target) -> PdfMeta {
+    let plain = plain_pdf_meta(name, pages);
     if !target.metadata {
         return plain;
     }
+    let scanned = pages
+        .iter()
+        .map(|(p, _)| p.scanned)
+        .min()
+        .unwrap_or_else(now_local);
     let title = match (&doc.doc_type, &doc.sender) {
         (Some(kind), Some(sender)) => format!("{kind} {sender}"),
         _ => name.to_owned(),

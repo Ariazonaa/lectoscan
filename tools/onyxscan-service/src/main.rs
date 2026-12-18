@@ -1,12 +1,12 @@
 //! `onyxscan-service`: Onyxscan without a window. Waits for the Scan button on the scanner and
 //! saves every scan with the profile chosen on the panel; see the guide's "Headless" part.
 
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use onyxscan_app::backup::IdentityPlan;
 use onyxscan_app::core::{AppDirs, Core};
 use onyxscan_app::diag::{self, Secret};
@@ -41,6 +41,22 @@ struct Cli {
     /// secrets.json in the configuration folder, if it is there)
     #[arg(long, env = "ONYXSCAN_SECRETS", global = true)]
     secrets: Option<PathBuf>,
+    /// Offer the scanner on the local network as an AirScan (eSCL) scanner, for iPhone, iPad,
+    /// Mac, Linux (SANE airscan) and Windows. No password: anyone on the local network can scan
+    #[arg(long, env = "ONYXSCAN_ESCL", value_enum, default_value_t = Switch::On, global = true)]
+    escl: Switch,
+    /// AirScan port (default: 8080, or a free one when it is taken)
+    #[arg(long, env = "ONYXSCAN_ESCL_PORT", global = true)]
+    escl_port: Option<u16>,
+    /// AirScan only on this address of this machine (default: every address)
+    #[arg(long, env = "ONYXSCAN_ESCL_BIND", global = true)]
+    escl_bind: Option<IpAddr>,
+    /// The scanner's name on phones and computers
+    #[arg(long, env = "ONYXSCAN_ESCL_NAME", default_value = onyxscan_escl::DEFAULT_NAME, global = true)]
+    escl_name: String,
+    /// Let AirScan clients from outside the local network in (refused by default)
+    #[arg(long, env = "ONYXSCAN_ESCL_ANY_SOURCE", global = true)]
+    escl_any_source: bool,
     #[arg(long, default_value_t = 53219, hide = true, global = true)]
     control_port: u16,
     #[arg(long, default_value_t = 53218, hide = true, global = true)]
@@ -49,6 +65,12 @@ struct Cli {
     discovery_port: u16,
     #[command(subcommand)]
     command: Option<Command>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Switch {
+    On,
+    Off,
 }
 
 #[derive(Subcommand)]
@@ -201,6 +223,69 @@ async fn scanner(cli: &Cli, dir: &Path) -> Option<Endpoint> {
     endpoint(cli)
 }
 
+fn escl_config(cli: &Cli) -> onyxscan_escl::Config {
+    onyxscan_escl::Config {
+        bind: cli.escl_bind,
+        port: cli.escl_port,
+        name: cli.escl_name.clone(),
+        any_source: cli.escl_any_source,
+        announce: true,
+    }
+}
+
+/// One line about the AirScan (eSCL) server for `check`.
+fn describe_escl(cli: &Cli) -> String {
+    if cli.escl == Switch::Off {
+        return "off".to_owned();
+    }
+    let port = match cli.escl_port {
+        Some(p) => p.to_string(),
+        None => format!("{} (or a free one)", onyxscan_escl::DEFAULT_PORT),
+    };
+    let on = match cli.escl_bind {
+        Some(ip) => format!("address {ip}"),
+        None => "every address".to_owned(),
+    };
+    let from = if cli.escl_any_source {
+        "clients from anywhere"
+    } else {
+        "local network only"
+    };
+    format!("on as \"{}\", port {port}, {on}, {from}", cli.escl_name)
+}
+
+/// Starts the AirScan (eSCL) server unless it is switched off. A failure is only logged: the
+/// Scan button works without it.
+async fn start_escl(cli: &Cli, dir: &Path, core: &Arc<Core>) -> Option<onyxscan_escl::Running> {
+    if cli.escl == Switch::Off {
+        core.log().info("AirScan (eSCL): off");
+        return None;
+    }
+    match onyxscan_escl::start(core.clone(), dir, &escl_config(cli)).await {
+        Ok(r) => {
+            core.log().info(format!(
+                "AirScan (eSCL): the scanner is offered on the local network, port {}{}{}",
+                r.port,
+                if r.announced {
+                    ""
+                } else {
+                    ", not announced (add it by address)"
+                },
+                if cli.escl_any_source {
+                    ", clients from outside the local network allowed"
+                } else {
+                    ""
+                }
+            ));
+            Some(r)
+        }
+        Err(e) => {
+            core.log().warn(format!("AirScan (eSCL): not offered: {e}"));
+            None
+        }
+    }
+}
+
 async fn run(cli: &Cli, dir: &Path) -> u8 {
     if let Err(e) = config::check_settings_file(dir).and_then(|()| config::check_identity(dir)) {
         eprintln!("Error: {e}");
@@ -261,6 +346,7 @@ async fn run(cli: &Cli, dir: &Path) -> u8 {
             return FAILED;
         }
     };
+    let escl = start_escl(cli, dir, &core).await;
     let (tx, rx) = watch::channel(false);
     let opts = Options::new(config::fallback_folder(dir));
     let mut svc = {
@@ -270,12 +356,18 @@ async fn run(cli: &Cli, dir: &Path) -> u8 {
     tokio::select! {
         r = &mut svc => {
             core.log().error(format!("service: the loop ended by itself: {r:?}"));
+            if let Some(e) = escl {
+                e.stop().await;
+            }
             return FAILED;
         }
         () = signals.next() => {}
     }
     core.log()
         .info("service: stop signal; a running scan is finished and saved first");
+    if let Some(e) = escl {
+        e.stop().await;
+    }
     let _ = tx.send(true);
     tokio::select! {
         r = &mut svc => match r {
@@ -469,6 +561,7 @@ fn check(cli: &Cli, dir: &Path) -> u8 {
         "Scans that cannot be saved go into: {}",
         config::fallback_folder(dir).display()
     );
+    println!("AirScan (eSCL): {}", describe_escl(cli));
     print_report(&report);
     if report.errors.is_empty() {
         println!("OK");
