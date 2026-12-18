@@ -71,7 +71,7 @@
           <div class="msg" id="msgSaved" hidden>
             <div class="big" id="savedTitle" data-i18n="saved.title"></div>
             <div class="sub" id="savedPath"></div>
-            <div class="hint" id="savedNote" hidden></div>
+            <div class="hint lines" id="savedNote" hidden></div>
             <div class="row">
               <button type="button" class="outline" id="openPdf" data-i18n="common.open"></button>
               <button type="button" class="outline" id="openDir" data-i18n="saved.open_folder"></button>
@@ -256,6 +256,23 @@
           </div>
           <span class="hint" id="peIconHint" data-i18n="profiles.icon_hint" hidden></span>
         </div>
+        <!-- PDF only: PDF/A or a password (the password goes to the system's credential store) -->
+        <div class="field" id="peProtectBox">
+          <span data-i18n="profiles.protection"></span>
+          <div class="seg" id="peProtect"></div>
+          <span class="hint" data-i18n="profiles.protection_hint"></span>
+        </div>
+        <div class="field" id="pePwBox" hidden>
+          <label class="field">
+            <span data-i18n="profiles.password"></span>
+            <input class="input" type="password" id="pePw" autocomplete="new-password" spellcheck="false">
+          </label>
+          <label class="field">
+            <span data-i18n="profiles.password_repeat"></span>
+            <input class="input" type="password" id="pePw2" autocomplete="new-password" spellcheck="false">
+          </label>
+          <span class="hint" data-i18n="profiles.password_hint"></span>
+        </div>
       </div>
       <div class="pecol">
         <div class="field"><span data-i18n="profiles.resolution"></span>
@@ -277,24 +294,7 @@
             <input class="input num" type="number" id="peSplitPages" min="1" max="999" step="1" inputmode="numeric" data-i18n-aria="profiles.split_pages_label" hidden>
           </div>
           <span class="hint" id="peSplitHint" hidden></span>
-          <button type="button" class="link" id="peSplitPrint" data-i18n="profiles.split_print" hidden></button>
-        </div>
-        <!-- PDF only: PDF/A or a password (the password goes to the system's credential store) -->
-        <div class="field" id="peProtectBox">
-          <span data-i18n="profiles.protection"></span>
-          <div class="seg" id="peProtect"></div>
-          <span class="hint" data-i18n="profiles.protection_hint"></span>
-        </div>
-        <div class="field" id="pePwBox" hidden>
-          <label class="field">
-            <span data-i18n="profiles.password"></span>
-            <input class="input" type="password" id="pePw" autocomplete="new-password" spellcheck="false">
-          </label>
-          <label class="field">
-            <span data-i18n="profiles.password_repeat"></span>
-            <input class="input" type="password" id="pePw2" autocomplete="new-password" spellcheck="false">
-          </label>
-          <span class="hint" data-i18n="profiles.password_hint"></span>
+          <button type="button" class="outline start" id="peSplitPrint" data-i18n="profiles.split_print" hidden></button>
         </div>
       </div>
     </div>
@@ -345,15 +345,21 @@
       <label class="check"><input type="checkbox" id="peRotate"><span data-i18n="settings.files.rotate"></span></label>
       <label class="check"><input type="checkbox" id="peBlank"><span data-i18n="settings.files.drop_blank"></span></label>
       <label class="check" id="peOcrRow"><input type="checkbox" id="peOcr"><span data-i18n="settings.files.ocr"></span></label>
+    </div>
+    <div class="hint" id="peOcrHint" hidden data-i18n="profiles.ocr_jpeg"></div>
+    <!-- reading receipts and business cards: a row of its own, apart from the page cleaning -->
+    <div class="pechecks">
       <label class="check"><input type="checkbox" id="peReceipt"><span data-i18n="profiles.receipt_csv"></span></label>
       <label class="check"><input type="checkbox" id="peCard"><span data-i18n="profiles.card_vcard"></span></label>
     </div>
-    <div class="hint" id="peOcrHint" hidden data-i18n="profiles.ocr_jpeg"></div>
     <div class="hint" id="peExtractHint" hidden data-i18n="profiles.extract_hint"></div>
-    <div class="err" id="peError" hidden></div>
-    <div class="line">
-      <button type="button" class="white" id="peSave" data-i18n="profiles.save"></button>
-      <button type="button" class="outline" id="peCancel" data-i18n="common.cancel"></button>
+    <!-- stays at the bottom while the long editor scrolls: the error and the buttons in view -->
+    <div class="pefoot">
+      <div class="err" id="peError" hidden></div>
+      <div class="line">
+        <button type="button" class="white" id="peSave" data-i18n="profiles.save"></button>
+        <button type="button" class="outline" id="peCancel" data-i18n="common.cancel"></button>
+      </div>
     </div>
   </div>
 </div>

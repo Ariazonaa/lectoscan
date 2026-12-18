@@ -310,8 +310,8 @@
   "pattern.example_subject": "Invoice no. 0417",
   "pattern.amount": "amount",
   "pattern.shop": "shop",
-  "pattern.amount_hint": "{tag}: total of a receipt, e.g. {example}",
-  "pattern.shop_hint": "{tag}: shop on the receipt, e.g. {example}",
+  "pattern.amount_hint": "{tag}: the total of a receipt, such as {example}",
+  "pattern.shop_hint": "{tag}: the shop on the receipt, such as {example}",
   "pattern.example_amount": "18.50",
   "pattern.example_shop": "Corner Shop",
 

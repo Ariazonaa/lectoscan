@@ -12,7 +12,7 @@ out, saved as a searchable PDF (or as JPEG images) in the folder of the profile 
 | | |
 | --- | --- |
 | <img src="docs/screenshots/main-en.png" width="420" alt="The main window in English: an invoice, a receipt and a business card scanned in one go, the business card cut out straight"> | <img src="docs/screenshots/quick-de.png" width="230" alt="The small window after pressing the Scan button on the scanner: a scanned receipt, its file name and Save"> |
-| <img src="docs/screenshots/settings-de.png" width="420" alt="Settings: scanner address, what the Scan button does, the list of profiles and whether they show on the scanner's panel"> | <img src="docs/screenshots/profile-editor-de.png" width="420" alt="Editing a profile: name, folder, file name, icon on the panel, resolution, colour, sides, format, PDF protection and processing"> |
+| <img src="docs/screenshots/settings-de.png" width="420" alt="Settings: scanner address, what the Scan button does, the list of profiles and whether they show on the scanner's panel"> | <img src="docs/screenshots/profile-editor-de.png" width="420" alt="Editing a profile: name, folder, file name with placeholders from the document's text, icon on the panel, resolution, colour mode, sides, format, splitting into documents and PDF protection"> |
 | <img src="docs/screenshots/import-de.png" width="420" alt="Taking over ScanSnap Home's profiles: what was found and where Onyxscan differs"> | <img src="docs/screenshots/quick-scanning-de.png" width="230" alt="The small window right after pressing the Scan button on the scanner, while the paper is still being fed"> |
 
 Screenshots and the demo below with made-up pages and profiles; the screenshots mostly show the

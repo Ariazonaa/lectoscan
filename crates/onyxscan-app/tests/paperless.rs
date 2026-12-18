@@ -389,7 +389,7 @@ async fn failing(name: &str, url: Option<&str>, reply: fn(&Request) -> Reply, wa
     let reason = saved.paperless_error.clone().unwrap();
     assert!(reason.contains(want), "{name}: {reason}");
     let note = saved.note().unwrap();
-    assert!(note.contains("Die PDF liegt im Ordner"), "{note}");
+    assert!(note.contains("Das PDF liegt im Ordner"), "{note}");
     assert!(!note.contains(TOKEN) && !reason.contains(&url), "{note}");
     assert_eq!(
         r.core.held_pages(),

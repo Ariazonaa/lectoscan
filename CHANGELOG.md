@@ -51,6 +51,11 @@ First update: smarter file names, cleaner pages, smaller files, and Paperless-ng
   (its own `{nr}`, sender, type …). The small window and the main window show how many documents
   and pages; if one cannot be saved, those before it stay saved and the rest stays in the window.
   Saving right away after the Scan button splits the same way.
+- **Profile editor tidied up**: Save and Cancel (with any error above them) stay in view at the
+  bottom while the long editor scrolls; PDF protection moved to the left column, so both columns
+  are about as long; reading receipts and business cards got a row of its own; "Print separator
+  sheet" is a button. After saving, the notes about Paperless and receipts stay as narrow as the
+  file path, one line per document.
 
 ## 0.1.0 – 2026-12-17
 
