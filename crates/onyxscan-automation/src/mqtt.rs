@@ -11,7 +11,7 @@
 //! - `onyxscan/<id>/last`: the document saved last, `{"name", "pages", "time", "profile"}`
 //!   (retained)
 //! - `onyxscan/<id>/event`: `{"event_type": "scan_saved" | "scan_failed", ...}`
-//! - `onyxscan/<id>/scan/<profile>`: a message here scans with that profile (retained messages
+//! - `onyxscan/<id>/scan/<profile>`: `PRESS` here scans with that profile (retained messages
 //!   are ignored)
 //! - `homeassistant/<component>/onyxscan_<id>/<object>/config`: discovery (retained)
 //!
@@ -581,8 +581,13 @@ impl Session {
         }
         let commands = format!("{}/scan/", self.topics.base);
         if let Some(key) = p.topic.strip_prefix(&commands) {
-            // a retained command would scan at every connect
-            if p.retain {
+            // a retained command would scan at every connect; an empty message is how a retained
+            // one is taken off the broker, and reaches the subscribers too
+            if p.retain
+                || !String::from_utf8_lossy(&p.payload)
+                    .trim()
+                    .eq_ignore_ascii_case(PRESS)
+            {
                 return;
             }
             let Some(profile) = self
