@@ -338,10 +338,18 @@ About 4.7 CPU hours in all (December 2026, nightly 1.102). No target exceeded 70
 
 ## Local API and MQTT (scripts and Home Assistant)
 
-`crates/onyxscan-automation`: a local HTTP API (hyper 1, HTTP/1.1, no TLS) and an MQTT client
-(`rumqttc` 0.25, TLS with rustls and ring, certificates checked against the system's store) with
-Home Assistant discovery. In the service and in the desktop app, both off by default. December
-2026, branch `homeauto`.
+`crates/onyxscan-automation`: a local HTTP API (hyper 1, HTTP/1.1, no TLS) and an MQTT 3.1.1 client
+of our own (`src/mqtt/client.rs`; TLS with rustls and ring through tokio-rustls, certificates
+checked against the system's store by `rustls-platform-verifier`) with Home Assistant discovery. In
+the service and in the desktop app, both off by default. December 2026, branch `homeauto`.
+
+The MQTT client is our own because the pure-Rust client crates (`rumqttc` 0.25) bring
+`rustls-webpki` 0.102 with five open advisories (RUSTSEC-2026-0049, -0098, -0099, -0104, -0382),
+even when TLS is set up from outside. It speaks only what Onyxscan needs: CONNECT with clean
+session, last will and login, PUBLISH (QoS 1, acknowledgements not waited for; the state is
+published anew at every connect), SUBSCRIBE (QoS 1), PUBACK for incoming QoS 1, PINGREQ and
+DISCONNECT. Incoming packets larger than 1 MiB end the connection; lengths are checked before
+anything is read into memory.
 
 ### By design
 
@@ -384,9 +392,11 @@ Home Assistant discovery. In the service and in the desktop app, both off by def
   would scan at every connect; the empty message that clears one does not scan either). A last will makes the broker set `offline`; discovery of deleted profiles' buttons is
   removed (also stale ones left at the broker from an earlier run).
 - No `unsafe`. Tests: `crates/onyxscan-automation/tests/api.rs` (token, Origin, status, scan,
-  events, refusals), `tests/mqtt_payloads.rs` (snapshots of every message), `tests/mqtt_broker.rs`
-  (a real Mosquitto: discovery, button scan, retained command ignored, button removal, clean stop,
-  last will), `tools/onyxscan-service/tests/service.rs` (the command line against the API).
+  events, refusals), `tests/mqtt_payloads.rs` (snapshots of every message), `src/mqtt/client.rs`
+  (packet encoding, lengths, size limit), `tests/mqtt_broker.rs` (a real Mosquitto: discovery,
+  button scan, retained command ignored, button removal, clean stop, last will),
+  `tools/onyxscan-service/tests/service.rs` (the command line against the API); by hand the
+  service against Mosquitto with `mosquitto_sub`/`mosquitto_pub` and `kill -9` (last will).
 
 ### Residual risks
 

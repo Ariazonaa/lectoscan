@@ -23,15 +23,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use onyxscan_app::i18n::{t, tf};
-use rumqttc::{
-    AsyncClient, Event as MqttEvent, LastWill, MqttOptions, Packet, QoS, TlsConfiguration,
-    Transport,
-};
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
 use crate::hub::{Document, Event, Hub, Job, ProfileView, Source, Status};
+
+pub mod client;
 
 /// Home Assistant's discovery prefix unless set otherwise.
 pub const DEFAULT_DISCOVERY_PREFIX: &str = "homeassistant";
@@ -41,6 +40,8 @@ const TICK: Duration = Duration::from_secs(1);
 const RETRY: Duration = Duration::from_secs(5);
 /// What the buttons send.
 pub const PRESS: &str = "PRESS";
+/// How often the broker hears from Onyxscan at least (a ping when nothing else is sent).
+const KEEP_ALIVE: Duration = Duration::from_secs(30);
 
 /// How to reach the broker.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -441,33 +442,29 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 pub fn start(hub: Arc<Hub>, cfg: &Config) -> Result<Running, String> {
     let broker = parse_url(&cfg.url)?;
     let topics = Topics::new(&cfg.uuid, &cfg.discovery_prefix);
-    let mut opts = MqttOptions::new(
-        format!("onyxscan-{}", crate::short_id(&cfg.uuid)),
-        broker.host.clone(),
-        broker.port,
-    );
-    opts.set_keep_alive(Duration::from_secs(30));
-    opts.set_clean_session(true);
-    opts.set_last_will(LastWill::new(
-        topics.availability(),
-        "offline",
-        QoS::AtLeastOnce,
-        true,
-    ));
-    if let Some(user) = cfg.user.as_deref().filter(|u| !u.is_empty()) {
-        opts.set_credentials(user, cfg.password.clone().unwrap_or_default());
-    }
-    if let Some(p) = cfg.password.as_deref().filter(|p| !p.is_empty()) {
-        hub.core().log().protect(onyxscan_app::diag::Secret::Id, p);
-    }
-    if broker.tls {
-        let tls = tls_config(cfg.ca.as_deref())?;
-        opts.set_transport(Transport::tls_with_config(TlsConfiguration::Rustls(
-            Arc::new(tls),
-        )));
+    let tls = if broker.tls {
+        Some(Arc::new(tls_config(cfg.ca.as_deref())?))
     } else if cfg.ca.is_some() {
         return Err("a certificate file needs an mqtts:// address".into());
+    } else {
+        None
+    };
+    let user = cfg.user.clone().filter(|u| !u.is_empty());
+    let password = cfg.password.clone().filter(|p| !p.is_empty());
+    if let Some(p) = &password {
+        hub.core().log().protect(onyxscan_app::diag::Secret::Id, p);
     }
+    let opts = client::Options {
+        host: broker.host,
+        port: broker.port,
+        tls,
+        client_id: format!("onyxscan-{}", crate::short_id(&cfg.uuid)),
+        // a password without a user name is not allowed in MQTT 3.1.1
+        password: user.as_ref().and(password),
+        user,
+        will: Some((topics.availability(), b"offline".to_vec(), true)),
+        keep_alive: KEEP_ALIVE,
+    };
     let link = Arc::new(Mutex::new(Link::Connecting));
     let (stop, rx) = watch::channel(false);
     let task = tokio::spawn(run(hub, opts, topics, rx, link.clone()));
@@ -490,28 +487,25 @@ fn button_names(profiles: &[ProfileView]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// A message to send: topic, payload, retained.
+type Out = (String, Vec<u8>, bool);
+
+/// What to publish, decided without waiting for the network: the messages are collected in
+/// `outbox` and sent by [`run`].
 struct Session {
     hub: Arc<Hub>,
-    client: AsyncClient,
     topics: Topics,
     published: Published,
+    outbox: Vec<Out>,
     version: &'static str,
 }
 
 impl Session {
-    fn send(&self, topic: String, payload: Vec<u8>, retain: bool) {
-        if let Err(e) = self
-            .client
-            .try_publish(topic, QoS::AtLeastOnce, retain, payload)
-        {
-            self.hub
-                .core()
-                .log()
-                .warn(format!("MQTT: a message was not sent: {e}"));
-        }
+    fn send(&mut self, topic: String, payload: Vec<u8>, retain: bool) {
+        self.outbox.push((topic, payload, retain));
     }
 
-    fn send_json(&self, topic: String, v: &Value, retain: bool) {
+    fn send_json(&mut self, topic: String, v: &Value, retain: bool) {
         self.send(topic, v.to_string().into_bytes(), retain);
     }
 
@@ -532,13 +526,16 @@ impl Session {
             .map(|p| button_object(&profile_key(&p.id)))
             .collect();
         // buttons of profiles deleted meanwhile go away
-        if let Some(before) = &self.published.profiles {
-            for (id, _) in before {
-                let object = button_object(&profile_key(id));
-                if !now.contains(&object) {
-                    self.send(self.topics.config("button", &object), Vec::new(), true);
-                }
-            }
+        let gone: Vec<String> = self
+            .published
+            .profiles
+            .iter()
+            .flatten()
+            .map(|(id, _)| button_object(&profile_key(id)))
+            .filter(|object| !now.contains(object))
+            .collect();
+        for object in gone {
+            self.send(self.topics.config("button", &object), Vec::new(), true);
         }
         for (topic, payload) in discovery(&self.topics, &profiles, self.version) {
             self.send_json(topic, &payload, true);
@@ -572,19 +569,19 @@ impl Session {
         self.publish_state();
     }
 
-    fn on_message(&mut self, p: &rumqttc::Publish) {
-        if p.topic == self.topics.ha_status() {
-            if p.payload.as_ref() == b"online" {
+    fn on_message(&mut self, topic: &str, payload: &[u8], retain: bool) {
+        if topic == self.topics.ha_status() {
+            if payload == b"online" {
                 self.publish_all();
             }
             return;
         }
         let commands = format!("{}/scan/", self.topics.base);
-        if let Some(key) = p.topic.strip_prefix(&commands) {
+        if let Some(key) = topic.strip_prefix(&commands) {
             // a retained command would scan at every connect; an empty message is how a retained
             // one is taken off the broker, and reaches the subscribers too
-            if p.retain
-                || !String::from_utf8_lossy(&p.payload)
+            if retain
+                || !String::from_utf8_lossy(payload)
                     .trim()
                     .eq_ignore_ascii_case(PRESS)
             {
@@ -618,11 +615,10 @@ impl Session {
         }
         // buttons left from an earlier run whose profile is gone (retained at the broker)
         let prefix = format!("{}/button/{}/", self.topics.discovery, self.topics.node);
-        if let Some(object) = p
-            .topic
+        if let Some(object) = topic
             .strip_prefix(&prefix)
             .and_then(|r| r.strip_suffix("/config"))
-            && !p.payload.is_empty()
+            && !payload.is_empty()
         {
             let current = self
                 .hub
@@ -630,98 +626,161 @@ impl Session {
                 .iter()
                 .any(|q| button_object(&profile_key(&q.id)) == object);
             if !current {
-                self.send(p.topic.clone(), Vec::new(), true);
+                self.send(topic.to_owned(), Vec::new(), true);
             }
         }
     }
 
-    fn subscribe(&self) {
-        for topic in [
+    fn subscriptions(&self) -> Vec<String> {
+        vec![
             format!("{}/scan/+", self.topics.base),
             self.topics.ha_status(),
             format!(
                 "{}/button/{}/+/config",
                 self.topics.discovery, self.topics.node
             ),
-        ] {
-            if let Err(e) = self.client.try_subscribe(topic, QoS::AtLeastOnce) {
-                self.hub
-                    .core()
-                    .log()
-                    .warn(format!("MQTT: cannot subscribe: {e}"));
+        ]
+    }
+}
+
+/// Sends what `s` collected.
+async fn flush(s: &mut Session, conn: &mut client::Conn) -> Result<(), String> {
+    for (topic, payload, retain) in std::mem::take(&mut s.outbox) {
+        conn.publish(&topic, &payload, retain).await?;
+    }
+    Ok(())
+}
+
+/// Waits until a stop is asked for (or nobody can ask any more).
+async fn stop_asked(stop: &mut watch::Receiver<bool>) {
+    let _ = stop.wait_for(|s| *s).await;
+}
+
+/// How one connection ended.
+enum End {
+    /// A stop was asked for.
+    Stop,
+    /// The connection broke, with the reason.
+    Lost(String),
+}
+
+/// Serves one open connection until it breaks or a stop is asked for.
+async fn serve(
+    s: &mut Session,
+    conn: &mut client::Conn,
+    events: &mut broadcast::Receiver<Event>,
+    stop: &mut watch::Receiver<bool>,
+) -> End {
+    if let Err(e) = conn.subscribe(&s.subscriptions()).await {
+        return End::Lost(e);
+    }
+    s.publish_all();
+    let mut tick = tokio::time::interval(TICK);
+    let mut last_sent = Instant::now();
+    let mut last_heard = Instant::now();
+    loop {
+        let step: Result<(), String> = tokio::select! {
+            () = stop_asked(stop) => return End::Stop,
+            got = conn.recv() => match got {
+                Some(Ok(client::Incoming::Publish { topic, payload, retain, qos, id })) => {
+                    last_heard = Instant::now();
+                    s.on_message(&topic, &payload, retain);
+                    match (qos, id) {
+                        (1, Some(id)) => conn.ack(id).await,
+                        _ => Ok(()),
+                    }
+                }
+                Some(Ok(client::Incoming::Other(_))) => {
+                    last_heard = Instant::now();
+                    Ok(())
+                }
+                Some(Err(e)) => Err(e),
+                None => Err("the connection ended".to_owned()),
+            },
+            e = events.recv() => match e {
+                Ok(e) => {
+                    s.on_event(&e);
+                    Ok(())
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => Ok(()),
+                Err(broadcast::error::RecvError::Closed) => return End::Stop,
+            },
+            _ = tick.tick() => {
+                s.tick();
+                if last_heard.elapsed() > KEEP_ALIVE * 3 / 2 {
+                    Err("the broker stopped answering".to_owned())
+                } else if last_sent.elapsed() >= KEEP_ALIVE && s.outbox.is_empty() {
+                    last_sent = Instant::now();
+                    conn.ping().await
+                } else {
+                    Ok(())
+                }
             }
+        };
+        if !s.outbox.is_empty() {
+            last_sent = Instant::now();
+        }
+        if let Err(e) = step.and(flush(s, conn).await) {
+            return End::Lost(e);
         }
     }
 }
 
 async fn run(
     hub: Arc<Hub>,
-    opts: MqttOptions,
+    opts: client::Options,
     topics: Topics,
     mut stop: watch::Receiver<bool>,
     link: Arc<Mutex<Link>>,
 ) {
-    let (client, mut eventloop) = AsyncClient::new(opts, 512);
     let mut events = hub.subscribe();
     let mut s = Session {
         hub: hub.clone(),
-        client: client.clone(),
         topics,
         published: Published::default(),
+        outbox: Vec::new(),
         version: env!("CARGO_PKG_VERSION"),
     };
-    let mut tick = tokio::time::interval(TICK);
-    let mut connected = false;
     let mut last_error: Option<String> = None;
-    let mut pause = false;
     loop {
-        tokio::select! {
-            _ = stop.wait_for(|s| *s) => break,
-            polled = eventloop.poll() => match polled {
-                Ok(MqttEvent::Incoming(Packet::ConnAck(_))) => {
-                    connected = true;
-                    last_error = None;
-                    *lock(&link) = Link::Connected;
-                    hub.core().log().info("MQTT: connected to the broker");
-                    s.subscribe();
-                    s.publish_all();
-                }
-                Ok(MqttEvent::Incoming(Packet::Publish(p))) => s.on_message(&p),
-                Ok(_) => {}
-                Err(e) => {
-                    connected = false;
-                    let why = e.to_string();
-                    if last_error.as_deref() != Some(why.as_str()) {
-                        hub.core().log().warn(format!("MQTT: no connection to the broker: {why}"));
-                        last_error = Some(why.clone());
+        let opened = tokio::select! {
+            () = stop_asked(&mut stop) => break,
+            c = client::Conn::connect(&opts) => c,
+        };
+        let why = match opened {
+            Ok(mut conn) => {
+                last_error = None;
+                *lock(&link) = Link::Connected;
+                hub.core().log().info("MQTT: connected to the broker");
+                // events from while it was away are old news; the state is published anew
+                events = events.resubscribe();
+                match serve(&mut s, &mut conn, &mut events, &mut stop).await {
+                    End::Stop => {
+                        // say goodbye, so the broker does not need the last will
+                        s.outbox.clear();
+                        let _ = conn
+                            .publish(&s.topics.availability(), b"offline", true)
+                            .await;
+                        conn.disconnect().await;
+                        break;
                     }
-                    *lock(&link) = Link::Failed(why);
-                    pause = true;
+                    End::Lost(e) => e,
                 }
-            },
-            e = events.recv() => match e {
-                Ok(e) if connected => s.on_event(&e),
-                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
-                Err(broadcast::error::RecvError::Closed) => break,
-            },
-            _ = tick.tick(), if connected => s.tick(),
-        }
-        if pause {
-            pause = false;
-            tokio::select! {
-                _ = stop.wait_for(|s| *s) => break,
-                () = tokio::time::sleep(RETRY) => {}
             }
+            Err(e) => e,
+        };
+        s.outbox.clear();
+        if last_error.as_deref() != Some(why.as_str()) {
+            hub.core()
+                .log()
+                .warn(format!("MQTT: no connection to the broker: {why}"));
+            last_error = Some(why.clone());
         }
-    }
-    if connected {
-        // say goodbye, so the broker does not need the last will
-        s.send(s.topics.availability(), b"offline".to_vec(), true);
-        let _ = client.try_disconnect();
-        let _ = tokio::time::timeout(Duration::from_secs(3), async {
-            while eventloop.poll().await.is_ok() {}
-        })
-        .await;
+        *lock(&link) = Link::Failed(why);
+        tokio::select! {
+            () = stop_asked(&mut stop) => break,
+            () = tokio::time::sleep(RETRY) => {}
+        }
     }
     hub.core().log().info("MQTT: stopped");
 }

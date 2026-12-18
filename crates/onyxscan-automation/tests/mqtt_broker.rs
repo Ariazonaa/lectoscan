@@ -15,10 +15,10 @@ use std::time::{Duration, Instant};
 use onyxscan_app::core::{AppDirs, Core};
 use onyxscan_app::secrets::MemoryStore;
 use onyxscan_automation::hub::Forget;
+use onyxscan_automation::mqtt::client::{Conn, Incoming, Options};
 use onyxscan_automation::mqtt::{self, Link, Topics, button_object, profile_key};
 use onyxscan_automation::{Hub, short_id};
 use onyxscan_net::fake::FakeScanner;
-use rumqttc::{AsyncClient, Event as MqttEvent, MqttOptions, Packet, QoS};
 use serde_json::{Value, json};
 
 const IDENTITY: &str = r#"{
@@ -51,45 +51,96 @@ impl Seen {
     }
 }
 
+/// A client of the test's own.
+fn options(host: &str, port: u16, id: &str) -> Options {
+    Options {
+        host: host.to_owned(),
+        port,
+        tls: None,
+        client_id: id.to_owned(),
+        user: None,
+        password: None,
+        will: None,
+        keep_alive: Duration::from_secs(30),
+    }
+}
+
+/// A unique client id.
+fn client_id(what: &str) -> String {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    format!("{what}-{}-{n}", std::process::id())
+}
+
+/// Publishes one message over a connection of its own and waits until the broker has it (the
+/// answer to a ping comes after it).
+async fn publish(host: &str, port: u16, topic: &str, payload: &[u8], retain: bool) {
+    let mut c = Conn::connect(&options(host, port, &client_id("pub")))
+        .await
+        .unwrap();
+    c.publish(topic, payload, retain).await.unwrap();
+    c.ping().await.unwrap();
+    while let Some(Ok(got)) = c.recv().await {
+        // PINGRESP
+        if got == Incoming::Other(13) {
+            break;
+        }
+    }
+    c.disconnect().await;
+}
+
 /// A second client, as Home Assistant: hears everything below `onyxscan/` and the discovery.
 struct Watcher {
-    client: AsyncClient,
+    host: String,
+    port: u16,
     seen: Arc<Mutex<Vec<Seen>>>,
     task: tokio::task::JoinHandle<()>,
 }
 
 impl Watcher {
     async fn start(host: &str, port: u16, id: &str) -> Watcher {
-        let mut opts = MqttOptions::new(format!("watcher-{id}"), host, port);
-        opts.set_keep_alive(Duration::from_secs(30));
-        let (client, mut eventloop) = AsyncClient::new(opts, 64);
+        let mut c = Conn::connect(&options(host, port, &client_id("watcher")))
+            .await
+            .unwrap();
+        c.subscribe(&[
+            format!("onyxscan/{id}/#"),
+            format!("homeassistant/+/onyxscan_{id}/+/config"),
+        ])
+        .await
+        .unwrap();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let task = {
             let seen = seen.clone();
             tokio::spawn(async move {
-                loop {
-                    match eventloop.poll().await {
-                        Ok(MqttEvent::Incoming(Packet::Publish(p))) => {
-                            seen.lock().unwrap().push(Seen {
-                                topic: p.topic.clone(),
-                                payload: p.payload.to_vec(),
-                            });
+                while let Some(Ok(got)) = c.recv().await {
+                    if let Incoming::Publish {
+                        topic,
+                        payload,
+                        qos,
+                        id,
+                        ..
+                    } = got
+                    {
+                        seen.lock().unwrap().push(Seen { topic, payload });
+                        if let (1, Some(id)) = (qos, id) {
+                            let _ = c.ack(id).await;
                         }
-                        Ok(_) => {}
-                        Err(_) => tokio::time::sleep(Duration::from_millis(200)).await,
                     }
                 }
             })
         };
-        for topic in [
-            format!("onyxscan/{id}/#"),
-            format!("homeassistant/+/onyxscan_{id}/+/config"),
-        ] {
-            client.subscribe(topic, QoS::AtLeastOnce).await.unwrap();
-        }
         // subscribed before anything is published
         tokio::time::sleep(Duration::from_millis(500)).await;
-        Watcher { client, seen, task }
+        Watcher {
+            host: host.to_owned(),
+            port,
+            seen,
+            task,
+        }
+    }
+
+    async fn publish(&self, topic: &str, payload: &[u8], retain: bool) {
+        publish(&self.host, self.port, topic, payload, retain).await;
     }
 
     /// Waits up to 30 s for a message `pick` accepts.
@@ -120,12 +171,8 @@ impl Watcher {
     /// Takes every retained message of this test off the broker.
     async fn clean_up(&self, topics: &[String]) {
         for t in topics {
-            let _ = self
-                .client
-                .publish(t.clone(), QoS::AtLeastOnce, true, Vec::<u8>::new())
-                .await;
+            self.publish(t, b"", true).await;
         }
-        tokio::time::sleep(Duration::from_millis(500)).await;
         self.task.abort();
     }
 }
@@ -133,27 +180,27 @@ impl Watcher {
 /// What the broker keeps for `topic` (retained), as a client that subscribes now gets it; live
 /// messages reach the subscribers without the retain flag, so only a new subscriber tells.
 async fn retained(host: &str, port: u16, topic: &str) -> Option<Vec<u8>> {
-    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let opts = MqttOptions::new(format!("probe-{}-{n}", std::process::id()), host, port);
-    let (client, mut eventloop) = AsyncClient::new(opts, 10);
-    client.subscribe(topic, QoS::AtLeastOnce).await.unwrap();
+    let mut c = Conn::connect(&options(host, port, &client_id("probe")))
+        .await
+        .unwrap();
+    c.subscribe(&[topic.to_owned()]).await.unwrap();
     let got = tokio::time::timeout(Duration::from_secs(3), async {
-        loop {
-            match eventloop.poll().await {
-                Ok(MqttEvent::Incoming(Packet::Publish(p))) if p.retain => {
-                    return Some(p.payload.to_vec());
-                }
-                Ok(_) => {}
-                Err(_) => return None,
+        while let Some(Ok(got)) = c.recv().await {
+            if let Incoming::Publish {
+                payload,
+                retain: true,
+                ..
+            } = got
+            {
+                return Some(payload);
             }
         }
+        None
     })
     .await
     .ok()
     .flatten();
-    let _ = client.disconnect().await;
-    let _ = tokio::time::timeout(Duration::from_secs(1), eventloop.poll()).await;
+    c.disconnect().await;
     got
 }
 
@@ -215,11 +262,7 @@ async fn home_assistant_sees_the_scanner_and_its_buttons_scan() {
         .find(|p| p.name == "Grau")
         .unwrap();
     let command = topics.command(&profile_key(&gray.id));
-    watcher
-        .client
-        .publish(command.clone(), QoS::AtLeastOnce, true, "PRESS")
-        .await
-        .unwrap();
+    watcher.publish(&command, b"PRESS", true).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     let running = mqtt::start(hub.clone(), &cfg).unwrap();
 
@@ -274,19 +317,11 @@ async fn home_assistant_sees_the_scanner_and_its_buttons_scan() {
         pdfs(&dir.join("out")).is_empty() && !core.is_scanning(),
         "no scan from a retained message"
     );
-    watcher
-        .client
-        .publish(command.clone(), QoS::AtLeastOnce, true, Vec::<u8>::new())
-        .await
-        .unwrap();
+    watcher.publish(&command, b"", true).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
 
     // the button scans with its profile; the event and the last document follow
-    watcher
-        .client
-        .publish(command, QoS::AtLeastOnce, false, "PRESS")
-        .await
-        .unwrap();
+    watcher.publish(&command, b"PRESS", false).await;
     let event = watcher
         .wait("scan_saved", |s| {
             s.topic == topics.event() && s.json()["event_type"] == "scan_saved"
@@ -329,15 +364,8 @@ async fn home_assistant_sees_the_scanner_and_its_buttons_scan() {
     h.pages(0);
     let photo = profiles.iter().find(|p| p.name == "Foto").unwrap();
     watcher
-        .client
-        .publish(
-            topics.command(&profile_key(&photo.id)),
-            QoS::AtLeastOnce,
-            false,
-            "PRESS",
-        )
-        .await
-        .unwrap();
+        .publish(&topics.command(&profile_key(&photo.id)), b"PRESS", false)
+        .await;
     let failed = watcher
         .wait("scan_failed", |s| {
             s.topic == topics.event() && s.json()["event_type"] == "scan_failed"
