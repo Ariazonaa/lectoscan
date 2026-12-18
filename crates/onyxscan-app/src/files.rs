@@ -24,6 +24,10 @@ pub struct DocParts {
     pub doc_type: Option<String>,
     /// The subject line.
     pub subject: Option<String>,
+    /// The total of a receipt or invoice, written as in the user's language ("18,50").
+    pub amount: Option<String>,
+    /// The shop or merchant of a receipt.
+    pub shop: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,10 +36,12 @@ enum DocTag {
     Sender,
     Type,
     Subject,
+    Amount,
+    Shop,
 }
 
 /// The placeholders filled from the document, German and English names.
-const DOC_TAGS: [(&str, DocTag); 8] = [
+const DOC_TAGS: [(&str, DocTag); 12] = [
     ("{docdate}", DocTag::Date),
     ("{dokdatum}", DocTag::Date),
     ("{sender}", DocTag::Sender),
@@ -44,13 +50,17 @@ const DOC_TAGS: [(&str, DocTag); 8] = [
     ("{typ}", DocTag::Type),
     ("{subject}", DocTag::Subject),
     ("{betreff}", DocTag::Subject),
+    ("{amount}", DocTag::Amount),
+    ("{betrag}", DocTag::Amount),
+    ("{shop}", DocTag::Shop),
+    ("{haendler}", DocTag::Shop),
 ];
 
 /// The placeholders of the scan itself.
 const SCAN_TAGS: [&str; 5] = ["{datum}", "{date}", "{zeit}", "{time}", "{nr}"];
 
 /// Whether `pattern` has a placeholder filled from the document's text (`{docdate}`,
-/// `{sender}`, `{type}`, `{subject}` or their German names).
+/// `{sender}`, `{type}`, `{subject}`, `{amount}`, `{shop}` or their German names).
 pub fn uses_doc_parts(pattern: &str) -> bool {
     DOC_TAGS.iter().any(|(tag, _)| pattern.contains(tag))
 }
@@ -114,6 +124,8 @@ pub fn with_doc_parts(pattern: &str, doc: &DocParts) -> String {
             }),
             DocTag::Sender => doc.sender.as_deref().and_then(name_part),
             DocTag::Type => doc.doc_type.as_deref().and_then(name_part),
+            DocTag::Amount => doc.amount.as_deref().and_then(name_part),
+            DocTag::Shop => doc.shop.as_deref().and_then(name_part),
             DocTag::Subject => {
                 let subject = doc.subject.as_deref()?;
                 // "{type} {subject}" with the subject "Rechnung Nr. 17": say "Rechnung" once
@@ -603,6 +615,7 @@ mod tests {
             sender: Some("Musterwerke GmbH".into()),
             doc_type: Some("Rechnung".into()),
             subject: Some("Rechnung Nr. RE-2026-0417".into()),
+            ..DocParts::default()
         }
     }
 
@@ -643,6 +656,35 @@ mod tests {
     }
 
     #[test]
+    fn receipt_amount_and_shop_fill_their_placeholders() {
+        let doc = DocParts {
+            date: Some((2026, 12, 12)),
+            amount: Some("18,50".into()),
+            shop: Some("Bäckerei Musterkorn".into()),
+            ..DocParts::default()
+        };
+        assert_eq!(
+            named("{dokdatum} {haendler} {betrag} EUR", &doc),
+            "2026-12-12 Bäckerei Musterkorn 18,50 EUR"
+        );
+        assert_eq!(
+            named("{docdate}_{shop}_{amount}", &doc),
+            "2026-12-12_Bäckerei Musterkorn_18,50"
+        );
+        assert!(uses_doc_parts("{datum} {betrag}"));
+        assert!(uses_doc_parts("{shop}"));
+        // no total found: left out with its separator
+        let none = DocParts {
+            amount: None,
+            ..doc
+        };
+        assert_eq!(
+            named("{haendler}_{betrag}_{nr}", &none),
+            "Bäckerei Musterkorn_1"
+        );
+    }
+
+    #[test]
     fn missing_parts_drop_out_cleanly() {
         let mut doc = invoice();
         doc.sender = None;
@@ -678,6 +720,7 @@ mod tests {
             sender: Some("A/B <Handel> GmbH".into()),
             doc_type: Some("Rechnung".into()),
             subject: Some("Abrechnung 12/2026: Strom? {nr} \"neu\"\t.".into()),
+            ..DocParts::default()
         };
         assert_eq!(
             named("{sender} {subject}", &doc),

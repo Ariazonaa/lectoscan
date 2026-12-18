@@ -29,6 +29,16 @@ First update: smarter file names, cleaner pages, smaller files, and Paperless-ng
   PDF/A and searchable). *Black and white* does that for every page. Pencil and light print stay
   visible. JPEG files of black and white pages are grey. ScanSnap Home profiles with automatic
   colour or black and white are taken over as such.
+- **Receipts and business cards read out**: two new switches per profile, both off until you turn
+  them on. *Read receipts* adds a line per saved receipt to `belege.csv` (`receipts.csv` in
+  English) in the profile's folder: date and time, shop, total, currency, payment (Bar, EC,
+  Karte), VAT 7 % and 19 % with their net amounts, other rates, tip, and litres and price per
+  litre on fuel receipts. UTF-8 for Excel, `;` between columns, decimal comma in German; saving a
+  file of the same name again replaces its line. *Read business cards* writes the contact of both
+  sides of a card as a vCard (`.vcf`) next to the PDF or JPEG: name, company, job title, phone,
+  mobile and fax, e-mail, website and address. Everything is read on your PC. New file name
+  placeholders `{amount}` and `{shop}` (`{betrag}`, `{haendler}`) take a receipt's total and
+  shop.
 - **Several documents in one stack**: a profile can split a scan into several PDFs, at separator
   sheets, after every sheet or every few pages. A separator sheet is a sheet blank on both sides
   (a blank back side alone does not split) or the printable separator sheet with its QR code

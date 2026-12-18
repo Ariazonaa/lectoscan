@@ -4,6 +4,7 @@
 pub mod backup;
 pub mod core;
 pub mod diag;
+pub mod extract;
 pub mod files;
 pub mod i18n;
 pub mod messages;
