@@ -188,6 +188,10 @@ pub struct Profile {
     /// Read each saved document as a business card and write its contact as a vCard
     /// (`.vcf`) next to it.
     pub card_vcard: bool,
+    /// Write what the document says about itself into the PDF's metadata: title from its kind
+    /// and sender, author, subject, keywords and its date. Off: only the file name as title,
+    /// the times and the program.
+    pub pdf_metadata: bool,
 }
 
 /// The panel icon of a profile that has none chosen: the document icon.
@@ -238,6 +242,7 @@ impl Default for Profile {
             split_pages: DEFAULT_SPLIT_PAGES,
             receipt_csv: false,
             card_vcard: false,
+            pdf_metadata: true,
         }
     }
 }

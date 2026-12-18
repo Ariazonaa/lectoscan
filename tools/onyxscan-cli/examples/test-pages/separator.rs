@@ -157,6 +157,7 @@ pub fn pdf(img: &RgbImage) -> Vec<u8> {
         },
         creator: "Onyxscan test-pages".to_owned(),
         producer: "Onyxscan".to_owned(),
+        ..Default::default()
     };
     onyxscan_doc::write_pdf_with(&[page], &meta, onyxscan_doc::Protection::Archive)
         .expect("separator sheet PDF")

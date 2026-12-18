@@ -43,6 +43,21 @@ First update: smarter file names, cleaner pages, smaller files, and Paperless-ng
   ones, such as ł, ő, ě, Cyrillic and Greek, so they can be found and copied (before, ł became l
   and Cyrillic was lost). The text sits on the words as before. PDFs without a password are now
   PDF/A-2u (every character maps to Unicode); a file with text grows by about 2 KB.
+- **Text recognition languages**: a new "Text recognition" card in the settings reads either
+  automatically (as before: the languages set up in Windows, on Linux German and English) or in
+  the languages you tick among the installed ones, the first being the main language. Windows
+  lists its installed OCR languages and says how to add more (Settings → Time & language →
+  Language & region, with "Optical character recognition") and which wanted ones are missing;
+  Linux lists Tesseract's languages and gives the `apt install` line for missing ones. With
+  several Windows languages a page is read in the main one first, and in the others only when
+  that reading is poor; the best reading wins.
+- **PDF metadata from the document**: PDFs now carry what the letter says about itself: the title
+  "{type} {sender}" when both are found (else the file name), the sender as author, the subject
+  line as subject, and the kind, the profile's name and the document date as keywords, so file
+  managers, exiftool and DMS imports can show and search them. The creation date is the scan
+  time, and the document's own date is stored as `onyxscan:docdate` in the XMP. PDF/A stays
+  valid; in PDFs with a password all metadata is encrypted too. A switch in each profile ("Write
+  document details into the PDF"), on by default.
 - **Several documents in one stack**: a profile can split a scan into several PDFs, at separator
   sheets, after every sheet or every few pages. A separator sheet is a sheet blank on both sides
   (a blank back side alone does not split) or the printable separator sheet with its QR code

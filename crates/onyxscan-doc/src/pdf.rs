@@ -134,28 +134,84 @@ impl PdfDate {
     }
 }
 
-/// What the file says about itself (document information and XMP metadata).
+/// What the file says about itself (document information and XMP metadata, always the same).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PdfMeta {
-    /// Title; empty: none.
+    /// Title (`/Title`, `dc:title`); empty: none.
     pub title: String,
-    /// When the document was made (the scan or save time).
+    /// Author (`/Author`, `dc:creator`), such as the letter's sender; empty: none.
+    pub author: String,
+    /// Subject (`/Subject`, `dc:description`), such as the subject line; empty: none.
+    pub subject: String,
+    /// Keywords (`/Keywords` and `pdf:Keywords` joined by commas, each in `dc:subject`); empty
+    /// ones are left out.
+    pub keywords: Vec<String>,
+    /// When the document was made (the scan time).
     pub created: PdfDate,
+    /// When the file was written (`/ModDate`, `xmp:ModifyDate`); `None`: as `created`.
+    pub modified: Option<PdfDate>,
+    /// The date the document itself bears (year, month, day), in the XMP as
+    /// `onyxscan:docdate` (see [`XMP_NAMESPACE`]).
+    pub doc_date: Option<(i32, u8, u8)>,
     /// The program that made the document (`/Creator`, `xmp:CreatorTool`).
     pub creator: String,
     /// The program that wrote the PDF (`/Producer`, `pdf:Producer`).
     pub producer: String,
 }
 
+/// The namespace of Onyxscan's own XMP properties (prefix `onyxscan`), described in the file
+/// by a PDF/A extension schema.
+pub const XMP_NAMESPACE: &str = "https://github.com/Ariazonaa/onyxscan/ns/xmp/1.0/";
+
 impl Default for PdfMeta {
     fn default() -> Self {
         let name = format!("Onyxscan {}", env!("CARGO_PKG_VERSION"));
         PdfMeta {
             title: String::new(),
+            author: String::new(),
+            subject: String::new(),
+            keywords: Vec::new(),
             created: PdfDate::now_utc(),
+            modified: None,
+            doc_date: None,
             creator: name.clone(),
             producer: name,
         }
+    }
+}
+
+/// The fields of a [`PdfMeta`] as written: without control characters, trimmed; empty
+/// keywords left out; a document date that is no calendar date dropped.
+struct CleanMeta {
+    title: String,
+    author: String,
+    subject: String,
+    keywords: Vec<String>,
+    doc_date: Option<String>,
+}
+
+impl CleanMeta {
+    fn of(meta: &PdfMeta) -> CleanMeta {
+        CleanMeta {
+            title: clean_title(&meta.title),
+            author: clean_title(&meta.author),
+            subject: clean_title(&meta.subject),
+            keywords: meta
+                .keywords
+                .iter()
+                .map(|k| clean_title(k))
+                .filter(|k| !k.is_empty())
+                .collect(),
+            doc_date: meta.doc_date.and_then(|(y, m, d)| {
+                ((1..=9999).contains(&y) && (1..=12).contains(&m) && (1..=31).contains(&d))
+                    .then(|| format!("{y:04}-{m:02}-{d:02}"))
+            }),
+        }
+    }
+
+    /// The keywords as one text for `/Keywords` and `pdf:Keywords`.
+    fn keywords(&self) -> String {
+        self.keywords.join(", ")
     }
 }
 
@@ -259,7 +315,7 @@ pub fn write_pdf(pages: &[PdfPage]) -> Result<Vec<u8>, PdfError> {
 /// catalog, 2 page tree, 3 the font if any page has text, then per page three objects (page,
 /// content stream, image), then the rest of the font if any (see `FONT_PARTS`), then the
 /// document information, and the XMP metadata and the output intent's profile (PDF/A) or the
-/// encryption dictionary (password).
+/// encryption dictionary and the (encrypted) XMP metadata (password).
 pub fn write_pdf_with(
     pages: &[PdfPage],
     meta: &PdfMeta,
@@ -304,10 +360,13 @@ pub fn write_pdf_with(
         .map(|i| format!("{} 0 R", first + 3 * i))
         .collect();
     let catalog = if encrypt_dict.is_some() {
-        // AES-256 with revision 6 is Adobe's extension level 8 to PDF 1.7
-        "<< /Type /Catalog /Pages 2 0 R \
-         /Extensions << /ADBE << /BaseVersion /1.7 /ExtensionLevel 8 >> >> >>"
-            .to_owned()
+        // AES-256 with revision 6 is Adobe's extension level 8 to PDF 1.7; the XMP follows the
+        // encryption dictionary (and is encrypted like every stream)
+        format!(
+            "<< /Type /Catalog /Pages 2 0 R /Metadata {} 0 R \
+             /Extensions << /ADBE << /BaseVersion /1.7 /ExtensionLevel 8 >> >> >>",
+            extra_no + 1
+        )
     } else {
         format!(
             "<< /Type /Catalog /Pages 2 0 R /Metadata {extra_no} 0 R \
@@ -388,29 +447,38 @@ pub fn write_pdf_with(
     if font {
         write_font(&mut w, after_pages, &codes);
     }
-    // the document information; with PDF/A the XMP below says the same
-    let title = clean_title(&meta.title);
+    // the document information; the XMP below says the same (PDF/A rule 6.6.3)
+    let clean = CleanMeta::of(meta);
     let mut info = String::from("<<");
-    if !title.is_empty() {
-        info.push_str(&format!(" /Title {}", w.text(&title)));
+    for (key, value) in [
+        ("Title", &clean.title),
+        ("Author", &clean.author),
+        ("Subject", &clean.subject),
+        ("Keywords", &clean.keywords()),
+    ] {
+        if !value.is_empty() {
+            info.push_str(&format!(" /{key} {}", w.text(value)));
+        }
     }
-    let date = meta.created.pdf();
     info.push_str(&format!(
         " /Creator {} /Producer {} /CreationDate {} /ModDate {} >>",
         w.text(&meta.creator),
         w.text(&meta.producer),
-        w.text(&date),
-        w.text(&date)
+        w.text(&meta.created.pdf()),
+        w.text(&meta.modified.unwrap_or(meta.created).pdf())
     ));
     w.object(info.as_bytes());
     match &encrypt_dict {
         Some(dict) => {
-            // the encryption dictionary itself is never encrypted
+            // the encryption dictionary itself is never encrypted; the XMP is (EncryptMetadata),
+            // and it claims no PDF/A
             w.object(dict.as_bytes());
+            let xmp = xmp(&clean, meta, false);
+            w.stream("/Type /Metadata /Subtype /XML ", xmp.as_bytes());
         }
         None => {
             // XMP and profile are not encrypted here anyway (there is no password)
-            let xmp = xmp(&title, meta);
+            let xmp = xmp(&clean, meta, true);
             w.stream("/Type /Metadata /Subtype /XML ", xmp.as_bytes());
             w.stream("/N 3 ", SRGB_ICC);
         }
@@ -479,42 +547,107 @@ fn xml(text: &str) -> String {
     s
 }
 
-/// The XMP metadata packet for PDF/A-2u: the same title, dates and programs as the document
-/// information dictionary (PDF/A rule 6.6.3), plus the PDF/A identification.
-fn xmp(title: &str, meta: &PdfMeta) -> String {
-    let date = meta.created.xmp();
-    let title = if title.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "   <dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">{}</rdf:li></rdf:Alt></dc:title>\n",
-            xml(title)
-        )
-    };
-    format!(
+/// The PDF/A extension schema that describes `onyxscan:docdate` (PDF/A-2 rule 6.6.2.3.2: every
+/// property outside the predefined schemas is described in the file).
+const XMP_EXTENSION: &str = "  <rdf:Description rdf:about=\"\"\n    \
+     xmlns:pdfaExtension=\"http://www.aiim.org/pdfa/ns/extension/\"\n    \
+     xmlns:pdfaSchema=\"http://www.aiim.org/pdfa/ns/schema#\"\n    \
+     xmlns:pdfaProperty=\"http://www.aiim.org/pdfa/ns/property#\">\n   \
+     <pdfaExtension:schemas><rdf:Bag><rdf:li rdf:parseType=\"Resource\">\n    \
+     <pdfaSchema:schema>Onyxscan document</pdfaSchema:schema>\n    \
+     <pdfaSchema:namespaceURI>{ns}</pdfaSchema:namespaceURI>\n    \
+     <pdfaSchema:prefix>onyxscan</pdfaSchema:prefix>\n    \
+     <pdfaSchema:property><rdf:Seq><rdf:li rdf:parseType=\"Resource\">\n     \
+     <pdfaProperty:name>docdate</pdfaProperty:name>\n     \
+     <pdfaProperty:valueType>Date</pdfaProperty:valueType>\n     \
+     <pdfaProperty:category>external</pdfaProperty:category>\n     \
+     <pdfaProperty:description>The date the document itself bears</pdfaProperty:description>\n    \
+     </rdf:li></rdf:Seq></pdfaSchema:property>\n   \
+     </rdf:li></rdf:Bag></pdfaExtension:schemas>\n  \
+     </rdf:Description>\n";
+
+/// The XMP metadata packet: the same title, author, subject, keywords, dates and programs as
+/// the document information dictionary (PDF/A rule 6.6.3), the document date, and with `pdfa`
+/// the PDF/A identification.
+fn xmp(clean: &CleanMeta, meta: &PdfMeta, pdfa: bool) -> String {
+    let created = meta.created.xmp();
+    let modified = meta.modified.unwrap_or(meta.created).xmp();
+    let mut out = String::from(
         "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\
          <x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n \
          <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n  \
-         <rdf:Description rdf:about=\"\"\n    \
-         xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\"\n    \
-         xmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n    \
+         <rdf:Description rdf:about=\"\"\n",
+    );
+    if pdfa {
+        out.push_str("    xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\"\n");
+    }
+    out.push_str(
+        "    xmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n    \
          xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"\n    \
-         xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\">\n   \
-         <pdfaid:part>2</pdfaid:part>\n   \
-         <pdfaid:conformance>U</pdfaid:conformance>\n   \
-         <dc:format>application/pdf</dc:format>\n\
-         {title}   \
-         <xmp:CreateDate>{date}</xmp:CreateDate>\n   \
-         <xmp:ModifyDate>{date}</xmp:ModifyDate>\n   \
+         xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\"",
+    );
+    if clean.doc_date.is_some() {
+        out.push_str(&format!("\n    xmlns:onyxscan=\"{XMP_NAMESPACE}\""));
+    }
+    out.push_str(">\n");
+    if pdfa {
+        out.push_str(
+            "   <pdfaid:part>2</pdfaid:part>\n   \
+             <pdfaid:conformance>U</pdfaid:conformance>\n",
+        );
+    }
+    out.push_str("   <dc:format>application/pdf</dc:format>\n");
+    let alt = |name: &str, value: &str| {
+        format!(
+            "   <dc:{name}><rdf:Alt><rdf:li xml:lang=\"x-default\">{}</rdf:li></rdf:Alt></dc:{name}>\n",
+            xml(value)
+        )
+    };
+    if !clean.title.is_empty() {
+        out.push_str(&alt("title", &clean.title));
+    }
+    if !clean.author.is_empty() {
+        out.push_str(&format!(
+            "   <dc:creator><rdf:Seq><rdf:li>{}</rdf:li></rdf:Seq></dc:creator>\n",
+            xml(&clean.author)
+        ));
+    }
+    if !clean.subject.is_empty() {
+        out.push_str(&alt("description", &clean.subject));
+    }
+    if !clean.keywords.is_empty() {
+        let items: String = clean
+            .keywords
+            .iter()
+            .map(|k| format!("<rdf:li>{}</rdf:li>", xml(k)))
+            .collect();
+        out.push_str(&format!(
+            "   <dc:subject><rdf:Bag>{items}</rdf:Bag></dc:subject>\n   \
+             <pdf:Keywords>{}</pdf:Keywords>\n",
+            xml(&clean.keywords())
+        ));
+    }
+    out.push_str(&format!(
+        "   <xmp:CreateDate>{created}</xmp:CreateDate>\n   \
+         <xmp:ModifyDate>{modified}</xmp:ModifyDate>\n   \
          <xmp:CreatorTool>{}</xmp:CreatorTool>\n   \
-         <pdf:Producer>{}</pdf:Producer>\n  \
-         </rdf:Description>\n \
-         </rdf:RDF>\n\
-         </x:xmpmeta>\n\
-         <?xpacket end=\"w\"?>",
+         <pdf:Producer>{}</pdf:Producer>\n",
         xml(&meta.creator),
         xml(&meta.producer)
-    )
+    ));
+    if let Some(date) = &clean.doc_date {
+        out.push_str(&format!("   <onyxscan:docdate>{date}</onyxscan:docdate>\n"));
+    }
+    out.push_str("  </rdf:Description>\n");
+    if pdfa && clean.doc_date.is_some() {
+        out.push_str(&XMP_EXTENSION.replace("{ns}", XMP_NAMESPACE));
+    }
+    out.push_str(
+        " </rdf:RDF>\n\
+         </x:xmpmeta>\n\
+         <?xpacket end=\"w\"?>",
+    );
+    out
 }
 
 /// The font's ascender and descender (Helvetica's, in 1/1000 of the font size).
@@ -1300,6 +1433,14 @@ xref
     fn meta() -> PdfMeta {
         PdfMeta {
             title: "Rechnung März".into(),
+            author: "Beispiel & Söhne GmbH".into(),
+            subject: "Ihre Bestellung <4711>".into(),
+            keywords: vec![
+                "Rechnung".into(),
+                " ".into(),
+                "Büro".into(),
+                "2026-12-01".into(),
+            ],
             created: PdfDate {
                 year: 2026,
                 month: 12,
@@ -1309,6 +1450,16 @@ xref
                 second: 5,
                 offset_minutes: 60,
             },
+            modified: Some(PdfDate {
+                year: 2026,
+                month: 12,
+                day: 14,
+                hour: 9,
+                minute: 41,
+                second: 0,
+                offset_minutes: 60,
+            }),
+            doc_date: Some((2026, 12, 1)),
             creator: "Onyxscan 9.9 (test)".into(),
             producer: "Onyxscan 9.9".into(),
         }
@@ -1385,17 +1536,37 @@ xref
         for want in [
             "<pdfaid:part>2</pdfaid:part>",
             "<pdfaid:conformance>U</pdfaid:conformance>",
-            "<rdf:li xml:lang=\"x-default\">Rechnung März</rdf:li>",
+            "<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">Rechnung März</rdf:li></rdf:Alt></dc:title>",
+            "<dc:creator><rdf:Seq><rdf:li>Beispiel &amp; Söhne GmbH</rdf:li></rdf:Seq></dc:creator>",
+            "<dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">Ihre Bestellung &lt;4711&gt;</rdf:li></rdf:Alt></dc:description>",
+            "<dc:subject><rdf:Bag><rdf:li>Rechnung</rdf:li><rdf:li>Büro</rdf:li><rdf:li>2026-12-01</rdf:li></rdf:Bag></dc:subject>",
+            "<pdf:Keywords>Rechnung, Büro, 2026-12-01</pdf:Keywords>",
             "<xmp:CreateDate>2026-12-14T09:30:05+01:00</xmp:CreateDate>",
-            "<xmp:ModifyDate>2026-12-14T09:30:05+01:00</xmp:ModifyDate>",
+            "<xmp:ModifyDate>2026-12-14T09:41:00+01:00</xmp:ModifyDate>",
             "<xmp:CreatorTool>Onyxscan 9.9 (test)</xmp:CreatorTool>",
             "<pdf:Producer>Onyxscan 9.9</pdf:Producer>",
+            "<onyxscan:docdate>2026-12-01</onyxscan:docdate>",
+            "xmlns:onyxscan=\"https://github.com/Ariazonaa/onyxscan/ns/xmp/1.0/\"",
+            // the own property is described for PDF/A
+            "<pdfaSchema:namespaceURI>https://github.com/Ariazonaa/onyxscan/ns/xmp/1.0/</pdfaSchema:namespaceURI>",
+            "<pdfaSchema:prefix>onyxscan</pdfaSchema:prefix>",
+            "<pdfaProperty:name>docdate</pdfaProperty:name>",
+            "<pdfaProperty:valueType>Date</pdfaProperty:valueType>",
         ] {
             assert!(xmp.contains(want), "{want} in {xmp}");
         }
         // the document information says the same
         let info = &objs[reference(&tr, "/Info") - 1].0;
         assert_eq!(decode_text(&hex_value(info, "Title")), "Rechnung März");
+        assert_eq!(
+            decode_text(&hex_value(info, "Author")),
+            "Beispiel & Söhne GmbH"
+        );
+        assert!(info.contains("/Subject (Ihre Bestellung <4711>)"), "{info}");
+        assert_eq!(
+            decode_text(&hex_value(info, "Keywords")),
+            "Rechnung, Büro, 2026-12-01"
+        );
         assert!(
             info.contains("/Creator (Onyxscan 9.9 \\(test\\))"),
             "{info}"
@@ -1406,7 +1577,7 @@ xref
             "{info}"
         );
         assert!(
-            info.contains("/ModDate (D:20261214093005+01'00')"),
+            info.contains("/ModDate (D:20261214094100+01'00')"),
             "{info}"
         );
         // the text is invisible, its font embedded and every code maps to Unicode (level U)
@@ -1428,6 +1599,118 @@ xref
         let t = text(&write_pdf_with(&[page(&a, 0)], &m, Protection::Archive).unwrap());
         assert!(!t.contains("/Title"), "{t}");
         assert!(!t.contains("dc:title"), "{t}");
+    }
+
+    #[test]
+    fn without_document_fields_only_title_dates_and_programs_are_written() {
+        let a = fake_jpeg(1);
+        let m = PdfMeta {
+            author: String::new(),
+            subject: "\u{1}".into(),
+            keywords: vec![String::new()],
+            modified: None,
+            doc_date: None,
+            ..meta()
+        };
+        let pdf = write_pdf_with(&[page(&a, 0)], &m, Protection::Archive).unwrap();
+        let t = text(&pdf);
+        for absent in [
+            "/Author",
+            "/Subject",
+            "/Keywords",
+            "dc:creator",
+            "dc:description",
+            "dc:subject",
+            "pdf:Keywords",
+            "onyxscan",
+            "pdfaExtension",
+        ] {
+            assert!(!t.contains(absent), "{absent} in {t}");
+        }
+        // without a time of writing both dates are the creation time
+        assert!(t.contains("/ModDate (D:20261214093005+01'00')"), "{t}");
+        assert!(
+            t.contains("<xmp:ModifyDate>2026-12-14T09:30:05+01:00</xmp:ModifyDate>"),
+            "{t}"
+        );
+        // a document date that is no date is left out
+        let m = PdfMeta {
+            doc_date: Some((2026, 13, 1)),
+            ..meta()
+        };
+        let t = text(&write_pdf_with(&[page(&a, 0)], &m, Protection::Archive).unwrap());
+        assert!(!t.contains("onyxscan:docdate"), "{t}");
+    }
+
+    /// The values of the document information and the XMP for each field: they must say the
+    /// same (PDF/A rule 6.6.3), also with characters that need escaping in either.
+    #[test]
+    fn document_information_and_xmp_say_the_same() {
+        let a = fake_jpeg(1);
+        let m = PdfMeta {
+            title: "Brief (Kopie) \\ 1".into(),
+            author: "Łódź & Co".into(),
+            subject: "Betreff: <neu>".into(),
+            keywords: vec!["Vertrag".into(), "Privat".into()],
+            ..meta()
+        };
+        let pdf = write_pdf_with(&[page(&a, 0)], &m, Protection::Archive).unwrap();
+        let objs = objects(&pdf);
+        let tr = trailer(&pdf);
+        let info = &objs[reference(&tr, "/Info") - 1].0;
+        let catalog = &objs[0].0;
+        let xmp = text(
+            objs[reference(catalog, "/Metadata") - 1]
+                .1
+                .as_ref()
+                .unwrap(),
+        );
+        // the info value: a literal string (unescaped) or UTF-16 hex
+        let info_value = |key: &str| -> String {
+            if info.contains(&format!("/{key} <")) {
+                return decode_text(&hex_value(info, key));
+            }
+            let at = info.find(&format!("/{key} (")).unwrap() + key.len() + 3;
+            let mut out = String::new();
+            let mut chars = info[at..].chars();
+            while let Some(c) = chars.next() {
+                match c {
+                    '\\' => out.push(chars.next().unwrap()),
+                    ')' => break,
+                    c => out.push(c),
+                }
+            }
+            out
+        };
+        let xmp_value = |open: &str, close: &str| -> String {
+            let at = xmp.find(open).unwrap() + open.len();
+            let end = at + xmp[at..].find(close).unwrap();
+            xmp[at..end]
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&amp;", "&")
+        };
+        let li = "<rdf:li xml:lang=\"x-default\">";
+        assert_eq!(info_value("Title"), "Brief (Kopie) \\ 1");
+        assert_eq!(
+            info_value("Title"),
+            xmp_value(&format!("<dc:title><rdf:Alt>{li}"), "</rdf:li>")
+        );
+        assert_eq!(info_value("Author"), "Łódź & Co");
+        assert_eq!(
+            info_value("Author"),
+            xmp_value("<dc:creator><rdf:Seq><rdf:li>", "</rdf:li>")
+        );
+        assert_eq!(info_value("Subject"), "Betreff: <neu>");
+        assert_eq!(
+            info_value("Subject"),
+            xmp_value(&format!("<dc:description><rdf:Alt>{li}"), "</rdf:li>")
+        );
+        assert_eq!(info_value("Keywords"), "Vertrag, Privat");
+        assert_eq!(
+            info_value("Keywords"),
+            xmp_value("<pdf:Keywords>", "</pdf:Keywords>")
+        );
     }
 
     #[test]
@@ -1473,14 +1756,23 @@ xref
         let pdf = write_pdf_with(&[p], &meta(), Protection::Password("Geheim 123")).unwrap();
         let t = text(&pdf);
         for absent in [
-            "/Metadata",
             "/OutputIntents",
             "pdfaid",
             "GTS_PDFA1",
             "Kontoauszug",
+            // no metadata in clear
+            "Rechnung",
+            "Beispiel",
+            "Bestellung",
+            "2026-12-01",
+            "x:xmpmeta",
+            "Onyxscan",
         ] {
             assert!(!t.contains(absent), "{absent}");
         }
+        // nor as UTF-16
+        let utf16: Vec<u8> = "Söhne".encode_utf16().flat_map(u16::to_be_bytes).collect();
+        assert!(!pdf.windows(utf16.len()).any(|w| w == utf16.as_slice()));
         assert!(
             !pdf.windows(jpeg.len()).any(|w| w == jpeg.as_slice()),
             "image in clear"
@@ -1535,6 +1827,34 @@ xref
         assert_eq!(
             decode_text(&open(&hex_value(info, "Producer"))),
             "Onyxscan 9.9"
+        );
+        assert_eq!(
+            decode_text(&open(&hex_value(info, "Author"))),
+            "Beispiel & Söhne GmbH"
+        );
+        assert_eq!(
+            decode_text(&open(&hex_value(info, "Keywords"))),
+            "Rechnung, Büro, 2026-12-01"
+        );
+        // the XMP is there, encrypted, and says the same without claiming PDF/A
+        let catalog = &objs[0].0;
+        let (dict, data) = &objs[reference(catalog, "/Metadata") - 1];
+        assert!(
+            dict.starts_with("<< /Type /Metadata /Subtype /XML "),
+            "{dict}"
+        );
+        let xmp = text(&open(data.as_ref().unwrap()));
+        assert!(xmp.starts_with("<?xpacket begin="), "{xmp}");
+        for want in [
+            "<rdf:li>Beispiel &amp; Söhne GmbH</rdf:li>",
+            "<pdf:Keywords>Rechnung, Büro, 2026-12-01</pdf:Keywords>",
+            "<onyxscan:docdate>2026-12-01</onyxscan:docdate>",
+        ] {
+            assert!(xmp.contains(want), "{want} in {xmp}");
+        }
+        assert!(
+            !xmp.contains("pdfaid") && !xmp.contains("pdfaExtension"),
+            "{xmp}"
         );
     }
 

@@ -153,10 +153,6 @@
       <section class="card wide">
         <h2 data-i18n="profiles.title"></h2>
         <div class="hint" id="profilesHint" data-i18n="profiles.hint"></div>
-        <div class="ocrlang" id="ocrLang" hidden>
-          <div class="hint" id="ocrLangText"></div>
-          <code class="cmd" id="ocrLangCmd"></code>
-        </div>
         <div class="plist" id="profileList"></div>
         <div class="line" style="margin-top:14px">
           <button type="button" class="white" id="profileNew" data-i18n="profiles.new"></button>
@@ -165,6 +161,24 @@
         </div>
         <label class="check" style="margin-top:14px"><input type="checkbox" id="panelProfiles"><span data-i18n="profiles.on_panel"></span></label>
         <div class="hint" data-i18n="profiles.on_panel_hint"></div>
+      </section>
+
+      <!-- text recognition: automatic languages or a choice of the installed ones -->
+      <section class="card">
+        <h2 data-i18n="settings.ocr.title"></h2>
+        <label class="check"><input type="radio" name="ocrMode" id="ocrAuto"><span data-i18n="settings.ocr.auto"></span></label>
+        <div class="hint" id="ocrAutoHint"></div>
+        <label class="check"><input type="radio" name="ocrMode" id="ocrPick"><span data-i18n="settings.ocr.chosen"></span></label>
+        <div class="ocrlist" id="ocrList"></div>
+        <div class="hint" id="ocrPickHint" data-i18n="settings.ocr.chosen_hint"></div>
+        <div class="ocrlang" id="ocrLang" hidden>
+          <div class="hint" id="ocrLangText"></div>
+          <code class="cmd" id="ocrLangCmd"></code>
+        </div>
+        <div class="ocrlang" id="ocrAdd" hidden>
+          <div class="hint" id="ocrAddText"></div>
+          <code class="cmd" id="ocrAddCmd" hidden></code>
+        </div>
       </section>
 
       <section class="card">
@@ -359,6 +373,7 @@
       <label class="check"><input type="checkbox" id="peRotate"><span data-i18n="settings.files.rotate"></span></label>
       <label class="check"><input type="checkbox" id="peBlank"><span data-i18n="settings.files.drop_blank"></span></label>
       <label class="check" id="peOcrRow"><input type="checkbox" id="peOcr"><span data-i18n="settings.files.ocr"></span></label>
+      <label class="check" id="peMetaRow"><input type="checkbox" id="peMeta"><span data-i18n="profiles.pdf_metadata"></span></label>
     </div>
     <div class="hint" id="peOcrHint" hidden data-i18n="profiles.ocr_jpeg"></div>
     <!-- reading receipts and business cards: a row of its own, apart from the page cleaning -->

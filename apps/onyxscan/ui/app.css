@@ -120,6 +120,9 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .hint { font-size: 13px; color: var(--dim); }
 .hint.lines { white-space: pre-line; }
 .ocrlang { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.ocrlist { margin-left: 32px; display: flex; flex-direction: column; }
+.ocrlist .check { min-height: 36px; }
+.ocrlist .tag { margin-left: 8px; font-size: 12px; font-weight: 500; color: #c7d7ff; }
 .cmd { display: block; padding: 10px 12px; border: 1px solid var(--field); border-radius: 12px; background: #000000; color: var(--text); font-family: 'Cascadia Mono', Consolas, monospace; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 select.input { padding: 0 12px; appearance: auto; }
 select.input option { background: #000; color: var(--text); }

@@ -190,3 +190,68 @@ async fn each_document_of_a_split_stack_is_named_after_its_own_first_page() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The XMP packet of a PDF/A file (not compressed, so it reads as text).
+fn xmp(pdf: &[u8]) -> String {
+    let text = String::from_utf8_lossy(pdf);
+    let start = text.find("<x:xmpmeta").expect("XMP");
+    let end = text[start..].find("</x:xmpmeta>").expect("XMP end") + start;
+    text[start..end].to_owned()
+}
+
+#[tokio::test]
+async fn the_pdf_says_what_the_document_says_about_itself() {
+    let pages = pages();
+    let (core, h, dir) = setup("metadata").await;
+    let mut s = core.settings();
+    s.name_pattern = "Brief {nr}".into();
+    core.set_settings(s).unwrap();
+    let profile = core.settings().active().cloned().unwrap();
+    assert!(profile.pdf_metadata, "on by default");
+    let ids = scan_sheet(&core, &h, &pages[0], &pages[1]).await;
+    let path = core
+        .save_pdf(&[(ids[0], 0)], None)
+        .await
+        .unwrap()
+        .path
+        .unwrap();
+    let x = xmp(&std::fs::read(&path).unwrap());
+    eprintln!("{x}");
+    for want in [
+        "<rdf:li xml:lang=\"x-default\">Rechnung Musterwerke GmbH</rdf:li>",
+        "<dc:creator><rdf:Seq><rdf:li>Musterwerke GmbH</rdf:li></rdf:Seq></dc:creator>",
+        "<dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">Rechnung Nr. RE-2026-0417</rdf:li>",
+        &format!(
+            "<pdf:Keywords>Rechnung, {}, 2026-12-08</pdf:Keywords>",
+            profile.name
+        ),
+        "<onyxscan:docdate>2026-12-08</onyxscan:docdate>",
+    ] {
+        assert!(x.contains(want), "{want}");
+    }
+    // switched off for the profile: the file name as title, nothing from the document
+    let mut p = profile.clone();
+    p.pdf_metadata = false;
+    core.save_profile(p).unwrap();
+    let path = core
+        .save_pdf(&[(ids[0], 0)], None)
+        .await
+        .unwrap()
+        .path
+        .unwrap();
+    let x = xmp(&std::fs::read(&path).unwrap());
+    let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+    assert!(
+        x.contains(&format!("<rdf:li xml:lang=\"x-default\">{stem}</rdf:li>")),
+        "{x}"
+    );
+    for absent in [
+        "Musterwerke",
+        "dc:creator",
+        "pdf:Keywords",
+        "onyxscan:docdate",
+    ] {
+        assert!(!x.contains(absent), "{absent} in {x}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

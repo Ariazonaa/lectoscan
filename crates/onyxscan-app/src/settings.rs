@@ -95,6 +95,10 @@ pub struct Settings {
     /// panel's Scan button scans with the one chosen on the panel. Off: only the single profile
     /// "Onyxscan", and the Scan button uses the active profile.
     pub panel_profiles: bool,
+    /// The languages the text recognition reads in, the main one first: Windows language tags
+    /// (`de-DE`) or Tesseract codes (`deu`). Empty: automatic (see
+    /// [`onyxscan_doc::ocr::set_languages`]).
+    pub ocr_languages: Vec<String>,
 }
 
 impl Default for Settings {
@@ -127,6 +131,7 @@ impl Default for Settings {
             profiles: Vec::new(),
             profile: String::new(),
             panel_profiles: true,
+            ocr_languages: Vec::new(),
         }
     }
 }
@@ -397,6 +402,7 @@ mod tests {
         assert!(s.update_check);
         assert_eq!(s.language, Language::Auto);
         assert!(s.panel_profiles);
+        assert!(s.ocr_languages.is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -477,11 +483,34 @@ mod tests {
             after_button: AfterButton::SaveDirectly,
             color: false,
             drop_blank: false,
+            ocr_languages: vec!["fr-FR".into(), "de-DE".into()],
             ..Settings::default()
         };
         s.save(&dir).unwrap();
         assert_eq!(Settings::load(&dir), s);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ocr_languages_are_automatic_until_chosen() {
+        let d = dir("ocrlang");
+        assert!(Settings::default().ocr_languages.is_empty());
+        std::fs::write(
+            d.join("settings.json"),
+            r#"{"ocr_languages": ["deu", "fra"], "dpi": 600}"#,
+        )
+        .unwrap();
+        assert_eq!(Settings::load(&d).ocr_languages, ["deu", "fra"]);
+        // something else in its place: automatic, the rest stays
+        std::fs::write(
+            d.join("settings.json"),
+            r#"{"ocr_languages": "deu", "dpi": 600}"#,
+        )
+        .unwrap();
+        let s = Settings::load(&d);
+        assert!(s.ocr_languages.is_empty());
+        assert_eq!(s.dpi, 600);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     const NAMES: [&str; 4] = ["Dokument", "Grau", "Foto", "Einseitig"];
