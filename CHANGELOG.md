@@ -56,6 +56,12 @@ First update: smarter file names, cleaner pages, smaller files, and Paperless-ng
   are about as long; reading receipts and business cards got a row of its own; "Print separator
   sheet" is a button. After saving, the notes about Paperless and receipts stay as narrow as the
   file path, one line per document.
+- **Straight by the text lines**: "Straighten" now also levels a page by its lines of text where
+  no paper edge can be seen (a sheet as wide as the scan) or where the print itself is askew on
+  the paper (a crooked copy), up to 5 degrees. Pages with only a few words, blank pages and
+  photos stay as they are; business cards keep going by their edges. Photo profiles are never
+  turned by text. The searchable text stays on the words, as recognition reads the straightened
+  page.
 
 ## 0.1.0 – 2026-12-17
 

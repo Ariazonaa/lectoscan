@@ -27,6 +27,7 @@ fn main() {
             Options {
                 dpi,
                 crop,
+                straighten_text: crop,
                 mode: Mode::Color,
                 clean,
             },
@@ -52,6 +53,7 @@ fn main() {
             Options {
                 dpi,
                 crop,
+                straighten_text: crop,
                 mode: Mode::Gray,
                 clean,
             },

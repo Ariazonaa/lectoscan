@@ -53,6 +53,7 @@ fn scanned(width: u32, height: u32, mode: Mode, colour: bool, picture: bool) -> 
     let opt = Options {
         dpi: 150,
         crop: false,
+        straighten_text: false,
         mode,
         clean: true,
     };

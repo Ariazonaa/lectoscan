@@ -202,6 +202,7 @@ fn a_cleaned_letter_reads_as_well_and_gets_smaller() {
     let opt = |gray: bool, clean| Options {
         dpi: DPI,
         crop: false,
+        straighten_text: false,
         mode: if gray { Mode::Gray } else { Mode::Color },
         clean,
     };

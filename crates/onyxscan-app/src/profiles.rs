@@ -154,7 +154,8 @@ pub struct Profile {
     pub drop_blank: bool,
     /// Turn pages that lie upside down or sideways.
     pub auto_rotate: bool,
-    /// Cut each page to the paper and straighten it.
+    /// Cut each page to the paper and straighten it; documents (see [`Profile::is_document`])
+    /// are also straightened by their lines of text.
     pub crop: bool,
     /// Whiten the paper and remove shine-through from the back (see `onyxscan_doc::clean`).
     /// `None` until chosen in the profile editor: then on for documents, off for JPEG and the
@@ -278,11 +279,16 @@ impl Profile {
         }
     }
 
+    /// Whether the profile scans documents: PDF files and not the photo icon. Photos (JPEG
+    /// files or the photo icon) keep their paper tone and are not straightened by text lines.
+    pub fn is_document(&self) -> bool {
+        self.format == Format::Pdf && self.panel_icon != PHOTO_PANEL_ICON
+    }
+
     /// Whether pages are cleaned (see `clean_background`): as chosen, else on for documents
-    /// and off for photos (JPEG files or the photo icon), which should keep their paper tone.
+    /// and off for photos (see [`Profile::is_document`]), which should keep their paper tone.
     pub fn cleans_background(&self) -> bool {
-        self.clean_background
-            .unwrap_or(self.format == Format::Pdf && self.panel_icon != PHOTO_PANEL_ICON)
+        self.clean_background.unwrap_or(self.is_document())
     }
 
     /// How the profile splits its scans: as chosen for PDFs, never for JPEG files (one per page
@@ -447,6 +453,23 @@ mod tests {
         assert!(p.sends_to_paperless());
         p.format = Format::Jpeg;
         assert!(!p.sends_to_paperless(), "JPEGs stay in the folder");
+    }
+
+    #[test]
+    fn photos_are_no_documents() {
+        // documents are also straightened by their text lines, photos never
+        let list = defaults_from(&Settings::default(), NAMES);
+        let docs: Vec<bool> = list.iter().map(Profile::is_document).collect();
+        assert_eq!(
+            docs,
+            [true, true, false, true],
+            "document, grey, photo, one-sided"
+        );
+        let jpeg = Profile {
+            format: Format::Jpeg,
+            ..Profile::default()
+        };
+        assert!(!jpeg.is_document());
     }
 
     #[test]

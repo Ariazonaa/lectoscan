@@ -93,6 +93,7 @@ fn prepared(jpeg: &[u8], mode: Mode) -> Prepared {
         Options {
             dpi: DPI,
             crop: false,
+            straighten_text: false,
             mode,
             clean: true,
         },

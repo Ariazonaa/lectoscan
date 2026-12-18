@@ -4,6 +4,7 @@ pub mod blank;
 pub mod card;
 pub mod clean;
 pub mod crop;
+pub mod deskew;
 pub mod fields;
 mod glyphless;
 pub mod ocr;

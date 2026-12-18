@@ -1197,6 +1197,11 @@ fn full_line(
 
 /// Samples the paper straight out of the scan (bilinear; outside the scan is white).
 fn cut(src: &RgbImage, p: &Paper) -> RgbImage {
+    cut_filled(src, p, Rgb([255, 255, 255]))
+}
+
+/// [`cut`] with `fill` for what lies outside the scan.
+pub(crate) fn cut_filled(src: &RgbImage, p: &Paper, fill: Rgb<u8>) -> RgbImage {
     let (ow, oh) = (
         p.width.round().max(1.0) as u32,
         p.height.round().max(1.0) as u32,
@@ -1209,7 +1214,7 @@ fn cut(src: &RgbImage, p: &Paper) -> RgbImage {
         let x = p.cx + u * c - v * s - 0.5;
         let y = p.cy + u * s + v * c - 0.5;
         if x < 0.0 || y < 0.0 || x > sw - 1.0 || y > sh - 1.0 {
-            return Rgb([255, 255, 255]);
+            return fill;
         }
         let (x0, y0) = (x.floor() as u32, y.floor() as u32);
         let (x1, y1) = (
@@ -2525,6 +2530,7 @@ mod tests {
                     crop,
                     mode: crate::tone::Mode::Color,
                     clean: false,
+                    straighten_text: false,
                 };
                 let plain = crate::page::prepare(&sticky_note(0.8, rgb, false).1, opt).unwrap();
                 assert!(plain.blank, "{rgb:?} crop {crop}: {plain:?}");
@@ -2590,6 +2596,7 @@ mod tests {
                 crop: true,
                 mode: crate::tone::Mode::Color,
                 clean: false,
+                straighten_text: false,
             };
             let page = crate::page::prepare(&j, opt).unwrap();
             assert_eq!(page.blank, !print, "{print}: {page:?}");

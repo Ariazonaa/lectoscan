@@ -1305,6 +1305,8 @@ impl Core {
         let prep = Prep {
             dpi: settings.dpi,
             crop: s.crop,
+            // the crop switch of the main window counts; photos are never turned by text lines
+            straighten_text: s.crop && s.active().is_none_or(Profile::is_document),
             mode: s.color_mode().doc_mode(),
             clean: s.active().is_none_or(Profile::cleans_background),
             orient: s.auto_rotate,
@@ -2897,6 +2899,8 @@ struct Prep {
     dpi: u16,
     /// Cut to the paper and straighten.
     crop: bool,
+    /// With `crop`: also straighten by the lines of text (documents, not photos).
+    straighten_text: bool,
     /// Colour, grey, black and white or decided per page (the scanner always sends colour).
     mode: onyxscan_doc::tone::Mode,
     /// Whiten the paper, remove shine-through and shading.
@@ -2969,6 +2973,7 @@ fn prepare(mut p: Page, opt: Prep, first: bool) -> Prepared {
         onyxscan_doc::page::Options {
             dpi: opt.dpi,
             crop: opt.crop,
+            straighten_text: opt.straighten_text,
             mode: opt.mode,
             clean: opt.clean,
         },

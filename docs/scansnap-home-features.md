@@ -77,7 +77,7 @@ present in a smaller form, **no** = missing, **n/a** = does not apply (other mod
 | Feature | What it does | Source | Onyxscan today |
 | --- | --- | --- | --- |
 | Deskew (paper) | Corrects a skewed document | L-Sub `CorrectPaperSkew`, L-XML `PaperDeskew` | yes |
-| Deskew by text | Straighten by the text lines | L-Sub `TextScanModeOptionAutomaticallyCorrect`, L-XML `Config/Deskew` | no |
+| Deskew by text | Straighten by the text lines | L-Sub `TextScanModeOptionAutomaticallyCorrect`, L-XML `Config/Deskew` | yes (with "Straighten", documents only, up to ±5°) |
 | Crop to paper | Cut to the paper edge (with automatic size) | L-XML `Crop`, `CropComplex`, L-Dir `P2iCrppr.dll` | yes |
 | Rotation | Automatic, automatic by face detection (photos), none, 90/180/270 (horizontal/vertical binding for duplex) | L-Sub `TextDirectionTypee*`, L-Dir `OrientationDetectorWithFace` | partly (automatic by text, manual turn; no fixed rotation, no faces) |
 | Blank page removal | Leaves out blank pages | L-Sub `TextAutoDeleteBlankPage`, L-XML `BlnkSkip` | yes |

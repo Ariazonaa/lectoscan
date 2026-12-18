@@ -1,5 +1,5 @@
 //! Getting a scanned page ready: cut to the paper, tell whether it is blank, clean its
-//! background, turn it grey or black and white.
+//! background, straighten it by its text lines, turn it grey or black and white.
 //!
 //! The iX1600 always sends colour (asking it for grey still gave colour), so grey pages are made
 //! here: the colour JPEG becomes an 8-bit greyscale JPEG with one component. The page is decoded
@@ -35,6 +35,10 @@ pub struct Options {
     pub dpi: u16,
     /// Cut to the paper and straighten (see [`crate::crop`]).
     pub crop: bool,
+    /// With `crop`: also straighten by the lines of text (see [`crate::deskew`]) where the
+    /// paper's edges were not found or the print is askew on the paper. For documents, not for
+    /// photos.
+    pub straighten_text: bool,
     /// Colour, grey, black and white, or decided per page.
     pub mode: Mode,
     /// Whiten the paper and take away shine-through and shading (see [`crate::clean`]).
@@ -120,19 +124,31 @@ pub fn gray_jpeg(jpeg: &[u8]) -> Result<Vec<u8>, PageError> {
 }
 
 /// Cuts (with `crop`), checks for a blank page, cleans the background (with `clean`; blank
-/// pages are judged on the page as scanned) and converts as `mode` says (the automatic mode
-/// judges the cut and cleaned page).
+/// pages are judged on the page as scanned), straightens a page that is not blank by its text
+/// lines (with `crop` and `straighten_text`; after cleaning, so shine-through from the back does
+/// not count as text) and converts as `mode` says (the automatic mode judges the cut and
+/// cleaned page).
 pub fn prepare(jpeg: &[u8], opt: Options) -> Result<Prepared, PageError> {
     let mut img = decode(jpeg)?;
     let mut changed = false;
+    let mut cut_by_edges = false;
     if opt.crop
         && let Some(cut) = crate::crop::crop_image(&img)
     {
         img = cut;
         changed = true;
+        cut_by_edges = true;
     }
     let blank = is_blank_page(&img, opt);
     if opt.clean && crate::clean::clean(&mut img, opt.dpi) {
+        changed = true;
+    }
+    if opt.crop
+        && opt.straighten_text
+        && !blank
+        && let Some(level) = crate::deskew::straighten(&img, opt.dpi, cut_by_edges)
+    {
+        img = level;
         changed = true;
     }
     let tone = opt.mode.tone(&img, opt.dpi);
@@ -299,6 +315,7 @@ mod tests {
         let opt = Options {
             dpi: 150,
             crop: false,
+            straighten_text: false,
             mode: Mode::Color,
             clean: false,
         };
@@ -332,6 +349,7 @@ mod tests {
         let opt = Options {
             dpi: 150,
             crop: false,
+            straighten_text: false,
             mode: Mode::Color,
             clean: true,
         };
@@ -352,6 +370,7 @@ mod tests {
             Options {
                 dpi: 150,
                 crop: true,
+                straighten_text: true,
                 mode: Mode::Gray,
                 clean: false,
             },
@@ -383,6 +402,7 @@ mod tests {
             Options {
                 dpi: 150,
                 crop: true,
+                straighten_text: true,
                 mode: Mode::Gray,
                 clean: false,
             },

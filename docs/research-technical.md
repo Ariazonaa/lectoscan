@@ -20,7 +20,7 @@ Apache-2.0 code we copy or link keeps its NOTICE.
 
 | Area | Today | Notes |
 |---|---|---|
-| Crop + deskew | `crop.rs`: paper edges on an 800 px copy, angle sweep in 0.1° steps up to ±6°, cut along the four edges; blank backs cut by width only | Edge-based only. A page whose paper edges are not visible, or whose print is askew on the paper, is not straightened. |
+| Crop + deskew | `crop.rs`: paper edges on an 800 px copy, angle sweep in 0.1° steps up to ±6°, cut along the four edges; blank backs cut by width only | Plus `deskew.rs`: text lines by projection profile (±5°, coarse 0.2° then 0.02° steps at 150 dpi) where no edges are found, or after the cut when the text is still askew by 0.3° or more and runs at least 100 mm wide (not business cards, whose short lines are less exact than their edges). |
 | Blank pages | `blank.rs`: local-paper comparison at 150 dpi, connected marks classified as content / lines / faint, threshold 5 mm² | Already better than a global ink-ratio test; the approach matches what unpaper's and ScanSnap's filters aim at. |
 | Orientation | `orient.rs`: Tesseract OSD (`--psm 0`) first, otherwise OCR in all four turns and count plausible words | Fine. Windows OCR has no OSD, so it is the four-reading path (4× the OCR time). |
 | Grey | `page.rs`: colour JPEG → 1-component grey JPEG, quality 80 | No B&W (1 bit), no automatic colour decision, no background whitening. |
