@@ -518,6 +518,26 @@ https://github.com/paperless-ngx/paperless-ngx/wiki/Related-Projects.
   https://github.com/appositeit/panelbeater), ix1300-wifi (https://github.com/zer0pwned/ix1300-wifi),
   ix500-netscan (above). None is a desktop app with page review, OCR and installer.
 
+- **Update 2026-12-18 (GitHub search "scansnap", "ix1600")**: new or newly found Wi-Fi projects, all young
+  and with few stars:
+  - jerosch/scansnap-gui (Python, created 2026-12-02, no licence file): Linux daemon + GUI for the iX1600
+    over Wi-Fi on top of panelbeater; Scan button, profiles (folder, duplex, dpi), crop/straighten, blank
+    backs, tone, Tesseract OCR, name `YYYY-MM-DD_<first text line>.pdf`. Linux only, no installer, one
+    panel profile (https://github.com/jerosch/scansnap-gui).
+  - panelbeater issue #23: two iX1600 owners got host-driven scans working, the panel/button path partly
+    (https://github.com/appositeit/panelbeater/issues/23).
+  - thecodinglab/snapctl (MIT, 2026-12-15): CLI for the **iX2500** over Wi-Fi (UDP discovery, JSON over
+    pinned HTTPS, pairing on the panel), Linux/Nix; protocol in docs/protocol.md
+    (https://github.com/thecodinglab/snapctl).
+  - P4suta/scansnap-vens (Rust, Apache-2.0/MIT, 2026-11-18): iX1300 as an eSCL scanner
+    (https://github.com/P4suta/scansnap-vens).
+  - thomergil/open-scansnap (MIT, macOS): SANE fujitsu backend + iX500 Wi-Fi; iX1600 unconfirmed
+    (https://github.com/thomergil/open-scansnap).
+  - DENRI1994/scansnap-home-docker (MIT): the vendor's ScanSnap Home under Wine in Docker with a noVNC web UI
+    (https://github.com/DENRI1994/scansnap-home-docker).
+  - midshipmanorg/scansnap-ix1600-protocol (ssNR spec + Python CLI for the iX1600) appeared in search results
+    but answers 404 on 2026-12-18.
+
 ---
 
 ## 3. Feature matrix
