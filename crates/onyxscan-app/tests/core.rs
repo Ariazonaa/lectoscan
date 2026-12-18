@@ -693,6 +693,8 @@ async fn automatic_colour_makes_each_page_colour_grey_or_black_and_white() {
     let pdf = core
         .save_pdf(&[(r.pages[0].id, 0), (r.pages[1].id, 0)], Some("Gemischt"))
         .await
+        .unwrap()
+        .path
         .unwrap();
     let text = String::from_utf8_lossy(&std::fs::read(pdf).unwrap()).into_owned();
     assert_eq!(
