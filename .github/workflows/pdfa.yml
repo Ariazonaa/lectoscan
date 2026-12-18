@@ -1,9 +1,9 @@
 # Checks the PDF writer with outside tools: sample PDFs (colour, grey and black and white, with and
-# without text layer, turned pages, a stack decided page by page, text in several scripts) must
-# pass veraPDF as PDF/A-2u, their text must come back from Poppler and MuPDF, and the same pages
-# with a password must open in qpdf with the password only and keep their text and their CCITT
-# images; the metadata must read back with exiftool and stay encrypted with a password. Any
-# violation fails the job.
+# without text layer, turned pages, a stack decided page by page, text in several scripts, pages
+# with high compression) must pass veraPDF as PDF/A-2u, their text must come back from Poppler and
+# MuPDF, and the same pages with a password must open in qpdf with the password only and keep their
+# text and their CCITT images (also the soft masks of high compression); the metadata must read
+# back with exiftool and stay encrypted with a password. Any violation fails the job.
 name: PDF check
 
 on:
@@ -81,3 +81,8 @@ jobs:
           # black and white pages are CCITT Group 4, also after decrypting
           pdfimages -list locked/locked-bw-open.pdf | grep -q " ccitt "
           test "$(pdfimages -list samples/auto-mixed.pdf | grep -c ' ccitt ')" -eq 1
+          # pages with high compression: a background, a foreground and its CCITT soft mask each,
+          # also after decrypting, and their text layer
+          test "$(pdfimages -list samples/mrc.pdf | grep -c ' smask .* ccitt ')" -eq 2
+          test "$(pdfimages -list locked/locked-mrc-open.pdf | grep -c ' smask .* ccitt ')" -eq 2
+          pdftotext locked/locked-mrc-open.pdf - | grep -q "Rechnung"

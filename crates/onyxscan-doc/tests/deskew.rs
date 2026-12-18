@@ -256,6 +256,7 @@ fn options(straighten_text: bool) -> Options {
         dpi: DPI,
         crop: true,
         straighten_text,
+        quality: Default::default(),
         mode: Mode::Color,
         clean: false,
     }

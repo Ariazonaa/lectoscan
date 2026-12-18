@@ -2873,6 +2873,7 @@ dependencies = [
  "fax",
  "getrandom 0.3.4",
  "image",
+ "miniz_oxide 0.9.1",
  "qrcode",
  "rqrr",
  "sha2",

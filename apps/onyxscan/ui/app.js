@@ -876,6 +876,17 @@ function openEditor(p) {
   $('peBlank').checked = p.drop_blank;
   $('peOcr').checked = p.ocr;
   $('peMeta').checked = p.pdf_metadata !== false;
+  $('peMrc').checked = !!p.high_compression;
+  const sizes = [['smallest', T('profiles.file_size_smallest')], ['small', T('profiles.file_size_small')],
+    ['normal', T('profiles.file_size_normal')], ['high', T('profiles.file_size_high')],
+    ['highest', T('profiles.file_size_highest')]];
+  $('peSize').replaceChildren(...sizes.map(([v, text]) => {
+    const o = document.createElement('option');
+    o.value = v;
+    o.textContent = text;
+    return o;
+  }));
+  $('peSize').value = sizes.some(([v]) => v === p.file_size) ? p.file_size : 'normal';
   if (!['off', 'separator', 'sheet', 'pages'].includes(p.split)) p.split = 'off';
   $('peSplit').replaceChildren(...[['off', T('profiles.split_off')], ['separator', T('profiles.split_separator')],
     ['sheet', T('profiles.split_sheet')], ['pages', T('profiles.split_pages')]].map(([v, text]) => {
@@ -1007,6 +1018,8 @@ function renderEditor() {
   $('peOcrHint').hidden = !jpeg;
   $('peMeta').disabled = jpeg;
   $('peMetaRow').classList.toggle('off', jpeg);
+  $('peMrc').disabled = jpeg;
+  $('peMrcRow').classList.toggle('off', jpeg);
   // JPEG files are one per page anyway: no splitting
   $('peSplitBox').hidden = jpeg;
   $('peSplitPages').hidden = p.split !== 'pages';
@@ -1020,7 +1033,7 @@ function renderEditor() {
   const auto = !!p.automatic;
   $('peAutoHint').hidden = !auto;
   const own = [$('peFolder').closest('.field'), $('pePattern').closest('label'), $('peDpi').closest('.field'),
-    $('peColor').closest('.field'), $('peSides').closest('.field'), $('peFormat').closest('.field'),
+    $('peColor').closest('.field'), $('peSides').closest('.field'), $('peFormat').closest('.field'), $('peSizeBox'), $('peMrcRow'),
     $('peUseBox'), $('peCrop').closest('label'), $('peClean').closest('label'), $('peRotate').closest('label'),
     $('peOcrRow'), $('peReceipt').closest('.pechecks')];
   for (const el of own) el.hidden = auto;
@@ -1119,6 +1132,8 @@ async function saveEditor() {
     drop_blank: $('peBlank').checked,
     ocr: $('peOcr').checked,
     pdf_metadata: $('peMeta').checked,
+    file_size: $('peSize').value,
+    high_compression: $('peMrc').checked,
     split: p.split,
     split_pages: splitPages,
     receipt_csv: $('peReceipt').checked,

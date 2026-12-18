@@ -94,6 +94,7 @@ fn prepared(jpeg: &[u8], mode: Mode) -> Prepared {
             dpi: DPI,
             crop: false,
             straighten_text: false,
+            quality: Default::default(),
             mode,
             clean: true,
         },
@@ -285,6 +286,7 @@ fn black_and_white_is_much_smaller() {
             .map(|p| PdfPage {
                 jpeg: p.jpeg.as_deref().unwrap(),
                 ccitt: p.ccitt.as_deref(),
+                mrc: None,
                 width: p.width,
                 height: p.height,
                 dpi: DPI,

@@ -1,7 +1,8 @@
 //! A minimal PDF writer: each page is one JPEG, embedded unchanged (DCTDecode), or a black and
-//! white page as CCITT Group 4 (CCITTFaxDecode, see [`crate::tone`]), optionally with the
-//! recognised text as an invisible layer on top (text render mode 3), so the PDF can be searched
-//! and its text copied.
+//! white page as CCITT Group 4 (CCITTFaxDecode, see [`crate::tone`]), or a page with high
+//! compression as three layers (a background JPEG, then a foreground JPEG with a CCITT Group 4
+//! mask as its soft mask, see [`crate::mrc`]), optionally with the recognised text as an invisible
+//! layer on top (text render mode 3), so the PDF can be searched and its text copied.
 //!
 //! The text uses a tiny embedded font without visible glyphs (see `glyphless.rs`), the way
 //! Tesseract and OCRmyPDF write their text layers: a Type0 font with Identity-H, where each
@@ -23,6 +24,7 @@ use std::collections::HashMap;
 use sha2::{Digest, Sha256};
 
 use crate::glyphless;
+use crate::mrc::{Filter, Layer, Mrc};
 use crate::ocr::{TextLine, TextWord};
 use crate::pdf_crypt::{Crypt, Random, hex};
 
@@ -39,6 +41,8 @@ pub struct PdfPage<'a> {
     /// The page in black and white: CCITT Group 4 data of `width` × `height` pixels (see
     /// [`crate::tone::ccitt_g4`]), embedded instead of the JPEG.
     pub ccitt: Option<&'a [u8]>,
+    /// The page as three layers (see [`crate::mrc`]), embedded instead of the JPEG.
+    pub mrc: Option<&'a Mrc>,
     /// Width in pixels.
     pub width: u32,
     /// Height in pixels.
@@ -313,9 +317,10 @@ pub fn write_pdf(pages: &[PdfPage]) -> Result<Vec<u8>, PdfError> {
 
 /// Writes a PDF with one page per JPEG, as PDF/A-2u or with a password. Object numbers: 1
 /// catalog, 2 page tree, 3 the font if any page has text, then per page three objects (page,
-/// content stream, image), then the rest of the font if any (see `FONT_PARTS`), then the
-/// document information, and the XMP metadata and the output intent's profile (PDF/A) or the
-/// encryption dictionary and the (encrypted) XMP metadata (password).
+/// content stream, image) or five with layers (page, content stream, background, foreground,
+/// mask), then the rest of the font if any (see `FONT_PARTS`), then the document information,
+/// and the XMP metadata and the output intent's profile (PDF/A) or the encryption dictionary and
+/// the (encrypted) XMP metadata (password).
 pub fn write_pdf_with(
     pages: &[PdfPage],
     meta: &PdfMeta,
@@ -352,13 +357,17 @@ pub fn write_pdf_with(
     let layers: Vec<String> = pages.iter().map(|p| text_layer(p, &mut codes)).collect();
     let font = layers.iter().any(|l| !l.is_empty());
     let first = if font { 4 } else { 3 };
-    let after_pages = first + 3 * pages.len();
+    // the first object of each page, and the first after the pages
+    let mut starts = Vec::with_capacity(pages.len());
+    let mut after_pages = first;
+    for p in pages {
+        starts.push(after_pages);
+        after_pages += if p.mrc.is_some() { 5 } else { 3 };
+    }
     let font_parts = if font { FONT_PARTS } else { 0 };
     let info_no = after_pages + font_parts;
     let extra_no = info_no + 1;
-    let kids: Vec<String> = (0..pages.len())
-        .map(|i| format!("{} 0 R", first + 3 * i))
-        .collect();
+    let kids: Vec<String> = starts.iter().map(|s| format!("{s} 0 R")).collect();
     let catalog = if encrypt_dict.is_some() {
         // AES-256 with revision 6 is Adobe's extension level 8 to PDF 1.7; the XMP follows the
         // encryption dictionary (and is encrypted like every stream)
@@ -396,29 +405,42 @@ pub fn write_pdf_with(
             .as_bytes(),
         );
     }
-    for (i, (p, layer)) in pages.iter().zip(&layers).enumerate() {
-        let (page_no, content_no, image_no) = (first + 3 * i, first + 1 + 3 * i, first + 2 + 3 * i);
+    for ((p, layer), &page_no) in pages.iter().zip(&layers).zip(&starts) {
+        let (content_no, image_no) = (page_no + 1, page_no + 2);
         let (pw, ph) = (points(p.width, p.dpi), points(p.height, p.dpi));
         let fonts = if layer.is_empty() {
             String::new()
         } else {
             " /Font << /F1 3 0 R >>".into()
         };
+        // with layers the foreground is drawn over the background, in the same place
+        let (fg_entry, fg_draw) = if p.mrc.is_some() {
+            (
+                format!(" /Fg{page_no} {} 0 R", image_no + 1),
+                format!(" /Fg{page_no} Do"),
+            )
+        } else {
+            (String::new(), String::new())
+        };
         w.object(
             format!(
                 "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pw} {ph}] /Rotate {} \
-                 /Resources << /XObject << /Im{page_no} {image_no} 0 R >>{fonts} >> \
+                 /Resources << /XObject << /Im{page_no} {image_no} 0 R{fg_entry} >>{fonts} >> \
                  /Contents {content_no} 0 R >>",
                 p.rotate
             )
             .as_bytes(),
         );
-        let mut draw = format!("q {pw} 0 0 {ph} 0 0 cm /Im{page_no} Do Q");
+        let mut draw = format!("q {pw} 0 0 {ph} 0 0 cm /Im{page_no} Do{fg_draw} Q");
         if !layer.is_empty() {
             draw.push('\n');
             draw.push_str(layer);
         }
         w.stream("", draw.as_bytes());
+        if let Some(m) = p.mrc {
+            write_layers(&mut w, p, m, image_no);
+            continue;
+        }
         match p.ccitt {
             // 1 bit per pixel; CCITT black runs decode to 0, which /DeviceGray shows black (the
             // default /BlackIs1 false)
@@ -505,6 +527,39 @@ pub fn write_pdf_with(
         .as_bytes(),
     );
     Ok(w.out)
+}
+
+/// The three image objects of a page with layers (see [`crate::mrc`]), from object `first` on:
+/// the background, the foreground with the mask as its soft mask, and the mask. The mask is
+/// CCITT Group 4 with the text as black runs, which decode to 0; `/Decode [1 0]` turns the text
+/// into 1, opaque, and the paper into 0, where the background shows through.
+fn write_layers(w: &mut Writer, p: &PdfPage, m: &Mrc, first: usize) {
+    let image = |l: &Layer, extra: &str| {
+        format!(
+            "/Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace {} \
+             /BitsPerComponent 8 /Filter {} {extra}",
+            l.width,
+            l.height,
+            if l.grey { "/DeviceGray" } else { "/DeviceRGB" },
+            match l.filter {
+                Filter::Jpeg => "/DCTDecode",
+                Filter::Flate => "/FlateDecode",
+            }
+        )
+    };
+    w.stream(&image(&m.background, ""), &m.background.data);
+    let smask = format!("/SMask {} 0 R ", first + 2);
+    w.stream(&image(&m.foreground, &smask), &m.foreground.data);
+    w.stream(
+        &format!(
+            "/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceGray \
+             /BitsPerComponent 1 /Decode [1 0] /Filter /CCITTFaxDecode \
+             /DecodeParms << /K -1 /Columns {w} /Rows {h} >> ",
+            w = p.width,
+            h = p.height,
+        ),
+        &m.mask,
+    );
 }
 
 /// 16 bytes that identify the file: a hash of its content and the time it was written.
@@ -897,6 +952,7 @@ mod tests {
         PdfPage {
             jpeg,
             ccitt: None,
+            mrc: None,
             width: 2608,
             height: 832,
             dpi: 300,
@@ -1936,6 +1992,136 @@ xref
         );
         let open = crate::pdf_crypt::tests::decrypt(&key, objs[4].1.as_ref().unwrap());
         assert_eq!(crate::tone::decode_g4(&open, 301, 157), Some(b));
+    }
+
+    /// Made-up layers for the black and white page of [`bilevel_page`]: its mask, a colour
+    /// foreground as a fake JPEG and a grey background as Flate data, each of its own size.
+    fn layers() -> Mrc {
+        Mrc {
+            mask: crate::tone::ccitt_g4(&bilevel_page()),
+            foreground: Layer {
+                data: fake_jpeg(3),
+                width: 76,
+                height: 40,
+                grey: false,
+                filter: Filter::Jpeg,
+            },
+            background: Layer {
+                data: vec![0x78, 0x9c, 1, 2, 3],
+                width: 101,
+                height: 53,
+                grey: true,
+                filter: Filter::Flate,
+            },
+        }
+    }
+
+    #[test]
+    fn a_page_with_layers_draws_the_background_then_the_masked_foreground() {
+        let m = layers();
+        let (a, b) = (fake_jpeg(1), fake_jpeg(2));
+        let layered = PdfPage {
+            mrc: Some(&m),
+            width: 301,
+            height: 157,
+            ..page(&a, 90)
+        };
+        let lines = [TextLine {
+            words: vec![word("Wort", 30.0, 20.0, 80.0, 20.0)],
+        }];
+        let pages = [
+            PdfPage {
+                text: &lines,
+                ..layered
+            },
+            page(&b, 0),
+        ];
+        let pdf = write_pdf(&pages).unwrap();
+        let objs = objects(&pdf);
+        // 1 catalog, 2 pages, 3 font, 4-8 the page with layers, 9-11 the plain page, then the
+        // rest of the font from 12 on
+        assert!(objs[1].0.contains("/Kids [4 0 R 9 0 R]"), "{}", objs[1].0);
+        assert!(
+            objs[2].0.contains("/DescendantFonts [12 0 R]"),
+            "{}",
+            objs[2].0
+        );
+        let page_dict = &objs[3].0;
+        assert!(
+            page_dict.contains("/XObject << /Im4 6 0 R /Fg4 7 0 R >>"),
+            "{page_dict}"
+        );
+        assert!(page_dict.contains("/Rotate 90"), "{page_dict}");
+        let content = text(objs[4].1.as_ref().unwrap());
+        assert!(
+            content.starts_with("q 72.24 0 0 37.68 0 0 cm /Im4 Do /Fg4 Do Q\n"),
+            "{content}"
+        );
+        assert!(content.contains("BT 3 Tr"), "{content}");
+        // the background and the foreground at their own sizes, the foreground soft-masked
+        let (bg, fg, mask) = (&objs[5], &objs[6], &objs[7]);
+        for want in [
+            "/Width 101 /Height 53 /ColorSpace /DeviceGray /BitsPerComponent 8",
+            "/Filter /FlateDecode",
+        ] {
+            assert!(bg.0.contains(want), "{want}: {}", bg.0);
+        }
+        assert!(!bg.0.contains("/SMask"), "{}", bg.0);
+        assert_eq!(bg.1.as_deref(), Some(m.background.data.as_slice()));
+        for want in [
+            "/Width 76 /Height 40 /ColorSpace /DeviceRGB /BitsPerComponent 8",
+            "/Filter /DCTDecode",
+            "/SMask 8 0 R",
+        ] {
+            assert!(fg.0.contains(want), "{want}: {}", fg.0);
+        }
+        assert_eq!(fg.1.as_deref(), Some(m.foreground.data.as_slice()));
+        // the mask at the page's size, text (black runs) opaque
+        for want in [
+            "/Width 301 /Height 157",
+            "/ColorSpace /DeviceGray /BitsPerComponent 1 /Decode [1 0]",
+            "/Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 301 /Rows 157 >>",
+        ] {
+            assert!(mask.0.contains(want), "{want}: {}", mask.0);
+        }
+        assert_eq!(
+            crate::tone::decode_g4(mask.1.as_ref().unwrap(), 301, 157),
+            Some(bilevel_page())
+        );
+        // the plain page as before
+        assert!(objs[10].0.contains("/Filter /DCTDecode"), "{}", objs[10].0);
+        assert_eq!(objs[10].1.as_deref(), Some(b.as_slice()));
+        // still PDF/A
+        assert!(text(&pdf).contains("/GTS_PDFA1"));
+        assert!(trailer(&pdf).contains(&format!("/Size {}", objs.len() + 1)));
+    }
+
+    #[test]
+    fn layers_are_encrypted_with_a_password() {
+        let m = layers();
+        let a = fake_jpeg(1);
+        let p = PdfPage {
+            mrc: Some(&m),
+            width: 301,
+            height: 157,
+            ..page(&a, 0)
+        };
+        let pdf = write_pdf_with(&[p], &meta(), Protection::Password("Probe 4711")).unwrap();
+        for layer in [&m.mask, &m.foreground.data, &m.background.data] {
+            assert!(!pdf.windows(layer.len()).any(|w| w == layer.as_slice()));
+        }
+        let objs = objects(&pdf);
+        let enc = &objs[reference(&trailer(&pdf), "/Encrypt") - 1].0;
+        let key = crate::pdf_crypt::tests::file_key(enc, "Probe 4711").unwrap();
+        // 3 page, 4 content, 5 background, 6 foreground, 7 mask
+        let open = |i: usize| crate::pdf_crypt::tests::decrypt(&key, objs[i].1.as_ref().unwrap());
+        assert_eq!(open(4), m.background.data);
+        assert_eq!(open(5), m.foreground.data);
+        assert_eq!(
+            crate::tone::decode_g4(&open(6), 301, 157),
+            Some(bilevel_page())
+        );
+        assert!(objs[5].0.contains("/SMask 7 0 R"), "{}", objs[5].0);
     }
 
     #[test]

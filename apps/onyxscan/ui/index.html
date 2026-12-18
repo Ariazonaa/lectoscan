@@ -333,6 +333,12 @@
           <span class="hint" id="peSplitHint" hidden></span>
           <button type="button" class="outline start" id="peSplitPrint" data-i18n="profiles.split_print" hidden></button>
         </div>
+        <!-- how strongly the images are compressed: ScanSnap Home's compression level -->
+        <div class="field" id="peSizeBox">
+          <span id="peSizeLabel" data-i18n="profiles.file_size"></span>
+          <select class="input" id="peSize" aria-labelledby="peSizeLabel"></select>
+          <span class="hint" data-i18n="profiles.file_size_hint"></span>
+        </div>
       </div>
     </div>
     <!-- PDF only: the folder, Paperless-ngx or both (the token goes to the system's credential store) -->
@@ -383,6 +389,7 @@
       <label class="check"><input type="checkbox" id="peBlank"><span data-i18n="settings.files.drop_blank"></span></label>
       <label class="check" id="peOcrRow"><input type="checkbox" id="peOcr"><span data-i18n="settings.files.ocr"></span></label>
       <label class="check" id="peMetaRow"><input type="checkbox" id="peMeta"><span data-i18n="profiles.pdf_metadata"></span></label>
+      <label class="check" id="peMrcRow"><input type="checkbox" id="peMrc"><span data-i18n="profiles.high_compression"></span></label>
     </div>
     <div class="hint" id="peOcrHint" hidden data-i18n="profiles.ocr_jpeg"></div>
     <!-- reading receipts and business cards: a row of its own, apart from the page cleaning -->

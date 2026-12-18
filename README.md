@@ -29,7 +29,10 @@ Website: [ariazonaa.github.io/onyxscan](https://ariazonaa.github.io/onyxscan/)
   for the name (or saves right away, or opens the main window — your choice).
 - **Profiles**: named sets of folder, file name, resolution (150/200/300/600 dpi), colour, grey,
   black and white or automatic, both sides or front only, PDF or JPEG. Automatic decides page by
-  page: colour where there is colour, plain text as small black and white (CCITT G4 in the PDF). Choose one at the bottom of the main window; the Scan
+  page: colour where there is colour, plain text as small black and white (CCITT G4 in the PDF).
+  A file size per profile (like ScanSnap Home's compression level) and **high compression** for
+  text pages (sharp text over a small background, a colour letter page about a tenth of the size).
+  Choose one at the bottom of the main window; the Scan
   button uses the one chosen last. **Take over your ScanSnap Home profiles** with one click
   (read only; you see what differs before taking them over).
 - **File names from the document**: `{docdate} {sender} {type}` gives names like

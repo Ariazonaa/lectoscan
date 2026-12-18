@@ -19,6 +19,9 @@ getrandom = "0.3"
 fax = "0.3"
 # QR codes on separator sheets (pure Rust; MIT OR Apache-2.0, with ISC parts)
 rqrr = { version = "0.11", default-features = false }
+# the layers of high compression as Flate where that is smaller than JPEG (MIT OR Zlib OR
+# Apache-2.0; already in the app through png)
+miniz_oxide = "0.9"
 
 [dev-dependencies]
 # the QR tests draw their codes (MIT OR Apache-2.0)

@@ -13,7 +13,7 @@ use roxmltree::{Document, Node};
 use serde::Serialize;
 
 use crate::profiles::{
-    ColorMode, DEFAULT_PANEL_ICON, Format, Profile, UseFor, new_id, usable_panel_icon,
+    ColorMode, DEFAULT_PANEL_ICON, FileSize, Format, Profile, UseFor, new_id, usable_panel_icon,
 };
 
 /// One ScanSnap Home profile as an Onyxscan profile, with what could not be taken over as is.
@@ -253,6 +253,10 @@ fn convert(node: Node, home_folder: Option<&Path>) -> Imported {
         }
     }
 
+    if let Some(q) = setting("Qtbl").and_then(|q| q.parse::<u8>().ok()) {
+        p.file_size = file_size(q);
+    }
+
     if let Some(v) = flag("Searchable") {
         p.ocr = v;
     }
@@ -278,6 +282,19 @@ fn convert(node: Node, home_folder: Option<&Path>) -> Imported {
     }
 
     Imported { profile: p, notes }
+}
+
+/// The file size for ScanSnap Home's `Qtbl`, which looks like the JPEG quality of its
+/// compression level (seen: 67 in its document profiles, at the default level 3; 95 in its photo,
+/// card and receipt profiles): the level around it.
+fn file_size(qtbl: u8) -> FileSize {
+    match qtbl {
+        90.. => FileSize::Highest,
+        75..=89 => FileSize::High,
+        60..=74 => FileSize::Normal,
+        45..=59 => FileSize::Small,
+        _ => FileSize::Smallest,
+    }
 }
 
 /// What an imported profile is for (see [`UseFor`]): by ScanSnap Home's document type, else by
@@ -739,6 +756,29 @@ mod tests {
         let i = one(&[("Format", "4")], "", None);
         assert_eq!(i.profile.format, Format::Pdf);
         assert_eq!(i.notes, [Note::UnknownFormat { code: "4".into() }]);
+    }
+
+    #[test]
+    fn the_compression_level_becomes_the_file_size() {
+        // `Qtbl` looks like the JPEG quality of ScanSnap Home's compression level: 67 for its
+        // document profiles (level 3, the default), 95 for photos, cards and receipts
+        for (qtbl, want) in [
+            ("95", FileSize::Highest),
+            ("80", FileSize::High),
+            ("67", FileSize::Normal),
+            ("50", FileSize::Small),
+            ("33", FileSize::Smallest),
+        ] {
+            let i = one(&[("Qtbl", qtbl)], "", None);
+            assert_eq!(i.profile.file_size, want, "{qtbl}");
+            assert!(i.notes.is_empty());
+        }
+        // missing or unreadable: the normal size
+        assert_eq!(one(&[], "", None).profile.file_size, FileSize::Normal);
+        assert_eq!(
+            one(&[("Qtbl", "x")], "", None).profile.file_size,
+            FileSize::Normal
+        );
     }
 
     #[test]

@@ -122,6 +122,16 @@ First update: smarter file names, cleaner pages, smaller files, and Paperless-ng
   web pages are refused, and `--escl off` switches it off. Port 8080 (or a free one), address and
   name can be set.
 
+- **Smaller PDFs: file size and high compression**: each profile has a file size from
+  "Smallest" to "Highest quality" (like ScanSnap Home's compression level, taken over when a
+  ScanSnap Home profile is imported). "Normal" writes the PDFs as before; "Small" and "Smallest"
+  compress colour and grey pages more (about 30-45 % smaller), the higher levels keep cut and
+  cleaned pages at a higher JPEG quality. The new switch **High compression** (off by default)
+  stores pages that are mostly print as a sharp black and white text layer in the text's own
+  colours over a small background, the way DjVu does: a colour letter page at 300 dpi becomes
+  about 70-110 kB instead of 850-1100 kB, a nearly blank back about 15 kB, still PDF/A and
+  searchable. Photos and pages that are mostly picture stay as they are.
+
 ## 0.1.0 – 2026-12-17
 
 First public release. Onyxscan scans with the ScanSnap iX1600 over Wi-Fi, without ScanSnap Home,

@@ -141,9 +141,33 @@ fn luma([r, g, b]: [u8; 3]) -> u8 {
 /// with (almost) no paper in them. Print on paper leaves paper between its strokes, a photo, a
 /// filled area or a large dark box does not. 0 for an empty image.
 pub fn picture_share(img: &RgbImage, dpi: u16) -> f32 {
-    let (w, h) = (img.width(), img.height());
-    if w == 0 || h == 0 {
+    let cells = picture_cells(img, dpi);
+    if cells.picture.is_empty() {
         return 0.0;
+    }
+    cells.picture.iter().filter(|&&p| p).count() as f32 / cells.picture.len() as f32
+}
+
+/// The squares of [`CELL_MM`] a page is judged in, row by row, and which of them are picture.
+pub(crate) struct Cells {
+    /// Side of a square in pixels.
+    pub cell: u32,
+    /// Squares per row.
+    pub columns: usize,
+    pub picture: Vec<bool>,
+}
+
+/// Which squares of the page `img` (scanned at `dpi`) are picture (see [`picture_share`]).
+pub(crate) fn picture_cells(img: &RgbImage, dpi: u16) -> Cells {
+    let (w, h) = (img.width(), img.height());
+    let px_mm = f32::from(if dpi == 0 { 300 } else { dpi }) / 25.4;
+    let cell = ((CELL_MM * px_mm).round() as u32).max(STEP);
+    if w == 0 || h == 0 {
+        return Cells {
+            cell,
+            columns: 0,
+            picture: Vec::new(),
+        };
     }
     // the paper: the luminance the lightest pixels reach
     let mut counts = [0usize; 256];
@@ -165,9 +189,7 @@ pub fn picture_share(img: &RgbImage, dpi: u16) -> f32 {
         }
     }
     let light = paper.max(MIN_PAPER).saturating_sub(PAPER_NEAR);
-    let px_mm = f32::from(if dpi == 0 { 300 } else { dpi }) / 25.4;
-    let cell = ((CELL_MM * px_mm).round() as u32).max(STEP);
-    let (mut cells, mut picture) = (0usize, 0usize);
+    let mut picture = Vec::new();
     for cy in (0..h).step_by(cell as usize) {
         for cx in (0..w).step_by(cell as usize) {
             let (mut n, mut papery) = (0usize, 0usize);
@@ -179,13 +201,14 @@ pub fn picture_share(img: &RgbImage, dpi: u16) -> f32 {
                     }
                 }
             }
-            cells += 1;
-            if (papery as f32) < MAX_PAPER_IN_PICTURE * n as f32 {
-                picture += 1;
-            }
+            picture.push((papery as f32) < MAX_PAPER_IN_PICTURE * n as f32);
         }
     }
-    picture as f32 / cells as f32
+    Cells {
+        cell,
+        columns: w.div_ceil(cell) as usize,
+        picture,
+    }
 }
 
 /// [`picture_share`] of a JPEG.
