@@ -2369,7 +2369,7 @@ fn pdf_meta(name: &str, pages: &[(StoredPage, u16)]) -> PdfMeta {
     }
 }
 
-/// The PDF of `pages` (page, clockwise turn): PDF/A-2b, or encrypted with `password`. With `ocr`
+/// The PDF of `pages` (page, clockwise turn): PDF/A-2u, or encrypted with `password`. With `ocr`
 /// each page's text is read first, several pages side by side.
 fn build_pdf(
     pages: &[(StoredPage, u16)],

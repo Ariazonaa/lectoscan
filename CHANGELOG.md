@@ -29,6 +29,10 @@ First update: smarter file names, cleaner pages, smaller files, and Paperless-ng
   PDF/A and searchable). *Black and white* does that for every page. Pencil and light print stay
   visible. JPEG files of black and white pages are grey. ScanSnap Home profiles with automatic
   colour or black and white are taken over as such.
+- **Text in every script**: the searchable text of a PDF keeps letters outside Western European
+  ones, such as ł, ő, ě, Cyrillic and Greek, so they can be found and copied (before, ł became l
+  and Cyrillic was lost). The text sits on the words as before. PDFs without a password are now
+  PDF/A-2u (every character maps to Unicode); a file with text grows by about 2 KB.
 
 ## 0.1.0 – 2026-12-17
 

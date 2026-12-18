@@ -80,7 +80,7 @@ pub enum Format {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum PdfProtection {
-    /// PDF/A-2b for long-term archiving, opens without a password.
+    /// PDF/A-2u for long-term archiving, opens without a password.
     #[default]
     Archive,
     /// Encrypted (AES-256); opening needs the password kept for the profile in the system's

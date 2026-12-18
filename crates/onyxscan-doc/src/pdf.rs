@@ -3,20 +3,26 @@
 //! recognised text as an invisible layer on top (text render mode 3), so the PDF can be searched
 //! and its text copied.
 //!
-//! The text uses the standard font Helvetica with WinAnsiEncoding (nothing embedded; covers
-//! German). Each word is placed at its box and stretched horizontally to the box width, so a
-//! selection covers the word on the image. The words are measured on the page as shown (turned
-//! by `/Rotate`); a transformation in front of the text maps that view back onto the unturned
-//! page, so the viewer turns image and text alike.
+//! The text uses a tiny embedded font without visible glyphs (see `glyphless.rs`), the way
+//! Tesseract and OCRmyPDF write their text layers: a Type0 font with Identity-H, where each
+//! distinct character of the document gets its own two-byte code, every code is drawn with the
+//! same invisible glyph, and a ToUnicode map gives each code its character back. So any script
+//! (ł, ő, Greek, Cyrillic, …) can be searched and copied. Each word is placed at its box and
+//! stretched horizontally to the box width, so a selection covers the word on the image. The
+//! words are measured on the page as shown (turned by `/Rotate`); a transformation in front of
+//! the text maps that view back onto the unturned page, so the viewer turns image and text alike.
 //!
-//! Without a password the file is PDF/A-2b (ISO 19005-2, level B): a file ID in the trailer, an
-//! sRGB output intent for the device colour spaces of the JPEGs, and XMP metadata matching the
-//! document information dictionary. The font needs no embedding because it is only used
-//! invisibly (rule 6.2.11.4.1). PDF/A forbids encryption, so a file with a password (see
+//! Without a password the file is PDF/A-2u (ISO 19005-2, level U: level B, and every character
+//! maps to Unicode): a file ID in the trailer, an sRGB output intent for the device colour spaces
+//! of the JPEGs, the font embedded with a ToUnicode map, and XMP metadata matching the document
+//! information dictionary. PDF/A forbids encryption, so a file with a password (see
 //! [`Protection`]) is a plain PDF 1.7 with AES-256 instead.
+
+use std::collections::HashMap;
 
 use sha2::{Digest, Sha256};
 
+use crate::glyphless;
 use crate::ocr::{TextLine, TextWord};
 use crate::pdf_crypt::{Crypt, Random, hex};
 
@@ -49,7 +55,7 @@ pub struct PdfPage<'a> {
 /// How the file is protected. PDF/A forbids encryption, so it is one or the other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Protection<'a> {
-    /// PDF/A-2b for long-term archiving, readable by anyone.
+    /// PDF/A-2u for long-term archiving, readable by anyone.
     Archive,
     /// Encrypted with AES-256; opening needs this password. Every permission is granted.
     Password(&'a str),
@@ -243,16 +249,17 @@ impl Writer {
     }
 }
 
-/// Writes a PDF/A-2b with one page per JPEG and default metadata (no title, made now). See
+/// Writes a PDF/A-2u with one page per JPEG and default metadata (no title, made now). See
 /// [`write_pdf_with`].
 pub fn write_pdf(pages: &[PdfPage]) -> Result<Vec<u8>, PdfError> {
     write_pdf_with(pages, &PdfMeta::default(), Protection::Archive)
 }
 
-/// Writes a PDF with one page per JPEG, as PDF/A-2b or with a password. Object numbers: 1
+/// Writes a PDF with one page per JPEG, as PDF/A-2u or with a password. Object numbers: 1
 /// catalog, 2 page tree, 3 the font if any page has text, then per page three objects (page,
-/// content stream, image), then the document information, and the XMP metadata and the output
-/// intent's profile (PDF/A) or the encryption dictionary (password).
+/// content stream, image), then the rest of the font if any (see `FONT_PARTS`), then the
+/// document information, and the XMP metadata and the output intent's profile (PDF/A) or the
+/// encryption dictionary (password).
 pub fn write_pdf_with(
     pages: &[PdfPage],
     meta: &PdfMeta,
@@ -285,11 +292,14 @@ pub fn write_pdf_with(
         offsets: Vec::new(),
         crypt,
     };
-    let layers: Vec<String> = pages.iter().map(text_layer).collect();
+    let mut codes = Codes::default();
+    let layers: Vec<String> = pages.iter().map(|p| text_layer(p, &mut codes)).collect();
     let font = layers.iter().any(|l| !l.is_empty());
     let first = if font { 4 } else { 3 };
     let after_pages = first + 3 * pages.len();
-    let (info_no, extra_no) = (after_pages, after_pages + 1);
+    let font_parts = if font { FONT_PARTS } else { 0 };
+    let info_no = after_pages + font_parts;
+    let extra_no = info_no + 1;
     let kids: Vec<String> = (0..pages.len())
         .map(|i| format!("{} 0 R", first + 3 * i))
         .collect();
@@ -318,7 +328,13 @@ pub fn write_pdf_with(
     );
     if font {
         w.object(
-            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+            format!(
+                "<< /Type /Font /Subtype /Type0 /BaseFont /{name} /Encoding /Identity-H \
+                 /DescendantFonts [{after_pages} 0 R] /ToUnicode {} 0 R >>",
+                after_pages + 4,
+                name = glyphless::NAME
+            )
+            .as_bytes(),
         );
     }
     for (i, (p, layer)) in pages.iter().zip(&layers).enumerate() {
@@ -368,6 +384,9 @@ pub fn write_pdf_with(
                 p.jpeg,
             ),
         }
+    }
+    if font {
+        write_font(&mut w, after_pages, &codes);
     }
     // the document information; with PDF/A the XMP below says the same
     let title = clean_title(&meta.title);
@@ -460,7 +479,7 @@ fn xml(text: &str) -> String {
     s
 }
 
-/// The XMP metadata packet for PDF/A-2b: the same title, dates and programs as the document
+/// The XMP metadata packet for PDF/A-2u: the same title, dates and programs as the document
 /// information dictionary (PDF/A rule 6.6.3), plus the PDF/A identification.
 fn xmp(title: &str, meta: &PdfMeta) -> String {
     let date = meta.created.xmp();
@@ -482,7 +501,7 @@ fn xmp(title: &str, meta: &PdfMeta) -> String {
          xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"\n    \
          xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\">\n   \
          <pdfaid:part>2</pdfaid:part>\n   \
-         <pdfaid:conformance>B</pdfaid:conformance>\n   \
+         <pdfaid:conformance>U</pdfaid:conformance>\n   \
          <dc:format>application/pdf</dc:format>\n\
          {title}   \
          <xmp:CreateDate>{date}</xmp:CreateDate>\n   \
@@ -498,15 +517,143 @@ fn xmp(title: &str, meta: &PdfMeta) -> String {
     )
 }
 
-/// Helvetica's ascender and descender (AFM, in 1/1000 of the font size).
-const ASCENT: f64 = 718.0;
-const DESCENT: f64 = 207.0;
+/// The font's ascender and descender (Helvetica's, in 1/1000 of the font size).
+const ASCENT: f64 = glyphless::ASCENT as f64;
+const DESCENT: f64 = glyphless::DESCENT as f64;
 /// Characters that reach below the baseline: a line with one of them has its box bottom at the
 /// descender, otherwise at the baseline.
 const BELOW_BASELINE: &str = "gjpqyQ,;()[]{}|@$§µçÇ";
 
-/// The content stream part with the invisible text of `p`; empty without text.
-fn text_layer(p: &PdfPage) -> String {
+/// How many objects the font has after the Type0 font dictionary: the CIDFont, its descriptor,
+/// the font program, the CIDToGIDMap and the ToUnicode map, in this order.
+const FONT_PARTS: usize = 5;
+
+/// The codes of the text layer: each distinct character of the document gets its own two-byte
+/// code (CID), 1, 2, 3, … in the order of first use. The font draws every code with the same
+/// invisible glyph; the ToUnicode map gives each code its character back.
+#[derive(Debug, Default)]
+struct Codes {
+    /// The character of code `i + 1`.
+    chars: Vec<char>,
+    index: HashMap<char, u16>,
+}
+
+impl Codes {
+    /// The code of `c`, a new one on its first use; `None` once all 65535 codes are taken.
+    fn code(&mut self, c: char) -> Option<u16> {
+        if let Some(&code) = self.index.get(&c) {
+            return Some(code);
+        }
+        let code = u16::try_from(self.chars.len() + 1).ok()?;
+        self.chars.push(c);
+        self.index.insert(c, code);
+        Some(code)
+    }
+
+    /// The codes for a word's text. A no-break space counts as a space; other white space, control
+    /// characters and the byte order marks (which must not appear in a ToUnicode map) are left
+    /// out.
+    fn word(&mut self, text: &str) -> Vec<u16> {
+        text.chars()
+            .filter_map(|c| match c {
+                ' ' | '\u{a0}' => Some(' '),
+                '\u{feff}' | '\u{fffe}' => None,
+                c if c.is_whitespace() || c.is_control() => None,
+                c => Some(c),
+            })
+            .filter_map(|c| self.code(c))
+            .collect()
+    }
+
+    /// The CIDToGIDMap: code 0 to glyph 0, every used code to glyph 1, two bytes per code.
+    fn cid_to_gid(&self) -> Vec<u8> {
+        let mut map = vec![0, 0];
+        for _ in &self.chars {
+            map.extend_from_slice(&[0, 1]);
+        }
+        map
+    }
+
+    /// The ToUnicode CMap: two-byte codes, each to its character in UTF-16BE. Ligatures give
+    /// their letters (ﬁ → fi), so a search for "finden" finds "ﬁnden".
+    fn to_unicode(&self) -> String {
+        let mut out = String::from(
+            "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n\
+             /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n\
+             /CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n\
+             1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n",
+        );
+        let entries: Vec<(usize, &char)> = self.chars.iter().enumerate().collect();
+        // at most 100 entries per block
+        for block in entries.chunks(100) {
+            out.push_str(&format!("{} beginbfchar\n", block.len()));
+            for (i, c) in block {
+                let utf16: String = unicode_of(**c)
+                    .encode_utf16()
+                    .map(|u| format!("{u:04X}"))
+                    .collect();
+                out.push_str(&format!("<{:04X}> <{utf16}>\n", i + 1));
+            }
+            out.push_str("endbfchar\n");
+        }
+        out.push_str("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
+        out
+    }
+}
+
+/// The text a character stands for in the ToUnicode map: ligatures as their letters, anything
+/// else as itself.
+fn unicode_of(c: char) -> String {
+    match c {
+        'ﬀ' => "ff".into(),
+        'ﬁ' => "fi".into(),
+        'ﬂ' => "fl".into(),
+        'ﬃ' => "ffi".into(),
+        'ﬄ' => "ffl".into(),
+        'ﬅ' | 'ﬆ' => "st".into(),
+        c => c.to_string(),
+    }
+}
+
+/// The font's objects after the Type0 font dictionary, from object `first` on (see
+/// [`FONT_PARTS`]).
+fn write_font(w: &mut Writer, first: usize, codes: &Codes) {
+    // the font program, CIDToGIDMap and ToUnicode map follow at first + 2, + 3 and + 4
+    let (descriptor, program, map) = (first + 1, first + 2, first + 3);
+    let (registry, ordering) = (w.text("Adobe"), w.text("Identity"));
+    // all glyphs are ADVANCE wide, in the font program as here (PDF/A rule 6.2.11.5)
+    w.object(
+        format!(
+            "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /{name} \
+             /CIDSystemInfo << /Registry {registry} /Ordering {ordering} /Supplement 0 >> \
+             /FontDescriptor {descriptor} 0 R /DW {advance} /CIDToGIDMap {map} 0 R >>",
+            name = glyphless::NAME,
+            advance = glyphless::ADVANCE,
+        )
+        .as_bytes(),
+    );
+    // flags: fixed pitch (1) and symbolic (4)
+    w.object(
+        format!(
+            "<< /Type /FontDescriptor /FontName /{name} /Flags 5 \
+             /FontBBox [0 -{descent} {advance} {ascent}] /ItalicAngle 0 /Ascent {ascent} \
+             /Descent -{descent} /CapHeight {ascent} /StemV 80 /FontFile2 {program} 0 R >>",
+            name = glyphless::NAME,
+            advance = glyphless::ADVANCE,
+            ascent = glyphless::ASCENT,
+            descent = glyphless::DESCENT,
+        )
+        .as_bytes(),
+    );
+    let font = glyphless::font();
+    w.stream(&format!("/Length1 {} ", font.len()), &font);
+    w.stream("", &codes.cid_to_gid());
+    w.stream("", codes.to_unicode().as_bytes());
+}
+
+/// The content stream part with the invisible text of `p`; empty without text. The characters
+/// get their codes from `codes`.
+fn text_layer(p: &PdfPage, codes: &mut Codes) -> String {
     let s = 72.0 / f64::from(p.dpi);
     let (pw, ph) = (f64::from(p.width) * s, f64::from(p.height) * s);
     // Maps the page as shown (points, origin bottom left) onto the unturned page, the inverse
@@ -519,7 +666,7 @@ fn text_layer(p: &PdfPage) -> String {
     };
     let mut out = String::new();
     for line in p.text {
-        let words: Vec<(&TextWord, Vec<u8>)> = line
+        let words: Vec<(&TextWord, Vec<u16>)> = line
             .words
             .iter()
             .filter(|w| {
@@ -529,8 +676,8 @@ fn text_layer(p: &PdfPage) -> String {
                     && w.width > 0.0
                     && w.height > 0.0
             })
-            .map(|w| (w, winansi(&w.text)))
-            .filter(|(_, bytes)| !bytes.is_empty())
+            .map(|w| (w, codes.word(&w.text)))
+            .filter(|(_, word)| !word.is_empty())
             .collect();
         if words.is_empty() {
             continue;
@@ -559,17 +706,16 @@ fn text_layer(p: &PdfPage) -> String {
         }
         out.push_str(&format!("/F1 {} Tf\n", num(size)));
         let last = words.len() - 1;
-        for (k, (w, bytes)) in words.iter().enumerate() {
-            let natural = width_of(bytes) * size / 1000.0;
-            if natural <= 0.0 {
-                continue;
-            }
+        for (k, (w, word)) in words.iter().enumerate() {
+            let natural = width_of(word.len()) * size / 1000.0;
             let scale = 100.0 * f64::from(w.width) * s / natural;
-            let mut hex: String = bytes.iter().map(|b| format!("{b:02X}")).collect();
+            let mut hex: String = word.iter().map(|c| format!("{c:04X}")).collect();
             // A space after each word but the last: viewers that copy by characters keep the
             // words apart. It stands in the gap and is not counted in the stretch.
-            if k < last {
-                hex.push_str("20");
+            if k < last
+                && let Some(space) = codes.code(' ')
+            {
+                hex.push_str(&format!("{space:04X}"));
             }
             out.push_str(&format!(
                 "{} Tz 1 0 0 1 {} {} Tm <{hex}> Tj\n",
@@ -590,107 +736,9 @@ fn text_layer(p: &PdfPage) -> String {
     format!("q {cm}BT 3 Tr\n{out}ET Q")
 }
 
-/// Width of WinAnsi-encoded text in Helvetica, in 1/1000 of the font size.
-fn width_of(bytes: &[u8]) -> f64 {
-    bytes
-        .iter()
-        .map(|b| f64::from(HELVETICA_WIDTHS[usize::from(b.saturating_sub(32))]))
-        .sum()
-}
-
-/// Helvetica's glyph widths (Adobe AFM) for WinAnsiEncoding codes 32 to 255; unused codes as
-/// bullet (350), they are never written.
-const HELVETICA_WIDTHS: [u16; 224] = [
-    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, // 0x20
-    556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, // 0x30
-    1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, // 0x40
-    667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556, // 0x50
-    333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, // 0x60
-    556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584, 350, // 0x70
-    556, 350, 222, 556, 333, 1000, 556, 556, 333, 1000, 667, 333, 1000, 350, 611, 350, // 0x80
-    350, 222, 222, 333, 333, 350, 556, 1000, 333, 1000, 500, 333, 944, 350, 500, 667, // 0x90
-    278, 333, 556, 556, 556, 556, 260, 556, 333, 737, 370, 556, 584, 333, 737, 333, // 0xA0
-    400, 584, 333, 333, 333, 556, 537, 278, 333, 333, 365, 556, 834, 834, 834, 611, // 0xB0
-    667, 667, 667, 667, 667, 667, 1000, 722, 667, 667, 667, 667, 278, 278, 278, 278, // 0xC0
-    722, 722, 778, 778, 778, 778, 778, 584, 778, 722, 722, 722, 722, 667, 667, 611, // 0xD0
-    556, 556, 556, 556, 556, 556, 889, 500, 556, 556, 556, 556, 278, 278, 278, 278, // 0xE0
-    556, 556, 556, 556, 556, 556, 556, 584, 611, 556, 556, 556, 556, 500, 556, 500, // 0xF0
-];
-
-/// Characters of WinAnsiEncoding (Windows-1252) at codes 0x80 to 0x9F; `None` where unused.
-const WINANSI_80: [Option<char>; 32] = [
-    Some('€'),
-    None,
-    Some('‚'),
-    Some('ƒ'),
-    Some('„'),
-    Some('…'),
-    Some('†'),
-    Some('‡'),
-    Some('ˆ'),
-    Some('‰'),
-    Some('Š'),
-    Some('‹'),
-    Some('Œ'),
-    None,
-    Some('Ž'),
-    None,
-    None,
-    Some('‘'),
-    Some('’'),
-    Some('“'),
-    Some('”'),
-    Some('•'),
-    Some('–'),
-    Some('—'),
-    Some('˜'),
-    Some('™'),
-    Some('š'),
-    Some('›'),
-    Some('œ'),
-    None,
-    Some('ž'),
-    Some('Ÿ'),
-];
-
-/// Base letters for U+0100 to U+017F (Latin Extended-A: Polish, Czech, Turkish, …).
-const LATIN_EXT_A: &str = "AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIiIiJjKkkLlLlLlL\
-                           lLlNnNnNnnNnOoOoOoOoRrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzs";
-
-/// `text` in WinAnsiEncoding. Letters outside it lose their accent (ł → l), ligatures are split
-/// (ﬁ → fi), dashes and quotes take their nearest form, anything else becomes `?`.
-fn winansi(text: &str) -> Vec<u8> {
-    let mut out = Vec::with_capacity(text.len());
-    for c in text.chars() {
-        let code = u32::from(c);
-        match c {
-            ' '..='~' => out.push(code as u8),
-            '\u{a0}' => out.push(b' '),
-            '\u{ad}' => out.push(b'-'),
-            '\u{a1}'..='\u{ff}' => out.push(code as u8),
-            '\u{100}'..='\u{17f}' if !WINANSI_80.contains(&Some(c)) => {
-                let base = LATIN_EXT_A.as_bytes()[(code - 0x100) as usize];
-                out.push(base);
-            }
-            'ﬀ' => out.extend_from_slice(b"ff"),
-            'ﬁ' => out.extend_from_slice(b"fi"),
-            'ﬂ' => out.extend_from_slice(b"fl"),
-            'ﬃ' => out.extend_from_slice(b"ffi"),
-            'ﬄ' => out.extend_from_slice(b"ffl"),
-            'ﬅ' | 'ﬆ' => out.extend_from_slice(b"st"),
-            '‐' | '‑' | '‒' | '−' => out.push(b'-'),
-            '′' => out.push(b'\''),
-            '″' => out.push(b'"'),
-            '‛' => out.push(0x91),
-            '‟' => out.push(0x93),
-            _ => match WINANSI_80.iter().position(|w| *w == Some(c)) {
-                Some(i) => out.push(0x80 + i as u8),
-                None if c.is_whitespace() || c.is_control() => {}
-                None => out.push(b'?'),
-            },
-        }
-    }
-    out
+/// Width of `chars` characters in the glyphless font, in 1/1000 of the font size.
+fn width_of(chars: usize) -> f64 {
+    chars as f64 * f64::from(glyphless::ADVANCE)
 }
 
 /// The PDF colour space for a JPEG: grey pages have one component; anything unclear is RGB.
@@ -734,23 +782,55 @@ mod tests {
         }
     }
 
-    /// The text layer's lines `s Tz 1 0 0 1 x y Tm <hex> Tj` as (stretch, x, y, text).
+    /// Hex digits as numbers of four digits each (two-byte codes, UTF-16 units).
+    fn units(hex: &str) -> Vec<u16> {
+        (0..hex.len())
+            .step_by(4)
+            .map(|i| u16::from_str_radix(&hex[i..i + 4], 16).unwrap())
+            .collect()
+    }
+
+    /// The ToUnicode map in `t` (a CMap's text, or a whole PDF without password): code to text.
+    fn to_unicode_map(t: &str) -> HashMap<u16, String> {
+        let mut map = HashMap::new();
+        let mut inside = false;
+        for l in t.lines() {
+            if l.ends_with("beginbfchar") {
+                inside = true;
+            } else if l == "endbfchar" {
+                inside = false;
+            } else if inside {
+                let (code, text) = l.split_once(' ').unwrap();
+                let code = units(code.trim_matches(|c| c == '<' || c == '>'))[0];
+                let text = String::from_utf16(&units(text.trim_matches(|c| c == '<' || c == '>')));
+                assert!(
+                    map.insert(code, text.unwrap()).is_none(),
+                    "code {code} twice"
+                );
+            }
+        }
+        map
+    }
+
+    /// The text of `<hex>` codes through the ToUnicode `map`, as a viewer copies it.
+    fn decode(map: &HashMap<u16, String>, hex: &str) -> String {
+        units(hex).iter().map(|c| map[c].as_str()).collect()
+    }
+
+    /// The text layer's lines `s Tz 1 0 0 1 x y Tm <hex> Tj` as (stretch, x, y, text), the
+    /// text through the ToUnicode map of the same file.
     fn placed(t: &str) -> Vec<(f64, f64, f64, String)> {
+        let map = to_unicode_map(t);
         t.lines()
             .filter(|l| l.ends_with("> Tj"))
             .map(|l| {
                 let f: Vec<&str> = l.split(' ').collect();
                 let hex = f[9].trim_matches(|c| c == '<' || c == '>');
-                let bytes: Vec<u8> = (0..hex.len())
-                    .step_by(2)
-                    .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
-                    .collect();
                 (
                     f[0].parse().unwrap(),
                     f[6].parse().unwrap(),
                     f[7].parse().unwrap(),
-                    // Latin-1 is WinAnsi for letters like ß
-                    bytes.iter().map(|b| char::from(*b)).collect(),
+                    decode(&map, hex),
                 )
             })
             .collect()
@@ -878,8 +958,12 @@ xref
         };
         let pdf = write_pdf(&[p]).unwrap();
         let t = text(&pdf);
+        // objects 4 to 6 are the page; the font's other parts follow from 7 on
         assert!(
-            t.contains("3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"),
+            t.contains(
+                "3 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /GlyphLessFont \
+                 /Encoding /Identity-H /DescendantFonts [7 0 R] /ToUnicode 11 0 R >>"
+            ),
             "{t}"
         );
         assert!(t.contains("/Font << /F1 3 0 R >>"), "{t}");
@@ -896,7 +980,7 @@ xref
         assert_eq!((*x, *y, s.as_str()), (72.0, 199.68 - 36.0, "Muster "));
         // stretched to the box width: 600 px = 144 pt
         let size = 12.0 * 1000.0 / 718.0;
-        let natural = width_of(b"Muster") * size / 1000.0;
+        let natural = 6.0 * 500.0 * size / 1000.0;
         assert!((tz / 100.0 * natural - 144.0).abs() < 0.1, "{tz}");
         let (_, x, _, s) = &words[1];
         assert_eq!((*x, s.as_str()), (240.0, "Straße"));
@@ -977,7 +1061,9 @@ xref
         let table = text(&pdf[xref..]);
         let lines: Vec<&str> = table.lines().collect();
         let count: usize = lines[1].split(' ').nth(1).unwrap().parse().unwrap();
-        assert_eq!(count, 1 + 3 + 3 * 2 + 3);
+        // catalog, page tree, font, three objects per page, the font's five parts, information,
+        // XMP and profile
+        assert_eq!(count, 1 + 3 + 3 * 2 + 5 + 3);
         for (n, line) in lines[3..2 + count].iter().enumerate() {
             let off: usize = line[..10].parse().unwrap();
             assert!(pdf[off..].starts_with(format!("{} 0 obj", n + 1).as_bytes()));
@@ -994,17 +1080,142 @@ xref
     }
 
     #[test]
-    fn text_is_encoded_in_winansi() {
-        assert_eq!(winansi("Größe"), b"Gr\xf6\xdfe");
-        assert_eq!(winansi("ÄÖÜäöü"), b"\xc4\xd6\xdc\xe4\xf6\xfc");
-        assert_eq!(winansi("„Zitat“ – 5 €"), b"\x84Zitat\x93 \x96 5 \x80");
-        assert_eq!(winansi("Łódź Škoda œ"), b"L\xf3dz \x8akoda \x9c");
-        assert_eq!(winansi("ﬁnden"), b"finden");
-        assert_eq!(winansi("a\u{2212}b"), b"a-b");
-        assert_eq!(winansi("日本"), b"??");
-        assert_eq!(LATIN_EXT_A.len(), 0x80);
-        assert_eq!(winansi("ĞğİıŞş"), b"GgIiSs");
-        assert_eq!(winansi("Ůů Űű ſ"), b"Uu Uu s");
+    fn each_character_gets_its_own_code() {
+        let mut c = Codes::default();
+        assert_eq!(c.word("Anna"), [1, 2, 2, 3]);
+        // known characters keep their code; tabs, controls and byte order marks drop out, a
+        // no-break space is a space
+        assert_eq!(c.word("n\ta\u{feff}\u{7}"), [2, 3]);
+        assert_eq!(c.word("A\u{a0}A b"), [1, 4, 1, 4, 5]);
+        assert_eq!(c.chars, ['A', 'n', 'a', ' ', 'b']);
+        assert_eq!(c.cid_to_gid(), [0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1]);
+        let map = to_unicode_map(&c.to_unicode());
+        assert_eq!(map.len(), 5);
+        assert_eq!((map[&2].as_str(), map[&4].as_str()), ("n", " "));
+        // characters outside the BMP as a surrogate pair, ligatures as their letters
+        let mut c = Codes::default();
+        let codes = c.word("\u{1d6c0}ﬁ");
+        let cmap = c.to_unicode();
+        assert!(
+            cmap.contains("<0001> <D835DEC0>\n<0002> <00660069>\n"),
+            "{cmap}"
+        );
+        let hex: String = codes.iter().map(|c| format!("{c:04X}")).collect();
+        assert_eq!(decode(&to_unicode_map(&cmap), &hex), "\u{1d6c0}fi");
+        // more than 100 characters: several blocks of at most 100
+        let mut c = Codes::default();
+        let many: String = ('\u{400}'..'\u{4ff}').collect();
+        assert_eq!(c.word(&many).len(), 255);
+        let cmap = c.to_unicode();
+        assert_eq!(
+            cmap.matches(" beginbfchar\n").count(),
+            3,
+            "100 + 100 + 55: {cmap}"
+        );
+        assert!(cmap.contains("55 beginbfchar\n"));
+        assert_eq!(to_unicode_map(&cmap).len(), 255);
+        // all codes taken: nothing more
+        let mut c = Codes::default();
+        let all: Vec<char> = (0..0x20000u32)
+            .filter_map(char::from_u32)
+            .take(65535)
+            .collect();
+        for ch in &all {
+            assert!(c.code(*ch).is_some());
+        }
+        assert_eq!(c.code(all[7]), Some(8));
+        assert_eq!(c.code('\u{1f600}'), None);
+    }
+
+    #[test]
+    fn mixed_scripts_come_back_unchanged() {
+        let a = fake_jpeg(1);
+        let first = [
+            TextLine {
+                words: vec![
+                    word("Łódź", 100.0, 100.0, 300.0, 50.0),
+                    word("Győr", 450.0, 100.0, 300.0, 50.0),
+                    word("Ještě", 800.0, 100.0, 300.0, 50.0),
+                ],
+            },
+            TextLine {
+                words: vec![
+                    word("Жёлтый", 100.0, 200.0, 400.0, 50.0),
+                    word("Ωμέγα", 550.0, 200.0, 350.0, 50.0),
+                    word("12,50 €", 950.0, 200.0, 300.0, 50.0),
+                ],
+            },
+        ];
+        let second = [TextLine {
+            words: vec![
+                word("日本語", 100.0, 100.0, 300.0, 60.0),
+                word("ﬁnden", 450.0, 100.0, 300.0, 60.0),
+                word("Straße", 800.0, 100.0, 300.0, 60.0),
+                word("\u{1d6c0}", 1150.0, 100.0, 60.0, 60.0),
+            ],
+        }];
+        let pdf = write_pdf(&[
+            PdfPage {
+                text: &first,
+                ..page(&a, 0)
+            },
+            PdfPage {
+                text: &second,
+                ..page(&a, 90)
+            },
+        ])
+        .unwrap();
+        let t = text(&pdf);
+        let words: Vec<String> = placed(&t).into_iter().map(|w| w.3).collect();
+        assert_eq!(
+            words,
+            [
+                "Łódź ",
+                "Győr ",
+                "Ještě",
+                "Жёлтый ",
+                "Ωμέγα ",
+                "12,50 €",
+                "日本語 ",
+                "finden ",
+                "Straße ",
+                "\u{1d6c0}",
+            ]
+        );
+        // the font: Type0 at 3, pages at 4 to 9, then CIDFont, descriptor, program, CIDToGIDMap
+        // and ToUnicode
+        let objs = objects(&pdf);
+        assert!(
+            objs[2].0.contains("/DescendantFonts [10 0 R]"),
+            "{}",
+            objs[2].0
+        );
+        let cid = &objs[9].0;
+        for want in [
+            "/Subtype /CIDFontType2",
+            "/BaseFont /GlyphLessFont",
+            "/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >>",
+            "/DW 500",
+        ] {
+            assert!(cid.contains(want), "{want}: {cid}");
+        }
+        let descriptor = &objs[reference(cid, "/FontDescriptor") - 1].0;
+        assert!(
+            descriptor.contains("/Ascent 718 /Descent -207"),
+            "{descriptor}"
+        );
+        let (dict, program) = &objs[reference(descriptor, "/FontFile2") - 1];
+        let program = program.as_ref().unwrap();
+        assert_eq!(program, &glyphless::font());
+        assert!(dict.starts_with(&format!("<< /Length1 {} ", program.len())));
+        // every code used goes to glyph 1
+        let map = objs[reference(cid, "/CIDToGIDMap") - 1].1.clone().unwrap();
+        let codes = to_unicode_map(&text(objs[13].1.as_ref().unwrap()));
+        assert_eq!(map.len(), 2 * (codes.len() + 1));
+        assert!(map[2..].chunks(2).all(|g| g == [0, 1]));
+        assert_eq!(reference(&objs[2].0, "/ToUnicode"), 14);
+        // the document information follows the font
+        assert_eq!(reference(&trailer(&pdf), "/Info"), 15);
     }
 
     #[test]
@@ -1173,7 +1384,7 @@ xref
         assert!(xmp.ends_with("<?xpacket end=\"w\"?>"));
         for want in [
             "<pdfaid:part>2</pdfaid:part>",
-            "<pdfaid:conformance>B</pdfaid:conformance>",
+            "<pdfaid:conformance>U</pdfaid:conformance>",
             "<rdf:li xml:lang=\"x-default\">Rechnung März</rdf:li>",
             "<xmp:CreateDate>2026-12-14T09:30:05+01:00</xmp:CreateDate>",
             "<xmp:ModifyDate>2026-12-14T09:30:05+01:00</xmp:ModifyDate>",
@@ -1198,10 +1409,13 @@ xref
             info.contains("/ModDate (D:20261214093005+01'00')"),
             "{info}"
         );
-        // the font is only used invisibly (allowed without embedding)
+        // the text is invisible, its font embedded and every code maps to Unicode (level U)
         let t = text(&pdf);
         assert!(t.contains("BT 3 Tr"));
         assert_eq!(t.matches(" Tr").count(), 1, "no other render mode");
+        assert!(t.contains("/FontFile2 "), "{t}");
+        assert!(t.contains("/ToUnicode "), "{t}");
+        assert_eq!(placed(&t)[0].3, "Prüfung");
     }
 
     #[test]
@@ -1289,8 +1503,23 @@ xref
             content.starts_with("q 625.92 0 0 199.68 0 0 cm /Im4 Do Q\nq BT 3 Tr"),
             "{content}"
         );
-        let hex: String = b"Kontoauszug".iter().map(|b| format!("{b:02X}")).collect();
-        assert!(content.contains(&hex), "{content}");
+        // the codes of "Kontoauszug" (each new character the next code) and their ToUnicode
+        // map, encrypted like every stream
+        let mut codes = Codes::default();
+        let hex: String = codes
+            .word("Kontoauszug")
+            .iter()
+            .map(|c| format!("{c:04X}"))
+            .collect();
+        assert!(content.contains(&format!("<{hex}> Tj")), "{content}");
+        let font = &objs[2].0;
+        assert!(font.contains("/Subtype /Type0"), "{font}");
+        let cmap = open(objs[reference(font, "/ToUnicode") - 1].1.as_ref().unwrap());
+        assert_eq!(decode(&to_unicode_map(&text(&cmap)), &hex), "Kontoauszug");
+        assert!(font.contains("/DescendantFonts [7 0 R]"), "{font}");
+        let cid = &objs[6].0;
+        assert!(cid.contains("/CIDSystemInfo << /Registry <"), "{cid}");
+        assert!(!cid.contains("(Adobe)"), "strings encrypted: {cid}");
         assert!(objs[5].0.contains("/Filter /DCTDecode"), "{}", objs[5].0);
         assert_eq!(open(objs[5].1.as_ref().unwrap()), jpeg);
         // the strings of the document information too
