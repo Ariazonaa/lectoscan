@@ -27,13 +27,14 @@ use onyxscan_app::core::{
     save_order,
 };
 use onyxscan_app::diag::{self, Environment, Log};
+use onyxscan_app::history;
 use onyxscan_app::i18n::{self as texts, t, tf};
 use onyxscan_app::profiles::{Destination, Format, Profile};
 use onyxscan_app::scansnap_home;
 use onyxscan_app::settings::{AfterButton, Language, Settings};
 use onyxscan_net::Trigger;
 use serde::Serialize;
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
@@ -739,6 +740,8 @@ struct TrayMenu {
     menu: Menu<tauri::Wry>,
     open: MenuItem<tauri::Wry>,
     scan: MenuItem<tauri::Wry>,
+    /// The last documents saved (see [`refresh_tray_recent`]).
+    recent: Submenu<tauri::Wry>,
     quit: MenuItem<tauri::Wry>,
 }
 
@@ -755,6 +758,7 @@ fn apply_language(app: &AppHandle, choice: Language) {
         let _ = menu.scan.set_text(t("tray.scan"));
         let _ = menu.quit.set_text(t("tray.quit"));
     }
+    refresh_tray_recent(app);
     refresh_tray_tip(app);
     let st = app.state::<AppState>();
     let mut v = lock(&st.view).clone();
@@ -1178,6 +1182,180 @@ fn quick_close(app: AppHandle, st: State<'_, AppState>) {
     }
 }
 
+/// "All recently saved" in the small window: it closes (its pages are saved) and the main
+/// window shows the list.
+#[tauri::command]
+fn quick_recent(app: AppHandle, st: State<'_, AppState>) {
+    quick_close(app.clone(), st);
+    show_recent(&app);
+}
+
+/// Opens the main window on the list of recently saved documents.
+fn show_recent(app: &AppHandle) {
+    let now = lock(&app.state::<AppState>().main).request_recent();
+    if now {
+        let _ = app.emit_to("main", "show-recent", ());
+    }
+    show_main(app);
+}
+
+// ---- recently saved documents -------------------------------------------------------------
+
+/// The recently saved documents, newest first, with whether their files are still there.
+/// Off the main thread: looking at a drive that is not connected may take a while.
+#[tauri::command]
+async fn recent_list(st: State<'_, AppState>) -> Result<Vec<history::View>, String> {
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.recent())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// The first file of the recently saved document `id`, if it is still there and a scan
+/// Onyxscan saves (see [`openable`]).
+fn recent_file(st: &AppState, id: u64) -> Result<String, String> {
+    let entry = st.core.recent_entry(id).ok_or_else(|| t("recent.gone"))?;
+    let first = entry
+        .files
+        .first()
+        .ok_or_else(|| t("recent.no_file"))?
+        .display()
+        .to_string();
+    if !openable(&first, false) {
+        let name = std::path::Path::new(&first)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        return Err(tf("recent.missing", &[("name", &name)]));
+    }
+    Ok(first)
+}
+
+/// Opens the recently saved document `id` (its first file) with the system's program.
+#[tauri::command]
+fn recent_open(st: State<'_, AppState>, id: u64) -> Result<(), String> {
+    open_path(&recent_file(&st, id)?);
+    Ok(())
+}
+
+/// Shows the recently saved document `id` in its folder, selected in Explorer (Linux: opens
+/// the folder).
+#[tauri::command]
+fn recent_show(st: State<'_, AppState>, id: u64) -> Result<(), String> {
+    show_in_folder(std::path::Path::new(&recent_file(&st, id)?));
+    Ok(())
+}
+
+/// Renames the files of the recently saved document `id`; returns it as the list shows it.
+#[tauri::command]
+async fn recent_rename(
+    st: State<'_, AppState>,
+    id: u64,
+    name: String,
+) -> Result<history::View, String> {
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.recent_rename(id, &name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Moves the files of the recently saved document `id` into the folder of the profile
+/// `profile`; returns it as the list shows it.
+#[tauri::command]
+async fn recent_move(
+    st: State<'_, AppState>,
+    id: u64,
+    profile: String,
+) -> Result<history::View, String> {
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.recent_move(id, &profile))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Takes the recently saved document `id` off the list (its files stay).
+#[tauri::command]
+fn recent_remove(st: State<'_, AppState>, id: u64) -> Result<(), String> {
+    st.core.recent_remove(id)
+}
+
+/// The list of recently saved documents changed: the tray menu follows, the windows reload it.
+fn recent_changed(app: &AppHandle) {
+    refresh_tray_recent(app);
+    let _ = app.emit("history-changed", ());
+}
+
+/// How many recently saved documents the tray menu offers.
+const TRAY_RECENT: usize = 5;
+
+/// A file name as a menu item's text: `&` would underline the next letter, very long names
+/// are cut.
+fn menu_text(name: &str) -> String {
+    const MAX: usize = 60;
+    let mut text: String = name.chars().take(MAX).collect();
+    if name.chars().count() > MAX {
+        text.push('…');
+    }
+    text.replace('&', "&&")
+}
+
+/// Fills the tray menu's "Recently saved" with the last [`TRAY_RECENT`] documents that have a
+/// file on this PC, and "All recently saved" for the window.
+fn refresh_tray_recent(app: &AppHandle) {
+    let Some(menu) = app.try_state::<TrayMenu>() else {
+        return;
+    };
+    let sub = &menu.recent;
+    let _ = sub.set_text(t("recent.title"));
+    while let Ok(Some(_)) = sub.remove_at(0) {}
+    let entries = app.state::<AppState>().core.recent_entries();
+    let with_files: Vec<_> = entries
+        .iter()
+        .filter(|e| !e.files.is_empty())
+        .take(TRAY_RECENT)
+        .collect();
+    for e in &with_files {
+        let name = e.files[0]
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if let Ok(item) = MenuItem::with_id(
+            app,
+            format!("{RECENT_ITEM}{}", e.id),
+            menu_text(&name),
+            true,
+            None::<&str>,
+        ) {
+            let _ = sub.append(&item);
+        }
+    }
+    if with_files.is_empty()
+        && let Ok(item) = MenuItem::new(app, t("recent.empty"), false, None::<&str>)
+    {
+        let _ = sub.append(&item);
+    }
+    if let Ok(sep) = PredefinedMenuItem::separator(app) {
+        let _ = sub.append(&sep);
+    }
+    if let Ok(item) = MenuItem::with_id(app, "recent-all", t("recent.all"), true, None::<&str>) {
+        let _ = sub.append(&item);
+    }
+}
+
+/// Menu ids of the tray's recently saved documents: this prefix and the entry's id.
+const RECENT_ITEM: &str = "recent:";
+
+/// A recently saved document was picked in the tray menu: opened when its file is there, else
+/// the window shows the list (where it is marked as missing).
+fn open_recent_from_tray(app: &AppHandle, id: &str) {
+    let st = app.state::<AppState>();
+    let file = id.parse::<u64>().ok().map(|id| recent_file(&st, id));
+    match file {
+        Some(Ok(path)) => open_path(&path),
+        _ => show_recent(app),
+    }
+}
+
 /// A newer version was found in the background: the window shows it, the tray says so.
 fn announce_update(app: &AppHandle, info: &UpdateInfo) {
     let _ = app.emit("update-available", info);
@@ -1348,6 +1526,24 @@ fn open_file(path: String) {
     }
 }
 
+/// Shows `file` selected in Explorer; elsewhere opens its folder. Only for files
+/// [`openable`] takes.
+fn show_in_folder(file: &std::path::Path) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        // Explorer wants the switch and the quoted path as one argument; a path on Windows
+        // never holds a quote
+        let _ = std::process::Command::new("explorer")
+            .raw_arg(format!("/select,\"{}\"", file.display()))
+            .spawn();
+    }
+    #[cfg(not(windows))]
+    if let Some(dir) = file.parent() {
+        open_path(&dir.display().to_string());
+    }
+}
+
 /// Steers the built-in test scanner (only in builds with the `fake` feature).
 #[tauri::command]
 fn dev_fake(app: AppHandle, action: String, n: u32, text: String) -> Result<(), String> {
@@ -1468,8 +1664,9 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
 
     let open = MenuItem::with_id(app, "open", t("tray.open"), true, None::<&str>)?;
     let scan = MenuItem::with_id(app, "scan", t("tray.scan"), true, None::<&str>)?;
+    let recent = Submenu::with_id(app, "recent", t("recent.title"), true)?;
     let quit_item = MenuItem::with_id(app, "quit", t("tray.quit"), true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &scan, &quit_item])?;
+    let menu = Menu::with_items(app, &[&open, &scan, &recent, &quit_item])?;
     let mut b = TrayIconBuilder::with_id("main")
         .tooltip("Onyxscan")
         .menu(&menu)
@@ -1487,7 +1684,12 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
                 let app = app.clone();
                 tauri::async_runtime::spawn(quit(app));
             }
-            _ => {}
+            "recent-all" => show_recent(app),
+            id => {
+                if let Some(entry) = id.strip_prefix(RECENT_ITEM) {
+                    open_recent_from_tray(app, entry);
+                }
+            }
         })
         .on_tray_icon_event(|tray, ev| {
             if let TrayIconEvent::Click {
@@ -1508,8 +1710,10 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
         menu: menu.clone(),
         open,
         scan,
+        recent,
         quit: quit_item,
     });
+    refresh_tray_recent(app.handle());
     Ok(())
 }
 
@@ -1604,6 +1808,8 @@ fn main() {
                 diag::os_description()
             ));
             tray(app)?;
+            let handle = app.handle().clone();
+            core.on_history_change(move || recent_changed(&handle));
             // The installer removes the autostart entry when it replaces an older version (also
             // on updates); the setting says what the user wants, so put the entry back.
             if core.settings().autostart {
@@ -1704,6 +1910,13 @@ fn main() {
             quick_review,
             quick_discard,
             quick_close,
+            quick_recent,
+            recent_list,
+            recent_open,
+            recent_show,
+            recent_rename,
+            recent_move,
+            recent_remove,
             open_folder,
             open_file,
             dev_fake,

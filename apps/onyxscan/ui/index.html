@@ -14,7 +14,10 @@
       <span>iX1600</span>
       <span id="statusText" data-i18n="status.searching"></span>
     </div>
-    <button type="button" class="link" id="toSettings" data-i18n="settings.title"></button>
+    <div class="toplinks">
+      <button type="button" class="link" id="toRecent" data-i18n="recent.title"></button>
+      <button type="button" class="link" id="toSettings" data-i18n="settings.title"></button>
+    </div>
   </header>
 
   <!-- main view -->
@@ -110,6 +113,17 @@
         </div>
       </section>
     </div>
+  </div>
+
+  <!-- recently saved documents: open, show in the folder, rename, move to another profile's folder -->
+  <div class="view settings" id="viewRecent" hidden>
+    <button type="button" class="link" id="recentBack" data-i18n="settings.back"></button>
+    <h1 data-i18n="recent.title"></h1>
+    <div class="msg recentempty" id="recentEmpty" hidden>
+      <div class="big" data-i18n="recent.empty"></div>
+      <div class="sub" data-i18n="recent.empty_text"></div>
+    </div>
+    <div class="rlist" id="recentList"></div>
   </div>
 
   <!-- settings -->

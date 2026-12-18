@@ -319,6 +319,14 @@ async fn a_pdf_goes_to_paperless_with_title_token_and_the_known_names() {
     );
     let note = saved.note().unwrap();
     assert!(note.contains(TASK) && note.contains("Brief"), "{note}");
+    // listed as recently saved: no file, with the task and its title
+    let recent = r.core.recent();
+    assert_eq!(recent.len(), 1);
+    assert!(recent[0].entry.files.is_empty());
+    assert_eq!(recent[0].entry.paperless_task.as_deref(), Some(TASK));
+    assert_eq!(recent[0].entry.destination, Destination::Paperless);
+    assert_eq!(recent[0].name, "Strom März");
+    assert!(!recent[0].missing);
 
     let reqs = mock.requests();
     let upload = reqs.iter().find(|q| q.method == "POST").expect("an upload");

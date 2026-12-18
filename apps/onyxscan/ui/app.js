@@ -48,6 +48,11 @@ const ui = {
   editHasToken: false, // a Paperless token is stored for the profile in the editor
   imported: null,     // profiles found in ScanSnap Home, waiting for a choice
   parts: { key: '', sizes: [] }, // page counts of the documents saving makes (split scans)
+  recent: [],         // recently saved documents (newest first), as recent_list gives them
+  recentEdit: null,   // { id, kind: 'rename' | 'move', value } while a row is being changed
+  recentError: null,  // { id, text }: what went wrong in that row
+  recentBusy: false,  // a rename or move runs
+  recentFocus: false, // the edit box was just opened: focus it
 };
 
 // ---------- helpers ----------
@@ -293,9 +298,10 @@ function render() {
   const kept = ui.pages.length - gone.size;
   refreshParts(gone);
 
-  for (const v of ['viewMain', 'viewSettings', 'viewSetup']) $(v).hidden = true;
-  $({ main: 'viewMain', settings: 'viewSettings', setup: 'viewSetup' }[ui.view]).hidden = false;
+  for (const v of ['viewMain', 'viewSettings', 'viewSetup', 'viewRecent']) $(v).hidden = true;
+  $({ main: 'viewMain', settings: 'viewSettings', setup: 'viewSetup', recent: 'viewRecent' }[ui.view]).hidden = false;
   $('toSettings').hidden = ui.view !== 'main';
+  $('toRecent').hidden = ui.view !== 'main';
 
   // centre area: exactly one of these
   const offline = !scanning && !has && !ui.saved && c.state !== 'connected';
@@ -1333,6 +1339,239 @@ function rewriteProfile() {
 
 // ---------- wiring ----------
 
+// ---------- recently saved ----------
+
+// when a document was saved (seconds since 1970), in the window's language
+function savedAt(secs) {
+  const d = new Date(secs * 1000);
+  try {
+    return d.toLocaleString(I18N.lang, { dateStyle: 'medium', timeStyle: 'short' });
+  } catch (e) {
+    return d.toLocaleString();
+  }
+}
+
+// two folders written alike: without a separator at the end, in any case (Windows)
+function sameFolder(a, b) {
+  const norm = (f) => (f || '').replace(/[\\/]+$/, '').toLowerCase();
+  return norm(a) === norm(b);
+}
+
+// profiles whose folder a document can move to: another folder than its own, each folder once
+function moveTargets(e) {
+  const seen = [];
+  const out = [];
+  for (const p of (ui.settings && ui.settings.profiles) || []) {
+    if (!p.folder || sameFolder(p.folder, e.folder) || seen.some((f) => sameFolder(f, p.folder))) continue;
+    seen.push(p.folder);
+    out.push(p);
+  }
+  return out;
+}
+
+async function openRecent() {
+  ui.view = 'recent';
+  ui.recentEdit = null;
+  ui.recentError = null;
+  render();
+  await loadRecent();
+}
+
+async function loadRecent() {
+  try {
+    ui.recent = await invoke('recent_list');
+  } catch (e) {
+    ui.recent = [];
+  }
+  // an entry being changed may have left the list
+  if (ui.recentEdit && !ui.recent.some((e) => e.id === ui.recentEdit.id)) ui.recentEdit = null;
+  renderRecent();
+}
+
+function renderRecent() {
+  const list = ui.recent || [];
+  $('recentEmpty').hidden = list.length > 0;
+  const box = $('recentList');
+  // typing in the edit box goes on after the list was drawn again (e.g. a scan saved meanwhile)
+  const typing = document.activeElement && box.contains(document.activeElement)
+    && document.activeElement.classList.contains('input');
+  box.replaceChildren(...list.map(recentRow));
+  const input = box.querySelector('.redit .input');
+  if (input && (ui.recentFocus || typing)) {
+    input.focus();
+    if (ui.recentFocus && input.select) input.select();
+  }
+  ui.recentFocus = false;
+}
+
+// the name a rename starts from: without the extension and, for one file per page, the page's
+// number (the files get _01, _02 … again)
+function renameStart(e) {
+  const stem = e.name.replace(/\.[^.]*$/, '');
+  return e.files.length > 1 ? stem.replace(/_\d+$/, '') : stem;
+}
+
+function startEdit(e, kind) {
+  const targets = moveTargets(e);
+  ui.recentEdit = { id: e.id, kind, value: kind === 'rename' ? renameStart(e) : (targets[0] ? targets[0].id : '') };
+  ui.recentError = null;
+  ui.recentFocus = true;
+  renderRecent();
+}
+
+function cancelEdit() {
+  ui.recentEdit = null;
+  ui.recentError = null;
+  renderRecent();
+}
+
+async function submitEdit() {
+  const edit = ui.recentEdit;
+  if (!edit || ui.recentBusy || !edit.value) return;
+  ui.recentBusy = true;
+  ui.recentError = null;
+  renderRecent();
+  try {
+    if (edit.kind === 'rename') await invoke('recent_rename', { id: edit.id, name: edit.value });
+    else await invoke('recent_move', { id: edit.id, profile: edit.value });
+    ui.recentEdit = null;
+  } catch (err) {
+    ui.recentError = { id: edit.id, text: errText(err) };
+    ui.recentFocus = edit.kind === 'rename';
+  } finally {
+    ui.recentBusy = false;
+  }
+  await loadRecent();
+}
+
+// open, show in the folder, take off the list; a file gone meanwhile shows as missing then
+async function recentCall(cmd, id) {
+  ui.recentError = null;
+  try {
+    await invoke(cmd, { id });
+  } catch (err) {
+    ui.recentError = { id, text: errText(err) };
+  }
+  if (cmd === 'recent_remove' || ui.recentError) await loadRecent();
+  else renderRecent();
+}
+
+function recentRow(e) {
+  const row = document.createElement('div');
+  row.className = 'rrow' + (e.missing ? ' missing' : '');
+  const info = document.createElement('div');
+  info.className = 'rinfo';
+  const name = document.createElement('span');
+  name.className = 'rname';
+  name.textContent = e.name;
+  name.title = e.name;
+  const mark = (cls, text) => {
+    const m = document.createElement('span');
+    m.className = cls;
+    m.textContent = text;
+    name.append(m);
+  };
+  if (e.files.length > 1) mark('tag', T('recent.files', { n: e.files.length }));
+  if (e.missing) mark('gone', T('recent.missing_badge'));
+  info.append(name);
+  const line = (text) => {
+    const l = document.createElement('small');
+    l.textContent = text;
+    l.title = text;
+    info.append(l);
+  };
+  line(T('recent.meta', { time: savedAt(e.time), profile: e.profile_name, pages: plural(e.pages) }));
+  if (e.folder) line(e.folder);
+  if (e.paperless_task) line(T('recent.sent', { task: e.paperless_task }));
+  else if (e.destination !== 'folder') line(T('recent.not_sent'));
+  row.append(info);
+
+  const edit = ui.recentEdit && ui.recentEdit.id === e.id ? ui.recentEdit : null;
+  const actions = document.createElement('div');
+  actions.className = 'ractions';
+  const button = (box, text, cls, onclick, disabled) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = cls;
+    b.textContent = text;
+    b.disabled = !!disabled || ui.recentBusy;
+    b.onclick = onclick;
+    box.append(b);
+    return b;
+  };
+  if (e.missing) {
+    button(actions, T('recent.remove'), 'pill ghost', () => recentCall('recent_remove', e.id));
+  } else if (e.files.length) {
+    button(actions, T('common.open'), 'pill ghost', () => recentCall('recent_open', e.id));
+    button(actions, T('recent.show_folder'), 'pill ghost', () => recentCall('recent_show', e.id));
+    button(actions, T('recent.rename'), 'pill ghost', () => startEdit(e, 'rename'), !!edit);
+    button(actions, T('recent.move'), 'pill ghost', () => startEdit(e, 'move'), !!edit);
+  }
+  row.append(actions);
+  if (e.missing) {
+    const h = document.createElement('div');
+    h.className = 'hint';
+    h.textContent = T('recent.missing_text');
+    row.append(h);
+  }
+
+  if (edit && !e.missing) {
+    const box = document.createElement('div');
+    box.className = 'redit';
+    if (edit.kind === 'rename') {
+      const input = document.createElement('input');
+      input.className = 'input';
+      input.type = 'text';
+      input.spellcheck = false;
+      input.value = edit.value;
+      input.setAttribute('aria-label', T('recent.rename'));
+      input.disabled = ui.recentBusy;
+      input.oninput = () => { edit.value = input.value; };
+      input.onkeydown = (ev) => {
+        if (ev.key === 'Enter') submitEdit();
+        if (ev.key === 'Escape') cancelEdit();
+      };
+      box.append(input);
+      button(box, T('recent.rename'), 'white', submitEdit);
+    } else {
+      const targets = moveTargets(e);
+      if (targets.length) {
+        const sel = document.createElement('select');
+        sel.className = 'input';
+        sel.setAttribute('aria-label', T('recent.move_to'));
+        sel.title = T('recent.move_to');
+        for (const p of targets) {
+          const o = document.createElement('option');
+          o.value = p.id;
+          o.textContent = `${p.name}  \u2014  ${p.folder}`;
+          sel.append(o);
+        }
+        sel.value = edit.value;
+        sel.disabled = ui.recentBusy;
+        sel.onchange = () => { edit.value = sel.value; };
+        sel.onkeydown = (ev) => { if (ev.key === 'Escape') cancelEdit(); };
+        box.append(sel);
+        button(box, T('recent.move'), 'white', submitEdit);
+      } else {
+        const h = document.createElement('span');
+        h.className = 'hint';
+        h.textContent = T('recent.no_other_folder');
+        box.append(h);
+      }
+    }
+    button(box, T('common.cancel'), 'outline', cancelEdit);
+    row.append(box);
+  }
+  if (ui.recentError && ui.recentError.id === e.id) {
+    const err = document.createElement('div');
+    err.className = 'err';
+    err.setAttribute('role', 'alert');
+    err.textContent = ui.recentError.text;
+    row.append(err);
+  }
+  return row;
+}
+
 function wire() {
   $('scanBtn').onclick = doScan;
   $('bannerAgain').onclick = () => { ui.banner = ''; doScan(); };
@@ -1419,6 +1658,10 @@ function wire() {
     else if (e.key === 'r' || e.key === 'R') $('rotate').onclick();
     else if (e.key === 'z' && e.ctrlKey) $('undo').onclick();
   });
+
+  // recently saved
+  $('toRecent').onclick = openRecent;
+  $('recentBack').onclick = () => { ui.view = 'main'; ui.recentEdit = null; render(); };
 
   // settings
   $('toSettings').onclick = openSettings;
@@ -1531,10 +1774,14 @@ async function start() {
     render();
   });
   await listen('update-progress', (e) => { ui.updateProgress = e.payload; render(); });
+  // a document saved, renamed, moved or taken off the list (from any window or the tray)
+  await listen('history-changed', () => { if (ui.view === 'recent') loadRecent(); });
+  await listen('show-recent', openRecent);
   // listening now: scans that came while the window was closed, a scan asked for from the tray
   const waiting = await invoke('main_ready');
   for (const r of waiting.pages) { if (ui.view !== 'main') ui.view = 'main'; addPages(r); }
   if (waiting.start_scan) { ui.view = 'main'; doScan(); }
+  else if (waiting.show_recent) openRecent();
 }
 
 start();

@@ -138,6 +138,7 @@ $('name').onkeydown = (e) => { if (e.key === 'Enter') save(); if (e.key === 'Esc
 $('review').onclick = () => invoke('quick_review');
 $('drop').onclick = () => invoke('quick_discard');
 $('close').onclick = () => invoke('quick_close');
+$('allRecent').onclick = () => invoke('quick_recent');
 $('openPdf').onclick = () => {
   if (savedFolder) invoke('open_folder', { path: savedFolder });
   else invoke('open_file', { path: savedPath });

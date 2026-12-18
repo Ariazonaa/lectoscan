@@ -51,6 +51,13 @@ First update: smarter file names, cleaner pages, smaller files, and Paperless-ng
   (its own `{nr}`, sender, type …). The small window and the main window show how many documents
   and pages; if one cannot be saved, those before it stay saved and the rest stays in the window.
   Saving right away after the Scan button splits the same way.
+- **Recently saved**: "Recently saved" in the main window lists the last 50 documents with time,
+  profile, pages and where they went (folder, Paperless-ngx with its task). Open a file, show it in
+  its folder, rename it (the extension stays; names Windows refuses or that are taken are refused)
+  or move it into another profile's folder. Files deleted or moved outside Onyxscan show as missing
+  and can be taken off the list. The tray menu offers the last five, the small window after saving
+  a link to the list. The list (`history.json` in the app folder) holds no page images; the
+  diagnostics only say how many entries it has.
 - **Profile editor tidied up**: Save and Cancel (with any error above them) stay in view at the
   bottom while the long editor scrolls; PDF protection moved to the left column, so both columns
   are about as long; reading receipts and business cards got a row of its own; "Print separator

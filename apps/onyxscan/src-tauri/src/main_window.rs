@@ -14,6 +14,9 @@ pub struct Pending {
     pub pages: Vec<ScanResult>,
     /// "Scannen" was chosen in the tray menu before the window could start the scan.
     pub start_scan: bool,
+    /// The list of recently saved documents was asked for (tray menu, small window) before the
+    /// window listened.
+    pub show_recent: bool,
 }
 
 #[derive(Debug, Default)]
@@ -22,6 +25,7 @@ pub struct MainState {
     ready: bool,
     inbox: Vec<ScanResult>,
     start_scan: bool,
+    show_recent: bool,
     /// The window's document as it last reported it.
     doc: Option<Value>,
 }
@@ -45,6 +49,15 @@ impl MainState {
         self.ready
     }
 
+    /// The list of recently saved documents is asked for: `true` to tell the window now, else
+    /// it shows the list once it listens.
+    pub fn request_recent(&mut self) -> bool {
+        if !self.ready {
+            self.show_recent = true;
+        }
+        self.ready
+    }
+
     /// The window keeps its document here on every change.
     pub fn stash(&mut self, doc: Value) {
         self.doc = Some(doc);
@@ -61,6 +74,7 @@ impl MainState {
         Pending {
             pages: std::mem::take(&mut self.inbox),
             start_scan: std::mem::take(&mut self.start_scan),
+            show_recent: std::mem::take(&mut self.show_recent),
         }
     }
 
@@ -156,6 +170,17 @@ mod tests {
         assert!(p.start_scan);
         assert!(m.request_scan());
         assert!(!m.ready().start_scan);
+    }
+
+    #[test]
+    fn the_recent_list_asked_for_before_the_window_listens_shows_later() {
+        let mut m = MainState::default();
+        assert!(!m.request_recent());
+        let p = m.ready();
+        assert!(p.show_recent);
+        assert!(!p.start_scan);
+        assert!(m.request_recent(), "an open window is told at once");
+        assert!(!m.ready().show_recent);
     }
 
     #[test]

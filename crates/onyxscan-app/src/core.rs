@@ -26,6 +26,7 @@ use crate::files::{
     DocParts, NumberedName, file_name_with, numbered_stems, uses_doc_parts, with_doc_parts,
     write_new, write_unique,
 };
+use crate::history::{self, Entry, History};
 use crate::i18n::{self, Lang, t, tf};
 use crate::messages::net_error;
 use crate::panel;
@@ -275,6 +276,22 @@ pub struct Core {
     secrets: Arc<dyn SecretStore>,
     /// Longest time for an upload to Paperless-ngx.
     paperless_timeout: Duration,
+    /// The documents saved last (see [`crate::history`]).
+    history: Mutex<History>,
+    /// Told whenever that list changed (the tray menu and the windows follow).
+    history_listener: Mutex<Option<HistoryListener>>,
+}
+
+/// What [`Core::on_history_change`] calls.
+type HistoryListener = Arc<dyn Fn() + Send + Sync>;
+
+/// What writing a document's files did (see `Core::write_files`).
+struct Written {
+    saved: Saved,
+    /// Every file written: the PDF, or each JPEG; none for a PDF sent to Paperless-ngx only.
+    files: Vec<PathBuf>,
+    /// The name the document was saved under.
+    name: String,
 }
 
 /// What saving a scan split into several documents did (see [`Core::save_parts_as`]).
@@ -524,7 +541,6 @@ impl Core {
             log.protect_identity(&text);
         }
         Core {
-            dirs,
             fixed,
             settings: Mutex::new(settings),
             session: tokio::sync::Mutex::new(None),
@@ -543,6 +559,9 @@ impl Core {
             panel_delay: PANEL_DELAY,
             secrets: Arc::new(SystemStore),
             paperless_timeout: paperless::UPLOAD_TIMEOUT,
+            history: Mutex::new(History::load(&dirs.base)),
+            history_listener: Mutex::new(None),
+            dirs,
         }
     }
 
@@ -1824,7 +1843,8 @@ impl Core {
             }
         );
         match self.write_files(order, name, folder, &target).await {
-            Ok(saved) => {
+            Ok(Written { saved, files, name }) => {
+                self.remember_saved(&saved, files, name, order.len(), &target);
                 if let Some(task) = &saved.paperless_task {
                     // the task id is redacted like every id; it still tells two uploads apart
                     self.log.info(format!(
@@ -1861,7 +1881,7 @@ impl Core {
         name: Option<&str>,
         folder: &Path,
         target: &Target,
-    ) -> Result<Saved, String> {
+    ) -> Result<Written, String> {
         let ids: Vec<u64> = order.iter().map(|(id, _)| *id).collect();
         let doc = self.doc_parts(&ids);
         let name = match name.map(str::trim).filter(|n| !n.is_empty()) {
@@ -1888,7 +1908,7 @@ impl Core {
                 })
                 .collect::<Result<_, _>>()?
         };
-        let (path, texts) = match format {
+        let (files, texts) = match format {
             Format::Pdf => {
                 let lookup = target.locked().then(|| {
                     (
@@ -1914,7 +1934,8 @@ impl Core {
                 .map_err(|e| tf("error.pdf_failed", &[("error", &e.to_string())]))??;
                 let mut saved = self.deliver_pdf(folder, &name, &bytes, target).await?;
                 self.extract(&mut saved, target, &texts);
-                return Ok(saved);
+                let files = saved.path.iter().cloned().collect();
+                return Ok(Written { saved, files, name });
             }
             Format::Jpeg => {
                 let extracts = target.extracts();
@@ -1935,7 +1956,7 @@ impl Core {
                 let numbered = (files.len() > 1)
                     .then(|| NumberedName::parse(&pattern, &name))
                     .flatten();
-                let mut first = None;
+                let mut written: Vec<PathBuf> = Vec::new();
                 match numbered {
                     // the name comes from the pattern: each page takes the next free number
                     Some(numbered) => {
@@ -1953,7 +1974,7 @@ impl Core {
                                     break path;
                                 }
                             };
-                            first.get_or_insert(path);
+                            written.push(path);
                         }
                     }
                     None => {
@@ -1961,19 +1982,19 @@ impl Core {
                         for (stem, bytes) in stems.iter().zip(&files) {
                             let path = write_unique(folder, stem, "jpg", bytes)
                                 .map_err(|e| save_error(folder, &e))?;
-                            first.get_or_insert(path);
+                            written.push(path);
                         }
                     }
                 }
-                (first.ok_or_else(|| t("error.page_gone"))?, texts)
+                (written, texts)
             }
         };
         let mut saved = Saved {
-            path: Some(path),
+            path: Some(files.first().cloned().ok_or_else(|| t("error.page_gone"))?),
             ..Saved::default()
         };
         self.extract(&mut saved, target, &texts);
-        Ok(saved)
+        Ok(Written { saved, files, name })
     }
 
     /// Reads the saved document's `texts` (one per page) as a receipt or business card, as
@@ -2133,6 +2154,138 @@ impl Core {
         s.recent_folders.truncate(RECENT_FOLDERS);
         // the PDF is saved already; a failure to store the list is not worth an error
         let _ = self.set_settings(s);
+    }
+
+    /// Adds the document just saved to the list of recently saved ones (see
+    /// [`crate::history`]): `files` written, under `title`, with `pages` pages. A failure to
+    /// store the list is only logged: the document is saved.
+    fn remember_saved(
+        &self,
+        saved: &Saved,
+        files: Vec<PathBuf>,
+        title: String,
+        pages: usize,
+        target: &Target,
+    ) {
+        if files.is_empty() && saved.paperless_task.is_none() {
+            return;
+        }
+        let entry = Entry {
+            id: 0,
+            time: time::OffsetDateTime::now_utc().unix_timestamp(),
+            title,
+            profile: target.profile.clone(),
+            profile_name: target.profile_name.clone(),
+            pages,
+            files,
+            destination: if target.sends() {
+                target.destination
+            } else {
+                Destination::Folder
+            },
+            paperless_task: saved.paperless_task.clone(),
+        };
+        self.change_history(|h| {
+            h.add(entry);
+        });
+    }
+
+    /// Changes the list of recently saved documents with `f`, stores it and tells the
+    /// listener (see [`on_history_change`](Self::on_history_change)).
+    fn change_history<R>(&self, f: impl FnOnce(&mut History) -> R) -> R {
+        let r = {
+            let mut h = self.history.lock().unwrap_or_else(|p| p.into_inner());
+            let r = f(&mut h);
+            if let Err(e) = h.save(&self.dirs.base) {
+                self.log.warn(format!(
+                    "the list of recently saved documents was not stored: {e}"
+                ));
+            }
+            r
+        };
+        let listener = self
+            .history_listener
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        if let Some(l) = listener {
+            l();
+        }
+        r
+    }
+
+    /// Calls `f` whenever the list of recently saved documents changed (a document saved,
+    /// renamed, moved or taken off the list).
+    pub fn on_history_change(&self, f: impl Fn() + Send + Sync + 'static) {
+        *self
+            .history_listener
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(Arc::new(f));
+    }
+
+    /// The recently saved documents, newest first, without looking at the disk (for the tray
+    /// menu).
+    pub fn recent_entries(&self) -> Vec<Entry> {
+        self.history
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .entries()
+            .to_vec()
+    }
+
+    /// The recently saved documents for the window, newest first, each with whether its files
+    /// are still there (may take a moment for a drive that is not connected).
+    pub fn recent(&self) -> Vec<history::View> {
+        self.recent_entries().iter().map(history::view).collect()
+    }
+
+    /// The recently saved document `id`, if it is still in the list.
+    pub fn recent_entry(&self, id: u64) -> Option<Entry> {
+        self.history
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(id)
+            .cloned()
+    }
+
+    fn recent_known(&self, id: u64) -> Result<Entry, String> {
+        self.recent_entry(id).ok_or_else(|| t("recent.gone"))
+    }
+
+    /// Takes the document `id` off the list; its files stay where they are.
+    pub fn recent_remove(&self, id: u64) -> Result<(), String> {
+        self.recent_known(id)?;
+        self.change_history(|h| h.remove(id));
+        self.log.info("recently saved: an entry taken off the list");
+        Ok(())
+    }
+
+    /// Renames the files of the document `id` to `name` (see [`history::rename`]); returns it
+    /// as the window shows it.
+    pub fn recent_rename(&self, id: u64, name: &str) -> Result<history::View, String> {
+        let e = self.recent_known(id)?;
+        let files = history::rename(&e.files, name)?;
+        self.change_history(|h| h.set_files(id, files));
+        self.log.info("recently saved: a document renamed");
+        self.recent_known(id).map(|e| history::view(&e))
+    }
+
+    /// Moves the files of the document `id` into the folder of the profile `profile` (see
+    /// [`history::move_to`]); returns it as the window shows it.
+    pub fn recent_move(&self, id: u64, profile: &str) -> Result<history::View, String> {
+        let e = self.recent_known(id)?;
+        let folder = self
+            .settings()
+            .profiles
+            .iter()
+            .find(|p| p.id == profile)
+            .map(|p| p.folder.clone())
+            .ok_or_else(|| t("recent.profile_gone"))?;
+        let files = history::move_to(&e.files, &folder)?;
+        self.change_history(|h| h.set_files(id, files));
+        self.log
+            .info("recently saved: a document moved into another profile's folder");
+        self.recent_known(id).map(|e| history::view(&e))
     }
 
     /// Pairs with the scanner: creates the identity if needed, stores a backup of the scanner's
@@ -2552,6 +2705,16 @@ impl Core {
                 yes(self.scanning.load(Ordering::SeqCst)).to_owned(),
             ),
             ("Pages held", self.held_pages().to_string()),
+            // how many, never which
+            (
+                "Recently saved",
+                self.history
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .entries()
+                    .len()
+                    .to_string(),
+            ),
         ];
         let mut settings = vec![
             format!(
@@ -2752,7 +2915,7 @@ pub fn note_text(lang: Lang, note: &Note) -> String {
 }
 
 /// A plain message for a failed save into `folder`.
-fn save_error(folder: &Path, e: &std::io::Error) -> String {
+pub(crate) fn save_error(folder: &Path, e: &std::io::Error) -> String {
     use std::io::ErrorKind;
     let f = folder.display().to_string();
     let f = f.as_str();
