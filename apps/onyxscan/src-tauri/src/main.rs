@@ -25,13 +25,14 @@ use std::time::Duration;
 use onyxscan_app::backup::{BackupInfo, ImportOutcome};
 use onyxscan_app::core::{
     AppDirs, AutoDoc, Connection, Core, ImportView, OcrLanguages, PairOutcome, ROLLER_SET_SHEETS,
-    SavedParts, ScanProgress, ScanResult, connection_message, ocr_languages as core_ocr_languages,
-    progress_message, roller_due_soon, save_order,
+    SavedParts, ScanProgress, ScanResult, TargetChoice, connection_message,
+    ocr_languages as core_ocr_languages, progress_message, roller_due_soon, save_order,
+    targets_text,
 };
 use onyxscan_app::diag::{self, Environment, Log};
 use onyxscan_app::history;
 use onyxscan_app::i18n::{self as texts, t, tf};
-use onyxscan_app::profiles::{Destination, Format, Profile};
+use onyxscan_app::profiles::{Format, Profile, SaveTarget};
 use onyxscan_app::scansnap_home;
 use onyxscan_app::settings::{AfterButton, Language, Settings};
 use onyxscan_automation::{Event as AutoEvent, Source};
@@ -113,6 +114,8 @@ struct SavedView {
     path: Option<String>,
     /// Every file on this PC, one per document.
     paths: Vec<String>,
+    /// The copies in the profile's other folders (each JPEG page), of every document.
+    copies: Vec<String>,
     /// How many documents were saved.
     documents: usize,
     /// Paperless-ngx took the PDF (of a split scan: at least one).
@@ -120,6 +123,9 @@ struct SavedView {
     /// Sending to Paperless-ngx failed; the PDF is at `path` instead (of a split scan: for at
     /// least one document).
     failed: bool,
+    /// A folder among the targets could not be written; the others took the document (the
+    /// note says which).
+    missed: bool,
     /// The task id and names left out, or why sending failed (active language); one line per
     /// document that has one.
     note: Option<String>,
@@ -145,9 +151,16 @@ impl From<&SavedParts> for SavedView {
                 .and_then(|p| p.path.as_ref())
                 .map(|p| p.display().to_string()),
             paths,
+            copies: s
+                .parts
+                .iter()
+                .flat_map(|p| &p.copies)
+                .map(|p| p.display().to_string())
+                .collect(),
             documents: s.parts.len(),
             sent: s.parts.iter().any(|p| p.paperless_task.is_some()),
             failed: s.parts.iter().any(|p| p.paperless_error.is_some()),
+            missed: s.parts.iter().any(|p| !p.target_errors.is_empty()),
             note: (!notes.is_empty()).then(|| notes.join("\n")),
         }
     }
@@ -168,8 +181,9 @@ struct SaveOutcome {
 struct QuickView {
     result: ScanResult,
     name: String,
-    folder: String,
-    /// Name of the profile the scan was made with (its folder, name pattern, format and
+    /// Where the profile saves, in the user's language (its folders by name, Paperless-ngx).
+    targets: String,
+    /// Name of the profile the scan was made with (its targets, name pattern, format and
     /// processing are used for saving, whatever the main window chooses meanwhile).
     profile: String,
     format: Format,
@@ -177,18 +191,19 @@ struct QuickView {
     ocr: bool,
     /// The profile leaves blank pages out.
     drop_blank: bool,
-    /// Where the profile's PDFs go (JPEGs: always the folder).
-    destination: Destination,
+    /// The profile asks where to save: `offer` are the targets to tick.
+    ask: bool,
+    offer: Vec<TargetChoice>,
     /// The page counts of the documents saving makes (one entry when the profile does not
     /// split).
     parts: Vec<usize>,
     /// Set when the scan's profile was deleted: saving uses the active one and says so.
     note: Option<String>,
     /// The scan's profile is the automatic one: `docs` are its documents with the profile each
-    /// is saved with, `profiles` the ones to choose from instead (id, name).
+    /// is saved with, `profiles` the ones to choose from instead (id, name, where it saves).
     automatic: bool,
     docs: Vec<AutoDoc>,
-    profiles: Vec<(String, String)>,
+    profiles: Vec<(String, String, String)>,
     /// Profiles chosen by hand for documents of the automatic profile: (first page, profile id).
     choices: Vec<(u64, String)>,
     /// What saving did, when the button is set to save directly.
@@ -200,17 +215,18 @@ struct QuickView {
 
 impl QuickView {
     /// Shows the profile `p` the pages are saved with; `gone`: the scan's own was deleted.
-    fn show_profile(&mut self, p: &Profile, gone: bool) {
+    fn show_profile(&mut self, core: &Core, p: &Profile, gone: bool) {
         self.profile = p.name.clone();
-        self.folder = p.folder.display().to_string();
+        self.targets = targets_text(p);
         self.format = p.format;
         self.ocr = p.ocr;
         self.drop_blank = p.drop_blank;
         self.parts = Vec::new();
-        self.destination = if p.sends_to_paperless() {
-            p.destination
+        self.ask = p.ask_targets && !p.automatic;
+        self.offer = if self.ask {
+            core.target_choices(p)
         } else {
-            Destination::Folder
+            Vec::new()
         };
         self.note = gone.then(|| tf("quick.profile_gone", &[("profile", &p.name)]));
         self.automatic = p.automatic;
@@ -234,13 +250,13 @@ impl QuickView {
     }
 }
 
-/// The profiles a document of the automatic profile can be saved with (id, name): all but the
-/// automatic ones.
-fn choosable(s: &Settings) -> Vec<(String, String)> {
+/// The profiles a document of the automatic profile can be saved with (id, name, where it
+/// saves): all but the automatic ones.
+fn choosable(s: &Settings) -> Vec<(String, String, String)> {
     s.profiles
         .iter()
         .filter(|p| !p.automatic)
-        .map(|p| (p.id.clone(), p.name.clone()))
+        .map(|p| (p.id.clone(), p.name.clone(), targets_text(p)))
         .collect()
 }
 
@@ -248,16 +264,17 @@ fn choosable(s: &Settings) -> Vec<(String, String)> {
 fn with_choices(
     mut docs: Vec<AutoDoc>,
     choices: &[(u64, String)],
-    profiles: &[(String, String)],
+    profiles: &[(String, String, String)],
 ) -> Vec<AutoDoc> {
     for d in &mut docs {
         let chosen = choices
             .iter()
             .find(|(first, _)| d.pages.first() == Some(first))
-            .and_then(|(_, id)| profiles.iter().find(|(p, _)| p == id));
-        if let Some((id, name)) = chosen {
+            .and_then(|(_, id)| profiles.iter().find(|(p, _, _)| p == id));
+        if let Some((id, name, targets)) = chosen {
             d.profile = id.clone();
             d.profile_name = name.clone();
+            d.targets = targets.clone();
         }
     }
     docs
@@ -422,9 +439,19 @@ fn to_main(app: &AppHandle, result: ScanResult) {
     }
 }
 
+/// The small window's height: taller while it asks where to save (the targets to tick).
+fn quick_height(app: &AppHandle) -> f64 {
+    let asks = lock(&app.state::<AppState>().quick)
+        .as_ref()
+        .is_some_and(|q| q.ask && q.saved.is_none());
+    if asks { 680.0 } else { 540.0 }
+}
+
 /// Opens (or refreshes) the small window after a button scan.
 fn show_quick(app: &AppHandle) {
+    let height = quick_height(app);
     if let Some(w) = app.get_webview_window("quick") {
+        let _ = w.set_size(tauri::LogicalSize::new(460.0, height));
         let _ = app.emit_to("quick", "quick-update", ());
         let _ = w.show();
         let _ = w.set_focus();
@@ -432,7 +459,7 @@ fn show_quick(app: &AppHandle) {
     }
     let built = WebviewWindowBuilder::new(app, "quick", WebviewUrl::App("quick.html".into()))
         .title("Onyxscan")
-        .inner_size(460.0, 540.0)
+        .inner_size(460.0, height)
         .resizable(false)
         .always_on_top(true)
         .center()
@@ -577,12 +604,13 @@ async fn on_button(app: &AppHandle) {
             let ids: Vec<u64> = result.pages.iter().map(|p| p.id).collect();
             let mut view = QuickView {
                 name: core.suggested_name_for(&profile, &ids),
-                folder: String::new(),
+                targets: String::new(),
                 profile: String::new(),
                 format: profile.format,
                 ocr: profile.ocr,
                 drop_blank: profile.drop_blank,
-                destination: Destination::Folder,
+                ask: false,
+                offer: Vec::new(),
                 parts: Vec::new(),
                 note: None,
                 automatic: false,
@@ -593,7 +621,7 @@ async fn on_button(app: &AppHandle) {
                 saved,
                 saving: false,
             };
-            view.show_profile(&profile, gone);
+            view.show_profile(&core, &profile, gone);
             view.parts = quick_parts(&core, &view.result, &profile);
             if view.saved.is_none() {
                 view.show_docs(&core, &profile);
@@ -681,8 +709,10 @@ async fn scan(app: AppHandle, st: State<'_, AppState>) -> Result<(), String> {
     Ok(())
 }
 
-/// Saves the main window's pages, split into documents as the active profile says. An error
-/// when nothing was saved; when a later document failed, the answer names the pages saved.
+/// Saves the main window's pages, split into documents as the active profile says: into the
+/// `targets` ticked when the profile asks where to save, else into its targets with `folder`
+/// (chosen in the window) as the main folder. An error when nothing was saved; when a later
+/// document failed, the answer names the pages saved.
 #[tauri::command]
 async fn save_pdf(
     st: State<'_, AppState>,
@@ -690,28 +720,44 @@ async fn save_pdf(
     name: String,
     folder: Option<String>,
     choices: Option<Vec<(u64, String)>>,
+    targets: Option<Vec<SaveTarget>>,
 ) -> Result<SaveOutcome, String> {
-    let automatic = st.core.settings().active().filter(|p| p.automatic).cloned();
+    let active = st.core.settings().active().cloned();
     let folder = folder.filter(|f| !f.trim().is_empty());
-    let saved = match (automatic, folder) {
+    let saved = match (active, targets, folder) {
         // each document of the automatic profile goes where its own profile says
-        (Some(auto), _) => {
+        (Some(auto), _, _) if auto.automatic => {
             st.core
                 .save_auto(&order, auto, &choices.unwrap_or_default())
                 .await
         }
-        (None, Some(f)) => {
+        (Some(p), Some(targets), _) if p.ask_targets => {
+            st.core
+                .save_parts_to(&order, Some(&name), &p, &targets)
+                .await
+        }
+        (_, _, Some(f)) => {
             st.core
                 .save_parts_in(&order, Some(&name), std::path::Path::new(&f))
                 .await
         }
-        (None, None) => st.core.save_parts(&order, Some(&name)).await,
+        (_, _, None) => st.core.save_parts(&order, Some(&name)).await,
     }?;
     Ok(SaveOutcome {
         saved: SavedView::from(&saved),
         done: saved.done,
         error: saved.error,
     })
+}
+
+/// The targets to tick before saving with the active profile, when it asks where to save (see
+/// [`Core::target_choices`]); empty when it does not ask.
+#[tauri::command]
+fn target_choices(st: State<'_, AppState>) -> Vec<TargetChoice> {
+    match st.core.settings().active() {
+        Some(p) if p.ask_targets => st.core.target_choices(p),
+        _ => Vec::new(),
+    }
 }
 
 /// The page counts of the documents the main window's `pages` (in their order, without those
@@ -1253,7 +1299,7 @@ fn quick_get(st: State<'_, AppState>) -> Option<QuickView> {
     let mut q = lock(&st.quick).clone()?;
     if q.saved.is_none() {
         let (p, gone) = st.core.bound_profile(&q.result.profile);
-        q.show_profile(&p, gone);
+        q.show_profile(&st.core, &p, gone);
         q.parts = quick_parts(&st.core, &q.result, &p);
         q.show_docs(&st.core, &p);
     }
@@ -1280,13 +1326,17 @@ struct QuickSaved {
     note: Option<String>,
 }
 
-/// Saves the pages of the small window with the profile of their scan: its folder, name
-/// pattern, format and processing (without blank pages, if so set), split into documents as it
-/// says. When that profile was deleted, with the active one, and the answer says so. When a
-/// later document of a split scan fails, the saved ones are done and the window keeps the
-/// rest with the error.
+/// Saves the pages of the small window with the profile of their scan: its targets (or the
+/// `targets` ticked, when it asks where to save), name pattern, format and processing (without
+/// blank pages, if so set), split into documents as it says. When that profile was deleted,
+/// with the active one, and the answer says so. When a later document of a split scan fails,
+/// the saved ones are done and the window keeps the rest with the error.
 #[tauri::command]
-async fn quick_save(st: State<'_, AppState>, name: String) -> Result<QuickSaved, String> {
+async fn quick_save(
+    st: State<'_, AppState>,
+    name: String,
+    targets: Option<Vec<SaveTarget>>,
+) -> Result<QuickSaved, String> {
     let (order, ids, profile, gone, choices) = {
         let mut q = lock(&st.quick);
         let Some(view) = q.as_mut() else {
@@ -1310,6 +1360,11 @@ async fn quick_save(st: State<'_, AppState>, name: String) -> Result<QuickSaved,
     let saved = if profile.automatic {
         // each document with its own profile, or the one chosen for it
         st.core.save_auto(&order, profile.clone(), &choices).await
+    } else if let Some(targets) = targets.filter(|_| profile.ask_targets) {
+        // the targets ticked in the window
+        st.core
+            .save_parts_to(&order, Some(&name), &profile, &targets)
+            .await
     } else {
         st.core.save_parts_as(&order, Some(&name), &profile).await
     };
@@ -2100,6 +2155,7 @@ fn main() {
             has_identity,
             scan,
             save_pdf,
+            target_choices,
             part_sizes,
             auto_docs,
             separator_sheet,

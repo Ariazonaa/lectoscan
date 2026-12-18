@@ -37,7 +37,7 @@ use crate::panel;
 use crate::paperless;
 use crate::profiles::{
     AUTOMATIC_DPI, ColorMode, Destination, Format, MAX_PANEL_ICON, MAX_SPLIT_PAGES, PdfProtection,
-    Profile, Split, UseFor, choose, derive_uses, new_id,
+    Profile, SaveTarget, Split, UseFor, choose, clean_targets, derive_uses, new_id, same_folder,
 };
 use crate::scansnap_profiles::{self, ImportError, Imported, Note};
 use crate::secrets::{Kind, SecretStore, SystemStore};
@@ -422,7 +422,8 @@ type HistoryListener = Arc<dyn Fn() + Send + Sync>;
 /// What writing a document's files did (see `Core::write_files`).
 struct Written {
     saved: Saved,
-    /// Every file written: the PDF, or each JPEG; none for a PDF sent to Paperless-ngx only.
+    /// Every file written into the main folder (or the first folder that took it): the PDF, or
+    /// each JPEG; none for a PDF sent to Paperless-ngx only. The copies are in `saved`.
     files: Vec<PathBuf>,
     /// The name the document was saved under.
     name: String,
@@ -455,6 +456,8 @@ pub struct AutoDoc {
     pub profile: String,
     /// That profile's name.
     pub profile_name: String,
+    /// Where that profile saves, in the user's language (see [`targets_text`]).
+    pub targets: String,
 }
 
 /// The key of a kind of document, as [`AutoDoc::kind`] gives it.
@@ -477,6 +480,57 @@ pub fn kind_name(kind: DocKind) -> String {
     }
 }
 
+/// A folder as the windows name it among targets: its last part (the whole path for a drive).
+fn short_folder(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+/// The targets `p` actually saves to: JPEGs never go to Paperless-ngx, and without a folder
+/// among the targets they go into the main folder.
+fn effective_targets(p: &Profile) -> Vec<SaveTarget> {
+    let mut p = p.clone();
+    p.fix_targets();
+    if p.format == Format::Jpeg {
+        p.targets.retain(|t| t.path().is_some());
+        if p.targets.is_empty() {
+            p.targets.push(SaveTarget::folder(p.folder.clone()));
+        }
+    }
+    p.targets
+}
+
+/// Where the profile `p` saves, in the user's language: its folders by name and Paperless-ngx,
+/// in order (for the automatic profile's documents).
+pub fn targets_text(p: &Profile) -> String {
+    effective_targets(p)
+        .iter()
+        .map(|target| match target {
+            SaveTarget::Folder { path } => short_folder(path),
+            SaveTarget::Paperless => t("targets.paperless"),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// A target to tick before saving, when the profile asks after the scan (see
+/// [`Core::target_choices`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TargetChoice {
+    pub target: SaveTarget,
+    /// What the window shows: the folder's name, or Paperless-ngx.
+    pub name: String,
+    /// The folder's whole path; empty for Paperless-ngx.
+    pub path: String,
+    /// Ticked: as chosen last, else the profile's own targets.
+    pub on: bool,
+    /// One of the profile's own targets (else a further folder from the settings or one chosen
+    /// before).
+    pub own: bool,
+}
+
 /// What saving did.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 pub struct Saved {
@@ -492,14 +546,24 @@ pub struct Saved {
     /// What reading the document as a receipt or business card gave (the line added to the
     /// receipts list, the contact saved, or why not), in the user's language.
     pub extract_notes: Vec<String>,
+    /// The copies in the profile's other folders (each JPEG page), under the same name.
+    pub copies: Vec<PathBuf>,
+    /// The folders that could not be written, each with why, in the user's language; the
+    /// other targets took the document.
+    pub target_errors: Vec<String>,
 }
 
 impl Saved {
-    /// What to say besides the path, in the active language: sent to Paperless-ngx (with the
-    /// task id and the names left out), or why not and that the PDF stayed on this PC; then
-    /// what reading a receipt or business card gave. `None` for a file saved into a folder only.
+    /// What to say besides the path, in the active language: the folders that could not be
+    /// written; sent to Paperless-ngx (with the task id and the names left out), or why not and
+    /// that the PDF stayed on this PC; then what reading a receipt or business card gave. `None`
+    /// for a file saved where the profile says without anything to add.
     pub fn note(&self) -> Option<String> {
-        let mut parts: Vec<String> = Vec::new();
+        let mut parts: Vec<String> = self
+            .target_errors
+            .iter()
+            .map(|e| tf("save.target_failed", &[("error", e)]))
+            .collect();
         if let Some(e) = &self.paperless_error {
             parts.push(tf("paperless.kept_local", &[("error", e)]));
         } else if let Some(task) = &self.paperless_task {
@@ -562,7 +626,16 @@ fn now_local() -> time::OffsetDateTime {
 /// Where and how a save writes: the active profile's values or another profile's.
 #[derive(Debug, Clone)]
 struct Target {
+    /// The main folder: the file name pattern counts `{nr}` in it, receipts and business cards
+    /// are read next to its file. Without a folder among the targets the PDF goes into it only
+    /// when sending to Paperless-ngx fails.
     folder: PathBuf,
+    /// Whether the main folder is a target (else Paperless-ngx only).
+    into_folder: bool,
+    /// The other folders, which get a copy under the same name.
+    copies: Vec<PathBuf>,
+    /// Whether Paperless-ngx is a target (PDFs only, see [`Target::sends`]).
+    paperless: bool,
     name_pattern: String,
     format: Format,
     ocr: bool,
@@ -570,8 +643,7 @@ struct Target {
     protection: PdfProtection,
     profile: String,
     profile_name: String,
-    /// Where PDFs go, and Paperless-ngx's address and what documents get there.
-    destination: Destination,
+    /// Paperless-ngx's address and what documents get there.
     paperless_url: String,
     paperless_correspondent: String,
     paperless_document_type: String,
@@ -600,6 +672,12 @@ impl Target {
         let format = s.format();
         Target {
             folder: s.folder.clone(),
+            copies: base
+                .copies
+                .iter()
+                .filter(|c| !same_folder(c, &s.folder))
+                .cloned()
+                .collect(),
             name_pattern: s.name_pattern.clone(),
             format,
             ocr: s.ocr,
@@ -614,15 +692,25 @@ impl Target {
     }
 
     fn of(p: &Profile) -> Target {
+        // a profile made in code may know only the mirror (`folder`, `destination`)
+        let mut fixed = p.clone();
+        fixed.fix_targets();
+        let folders: Vec<PathBuf> = fixed
+            .target_folders()
+            .into_iter()
+            .map(Path::to_path_buf)
+            .collect();
         Target {
-            folder: p.folder.clone(),
+            folder: fixed.folder.clone(),
+            into_folder: !folders.is_empty(),
+            copies: folders.into_iter().skip(1).collect(),
+            paperless: fixed.targets.contains(&SaveTarget::Paperless),
             name_pattern: p.name_pattern.clone(),
             format: p.format,
             ocr: p.ocr,
             protection: p.pdf_protection,
             profile: p.id.clone(),
             profile_name: p.name.clone(),
-            destination: p.destination,
             paperless_url: p.paperless_url.clone(),
             paperless_correspondent: p.paperless_correspondent.clone(),
             paperless_document_type: p.paperless_document_type.clone(),
@@ -653,7 +741,31 @@ impl Target {
 
     /// Whether the PDF goes to Paperless-ngx (JPEGs always go into the folder).
     fn sends(&self) -> bool {
-        self.format == Format::Pdf && self.destination != Destination::Folder
+        self.format == Format::Pdf && self.paperless
+    }
+
+    /// Where the document went, for the list of recently saved documents.
+    fn destination(&self) -> Destination {
+        match (self.sends(), self.into_folder) {
+            (false, _) => Destination::Folder,
+            (true, false) => Destination::Paperless,
+            (true, true) => Destination::Both,
+        }
+    }
+
+    /// The folders a document is written into: `main` (the folder saving was given) when it is
+    /// a target or the files are JPEGs, then the other folders, each once.
+    fn folders(&self, main: &Path) -> Vec<PathBuf> {
+        let mut out: Vec<PathBuf> = Vec::new();
+        if !self.sends() || self.into_folder {
+            out.push(main.to_path_buf());
+        }
+        for c in &self.copies {
+            if !same_folder(c, main) && !out.iter().any(|o| same_folder(o, c)) {
+                out.push(c.clone());
+            }
+        }
+        out
     }
 
     /// Whether the saved document is read as a receipt or business card.
@@ -667,8 +779,13 @@ fn protect_folders(log: &Log, s: &Settings) {
     log.protect_path(&s.folder);
     for p in &s.profiles {
         log.protect_path(&p.folder);
+        for t in p.targets.iter().chain(&p.last_targets) {
+            if let Some(f) = t.path() {
+                log.protect_path(f);
+            }
+        }
     }
-    for f in &s.recent_folders {
+    for f in s.recent_folders.iter().chain(&s.favorite_folders) {
         log.protect_path(f);
     }
 }
@@ -865,6 +982,7 @@ impl Core {
     fn store_settings(&self, mut s: Settings) -> Result<Settings, String> {
         for p in &mut s.profiles {
             p.fix_automatic();
+            p.fix_targets();
         }
         derive_uses(&mut s.profiles);
         check_settings(&s)?;
@@ -967,6 +1085,9 @@ impl Core {
                 &[("max", &MAX_SPLIT_PAGES.to_string())],
             ));
         }
+        // the editor sends the targets with their mirror; a caller that changed only the mirror
+        // (`folder`, `destination`) changes the targets with it
+        p.fix_targets();
         let known = !p.id.is_empty() && self.settings().profiles.iter().any(|q| q.id == p.id);
         if !known {
             // the id the password is kept under must be the one the profile is stored with
@@ -1015,8 +1136,10 @@ impl Core {
         self.change(|s| {
             match s.profiles.iter_mut().find(|q| q.id == p.id) {
                 Some(q) => {
-                    // the panel ID stays the profile's own, whatever the window sends
+                    // the panel ID stays the profile's own, whatever the window sends, and so
+                    // do the targets chosen last after a scan
                     p.panel_id = q.panel_id.clone();
+                    p.last_targets = q.last_targets.clone();
                     *q = p.clone();
                 }
                 None => s.profiles.push(p.clone()),
@@ -2044,6 +2167,7 @@ impl Core {
                 kind: kind_key(kind),
                 kind_name: kind_name(kind),
                 profile: profile.as_ref().map(|p| p.id.clone()).unwrap_or_default(),
+                targets: profile.as_ref().map(targets_text).unwrap_or_default(),
                 profile_name: profile.map(|p| p.name).unwrap_or_default(),
             })
             .collect()
@@ -2212,6 +2336,108 @@ impl Core {
         }
         self.save_parts_into(order, name, &p.folder, Target::of(p))
             .await
+    }
+
+    /// The targets to tick before saving with the profile `p` when it asks after the scan: its
+    /// own targets, then the further folders of the settings, then folders chosen with it
+    /// before; each once. Ticked as chosen last with `p`, else its own targets. Paperless-ngx
+    /// only for a PDF profile with an address; nothing for the automatic profile (each of its
+    /// documents goes where its own profile says).
+    pub fn target_choices(&self, p: &Profile) -> Vec<TargetChoice> {
+        if p.automatic {
+            return Vec::new();
+        }
+        let s = self.settings();
+        // the stored profile knows the choice made last
+        let last = s
+            .profiles
+            .iter()
+            .find(|q| q.id == p.id)
+            .map_or_else(|| p.last_targets.clone(), |q| q.last_targets.clone());
+        let own = effective_targets(p);
+        let paperless_ok = p.format == Format::Pdf && !p.paperless_url.trim().is_empty();
+        let mut list: Vec<SaveTarget> = own.clone();
+        list.extend(s.favorite_folders.iter().cloned().map(SaveTarget::folder));
+        list.extend(last.iter().filter(|t| t.path().is_some()).cloned());
+        if paperless_ok {
+            list.push(SaveTarget::Paperless);
+        }
+        let list = clean_targets(list);
+        let same = |a: &SaveTarget, b: &SaveTarget| match (a.path(), b.path()) {
+            (Some(x), Some(y)) => same_folder(x, y),
+            (None, None) => true,
+            _ => false,
+        };
+        let ticked = if last.is_empty() { &own } else { &last };
+        list.into_iter()
+            .filter(|t| t.path().is_some() || paperless_ok)
+            .map(|target| TargetChoice {
+                name: match &target {
+                    SaveTarget::Folder { path } => short_folder(path),
+                    SaveTarget::Paperless => t("targets.paperless"),
+                },
+                path: target
+                    .path()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default(),
+                on: ticked.iter().any(|x| same(x, &target)),
+                own: own.iter().any(|x| same(x, &target)),
+                target,
+            })
+            .collect()
+    }
+
+    /// Like [`save_parts_as`](Self::save_parts_as), into the `targets` chosen after the scan
+    /// instead of the profile's own (see [`target_choices`](Self::target_choices)); the first
+    /// folder among them is the main one. The choice is remembered for `p` once saving worked
+    /// (also when a later document of a split scan failed). No target is an error; the
+    /// automatic profile ignores the choice.
+    pub async fn save_parts_to(
+        &self,
+        order: &[(u64, u16)],
+        name: Option<&str>,
+        p: &Profile,
+        targets: &[SaveTarget],
+    ) -> Result<SavedParts, String> {
+        if p.automatic {
+            return self.save_auto(order, p.clone(), &[]).await;
+        }
+        let chosen = clean_targets(targets.to_vec());
+        if chosen.is_empty() {
+            return Err(t("targets.none"));
+        }
+        for f in chosen.iter().filter_map(SaveTarget::path) {
+            self.log.protect_path(f);
+        }
+        let mut there = p.clone();
+        there.set_targets(chosen.clone());
+        self.log.info(format!(
+            "saving to {} targets chosen after the scan",
+            chosen.len()
+        ));
+        let saved = self
+            .save_parts_into(order, name, &there.folder, Target::of(&there))
+            .await?;
+        self.remember_targets(&p.id, chosen);
+        Ok(saved)
+    }
+
+    /// Remembers `targets` as the choice made last with the profile `id` (see
+    /// [`Profile::last_targets`]). A failure to store it is not worth an error: the document is
+    /// saved.
+    fn remember_targets(&self, id: &str, targets: Vec<SaveTarget>) {
+        let mut s = self.settings();
+        let Some(p) = s.profiles.iter_mut().find(|p| p.id == id) else {
+            return;
+        };
+        if p.last_targets == targets {
+            return;
+        }
+        p.last_targets = targets;
+        if let Err(e) = self.store_settings(s) {
+            self.log
+                .warn(format!("the targets chosen were not remembered: {e}"));
+        }
     }
 
     /// Saves the pages of `order` (id, turn) with the automatic profile `auto`: each of its
@@ -2425,12 +2651,28 @@ impl Core {
                         }
                     ));
                 }
-                if saved.path.is_some() {
+                if let Some(path) = &saved.path {
+                    // the main folder, or the first other one when it failed
+                    let dir = match path.parent() {
+                        Some(p) if !same_folder(p, folder) => p.to_path_buf(),
+                        _ => folder.to_path_buf(),
+                    };
+                    let mut copies: Vec<&Path> = Vec::new();
+                    for p in saved.copies.iter().filter_map(|c| c.parent()) {
+                        if !copies.contains(&p) {
+                            copies.push(p);
+                        }
+                    }
                     self.log.info(format!(
-                        "saved {what} into folder \"{}\"",
-                        folder_name(folder)
+                        "saved {what} into folder \"{}\"{}",
+                        folder_name(&dir),
+                        if copies.is_empty() {
+                            String::new()
+                        } else {
+                            format!(", a copy into {} more folders", copies.len())
+                        }
                     ));
-                    self.remember_folder(folder);
+                    self.remember_folder(&dir);
                 }
                 Ok(saved)
             }
@@ -2485,7 +2727,7 @@ impl Core {
             .map_err(|e| tf("error.pdf_failed", &[("error", &e.to_string())]))?,
             None => pages,
         };
-        let (files, texts) = match format {
+        match format {
             Format::Pdf => {
                 let lookup = target.locked().then(|| {
                     (
@@ -2521,8 +2763,10 @@ impl Core {
                 let mut saved = self.deliver_pdf(folder, &name, &bytes, target).await?;
                 self.extract(&mut saved, target, &texts);
                 let files = saved.path.iter().cloned().collect();
-                return Ok(Written { saved, files, name });
+                Ok(Written { saved, files, name })
             }
+            // every folder gets the pages under the main folder's names; a folder that fails
+            // does not stop the others
             Format::Jpeg => {
                 let extracts = target.extracts();
                 let log = self.log.clone();
@@ -2537,50 +2781,52 @@ impl Core {
                 })
                 .await
                 .map_err(|e| tf("error.jpeg_failed", &[("error", &e.to_string())]))??;
-                // the pattern as filled for this document, so its text reads back
                 let pattern = with_doc_parts(&target.name_pattern, &doc);
-                let numbered = (files.len() > 1)
-                    .then(|| NumberedName::parse(&pattern, &name))
-                    .flatten();
-                let mut written: Vec<PathBuf> = Vec::new();
-                match numbered {
-                    // the name comes from the pattern: each page takes the next free number
-                    Some(numbered) => {
-                        let mut nr = numbered.number();
-                        for bytes in &files {
-                            let path = loop {
-                                if nr >= numbered.number().saturating_add(10_000) {
-                                    return Err(t("error.too_many_files"));
-                                }
-                                let stem = numbered.with(nr);
-                                nr += 1;
-                                if let Some(path) = write_new(folder, &stem, "jpg", bytes)
-                                    .map_err(|e| save_error(folder, &e))?
-                                {
-                                    break path;
-                                }
-                            };
-                            written.push(path);
+                let mut by_folder: Vec<Vec<PathBuf>> = Vec::new();
+                let mut failed: Vec<String> = Vec::new();
+                let mut stems: Option<Vec<String>> = None;
+                for (i, dir) in target.folders(folder).iter().enumerate() {
+                    let result = match &stems {
+                        Some(stems) => write_jpegs_as(dir, stems, &files),
+                        None if i == 0 => write_jpegs_numbered(dir, &pattern, &name, &files),
+                        None => write_jpegs_as(dir, &numbered_stems(&name, files.len()), &files),
+                    };
+                    match result {
+                        Ok(paths) => {
+                            if stems.is_none() {
+                                stems = Some(
+                                    paths
+                                        .iter()
+                                        .filter_map(|p| p.file_stem())
+                                        .map(|s| s.to_string_lossy().into_owned())
+                                        .collect(),
+                                );
+                            }
+                            by_folder.push(paths);
                         }
-                    }
-                    None => {
-                        let stems = numbered_stems(&name, files.len());
-                        for (stem, bytes) in stems.iter().zip(&files) {
-                            let path = write_unique(folder, stem, "jpg", bytes)
-                                .map_err(|e| save_error(folder, &e))?;
-                            written.push(path);
+                        Err(e) => {
+                            self.log.warn(format!(
+                                "writing the JPEG files into folder \"{}\" failed",
+                                folder_name(dir)
+                            ));
+                            failed.push(e);
                         }
                     }
                 }
-                (written, texts)
+                let mut by_folder = by_folder.into_iter();
+                let Some(files) = by_folder.next() else {
+                    return Err(failed.join("; "));
+                };
+                let mut saved = Saved {
+                    path: files.first().cloned(),
+                    copies: by_folder.flatten().collect(),
+                    target_errors: failed,
+                    ..Saved::default()
+                };
+                self.extract(&mut saved, target, &texts);
+                Ok(Written { saved, files, name })
             }
-        };
-        let mut saved = Saved {
-            path: Some(files.first().cloned().ok_or_else(|| t("error.page_gone"))?),
-            ..Saved::default()
-        };
-        self.extract(&mut saved, target, &texts);
-        Ok(Written { saved, files, name })
+        }
     }
 
     /// Reads the saved document's `texts` (one per page) as a receipt or business card, as
@@ -2681,9 +2927,12 @@ impl Core {
         }
     }
 
-    /// Puts the built PDF where `target` says: into `folder`, to Paperless-ngx or both. When the
-    /// upload fails the PDF goes into `folder` (if it is not there already) and the reason is
-    /// kept; only when that fails too is it an error (the pages stay for another try).
+    /// Puts the built PDF where `target` says: into `folder` (the main folder) and the other
+    /// folders, each under the same name, and to Paperless-ngx. A target that fails does not stop
+    /// the others: the document counts as saved when one took it, and [`Saved::target_errors`]
+    /// names the folders that failed. When the upload fails and no folder took the PDF, it goes
+    /// into `folder` (Paperless-ngx only) and the reason is kept; only when nothing took it is it
+    /// an error (the pages stay for another try).
     async fn deliver_pdf(
         &self,
         folder: &Path,
@@ -2692,43 +2941,62 @@ impl Core {
         target: &Target,
     ) -> Result<Saved, String> {
         let mut saved = Saved::default();
-        if target.destination != Destination::Paperless || !target.sends() {
-            saved.path =
-                Some(write_unique(folder, name, "pdf", bytes).map_err(|e| save_error(folder, &e))?);
-        }
-        if !target.sends() {
-            return Ok(saved);
-        }
-        match self.send_to_paperless(target, name, bytes).await {
-            Ok(sent) => {
-                saved.paperless_task = Some(sent.task);
-                saved.paperless_missing = sent.missing;
+        let mut written: Vec<PathBuf> = Vec::new();
+        let folders = target.folders(folder);
+        for dir in &folders {
+            match write_unique(dir, name, "pdf", bytes) {
+                Ok(path) => written.push(path),
+                Err(e) => {
+                    if folders.len() > 1 || target.sends() {
+                        self.log.warn(format!(
+                            "writing the PDF into folder \"{}\" failed: {e}",
+                            folder_name(dir)
+                        ));
+                    }
+                    saved.target_errors.push(save_error(dir, &e));
+                }
             }
-            Err(e) => {
-                let reason = paperless::error_message(&e);
-                if saved.path.is_none() {
-                    // never lose the scan: into the folder instead
-                    match write_unique(folder, name, "pdf", bytes) {
-                        Ok(path) => saved.path = Some(path),
-                        Err(io) => {
-                            self.log
-                                .error(format!("sending to Paperless-ngx failed: {e}"));
-                            return Err(tf(
-                                "paperless.not_sent_not_saved",
-                                &[
-                                    ("error", &reason),
-                                    ("folder_error", &save_error(folder, &io)),
-                                ],
-                            ));
+        }
+        if target.sends() {
+            match self.send_to_paperless(target, name, bytes).await {
+                Ok(sent) => {
+                    saved.paperless_task = Some(sent.task);
+                    saved.paperless_missing = sent.missing;
+                }
+                Err(e) => {
+                    let reason = paperless::error_message(&e);
+                    if written.is_empty() {
+                        // never lose the scan: into the folder instead
+                        let fallback = if folders.is_empty() {
+                            write_unique(folder, name, "pdf", bytes)
+                                .map_err(|io| save_error(folder, &io))
+                        } else {
+                            Err(saved.target_errors.join("; "))
+                        };
+                        match fallback {
+                            Ok(path) => written.push(path),
+                            Err(folder_error) => {
+                                self.log
+                                    .error(format!("sending to Paperless-ngx failed: {e}"));
+                                return Err(tf(
+                                    "paperless.not_sent_not_saved",
+                                    &[("error", &reason), ("folder_error", &folder_error)],
+                                ));
+                            }
                         }
                     }
+                    self.log.warn(format!(
+                        "sending to Paperless-ngx failed: {e}; the PDF was saved into the folder"
+                    ));
+                    saved.paperless_error = Some(reason);
                 }
-                self.log.warn(format!(
-                    "sending to Paperless-ngx failed: {e}; the PDF was saved into the folder"
-                ));
-                saved.paperless_error = Some(reason);
             }
+        } else if written.is_empty() {
+            return Err(saved.target_errors.join("; "));
         }
+        let mut written = written.into_iter();
+        saved.path = written.next();
+        saved.copies = written.collect();
         Ok(saved)
     }
 
@@ -2764,11 +3032,8 @@ impl Core {
             profile_name: target.profile_name.clone(),
             pages,
             files,
-            destination: if target.sends() {
-                target.destination
-            } else {
-                Destination::Folder
-            },
+            copies: saved.copies.clone(),
+            destination: target.destination(),
             paperless_task: saved.paperless_task.clone(),
         };
         self.change_history(|h| {
@@ -3368,6 +3633,14 @@ impl Core {
                     ),
                 },
             );
+            // several folders by count only: their names stay out
+            let folders = p.target_folders().len();
+            if folders > 1 {
+                line.push_str(&format!(" ({folders} folders)"));
+            }
+            if p.ask_targets && !p.automatic {
+                line.push_str(", asks where to save after the scan");
+            }
             line.push_str(if p.automatic {
                 ", automatic: each document with the profile for its kind"
             } else {
@@ -3531,6 +3804,57 @@ pub fn note_text(lang: Lang, note: &Note) -> String {
             text_f(lang, "import.note.unknown_format", &[("code", code)])
         }
     }
+}
+
+/// Writes one JPEG per page of `files` into `folder` under `name`: when the name comes from the
+/// pattern (`pattern` as filled for the document) with `{nr}`, each page takes the next free
+/// number (like ScanSnap Home); else `name` with `_01`, `_02` … (see [`numbered_stems`]).
+fn write_jpegs_numbered(
+    folder: &Path,
+    pattern: &str,
+    name: &str,
+    files: &[Vec<u8>],
+) -> Result<Vec<PathBuf>, String> {
+    let numbered = (files.len() > 1)
+        .then(|| NumberedName::parse(pattern, name))
+        .flatten();
+    let Some(numbered) = numbered else {
+        return write_jpegs_as(folder, &numbered_stems(name, files.len()), files);
+    };
+    let mut written: Vec<PathBuf> = Vec::new();
+    let mut nr = numbered.number();
+    for bytes in files {
+        let path = loop {
+            if nr >= numbered.number().saturating_add(10_000) {
+                return Err(t("error.too_many_files"));
+            }
+            let stem = numbered.with(nr);
+            nr += 1;
+            if let Some(path) =
+                write_new(folder, &stem, "jpg", bytes).map_err(|e| save_error(folder, &e))?
+            {
+                break path;
+            }
+        };
+        written.push(path);
+    }
+    Ok(written)
+}
+
+/// Writes one JPEG per page of `files` into `folder` under `stems` (one each; never over a file,
+/// see [`write_unique`]).
+fn write_jpegs_as(
+    folder: &Path,
+    stems: &[String],
+    files: &[Vec<u8>],
+) -> Result<Vec<PathBuf>, String> {
+    stems
+        .iter()
+        .zip(files)
+        .map(|(stem, bytes)| {
+            write_unique(folder, stem, "jpg", bytes).map_err(|e| save_error(folder, &e))
+        })
+        .collect()
 }
 
 /// A plain message for a failed save into `folder`.

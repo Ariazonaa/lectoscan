@@ -220,6 +220,54 @@ async fn a_folder_that_cannot_be_written_sends_the_scan_to_the_fallback_folder()
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_profile_with_several_folders_saves_into_each_without_asking() {
+    let dir = config("targets");
+    let (nas, local) = (dir.join("nas"), dir.join("local"));
+    let target = |p: &Path| json!({"kind": "folder", "path": p});
+    write_settings(
+        &dir,
+        &json!({"folder": nas, "language": "en", "profile": "p1", "profiles": [
+            {"id": "p1", "name": "Post", "folder": nas, "ask_targets": true,
+             "targets": [target(&nas), target(&local)]}
+        ]}),
+    );
+    let rig = start(dir).await;
+    rig.h.pages(1);
+    rig.h.button_after(Duration::ZERO);
+    let first = wait_for_pdfs(&nas, 1).await;
+    assert_eq!(first.len(), 1, "{}", rig.log());
+    let copies = wait_for_pdfs(&local, 1).await;
+    assert_eq!(copies.len(), 1, "{}", rig.log());
+    assert_eq!(first[0].file_name(), copies[0].file_name());
+    // the profile asks in the desktop app: here it says so once and saves where it says
+    let log = rig.log();
+    assert_eq!(
+        log.matches("profiles ask where to save after the scan")
+            .count(),
+        1,
+        "{log}"
+    );
+    // the NAS is gone: the other folder still takes the next scan, nothing goes to the
+    // fallback folder
+    std::fs::remove_dir_all(&nas).unwrap();
+    std::fs::write(&nas, b"a file, not a folder").unwrap();
+    rig.h.pages(1);
+    rig.h.button_after(Duration::ZERO);
+    let both = wait_for_pdfs(&local, 2).await;
+    assert_eq!(both.len(), 2, "{}", rig.log());
+    let (core, dir) = rig.stop().await;
+    assert!(files(&dir.join("unsaved"), "pdf").is_empty());
+    assert_eq!(core.held_pages(), 0);
+    let recent = core.recent();
+    assert_eq!(
+        recent[1].entry.copies.len(),
+        1,
+        "the first scan's copy is listed"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_stop_while_the_scanner_is_away_ends_at_once() {
     let dir = config("away");
     let rig = start(dir).await;

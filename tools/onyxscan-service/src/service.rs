@@ -57,6 +57,7 @@ async fn pause(stop: &mut watch::Receiver<bool>, d: Duration) -> bool {
 /// the button ends at once. Scans go through `hub`, which tells the API and MQTT.
 pub async fn run(hub: &Hub, mut stop: watch::Receiver<bool>, opts: &Options) {
     let core = hub.core();
+    note_asking(core);
     'connect: while !stopped(&stop) {
         let c = tokio::select! {
             c = core.connect() => c,
@@ -89,6 +90,23 @@ pub async fn run(hub: &Hub, mut stop: watch::Receiver<bool>, opts: &Options) {
     }
     core.log().info("service: stopping, closing the session");
     core.shutdown().await;
+}
+
+/// Logs once that profiles which ask where to save after the scan (a choice of the desktop
+/// app's windows) save to their own targets here: there is no window to ask in.
+fn note_asking(core: &Core) {
+    let asking = core
+        .settings()
+        .profiles
+        .iter()
+        .filter(|p| p.ask_targets && !p.automatic)
+        .count();
+    if asking > 0 {
+        core.log().info(format!(
+            "service: {asking} profiles ask where to save after the scan; without a window they \
+             save to their own targets"
+        ));
+    }
 }
 
 /// The Scan button was pressed: scan with the profile chosen on the panel and save at once (see
@@ -134,6 +152,8 @@ async fn save_fallback(
         folder_name(folder)
     ));
     let mut there = profile.clone();
+    // only the fallback folder: not the profile's other folders, not Paperless-ngx
+    there.targets.clear();
     there.folder = folder.to_path_buf();
     there.destination = Destination::Folder;
     core.log().protect_path(folder);

@@ -14,6 +14,18 @@ release notes, which the app also shows in its update note.
   status` prints it.
 - **Command line**: `onyxscan info` prints the model, the firmware and the page counters (never the
   serial number).
+- **Several targets per profile, chosen after the scan if you like**: a profile now saves to a
+  list of targets instead of one folder: any number of folders plus Paperless-ngx (say the NAS,
+  a folder on this PC and Paperless). Every target gets the same file under the same name; the
+  first folder is the main one (numbering, receipts list and contacts). If a target cannot be
+  reached, the others still save and Onyxscan names the one that failed; only when none took the
+  document do the pages stay, as before. The list of recently saved documents shows the copies
+  too, and JPEG files and split scans go everywhere as well. New profile option *Ask where to
+  save after the scan* (like ScanSnap Home's Quick Menu): the small and the main window then show
+  the targets as checkboxes, together with the extra folders you keep in the settings and
+  *Choose folder …*; Onyxscan remembers your last choice per profile. *Save right away* and the
+  headless service use the profile's targets without asking. Existing profiles keep saving
+  exactly where they did, and an older Onyxscan still finds the main folder.
 
 ## 0.1.1 – 2026-12-18
 
