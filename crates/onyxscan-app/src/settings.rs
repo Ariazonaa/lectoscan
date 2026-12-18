@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::i18n::{self, Lang};
-use crate::profiles::{ColorMode, Format, Profile, defaults_from};
+use crate::profiles::{ColorMode, Format, Profile, defaults_from, derive_uses};
 
 /// What happens when the Scan button on the panel is pressed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -299,6 +299,21 @@ impl Settings {
         empty
     }
 
+    /// Sets what each profile is for where that was never chosen (see [`derive_uses`]). When no
+    /// profile had it yet (settings of a version without the automatic profile, or the first
+    /// profiles), the automatic profile named `name` is added at the end of the list, once:
+    /// deleted later, it does not come back. Returns whether anything changed.
+    pub fn ensure_automatic(&mut self, name: &str) -> bool {
+        let first_time =
+            !self.profiles.is_empty() && self.profiles.iter().all(|p| p.use_for.is_none());
+        let mut changed = derive_uses(&mut self.profiles);
+        if first_time && !self.profiles.iter().any(|p| p.automatic) {
+            self.profiles.push(Profile::new_automatic(name));
+            changed = true;
+        }
+        changed
+    }
+
     /// Makes the profile `id` the active one and copies it into the scan values. `false` (and
     /// nothing changes) if there is no such profile.
     pub fn select(&mut self, id: &str) -> bool {
@@ -319,9 +334,12 @@ impl Settings {
     }
 
     /// Copies the scan values back into the active profile (after they were changed directly,
-    /// e.g. the switches beside the document). The format stays the profile's own.
+    /// e.g. the switches beside the document). The format stays the profile's own. The
+    /// automatic profile keeps the values it always scans with (see
+    /// [`Profile::fix_automatic`]), and so do the scan values.
     pub fn sync_active(&mut self) {
         let s = self.clone();
+        let mut fixed = None;
         if let Some(p) = self.profiles.iter_mut().find(|p| p.id == s.profile) {
             p.folder = s.folder;
             p.name_pattern = s.name_pattern;
@@ -332,6 +350,17 @@ impl Settings {
             p.drop_blank = s.drop_blank;
             p.auto_rotate = s.auto_rotate;
             p.crop = s.crop;
+            if p.automatic {
+                p.fix_automatic();
+                fixed = Some((p.dpi, p.color.is_colour(), p.duplex, p.crop, p.auto_rotate));
+            }
+        }
+        if let Some((dpi, color, duplex, crop, auto_rotate)) = fixed {
+            self.dpi = dpi;
+            self.color = color;
+            self.duplex = duplex;
+            self.crop = crop;
+            self.auto_rotate = auto_rotate;
         }
     }
 }
@@ -787,5 +816,73 @@ mod tests {
         assert!(Settings::load(&dir).color);
         assert!(Settings::load(&dir).drop_blank);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn older_settings_get_the_automatic_profile_last_and_uses_by_icon_once() {
+        let d = dir("automatic");
+        std::fs::write(
+            d.join("settings.json"),
+            r#"{"profile": "p1", "profiles": [
+                {"id": "p1", "name": "Briefe", "folder": "/post", "name_pattern": "Brief {nr}"},
+                {"id": "p2", "name": "Karten", "panel_icon": 2},
+                {"id": "p3", "name": "Bons", "panel_icon": 24},
+                {"id": "p4", "name": "Bilder", "panel_icon": 12}
+            ]}"#,
+        )
+        .unwrap();
+        let mut s = Settings::load(&d);
+        let before = s.clone();
+        assert!(s.ensure_automatic("Automatisch"));
+        assert_eq!(s.profiles.len(), 5);
+        let auto = &s.profiles[4];
+        assert!(auto.automatic);
+        assert_eq!(auto.name, "Automatisch");
+        use crate::profiles::UseFor::*;
+        let uses: Vec<_> = s.profiles.iter().map(|p| p.use_for).collect();
+        assert_eq!(
+            uses,
+            [
+                Some(Documents),
+                Some(Cards),
+                Some(Receipts),
+                Some(Photos),
+                Some(Nothing)
+            ]
+        );
+        // names, folders and patterns stay, the active one too
+        for (a, b) in s.profiles.iter().zip(&before.profiles) {
+            assert_eq!(
+                (&a.name, &a.folder, &a.name_pattern),
+                (&b.name, &b.folder, &b.name_pattern)
+            );
+        }
+        assert_eq!(s.profile, "p1");
+        // once: deleted, it does not come back
+        s.save(&d).unwrap();
+        let mut s = Settings::load(&d);
+        assert!(!s.ensure_automatic("Automatisch"));
+        s.profiles.pop();
+        assert!(!s.ensure_automatic("Automatisch"));
+        assert!(s.profiles.iter().all(|p| !p.automatic));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_automatic_profile_keeps_its_scan_values() {
+        let mut s = Settings::default();
+        s.ensure_profiles(NAMES);
+        s.ensure_automatic("Automatisch");
+        let auto = s.profiles.last().unwrap().id.clone();
+        assert!(s.select(&auto));
+        assert_eq!((s.dpi, s.color, s.duplex, s.crop), (300, true, true, true));
+        // the switches beside the document change only what the automatic profile does not fix
+        s.dpi = 600;
+        s.duplex = false;
+        s.crop = false;
+        s.ocr = false;
+        s.sync_active();
+        assert_eq!((s.dpi, s.duplex, s.crop), (300, true, true));
+        let p = s.active().unwrap();
+        assert_eq!((p.dpi, p.duplex, p.crop, p.ocr), (300, true, true, false));
     }
 }

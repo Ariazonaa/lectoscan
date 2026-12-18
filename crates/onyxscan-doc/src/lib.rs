@@ -7,6 +7,7 @@ pub mod crop;
 pub mod deskew;
 pub mod fields;
 mod glyphless;
+pub mod kind;
 pub mod ocr;
 pub mod orient;
 pub mod page;

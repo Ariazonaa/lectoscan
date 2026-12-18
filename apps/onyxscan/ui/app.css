@@ -125,6 +125,15 @@ select.input { padding: 0 12px; appearance: auto; }
 select.input option { background: #000; color: var(--text); }
 .muted { color: var(--muted); overflow-wrap: anywhere; }
 .push { margin-top: auto; display: flex; flex-direction: column; gap: 14px; }
+/* the automatic profile's documents: what each is, and the profile that saves it */
+.autodocs { display: flex; flex-direction: column; gap: 12px; flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+.autodoc { display: flex; flex-direction: column; gap: 6px; }
+.autodoc span { color: var(--muted); font-size: 13px; }
+/* the small window: kind and profile side by side, so several documents fit */
+.q .autodocs { gap: 8px; }
+.q .autodoc { flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; }
+.q .autodoc span { flex: 1 1 auto; min-width: 0; }
+.q .autodoc .input { flex: 0 0 52%; width: auto; min-height: 38px; font-size: 14px; border-radius: 12px; }
 .switches { display: flex; flex-direction: column; }
 .swrow { min-height: 52px; display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; }
 .sw { appearance: none; flex: none; width: 44px; height: 26px; margin: 0; border-radius: 13px; background: var(--field); position: relative; cursor: pointer; transition: background .15s ease; }

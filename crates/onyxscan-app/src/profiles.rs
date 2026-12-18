@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use onyxscan_doc::kind::Kind;
 use serde::{Deserialize, Serialize};
 
 use crate::settings::Settings;
@@ -120,6 +121,45 @@ pub enum Split {
     Pages,
 }
 
+/// What kind of document a profile is for, when the automatic profile chooses (see
+/// [`choose`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UseFor {
+    /// Letters, invoices, forms: everything that is none of the others.
+    Documents,
+    Receipts,
+    Cards,
+    Photos,
+    /// Not chosen automatically.
+    #[serde(rename = "none")]
+    Nothing,
+}
+
+impl UseFor {
+    /// What a profile is for by its panel icon (2 business card, 24 receipt, 12 photo, 7
+    /// document), for profiles of a version without this choice.
+    pub fn from_icon(icon: u16) -> UseFor {
+        match icon {
+            CARD_PANEL_ICON => UseFor::Cards,
+            RECEIPT_PANEL_ICON => UseFor::Receipts,
+            PHOTO_PANEL_ICON => UseFor::Photos,
+            DEFAULT_PANEL_ICON => UseFor::Documents,
+            _ => UseFor::Nothing,
+        }
+    }
+
+    /// The use for a kind of document.
+    pub fn of(kind: Kind) -> UseFor {
+        match kind {
+            Kind::Document => UseFor::Documents,
+            Kind::Receipt => UseFor::Receipts,
+            Kind::Card => UseFor::Cards,
+            Kind::Photo => UseFor::Photos,
+        }
+    }
+}
+
 /// The page count a profile splits after (with [`Split::Pages`]) when none was chosen.
 pub const DEFAULT_SPLIT_PAGES: u16 = 2;
 /// The highest page count the profile editor accepts.
@@ -188,6 +228,14 @@ pub struct Profile {
     /// Read each saved document as a business card and write its contact as a vCard
     /// (`.vcf`) next to it.
     pub card_vcard: bool,
+    /// The kind of document the automatic profile hands to this profile (see [`choose`]).
+    /// `None` in profiles of a version without the choice: [`derive_uses`] sets it once from
+    /// the panel icon.
+    pub use_for: Option<UseFor>,
+    /// The automatic profile: scans in colour at 300 dpi on both sides and saves each document
+    /// with the profile for its kind (see [`choose`]). Its own folder, name pattern and
+    /// processing are not used; its splitting tells where one document ends.
+    pub automatic: bool,
 }
 
 /// The panel icon of a profile that has none chosen: the document icon.
@@ -199,6 +247,12 @@ pub const MAX_PANEL_ICON: u16 = 30;
 pub const PANEL_ICONS: [u16; 5] = [7, 2, 12, 24, 15];
 /// The panel icon of the photo profile among the defaults.
 const PHOTO_PANEL_ICON: u16 = 12;
+/// The panel icons of business cards and receipts.
+const CARD_PANEL_ICON: u16 = 2;
+const RECEIPT_PANEL_ICON: u16 = 24;
+/// The resolution the automatic profile scans at: enough for text recognition on receipts and
+/// business cards, and for photos to look fine on a screen.
+pub const AUTOMATIC_DPI: u16 = 300;
 
 /// `icon` if it is a panel icon number (1 to [`MAX_PANEL_ICON`]), else the default.
 pub fn usable_panel_icon(icon: u16) -> u16 {
@@ -238,6 +292,8 @@ impl Default for Profile {
             split_pages: DEFAULT_SPLIT_PAGES,
             receipt_csv: false,
             card_vcard: false,
+            use_for: None,
+            automatic: false,
         }
     }
 }
@@ -310,6 +366,74 @@ impl Profile {
     pub fn sends_to_paperless(&self) -> bool {
         self.format == Format::Pdf && self.destination != Destination::Folder
     }
+
+    /// The automatic profile named `name` (see the field `automatic`), with a new id: separator
+    /// sheets end a document.
+    pub fn new_automatic(name: &str) -> Profile {
+        let mut p = Profile {
+            id: new_id(),
+            name: name.to_owned(),
+            automatic: true,
+            split: Split::Separator,
+            use_for: Some(UseFor::Nothing),
+            ..Profile::default()
+        };
+        p.fix_automatic();
+        p
+    }
+
+    /// Puts the values the automatic profile always scans with into it (nothing for another
+    /// profile): colour, [`AUTOMATIC_DPI`], both sides, PDF, cut to the paper (the size tells
+    /// business cards and receipts), turned upright. The documents' own profiles decide the
+    /// rest when they are saved.
+    pub fn fix_automatic(&mut self) {
+        if !self.automatic {
+            return;
+        }
+        self.dpi = AUTOMATIC_DPI;
+        self.color = ColorMode::Color;
+        self.duplex = true;
+        self.format = Format::Pdf;
+        self.crop = true;
+        self.auto_rotate = true;
+        self.use_for = Some(UseFor::Nothing);
+        if self.split == Split::Off {
+            self.split = Split::Separator;
+        }
+    }
+
+    /// What the profile is for: as chosen, else by its panel icon (see [`UseFor::from_icon`]);
+    /// the automatic profile is for nothing.
+    pub fn uses(&self) -> UseFor {
+        if self.automatic {
+            return UseFor::Nothing;
+        }
+        self.use_for
+            .unwrap_or_else(|| UseFor::from_icon(self.panel_icon))
+    }
+}
+
+/// Sets what each profile is for where that was never chosen (profiles of an older version), by
+/// its panel icon; the user's choices, names, folders and patterns stay. Returns whether
+/// anything changed.
+pub fn derive_uses(profiles: &mut [Profile]) -> bool {
+    let mut changed = false;
+    for p in profiles.iter_mut().filter(|p| p.use_for.is_none()) {
+        p.use_for = Some(p.uses());
+        changed = true;
+    }
+    changed
+}
+
+/// The profile the automatic profile saves a document of `kind` with: the first one for that
+/// kind; else the first one for documents; else the first profile that is not automatic.
+/// `None` only when every profile is automatic.
+pub fn choose(profiles: &[Profile], kind: Kind) -> Option<&Profile> {
+    let normal = || profiles.iter().filter(|p| !p.automatic);
+    let first_for = |u: UseFor| normal().find(|p| p.uses() == u);
+    first_for(UseFor::of(kind))
+        .or_else(|| first_for(UseFor::Documents))
+        .or_else(|| normal().next())
 }
 
 /// The first profiles for settings that have none yet: the four former quick choices, all with
@@ -542,5 +666,117 @@ mod tests {
             assert_eq!(usable_panel_icon(icon), DEFAULT_PANEL_ICON);
         }
         assert!(PANEL_ICONS.iter().all(|i| usable_panel_icon(*i) == *i));
+    }
+    #[test]
+    fn older_profiles_get_their_use_from_the_panel_icon_once() {
+        let mut list: Vec<Profile> = [7u16, 2, 24, 12, 15, 7]
+            .iter()
+            .map(|icon| Profile {
+                panel_icon: *icon,
+                ..Profile::default()
+            })
+            .collect();
+        list[5].use_for = Some(UseFor::Photos);
+        let before = list.clone();
+        assert!(derive_uses(&mut list));
+        let uses: Vec<UseFor> = list.iter().map(Profile::uses).collect();
+        use UseFor::*;
+        assert_eq!(
+            uses,
+            [Documents, Cards, Receipts, Photos, Nothing, Photos],
+            "a choice made stays"
+        );
+        for (a, b) in list.iter().zip(&before) {
+            assert_eq!(
+                (&a.name, &a.folder, &a.name_pattern),
+                (&b.name, &b.folder, &b.name_pattern)
+            );
+        }
+        // once: changing the icon later does not change the use
+        assert!(!derive_uses(&mut list));
+        list[1].panel_icon = 7;
+        assert_eq!(list[1].uses(), Cards);
+        // as stored
+        let p: Profile = serde_json::from_str(r#"{"id":"p1","use_for":"receipts"}"#).unwrap();
+        assert_eq!(p.use_for, Some(Receipts));
+        let p: Profile = serde_json::from_str(r#"{"id":"p1","use_for":"none"}"#).unwrap();
+        assert_eq!(p.use_for, Some(Nothing));
+        let p: Profile = serde_json::from_str(r#"{"id":"p1"}"#).unwrap();
+        assert_eq!((p.use_for, p.automatic), (None, false));
+        assert_eq!(
+            serde_json::to_value(Nothing).unwrap(),
+            serde_json::json!("none")
+        );
+    }
+
+    fn named(name: &str, use_for: UseFor) -> Profile {
+        Profile {
+            id: name.to_lowercase(),
+            name: name.into(),
+            use_for: Some(use_for),
+            ..Profile::default()
+        }
+    }
+
+    #[test]
+    fn each_kind_goes_to_the_first_profile_for_it_else_to_documents() {
+        let list = vec![
+            Profile::new_automatic("Automatisch"),
+            named("Grau", UseFor::Nothing),
+            named("Briefe", UseFor::Documents),
+            named("Quittungen", UseFor::Receipts),
+            named("Belege", UseFor::Receipts),
+            named("Karten", UseFor::Cards),
+        ];
+        let name = |k: Kind| choose(&list, k).unwrap().name.as_str();
+        assert_eq!(name(Kind::Document), "Briefe");
+        assert_eq!(name(Kind::Receipt), "Quittungen", "marked twice: the first");
+        assert_eq!(name(Kind::Card), "Karten");
+        assert_eq!(name(Kind::Photo), "Briefe", "none for photos: documents");
+        // nothing marked for documents: the first profile that is not automatic
+        let list = vec![
+            Profile::new_automatic("Automatisch"),
+            named("Grau", UseFor::Nothing),
+            named("Fotos", UseFor::Photos),
+        ];
+        assert_eq!(choose(&list, Kind::Document).unwrap().name, "Grau");
+        assert_eq!(choose(&list, Kind::Photo).unwrap().name, "Fotos");
+        assert!(choose(&list[..1], Kind::Document).is_none());
+    }
+
+    #[test]
+    fn the_automatic_profile_always_scans_colour_300_dpi_both_sides() {
+        let mut p = Profile::new_automatic("Automatisch");
+        assert!(p.automatic && !p.id.is_empty());
+        assert_eq!(p.split, Split::Separator);
+        p.dpi = 600;
+        p.color = ColorMode::Gray;
+        p.duplex = false;
+        p.format = Format::Jpeg;
+        p.crop = false;
+        p.split = Split::Off;
+        p.use_for = Some(UseFor::Receipts);
+        p.fix_automatic();
+        assert_eq!(
+            (p.dpi, p.color, p.duplex, p.format, p.crop),
+            (300, ColorMode::Color, true, Format::Pdf, true)
+        );
+        assert_eq!(
+            p.split,
+            Split::Separator,
+            "it needs a way to tell documents apart"
+        );
+        assert_eq!(p.uses(), UseFor::Nothing);
+        // its own splitting choice stays
+        p.split = Split::Sheet;
+        p.fix_automatic();
+        assert_eq!(p.split, Split::Sheet);
+        // other profiles stay as they are
+        let mut q = Profile {
+            dpi: 600,
+            ..Profile::default()
+        };
+        q.fix_automatic();
+        assert_eq!(q.dpi, 600);
     }
 }

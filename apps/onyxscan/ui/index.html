@@ -106,6 +106,8 @@
           <label class="swrow"><span data-i18n="file.drop_blank"></span><input class="sw" type="checkbox" id="dropBlank"></label>
           <label class="swrow"><span data-i18n="file.straighten"></span><input class="sw" type="checkbox" id="mainCrop"></label>
         </div>
+        <!-- the automatic profile: each document with what it was recognised as and its profile -->
+        <div class="autodocs" id="autoDocs" hidden></div>
         <div class="push">
           <div class="muted" id="summary" data-i18n="file.nothing"></div>
           <div class="err" id="saveError" hidden></div>
@@ -246,6 +248,7 @@
 <div class="overlay" id="profEdit" hidden>
   <div class="card dialog wide" role="dialog" aria-modal="true" aria-labelledby="peTitle">
     <h2 id="peTitle"></h2>
+    <div class="hint" id="peAutoHint" data-i18n="profiles.automatic_hint" hidden></div>
     <div class="pe">
       <div class="pecol">
         <label class="field">
@@ -269,6 +272,12 @@
             <input class="input num" type="number" id="peIconNr" min="1" max="30" step="1" inputmode="numeric" data-i18n-aria="profiles.icon_number" hidden>
           </div>
           <span class="hint" id="peIconHint" data-i18n="profiles.icon_hint" hidden></span>
+        </div>
+        <!-- which documents the automatic profile hands to this profile -->
+        <div class="field" id="peUseBox">
+          <span id="peUseLabel" data-i18n="profiles.use_for"></span>
+          <select class="input" id="peUse" aria-labelledby="peUseLabel"></select>
+          <span class="hint" data-i18n="profiles.use_hint"></span>
         </div>
         <!-- PDF only: PDF/A or a password (the password goes to the system's credential store) -->
         <div class="field" id="peProtectBox">

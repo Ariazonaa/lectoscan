@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use onyxscan_app::backup::{BackupInfo, ImportOutcome};
 use onyxscan_app::core::{
-    AppDirs, Connection, Core, ImportView, MissingOcrLanguage, PairOutcome, SavedParts,
+    AppDirs, AutoDoc, Connection, Core, ImportView, MissingOcrLanguage, PairOutcome, SavedParts,
     ScanProgress, ScanResult, connection_message, missing_ocr_languages, progress_message,
     save_order,
 };
@@ -146,6 +146,13 @@ struct QuickView {
     parts: Vec<usize>,
     /// Set when the scan's profile was deleted: saving uses the active one and says so.
     note: Option<String>,
+    /// The scan's profile is the automatic one: `docs` are its documents with the profile each
+    /// is saved with, `profiles` the ones to choose from instead (id, name).
+    automatic: bool,
+    docs: Vec<AutoDoc>,
+    profiles: Vec<(String, String)>,
+    /// Profiles chosen by hand for documents of the automatic profile: (first page, profile id).
+    choices: Vec<(u64, String)>,
     /// What saving did, when the button is set to save directly.
     saved: Option<SavedView>,
     /// Saving runs: closing the window then must not hand the pages to the main window.
@@ -168,7 +175,54 @@ impl QuickView {
             Destination::Folder
         };
         self.note = gone.then(|| tf("quick.profile_gone", &[("profile", &p.name)]));
+        self.automatic = p.automatic;
     }
+
+    /// The documents of the automatic profile `p` with the profiles chosen by hand, and the
+    /// profiles to choose from; nothing for another profile.
+    fn show_docs(&mut self, core: &Core, p: &Profile) {
+        self.docs = Vec::new();
+        self.profiles = Vec::new();
+        if !p.automatic {
+            return;
+        }
+        let ids: Vec<u64> = save_order(&self.result.pages, p.drop_blank)
+            .iter()
+            .map(|(id, _)| *id)
+            .collect();
+        let s = core.settings();
+        self.profiles = choosable(&s);
+        self.docs = with_choices(core.auto_docs(p, &ids), &self.choices, &self.profiles);
+    }
+}
+
+/// The profiles a document of the automatic profile can be saved with (id, name): all but the
+/// automatic ones.
+fn choosable(s: &Settings) -> Vec<(String, String)> {
+    s.profiles
+        .iter()
+        .filter(|p| !p.automatic)
+        .map(|p| (p.id.clone(), p.name.clone()))
+        .collect()
+}
+
+/// `docs` with the profiles chosen by hand (first page, profile id) that still exist.
+fn with_choices(
+    mut docs: Vec<AutoDoc>,
+    choices: &[(u64, String)],
+    profiles: &[(String, String)],
+) -> Vec<AutoDoc> {
+    for d in &mut docs {
+        let chosen = choices
+            .iter()
+            .find(|(first, _)| d.pages.first() == Some(first))
+            .and_then(|(_, id)| profiles.iter().find(|(p, _)| p == id));
+        if let Some((id, name)) = chosen {
+            d.profile = id.clone();
+            d.profile_name = name.clone();
+        }
+    }
+    docs
 }
 
 struct AppState {
@@ -449,12 +503,19 @@ async fn on_button(app: &AppHandle) {
                 destination: Destination::Folder,
                 parts: Vec::new(),
                 note: None,
+                automatic: false,
+                docs: Vec::new(),
+                profiles: Vec::new(),
+                choices: Vec::new(),
                 result,
                 saved,
                 saving: false,
             };
             view.show_profile(&profile, gone);
             view.parts = quick_parts(&core, &view.result, &profile);
+            if view.saved.is_none() {
+                view.show_docs(&core, &profile);
+            }
             // A second button scan while the small window is open: keep the earlier pages too.
             {
                 let st = app.state::<AppState>();
@@ -537,14 +598,23 @@ async fn save_pdf(
     order: Vec<(u64, u16)>,
     name: String,
     folder: Option<String>,
+    choices: Option<Vec<(u64, String)>>,
 ) -> Result<SaveOutcome, String> {
-    let saved = match folder.filter(|f| !f.trim().is_empty()) {
-        Some(f) => {
+    let automatic = st.core.settings().active().filter(|p| p.automatic).cloned();
+    let folder = folder.filter(|f| !f.trim().is_empty());
+    let saved = match (automatic, folder) {
+        // each document of the automatic profile goes where its own profile says
+        (Some(auto), _) => {
+            st.core
+                .save_auto(&order, auto, &choices.unwrap_or_default())
+                .await
+        }
+        (None, Some(f)) => {
             st.core
                 .save_parts_in(&order, Some(&name), std::path::Path::new(&f))
                 .await
         }
-        None => st.core.save_parts(&order, Some(&name)).await,
+        (None, None) => st.core.save_parts(&order, Some(&name)).await,
     }?;
     Ok(SaveOutcome {
         saved: SavedView::from(&saved),
@@ -558,6 +628,18 @@ async fn save_pdf(
 #[tauri::command]
 fn part_sizes(st: State<'_, AppState>, pages: Vec<u64>) -> Vec<usize> {
     st.core.part_sizes(&pages)
+}
+
+/// The documents of the main window's `pages` (in their order, without those left out) with
+/// the active profile when it is the automatic one, each with what it was recognised as and the
+/// profile it is saved with; empty for another profile.
+#[tauri::command]
+fn auto_docs(st: State<'_, AppState>, pages: Vec<u64>) -> Vec<AutoDoc> {
+    let s = st.core.settings();
+    match s.active().filter(|p| p.automatic) {
+        Some(auto) => st.core.auto_docs(auto, &pages),
+        None => Vec::new(),
+    }
 }
 
 /// The printable separator sheet (`docs/separator-sheet.pdf`, with the QR code
@@ -1076,8 +1158,22 @@ fn quick_get(st: State<'_, AppState>) -> Option<QuickView> {
         let (p, gone) = st.core.bound_profile(&q.result.profile);
         q.show_profile(&p, gone);
         q.parts = quick_parts(&st.core, &q.result, &p);
+        q.show_docs(&st.core, &p);
     }
     Some(q)
+}
+
+/// Chooses the profile `profile` for the small window's document of the automatic profile that
+/// starts with the page `first`; returns the window's view.
+#[tauri::command]
+fn quick_choose(st: State<'_, AppState>, first: u64, profile: String) -> Option<QuickView> {
+    {
+        let mut q = lock(&st.quick);
+        let view = q.as_mut()?;
+        view.choices.retain(|(f, _)| *f != first);
+        view.choices.push((first, profile));
+    }
+    quick_get(st)
 }
 
 /// What the small window's save did, and why with another profile than the scan's, if so.
@@ -1094,7 +1190,7 @@ struct QuickSaved {
 /// rest with the error.
 #[tauri::command]
 async fn quick_save(st: State<'_, AppState>, name: String) -> Result<QuickSaved, String> {
-    let (order, ids, profile, gone) = {
+    let (order, ids, profile, gone, choices) = {
         let mut q = lock(&st.quick);
         let Some(view) = q.as_mut() else {
             return Err(t("quick.nothing_to_save"));
@@ -1107,14 +1203,19 @@ async fn quick_save(st: State<'_, AppState>, name: String) -> Result<QuickSaved,
         let order = save_order(&view.result.pages, profile.drop_blank);
         // blank pages left out are discarded with the rest
         let ids: Vec<u64> = view.result.pages.iter().map(|p| p.id).collect();
-        (order, ids, profile, gone)
+        (order, ids, profile, gone, view.choices.clone())
     };
     if gone {
         st.core
             .log()
             .warn("small window: the scan's profile was deleted, saving with the active one");
     }
-    let saved = st.core.save_parts_as(&order, Some(&name), &profile).await;
+    let saved = if profile.automatic {
+        // each document with its own profile, or the one chosen for it
+        st.core.save_auto(&order, profile.clone(), &choices).await
+    } else {
+        st.core.save_parts_as(&order, Some(&name), &profile).await
+    };
     let mut q = lock(&st.quick);
     if let Some(view) = q.as_mut() {
         view.saving = false;
@@ -1879,6 +1980,7 @@ fn main() {
             scan,
             save_pdf,
             part_sizes,
+            auto_docs,
             separator_sheet,
             discard,
             suggested_name,
@@ -1906,6 +2008,7 @@ fn main() {
             diag_save,
             pick_folder,
             quick_get,
+            quick_choose,
             quick_save,
             quick_review,
             quick_discard,

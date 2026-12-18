@@ -79,6 +79,23 @@ First update: smarter file names, cleaner pages, smaller files, and Paperless-ng
   from a `secrets.json` only its owner can read or from the environment. With a systemd unit
   (`packaging/linux/onyxscan.service`) and a Dockerfile (`packaging/docker/Dockerfile`, with
   Tesseract); see "Without a PC" in the guide.
+- **Automatic profile**: a new profile "Automatic" (last in the list and on the panel) scans in
+  colour at 300 dpi on both sides and recognises each document by its paper: a business card by
+  its size (about 85 x 55 mm), a till receipt by its narrow, long shape or its words (total, VAT,
+  receipt number, till), a photo by being mostly picture with little text; everything else is a
+  document. Each document is then saved with the profile meant for its kind: its folder, file
+  name, format, destination, colour mode, cleaning, text recognition, reading of receipts and
+  business cards, and its own splitting (receipts one per sheet, for example). The automatic
+  profile's own splitting (at separator sheets) tells where one document ends. Each profile has a
+  new choice "Use for" (documents, receipts, business cards, photos or nothing); if several are
+  set for the same kind the first counts, and a kind without a profile goes to the documents
+  profile (else the first profile). Existing profiles get it once from their panel icon
+  (business card, receipt, photo, document); their names, folders and patterns stay. Profiles
+  imported from ScanSnap Home get it from their document type or name (Visitenkarten,
+  Quittungen, Fotoalbum …). The small window and the main window show what each document was
+  recognised as and with which profile it will be saved, with a list to pick another one before
+  saving; the log names only the kinds. The automatic profile can be renamed, moved or deleted
+  like any other; once deleted it does not come back.
 
 ## 0.1.0 – 2026-12-17
 

@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 use roxmltree::{Document, Node};
 use serde::Serialize;
 
-use crate::profiles::{ColorMode, DEFAULT_PANEL_ICON, Format, Profile, new_id, usable_panel_icon};
+use crate::profiles::{
+    ColorMode, DEFAULT_PANEL_ICON, Format, Profile, UseFor, new_id, usable_panel_icon,
+};
 
 /// One ScanSnap Home profile as an Onyxscan profile, with what could not be taken over as is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -270,11 +272,34 @@ fn convert(node: Node, home_folder: Option<&Path>) -> Imported {
             _ => String::new(),
         },
     };
+    p.use_for = Some(imported_use(&doc_type, &p.name, p.panel_icon));
     if doc_type == "card" || doc_type == "receipt" {
         notes.push(Note::CardOrReceipt { doc_type });
     }
 
     Imported { profile: p, notes }
+}
+
+/// What an imported profile is for (see [`UseFor`]): by ScanSnap Home's document type, else by
+/// a name that says it (Visitenkarten, Quittungen, Fotoalbum …), else by its panel icon.
+fn imported_use(doc_type: &str, name: &str, icon: u16) -> UseFor {
+    match doc_type {
+        "card" => return UseFor::Cards,
+        "receipt" => return UseFor::Receipts,
+        "photo" => return UseFor::Photos,
+        _ => {}
+    }
+    let name = name.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| name.contains(w));
+    if has(&["visitenkarte", "business card", "card"]) {
+        UseFor::Cards
+    } else if has(&["quittung", "beleg", "kassenbon", "receipt"]) {
+        UseFor::Receipts
+    } else if has(&["foto", "photo", "bilder"]) {
+        UseFor::Photos
+    } else {
+        UseFor::from_icon(icon)
+    }
 }
 
 /// The next resolution Onyxscan offers at or above `dpi` (never less sharp than in ScanSnap
@@ -848,6 +873,39 @@ mod tests {
     #[test]
     fn a_file_without_profiles_gives_an_empty_list() {
         assert!(parse(&file(&[], None), None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_use_comes_from_the_document_type_the_name_or_the_icon() {
+        let uses = |items: &[(&str, &str, u16)]| -> Vec<UseFor> {
+            items
+                .iter()
+                .map(|(t, n, i)| imported_use(t, n, *i))
+                .collect()
+        };
+        use UseFor::*;
+        assert_eq!(
+            uses(&[
+                ("card", "Scan", 7),
+                ("receipt", "Scan", 7),
+                ("photo", "Scan", 7),
+                ("", "Visitenkarten", 7),
+                ("document", "Quittungen", 7),
+                ("", "Belege 2026", 7),
+                ("", "Fotoalbum", 7),
+                ("", "Briefe", 2),
+                ("", "Briefe", 24),
+                ("", "Briefe", 12),
+                ("", "Briefe", 7),
+                ("", "Zeitschrift", 15),
+            ]),
+            [
+                Cards, Receipts, Photos, Cards, Receipts, Receipts, Photos, Cards, Receipts,
+                Photos, Documents, Nothing
+            ]
+        );
+        let i = one(&[("DocType", "card")], "", None);
+        assert_eq!(i.profile.use_for, Some(Cards));
     }
 
     #[test]

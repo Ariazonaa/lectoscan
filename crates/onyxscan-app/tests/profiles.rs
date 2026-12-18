@@ -81,7 +81,12 @@ fn a_new_core_starts_with_the_four_former_quick_choices() {
     let core = Core::new(AppDirs { base: dir.clone() });
     let s = core.settings();
     let names: Vec<&str> = s.profiles.iter().map(|p| p.name.as_str()).collect();
-    assert_eq!(names, ["Dokument", "Grau", "Foto", "Einseitig"]);
+    // and the automatic profile, last
+    assert_eq!(
+        names,
+        ["Dokument", "Grau", "Foto", "Einseitig", "Automatisch"]
+    );
+    assert!(s.profiles[4].automatic && s.profiles[..4].iter().all(|p| !p.automatic));
     assert_eq!(s.profile, s.profiles[0].id);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -92,7 +97,10 @@ fn the_first_profiles_are_named_in_the_chosen_language() {
     language_only(&dir, "en");
     let s = Core::new(AppDirs { base: dir.clone() }).settings();
     let names: Vec<&str> = s.profiles.iter().map(|p| p.name.as_str()).collect();
-    assert_eq!(names, ["Document", "Gray", "Photo", "One-sided"]);
+    assert_eq!(
+        names,
+        ["Document", "Gray", "Photo", "One-sided", "Automatic"]
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -154,7 +162,7 @@ fn choosing_editing_moving_and_deleting_profiles() {
         ..s.active().unwrap().clone()
     };
     let s = core.save_profile(new).unwrap();
-    assert_eq!(s.profiles.len(), 5);
+    assert_eq!(s.profiles.len(), 6);
     let added = s.profiles.last().unwrap();
     assert_eq!(added.name, "Quittungen");
     assert!(!added.id.is_empty() && !ids.contains(&added.id));
@@ -167,7 +175,7 @@ fn choosing_editing_moving_and_deleting_profiles() {
 
     // moving
     let s = core.move_profile(&added.id, true).unwrap();
-    assert_eq!(s.profiles[3].id, added.id);
+    assert_eq!(s.profiles[4].id, added.id);
     let s = core.move_profile(&s.profiles[0].id.clone(), true).unwrap();
     assert_eq!(s.profiles[0].id, ids[0], "the first stays first");
 
@@ -434,15 +442,17 @@ fn imported_profiles_replace_or_join_mine_with_new_ids() {
 
     // added after mine; the choice stays
     let s = core.apply_import(offered.clone(), false).unwrap();
-    assert_eq!(s.profiles.len(), 7);
+    assert_eq!(s.profiles.len(), 8);
     assert_eq!(s.profile, before.profile);
-    assert_eq!(s.profiles[4].name, "Briefe");
-    assert_ne!(s.profiles[4].id, offered[0].id, "new ids");
+    assert_eq!(s.profiles[5].name, "Briefe");
+    assert_ne!(s.profiles[5].id, offered[0].id, "new ids");
 
-    // replacing: only theirs, the first is active and its values are the scan values
+    // replacing: only theirs (and Onyxscan's automatic profile), the first is active and its
+    // values are the scan values
     let s = core.apply_import(offered.clone(), true).unwrap();
     let names: Vec<&str> = s.profiles.iter().map(|p| p.name.as_str()).collect();
-    assert_eq!(names, ["Briefe", "Bilder", "Belege"]);
+    assert_eq!(names[..3], ["Briefe", "Bilder", "Belege"]);
+    assert!(s.profiles.len() == 4 && s.profiles[3].automatic);
     assert_eq!(s.profile, s.profiles[0].id);
     assert_eq!(s.folder, PathBuf::from(r"C:\Ablage\Test"));
     assert_eq!(s.dpi, 300);

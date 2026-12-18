@@ -123,7 +123,8 @@ fn backups(dir: &std::path::Path) -> usize {
 async fn panel_ids_are_given_once_and_survive_reorder_rename_and_restart() {
     let (core, _h, dir) = setup("ids", OWN_HOST).await;
     let s = core.settings();
-    assert_eq!(s.profiles.len(), 4);
+    // the four former quick choices and the automatic profile
+    assert_eq!(s.profiles.len(), 5);
     assert_eq!(
         s.profiles[0].panel_id, OWN_PROF,
         "the first keeps the identity's"
@@ -250,8 +251,8 @@ async fn the_panel_shows_each_profiles_icon_and_a_new_icon_is_written() {
     let (core, h, dir) = setup("icons", OWN_HOST).await;
     core.connect().await;
     assert_eq!(core.sync_panel().await, PanelSync::Written);
-    // document, grey, photo, front side only
-    assert_eq!(panel_icons(&h), [7, 7, 12, 7]);
+    // document, grey, photo, front side only, automatic
+    assert_eq!(panel_icons(&h), [7, 7, 12, 7, 7]);
     core.connect().await;
     assert_eq!(core.sync_panel().await, PanelSync::InSync);
 
@@ -262,7 +263,7 @@ async fn the_panel_shows_each_profiles_icon_and_a_new_icon_is_written() {
     tokio::time::sleep(DELAY + Duration::from_millis(100)).await;
     assert_eq!(core.sync_panel().await, PanelSync::Written);
     assert_eq!(writes(&h), 2);
-    assert_eq!(panel_icons(&h), [7, 24, 12, 7]);
+    assert_eq!(panel_icons(&h), [7, 24, 12, 7, 7]);
     // the colour of the icons stays as Onyxscan always wrote it
     let own = h.list()["profiles"].clone();
     assert!(
@@ -316,7 +317,7 @@ async fn switched_off_only_the_single_profile_is_written() {
     let (core, h, dir) = setup("off", OWN_HOST).await;
     core.connect().await;
     assert_eq!(core.sync_panel().await, PanelSync::Written);
-    assert_eq!(panel(&h).len(), 4);
+    assert_eq!(panel(&h).len(), 5);
     let mut s = core.settings();
     s.panel_profiles = false;
     core.set_settings(s).unwrap();
@@ -390,7 +391,7 @@ async fn the_button_scan_takes_the_profile_chosen_on_the_panel() {
     assert_eq!(r.profile, first);
     assert_eq!(asked(&h), before);
     let log = std::fs::read_to_string(dir.join("logs").join("onyxscan.log")).unwrap();
-    assert!(log.contains("panel: scanning with the profile chosen on the panel (profile 3 of 4)"));
+    assert!(log.contains("panel: scanning with the profile chosen on the panel (profile 3 of 5)"));
     assert!(!log.contains(&photo.panel_id), "no IDs in the log");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -418,7 +419,7 @@ async fn an_unknown_or_unreadable_panel_choice_keeps_the_active_profile() {
     let log = std::fs::read_to_string(dir.join("logs").join("onyxscan.log")).unwrap();
     assert!(log.contains("the profile chosen on the panel is not one of Onyxscan's"));
     assert!(log.contains("asking for the chosen profile failed"));
-    assert!(log.contains("scanning with the active profile (profile 2 of 4)"));
+    assert!(log.contains("scanning with the active profile (profile 2 of 5)"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

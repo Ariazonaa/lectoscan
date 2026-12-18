@@ -53,6 +53,8 @@ const ui = {
   recentError: null,  // { id, text }: what went wrong in that row
   recentBusy: false,  // a rename or move runs
   recentFocus: false, // the edit box was just opened: focus it
+  autoDocs: { key: '', docs: [] }, // the automatic profile's documents (see auto_docs)
+  choices: {},        // profile chosen by hand per document of the automatic profile, by first page
 };
 
 // ---------- helpers ----------
@@ -76,6 +78,7 @@ function activeProfile() {
   return s && (s.profiles || []).find((p) => p.id === s.profile);
 }
 const isJpeg = () => { const p = activeProfile(); return !!p && p.format === 'jpeg'; };
+const isAutomatic = () => { const p = activeProfile(); return !!p && !!p.automatic; };
 
 // A profile's colour mode in words.
 function colorName(mode) {
@@ -87,6 +90,7 @@ function colorName(mode) {
 
 // The short line under a profile's name: colour and resolution, then what is special.
 function profileInfo(p) {
+  if (p.automatic) return T('profiles.info_automatic');
   const parts = [T('profiles.info', { color: colorName(p.color), dpi: p.dpi })];
   if (!p.duplex) parts.push(T('profiles.info_front'));
   if (p.format === 'jpeg') parts.push(T('profiles.info_jpeg'));
@@ -232,6 +236,48 @@ function refreshParts(gone) {
   }, () => {});
 }
 
+// Asks for the automatic profile's documents (what each is, which profile saves it), when that
+// may have changed.
+function refreshAutoDocs(gone) {
+  const p = activeProfile();
+  const ids = ui.pages.filter((q) => !gone.has(q.id)).map((q) => q.id);
+  const profiles = ((ui.settings && ui.settings.profiles) || []).map((q) => [q.id, q.name, q.use_for, q.automatic]);
+  const key = JSON.stringify([p && p.id, p && p.split, p && p.split_pages, ids, profiles, I18N.lang]);
+  if (key === ui.autoDocs.key) return;
+  ui.autoDocs = { key, docs: [] };
+  if (!ids.length || !p || !p.automatic) return;
+  invoke('auto_docs', { pages: ids }).then((docs) => {
+    if (ui.autoDocs.key !== key) return;
+    ui.autoDocs.docs = docs;
+    render();
+  }, () => {});
+}
+
+// One row per document of the automatic profile: what it was recognised as, and the profile it
+// is saved with (a choice).
+function renderAutoDocs(box, docs, profiles, chosen, choose) {
+  box.replaceChildren();
+  docs.forEach((d, i) => {
+    const row = document.createElement('label');
+    row.className = 'autodoc';
+    const text = document.createElement('span');
+    text.textContent = T('auto.recognised', { n: i + 1, kind: d.kind_name, pages: plural(d.pages.length) });
+    const sel = document.createElement('select');
+    sel.className = 'input';
+    for (const [id, name] of profiles) {
+      const o = document.createElement('option');
+      o.value = id;
+      o.textContent = name;
+      sel.append(o);
+    }
+    sel.value = chosen(d) || d.profile;
+    sel.onchange = () => choose(d, sel.value);
+    row.append(text, sel);
+    box.append(row);
+  });
+  box.hidden = !docs.length;
+}
+
 function renderStrip(gone) {
   const strip = $('strip');
   strip.replaceChildren();
@@ -297,6 +343,7 @@ function render() {
   const gone = goneSet();
   const kept = ui.pages.length - gone.size;
   refreshParts(gone);
+  refreshAutoDocs(gone);
 
   for (const v of ['viewMain', 'viewSettings', 'viewSetup', 'viewRecent']) $(v).hidden = true;
   $({ main: 'viewMain', settings: 'viewSettings', setup: 'viewSetup', recent: 'viewRecent' }[ui.view]).hidden = false;
@@ -391,16 +438,25 @@ function render() {
   scanBtn.disabled = scanning || c.state === 'not_paired';
 
   renderFolders();
+  // the automatic profile: each document goes where its own profile says, named by its pattern
+  const auto = isAutomatic();
+  for (const id of ['name', 'folder', 'ocrMain', 'mainCrop']) $(id).closest('label').hidden = auto;
+  const profiles = ((ui.settings && ui.settings.profiles) || []).filter((q) => !q.automatic).map((q) => [q.id, q.name]);
+  if (auto && has && document.activeElement?.closest('#autoDocs') == null) {
+    renderAutoDocs($('autoDocs'), ui.autoDocs.docs, profiles, (d) => ui.choices[d.pages[0]],
+      (d, id) => { ui.choices[d.pages[0]] = id; });
+  }
+  $('autoDocs').hidden = !auto || !has || !ui.autoDocs.docs.length;
   $('mainCrop').checked = !!(ui.settings && ui.settings.crop);
   const sizes = ui.parts.sizes;
   $('summary').textContent = !has ? T('file.nothing')
     : sizes.length > 1 ? T('file.documents', { n: sizes.length, sizes: sizes.join(', ') })
     : gone.size ? T('file.blank_dropped', { pages: plural(kept), n: gone.size }) : plural(kept);
   $('dropBlank').checked = !!(ui.settings && ui.settings.drop_blank);
-  $('saveBtn').disabled = !kept || scanning || ui.saving || !$('name').value.trim();
+  $('saveBtn').disabled = !kept || scanning || ui.saving || (!auto && !$('name').value.trim());
   const jpeg = isJpeg();
   $('saveBtn').textContent = ui.savingLong ? (ui.settings.ocr && !jpeg ? T('file.reading_text') : T('file.saving'))
-    : jpeg ? T('file.save_jpeg') : T('file.save');
+    : auto ? T('quick.save') : jpeg ? T('file.save_jpeg') : T('file.save');
   $('ocrMain').checked = !!(ui.settings && ui.settings.ocr) && !jpeg;
   $('ocrMain').disabled = ui.saving || jpeg;
 }
@@ -493,7 +549,8 @@ async function save() {
   const name = $('name').value.trim();
   const gone = goneSet();
   const kept = ui.pages.filter((p) => !gone.has(p.id));
-  if (!kept.length || !name || ui.saving) return;
+  // the automatic profile names each document by its own profile's pattern
+  if (!kept.length || (!name && !isAutomatic()) || ui.saving) return;
   ui.saving = true;
   $('saveError').hidden = true;
   render();
@@ -504,6 +561,7 @@ async function save() {
       order: kept.map((p) => [p.id, rot(p.rot)]),
       name,
       folder: targetFolder(),
+      choices: Object.entries(ui.choices).map(([first, id]) => [Number(first), id]),
     });
     if (r.error) {
       // a split scan: the documents before the failed one are saved, the rest stays here
@@ -516,7 +574,7 @@ async function save() {
     }
     const saved = r.saved;
     await invoke('discard', { ids: ui.pages.map((p) => p.id).concat(ui.dropped) });
-    ui.pages = []; ui.dropped = []; ui.undo = []; ui.banner = '';
+    ui.pages = []; ui.dropped = []; ui.undo = []; ui.banner = ''; ui.choices = {};
     ui.saved = saved;
     ui.savedFolder = targetFolder();
     ui.folder = '';
@@ -712,6 +770,11 @@ function renderProfileList() {
     }
     row.querySelector('small').textContent = profileInfo(p) + '  \u2014  ' + p.folder;
     row.querySelector('small').title = p.folder;
+    // the automatic profile saves into its documents' profiles' folders
+    if (p.automatic) {
+      row.querySelector('small').textContent = profileInfo(p);
+      row.querySelector('small').title = '';
+    }
     const button = (text, cls, label, onclick, disabled) => {
       const b = document.createElement('button');
       b.type = 'button';
@@ -760,6 +823,22 @@ const MAX_PANEL_ICON = 30;
 /** The most pages per document a profile splits after (as `MAX_SPLIT_PAGES` in Rust). */
 const MAX_SPLIT_PAGES = 999;
 const PHOTO_PANEL_ICON = 12;
+
+/** What a profile can be for when the automatic profile chooses. */
+function uses() {
+  return [
+    ['documents', T('profiles.use.documents')],
+    ['receipts', T('profiles.use.receipts')],
+    ['cards', T('profiles.use.cards')],
+    ['photos', T('profiles.use.photos')],
+    ['none', T('profiles.use.none')],
+  ];
+}
+/** What a profile is for: as chosen, else (as `Profile::uses`) by its panel icon. */
+function useOf(p) {
+  if (p.use_for) return p.use_for;
+  return { 7: 'documents', 2: 'cards', 24: 'receipts', 12: 'photos' }[p.panel_icon] || 'none';
+}
 
 /** Whether a profile cleans the background: as chosen, else (as `Profile::cleans_background`)
  * on for documents, off for JPEG files and the photo icon. */
@@ -810,6 +889,15 @@ function openEditor(p) {
     if (p.split === 'pages') $('peSplitPages').focus();
   };
   $('peSplitPages').value = String(Number.isInteger(p.split_pages) && p.split_pages > 0 ? p.split_pages : 2);
+  p.use_for = useOf(p);
+  $('peUse').replaceChildren(...uses().map(([v, text]) => {
+    const o = document.createElement('option');
+    o.value = v;
+    o.textContent = text;
+    return o;
+  }));
+  $('peUse').value = p.use_for;
+  $('peUse').onchange = () => { p.use_for = $('peUse').value; };
   $('peReceipt').checked = !!p.receipt_csv;
   $('peCard').checked = !!p.card_vcard;
   $('peReceipt').onchange = renderEditor;
@@ -923,6 +1011,18 @@ function renderEditor() {
   $('peSplitHint').hidden = !splitHint;
   $('peSplitPrint').hidden = p.split !== 'separator';
   $('peExtractHint').hidden = !($('peReceipt').checked || $('peCard').checked);
+  // the automatic profile scans colour at 300 dpi on both sides; the documents' own profiles
+  // decide everything else
+  const auto = !!p.automatic;
+  $('peAutoHint').hidden = !auto;
+  const own = [$('peFolder').closest('.field'), $('pePattern').closest('label'), $('peDpi').closest('.field'),
+    $('peColor').closest('.field'), $('peSides').closest('.field'), $('peFormat').closest('.field'),
+    $('peUseBox'), $('peCrop').closest('label'), $('peClean').closest('label'), $('peRotate').closest('label'),
+    $('peOcrRow'), $('peReceipt').closest('.pechecks')];
+  for (const el of own) el.hidden = auto;
+  if (auto) {
+    for (const id of ['peProtectBox', 'pePwBox', 'peDestBox', 'pePaperless', 'peOcrHint', 'peExtractHint']) $(id).hidden = true;
+  }
 }
 
 // "Test connection": GET /api/ with the token typed now, or the stored one
@@ -1018,6 +1118,7 @@ async function saveEditor() {
     split_pages: splitPages,
     receipt_csv: $('peReceipt').checked,
     card_vcard: $('peCard').checked,
+    use_for: p.use_for,
     paperless_url: $('pePlUrl').value.trim(),
     paperless_correspondent: $('pePlCorr').value.trim(),
     paperless_document_type: $('pePlType').value.trim(),
@@ -1709,7 +1810,9 @@ function wire() {
   // profiles
   $('profileNew').onclick = () => {
     const a = activeProfile() || {};
-    openEditor({ ...a, id: '', panel_icon: DEFAULT_PANEL_ICON, name: T('profiles.copy_name', { name: a.name || '' }).trim() });
+    // a copy of the automatic profile is an ordinary one
+    openEditor({ ...a, id: '', panel_icon: DEFAULT_PANEL_ICON, name: T('profiles.copy_name', { name: a.name || '' }).trim(),
+      automatic: false, use_for: a.automatic ? 'none' : a.use_for });
   };
   $('peFolderBtn').onclick = async () => {
     const f = await invoke('pick_folder');

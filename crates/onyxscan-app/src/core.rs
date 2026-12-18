@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use onyxscan_doc::fields::{DocType, Fields};
+use onyxscan_doc::kind::{Kind as DocKind, Look};
 use onyxscan_doc::tone::Tone;
 use onyxscan_doc::{PdfDate, PdfMeta, PdfPage, Protection, TextLine, write_pdf_with};
 use onyxscan_net::{
@@ -32,7 +33,8 @@ use crate::messages::net_error;
 use crate::panel;
 use crate::paperless;
 use crate::profiles::{
-    Destination, Format, MAX_PANEL_ICON, MAX_SPLIT_PAGES, PdfProtection, Profile, Split, new_id,
+    AUTOMATIC_DPI, Destination, Format, MAX_PANEL_ICON, MAX_SPLIT_PAGES, PdfProtection, Profile,
+    Split, UseFor, choose, derive_uses, new_id,
 };
 use crate::scansnap_profiles::{self, ImportError, Imported, Note};
 use crate::secrets::{Kind, SecretStore, SystemStore};
@@ -214,6 +216,19 @@ struct StoredPage {
     part: u64,
     /// The name a separator code gave that document.
     part_name: Option<Arc<str>>,
+    /// What the document is when it starts with this page (automatic profile only).
+    kind: Option<DocKind>,
+    /// The page as scanned and how it was prepared (automatic profile only): saved with
+    /// another profile's processing, it is prepared again from this.
+    raw: Option<Raw>,
+}
+
+/// A page as the scanner sent it, kept so it can be prepared again another way.
+#[derive(Clone)]
+struct Raw {
+    jpeg: Arc<[u8]>,
+    /// How the page was prepared from it.
+    made_with: onyxscan_doc::page::Options,
 }
 
 /// A prepared page for [`Core::store`].
@@ -229,6 +244,8 @@ struct StoredScan {
     /// Its document between separator sheets, numbered in the scan (see [`Mark::Doc`]).
     part: u32,
     part_name: Option<Arc<str>>,
+    kind: Option<DocKind>,
+    raw: Option<Raw>,
 }
 
 /// Resets the scan flag when a scan ends, also when its future is dropped.
@@ -304,6 +321,43 @@ pub struct SavedParts {
     /// Why the next document could not be saved, in the user's language, saying how many were;
     /// that one and the rest stay unsaved, so saving them can be tried again.
     pub error: Option<String>,
+}
+
+/// A document of a scan with the automatic profile: what it was recognised as and the profile
+/// it is saved with (see [`Core::auto_docs`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AutoDoc {
+    /// Its pages, in order.
+    pub pages: Vec<u64>,
+    /// What it is: `document`, `receipt`, `card` or `photo`.
+    pub kind: &'static str,
+    /// That in the user's language.
+    pub kind_name: String,
+    /// The id of the profile it is saved with (see [`crate::profiles::choose`]); empty when
+    /// there is none.
+    pub profile: String,
+    /// That profile's name.
+    pub profile_name: String,
+}
+
+/// The key of a kind of document, as [`AutoDoc::kind`] gives it.
+pub fn kind_key(kind: DocKind) -> &'static str {
+    match kind {
+        DocKind::Document => "document",
+        DocKind::Receipt => "receipt",
+        DocKind::Card => "card",
+        DocKind::Photo => "photo",
+    }
+}
+
+/// A kind of document in the user's language.
+pub fn kind_name(kind: DocKind) -> String {
+    match kind {
+        DocKind::Document => t("auto.kind.document"),
+        DocKind::Receipt => t("auto.kind.receipt"),
+        DocKind::Card => t("auto.kind.card"),
+        DocKind::Photo => t("auto.kind.photo"),
+    }
 }
 
 /// What saving did.
@@ -411,6 +465,9 @@ struct Target {
     /// Read the document as a receipt into the receipts list, as a business card into a vCard.
     receipt_csv: bool,
     card_vcard: bool,
+    /// How the pages are prepared, when a page scanned for the automatic profile is saved with
+    /// this profile (see [`prep_of`]); `None`: as they are.
+    prep: Option<onyxscan_doc::page::Options>,
 }
 
 impl Target {
@@ -453,6 +510,16 @@ impl Target {
             split_pages: p.pages_per_part(),
             receipt_csv: p.receipt_csv,
             card_vcard: p.card_vcard,
+            prep: None,
+        }
+    }
+
+    /// [`Target::of`] for a document the automatic profile hands to `p`: its pages are prepared
+    /// as `p` would have done.
+    fn chosen(p: &Profile) -> Target {
+        Target {
+            prep: Some(prep_of(p, AUTOMATIC_DPI)),
+            ..Target::of(p)
         }
     }
 
@@ -519,13 +586,12 @@ impl Core {
 
     fn build(dirs: AppDirs, fixed: Option<Endpoint>) -> Core {
         let mut settings = Settings::load(&dirs.base);
-        if settings.ensure_profiles(
-            default_names(settings.language.resolve())
-                .each_ref()
-                .map(String::as_str),
-        ) && dirs.base.join("settings.json").is_file()
-        {
-            // an update from a version without profiles: keep the ids from now on
+        let lang = settings.language.resolve();
+        let fresh = settings.ensure_profiles(default_names(lang).each_ref().map(String::as_str));
+        let automatic = settings.ensure_automatic(&i18n::text(lang, "profile.automatic"));
+        if (fresh || automatic) && dirs.base.join("settings.json").is_file() {
+            // an update from a version without profiles (or without the automatic profile):
+            // keep the ids from now on
             let _ = settings.save(&dirs.base);
         }
         if let Ok(id) = Identity::load(dirs.identity())
@@ -664,6 +730,10 @@ impl Core {
     /// When this changes what the panel should show, the panel is written soon (see
     /// [`sync_panel`](Self::sync_panel)).
     fn store_settings(&self, mut s: Settings) -> Result<Settings, String> {
+        for p in &mut s.profiles {
+            p.fix_automatic();
+        }
+        derive_uses(&mut s.profiles);
         check_settings(&s)?;
         let old = self.settings();
         for p in s.profiles.iter_mut().filter(|p| p.panel_id.is_empty()) {
@@ -747,6 +817,7 @@ impl Core {
         if p.name.is_empty() {
             return Err(t("profiles.name_missing"));
         }
+        p.fix_automatic();
         if !(1..=MAX_PANEL_ICON).contains(&p.panel_icon) {
             return Err(tf(
                 "profiles.icon_range",
@@ -834,6 +905,10 @@ impl Core {
             s.profiles.retain(|p| p.id != id);
             if s.profiles.len() == before {
                 return Err(t("profiles.gone"));
+            }
+            if s.profiles.iter().all(|p| p.automatic) {
+                // the automatic profile saves with the others: one of them stays
+                return Err(t("profiles.last_normal"));
             }
             if s.active().is_none() {
                 let first = s.profiles[0].id.clone();
@@ -1026,8 +1101,12 @@ impl Core {
             .collect();
         self.change(|s| {
             if replace {
+                // the automatic profile is Onyxscan's own: it stays, last
                 let first = list[0].id.clone();
+                let automatic: Vec<Profile> =
+                    s.profiles.iter().filter(|p| p.automatic).cloned().collect();
                 s.profiles = list;
+                s.profiles.extend(automatic);
                 s.select(&first);
             } else {
                 s.profiles.extend(list);
@@ -1307,11 +1386,21 @@ impl Core {
             s.color_mode().log_name(),
             if s.duplex { "both sides" } else { "front only" },
         ));
+        // the automatic profile scans colour at 300 dpi on both sides, whatever the switches say
+        let automatic = s.active().is_some_and(|p| p.automatic);
         // the scanner sends colour either way; grey is made in `prepare`
-        let settings = ScanSettings {
-            color: s.color,
-            dpi: s.dpi,
-            duplex: s.duplex,
+        let settings = if automatic {
+            ScanSettings {
+                color: true,
+                dpi: AUTOMATIC_DPI,
+                duplex: true,
+            }
+        } else {
+            ScanSettings {
+                color: s.color,
+                dpi: s.dpi,
+                duplex: s.duplex,
+            }
         };
         progress(ScanProgress::Scanning);
         // each page is prepared as soon as its sheet is read, while the scanner feeds the next
@@ -1323,17 +1412,20 @@ impl Core {
             || s.profiles.iter().any(|p| uses_doc_parts(&p.name_pattern));
         let prep = Prep {
             dpi: settings.dpi,
-            crop: s.crop,
+            // the automatic profile tells business cards and receipts by the paper's size
+            crop: s.crop || automatic,
             // the crop switch of the main window counts; photos are never turned by text lines
-            straighten_text: s.crop && s.active().is_none_or(Profile::is_document),
+            straighten_text: (s.crop || automatic) && s.active().is_none_or(Profile::is_document),
             mode: s.color_mode().doc_mode(),
             clean: s.active().is_none_or(Profile::cleans_background),
             orient: s.auto_rotate,
-            // any profile may save these pages (the main window can switch)
-            doc_text,
+            // any profile may save these pages (the main window can switch); the automatic
+            // profile looks for a till receipt's words on every page
+            doc_text: doc_text || automatic,
             // each page may start a document of its own
-            every_text: doc_text && splits != Split::Off,
+            every_text: (doc_text && splits != Split::Off) || automatic,
             separators: splits == Split::Separator,
+            automatic,
             today: (today.year(), today.month().into(), today.day()),
         };
         let (tx, rx) = std::sync::mpsc::channel::<(usize, Page)>();
@@ -1426,10 +1518,34 @@ impl Core {
                     ccitt: p.ccitt,
                     part: nr,
                     part_name: name.map(Arc::from),
+                    kind: p.kind,
+                    raw: p.raw.map(|jpeg| Raw {
+                        jpeg: jpeg.into(),
+                        made_with: prep.page_options(),
+                    }),
                 }),
             })
             .collect();
         let pages = self.store(pages, settings.dpi);
+        if automatic && let Some(auto) = s.active() {
+            // the kinds only: the profiles' names are the user's own
+            let ids: Vec<u64> = save_order(&pages, auto.drop_blank)
+                .iter()
+                .map(|(id, _)| *id)
+                .collect();
+            let kinds: Vec<&str> = self
+                .auto_docs_in(&s, auto, &ids)
+                .iter()
+                .map(|(_, kind, _)| kind.name())
+                .collect();
+            if !kinds.is_empty() {
+                self.log.info(format!(
+                    "automatic profile: {} documents recognised: {}",
+                    kinds.len(),
+                    kinds.join(", ")
+                ));
+            }
+        }
         if !(pages.is_empty() && error.is_some()) {
             // a scan that brought nothing has its line above already
             self.log.info(scan_summary(&pages));
@@ -1459,6 +1575,8 @@ impl Core {
                     ccitt,
                     part,
                     part_name,
+                    kind,
+                    raw,
                 } = kept;
                 current = match part {
                     0 => current,
@@ -1492,6 +1610,8 @@ impl Core {
                         sheet: (scan, p.sheet),
                         part: current,
                         part_name,
+                        kind,
+                        raw,
                     },
                 );
                 info
@@ -1612,12 +1732,83 @@ impl Core {
     /// How many pages each document has that saving `pages` (in this order) with the active
     /// profile makes; one entry when it does not split. Pages no longer held are left out.
     pub fn part_sizes(&self, pages: &[u64]) -> Vec<usize> {
-        self.sizes_with(&Target::active(&self.settings()), pages)
+        let s = self.settings();
+        match s.active().filter(|p| p.automatic) {
+            Some(auto) => self.auto_sizes(&s, auto, pages),
+            None => self.sizes_with(&Target::active(&s), pages),
+        }
     }
 
-    /// Like [`part_sizes`](Self::part_sizes) with the profile `p`.
+    /// Like [`part_sizes`](Self::part_sizes) with the profile `p`. For the automatic profile:
+    /// its documents (see [`auto_docs`](Self::auto_docs)).
     pub fn part_sizes_for(&self, p: &Profile, pages: &[u64]) -> Vec<usize> {
+        if p.automatic {
+            return self.auto_sizes(&self.settings(), p, pages);
+        }
         self.sizes_with(&Target::of(p), pages)
+    }
+
+    fn auto_sizes(&self, s: &Settings, auto: &Profile, pages: &[u64]) -> Vec<usize> {
+        self.auto_docs_in(s, auto, pages)
+            .iter()
+            .map(|(pages, _, _)| pages.len())
+            .collect()
+    }
+
+    /// The documents the held `pages` (in this order) become with the automatic profile `auto`:
+    /// split as it says (at separator sheets, unless chosen otherwise), each with what its first
+    /// page was recognised as (a document when it was not scanned with the automatic profile)
+    /// and the profile it is saved with (see [`crate::profiles::choose`]). Pages no longer held
+    /// are left out.
+    pub fn auto_docs(&self, auto: &Profile, pages: &[u64]) -> Vec<AutoDoc> {
+        self.auto_docs_in(&self.settings(), auto, pages)
+            .into_iter()
+            .map(|(pages, kind, profile)| AutoDoc {
+                pages,
+                kind: kind_key(kind),
+                kind_name: kind_name(kind),
+                profile: profile.as_ref().map(|p| p.id.clone()).unwrap_or_default(),
+                profile_name: profile.map(|p| p.name).unwrap_or_default(),
+            })
+            .collect()
+    }
+
+    /// [`auto_docs`](Self::auto_docs) with the settings `s`: the pages, kind and profile of each
+    /// document.
+    fn auto_docs_in(
+        &self,
+        s: &Settings,
+        auto: &Profile,
+        pages: &[u64],
+    ) -> Vec<(Vec<u64>, DocKind, Option<Profile>)> {
+        let (held, kinds): (Vec<(u64, u16)>, BTreeMap<u64, DocKind>) = {
+            let map = self.pages.lock().unwrap_or_else(|p| p.into_inner());
+            let held = pages
+                .iter()
+                .filter(|id| map.contains_key(id))
+                .map(|id| (*id, 0))
+                .collect();
+            let kinds = pages
+                .iter()
+                .filter_map(|id| Some((*id, map.get(id)?.kind?)))
+                .collect();
+            (held, kinds)
+        };
+        let Ok(pieces) = self.pieces(&held) else {
+            return Vec::new();
+        };
+        split::parts(&pieces, auto.splits(), auto.pages_per_part())
+            .into_iter()
+            .map(|part| {
+                let ids: Vec<u64> = part.pages.iter().map(|(id, _)| *id).collect();
+                // blank pages have no kind: the first page that has one tells
+                let kind = ids
+                    .iter()
+                    .find_map(|id| kinds.get(id).copied())
+                    .unwrap_or(DocKind::Document);
+                (ids, kind, choose(&s.profiles, kind).cloned())
+            })
+            .collect()
     }
 
     fn sizes_with(&self, target: &Target, pages: &[u64]) -> Vec<usize> {
@@ -1703,6 +1894,9 @@ impl Core {
         order: &[(u64, u16)],
         name: Option<&str>,
     ) -> Result<SavedParts, String> {
+        if let Some(auto) = self.settings().active().filter(|p| p.automatic).cloned() {
+            return self.save_auto(order, auto, &[]).await;
+        }
         let target = Target::active(&self.settings());
         let folder = target.folder.clone();
         self.save_parts_into(order, name, &folder, target).await
@@ -1715,6 +1909,10 @@ impl Core {
         name: Option<&str>,
         folder: &Path,
     ) -> Result<SavedParts, String> {
+        if let Some(auto) = self.settings().active().filter(|p| p.automatic).cloned() {
+            // each document goes to its own profile's folder
+            return self.save_auto(order, auto, &[]).await;
+        }
         self.save_parts_into(order, name, folder, Target::active(&self.settings()))
             .await
     }
@@ -1733,8 +1931,98 @@ impl Core {
         name: Option<&str>,
         p: &Profile,
     ) -> Result<SavedParts, String> {
+        if p.automatic {
+            return self.save_auto(order, p.clone(), &[]).await;
+        }
         self.save_parts_into(order, name, &p.folder, Target::of(p))
             .await
+    }
+
+    /// Saves the pages of `order` (id, turn) with the automatic profile `auto`: each of its
+    /// documents (see [`auto_docs`](Self::auto_docs)) with the profile for its kind, or the one
+    /// `choices` names for it (by the id of its first page; a profile that no longer exists, or
+    /// the automatic one, counts as no choice). Each document is saved as that profile saves
+    /// (see [`save_parts_as`](Self::save_parts_as)): its folder, names, format and destination,
+    /// its own splitting, and its pages prepared as it would have prepared them (cut, cleaned,
+    /// its colour mode). Resolution and sides are the scan's.
+    ///
+    /// The documents are saved one after the other; when one fails, those before it stay saved
+    /// and [`SavedParts::error`] says why, the pages from it on stay held. When the first fails,
+    /// nothing was saved and it is an error.
+    pub async fn save_auto(
+        &self,
+        order: &[(u64, u16)],
+        auto: Profile,
+        choices: &[(u64, String)],
+    ) -> Result<SavedParts, String> {
+        let s = self.settings();
+        let ids: Vec<u64> = order.iter().map(|(id, _)| *id).collect();
+        let docs = self.auto_docs_in(&s, &auto, &ids);
+        if docs.is_empty() {
+            return Err(t("error.page_gone"));
+        }
+        let turn: BTreeMap<u64, u16> = order.iter().copied().collect();
+        let mut plan: Vec<(Vec<(u64, u16)>, Profile)> = Vec::new();
+        let mut switched = 0;
+        for (pages, _, found) in &docs {
+            let chosen = choices
+                .iter()
+                .find(|(first, _)| pages.first() == Some(first))
+                .and_then(|(_, id)| s.profiles.iter().find(|p| p.id == *id && !p.automatic));
+            if chosen.is_some_and(|c| found.as_ref().is_none_or(|f| f.id != c.id)) {
+                switched += 1;
+            }
+            let Some(p) = chosen.or(found.as_ref()) else {
+                return Err(t("profiles.last_normal"));
+            };
+            let part = pages
+                .iter()
+                .map(|id| (*id, turn.get(id).copied().unwrap_or(0)))
+                .collect();
+            plan.push((part, p.clone()));
+        }
+        let kinds: Vec<&str> = docs.iter().map(|(_, kind, _)| kind.name()).collect();
+        self.log.info(format!(
+            "automatic profile: saving {} documents: {}{}",
+            docs.len(),
+            kinds.join(", "),
+            if switched > 0 {
+                format!(" ({switched} with another profile, chosen by hand)")
+            } else {
+                String::new()
+            }
+        ));
+        let mut out = SavedParts::default();
+        for (i, (pages, p)) in plan.iter().enumerate() {
+            let result = self
+                .save_parts_into(pages, None, &p.folder, Target::chosen(p))
+                .await;
+            let failed = match result {
+                Ok(done) => {
+                    out.parts.extend(done.parts);
+                    out.done.extend(done.done);
+                    done.error
+                }
+                Err(e) if out.parts.is_empty() => return Err(e),
+                Err(e) => Some(e),
+            };
+            if let Some(e) = failed {
+                self.log.warn(format!(
+                    "{i} of {} documents of the automatic profile saved, the rest stays unsaved",
+                    plan.len()
+                ));
+                out.error = Some(tf(
+                    "split.partly_saved",
+                    &[
+                        ("done", &i.to_string()),
+                        ("total", &plan.len().to_string()),
+                        ("error", &e),
+                    ],
+                ));
+                break;
+            }
+        }
+        Ok(out)
     }
 
     async fn save_parts_into(
@@ -1909,6 +2197,17 @@ impl Core {
                         .ok_or_else(|| t("error.page_gone"))
                 })
                 .collect::<Result<_, _>>()?
+        };
+        let pages = match target.prep {
+            Some(opt) => tokio::task::spawn_blocking(move || {
+                pages
+                    .into_iter()
+                    .map(|(p, rotate)| (prepare_again(p, opt), rotate))
+                    .collect()
+            })
+            .await
+            .map_err(|e| tf("error.pdf_failed", &[("error", &e.to_string())]))?,
+            None => pages,
         };
         let (files, texts) = match format {
             Format::Pdf => {
@@ -2741,7 +3040,7 @@ impl Core {
             ),
         ];
         for (i, p) in s.profiles.iter().enumerate() {
-            settings.push(format!(
+            let mut line = format!(
                 "  {}: {} dpi, {}, {}, {}, text recognition {}, drop blank pages {}, turn {}, crop {}, to {}",
                 // the password, the token and Paperless-ngx's address never appear anywhere
                 i + 1,
@@ -2773,7 +3072,19 @@ impl Core {
                         }
                     ),
                 },
-            ));
+            );
+            line.push_str(if p.automatic {
+                ", automatic: each document with the profile for its kind"
+            } else {
+                match p.uses() {
+                    UseFor::Documents => ", for documents",
+                    UseFor::Receipts => ", for receipts",
+                    UseFor::Cards => ", for business cards",
+                    UseFor::Photos => ", for photos",
+                    UseFor::Nothing => "",
+                }
+            });
+            settings.push(line);
         }
         diag::report(&self.log, &head, &[("Settings", settings)])
     }
@@ -2820,6 +3131,10 @@ fn check_settings(s: &Settings) -> Result<(), String> {
         if !matches!(dpi, 150 | 200 | 300 | 600) {
             return Err(tf("error.dpi", &[("dpi", &dpi.to_string())]));
         }
+    }
+    if !s.profiles.is_empty() && s.profiles.iter().all(|p| p.automatic) {
+        // the automatic profile saves with the others
+        return Err(t("profiles.last_normal"));
     }
     Ok(())
 }
@@ -3010,6 +3325,28 @@ fn build_pdf(
     Ok((bytes, if keep_text { texts } else { Vec::new() }))
 }
 
+/// `p` prepared from the page as scanned with `opt` (its own resolution), when it was kept
+/// (automatic profile) and prepared otherwise; else as it is. When that fails it stays as it is.
+fn prepare_again(p: StoredPage, opt: onyxscan_doc::page::Options) -> StoredPage {
+    let Some(raw) = &p.raw else {
+        return p;
+    };
+    let opt = onyxscan_doc::page::Options { dpi: p.dpi, ..opt };
+    if raw.made_with == opt {
+        return p;
+    }
+    let Ok(done) = onyxscan_doc::page::prepare(&raw.jpeg, opt) else {
+        return p;
+    };
+    StoredPage {
+        jpeg: done.jpeg.map_or_else(|| raw.jpeg.clone(), Into::into),
+        ccitt: done.ccitt.map(Into::into),
+        width: done.width,
+        height: done.height,
+        ..p
+    }
+}
+
 /// Each page as a JPEG turned upright (unturned pages are written as scanned).
 fn build_jpegs(pages: &[(StoredPage, u16)]) -> Result<Vec<Vec<u8>>, String> {
     pages
@@ -3080,6 +3417,34 @@ struct Prep {
     separators: bool,
     /// For telling dates far in the future apart.
     today: (i32, u8, u8),
+    /// A scan with the automatic profile: tell what each page is (see `onyxscan_doc::kind`)
+    /// and keep it as scanned, to prepare it again for the profile it is saved with.
+    automatic: bool,
+}
+
+impl Prep {
+    /// What the page preparation itself is asked to do.
+    fn page_options(&self) -> onyxscan_doc::page::Options {
+        onyxscan_doc::page::Options {
+            dpi: self.dpi,
+            crop: self.crop,
+            straighten_text: self.straighten_text,
+            mode: self.mode,
+            clean: self.clean,
+        }
+    }
+}
+
+/// How a page scanned at `dpi` is prepared for the profile `p` (as [`Core::scan_with`] does for
+/// the active profile).
+fn prep_of(p: &Profile, dpi: u16) -> onyxscan_doc::page::Options {
+    onyxscan_doc::page::Options {
+        dpi,
+        crop: p.crop,
+        straighten_text: p.crop && p.is_document(),
+        mode: p.color.doc_mode(),
+        clean: p.cleans_background(),
+    }
 }
 
 /// Pages prepared side by side at most: each holds its decoded page and the text recognition's
@@ -3122,6 +3487,10 @@ struct Prepared {
     text_read: Option<Duration>,
     /// The texts of the QR codes on it, when looked for.
     codes: Vec<String>,
+    /// What a document starting with it is (automatic profile; not for blank pages).
+    kind: Option<DocKind>,
+    /// The page as scanned (automatic profile).
+    raw: Option<Vec<u8>>,
 }
 
 /// Cuts a page to its paper, checks whether it is blank, cleans its background, converts it to
@@ -3131,27 +3500,19 @@ struct Prepared {
 /// pattern needs it.
 fn prepare(mut p: Page, opt: Prep, first: bool) -> Prepared {
     let first = first || opt.every_text;
-    let done = onyxscan_doc::page::prepare(
-        &p.jpeg,
-        onyxscan_doc::page::Options {
-            dpi: opt.dpi,
-            crop: opt.crop,
-            straighten_text: opt.straighten_text,
-            mode: opt.mode,
-            clean: opt.clean,
-        },
-    );
-    let (blank, tone, ccitt) = match done {
+    let raw = opt.automatic.then(|| p.jpeg.clone());
+    let done = onyxscan_doc::page::prepare(&p.jpeg, opt.page_options());
+    let (blank, tone, ccitt, size) = match done {
         Ok(d) => {
             if let Some(jpeg) = d.jpeg {
                 p.jpeg = jpeg;
                 p.width = d.width;
                 p.height = d.height;
             }
-            (d.blank, d.tone, d.ccitt)
+            (d.blank, d.tone, d.ccitt, (d.width, d.height))
         }
         // stays as scanned: in colour
-        Err(_) => (false, Tone::Color, None),
+        Err(_) => (false, Tone::Color, None, (p.width, p.height)),
     };
     // a blank page has nothing to read
     let reading = if opt.orient && !blank {
@@ -3178,7 +3539,20 @@ fn prepare(mut p: Page, opt: Prep, first: bool) -> Prepared {
         }
         _ => None,
     };
+    let words = lines
+        .as_ref()
+        .map(|l| l.iter().map(|line| line.words.len()).sum::<usize>());
     let fields = lines.map(|l| onyxscan_doc::fields::suggest(&l, opt.today));
+    let kind = (opt.automatic && !blank).then(|| {
+        onyxscan_doc::kind::classify(&Look {
+            picture: onyxscan_doc::kind::picture_share_jpeg(&p.jpeg, opt.dpi).unwrap_or(0.0),
+            receipt_words: fields
+                .as_ref()
+                .is_some_and(|f| f.doc_type == Some(DocType::Receipt)),
+            words,
+            ..Look::sized(size.0, size.1, opt.dpi)
+        })
+    });
     // a code that cannot be read is no separator: the page stays a page
     let codes = if opt.separators {
         onyxscan_doc::qr::read_codes(&p.jpeg, opt.dpi).unwrap_or_default()
@@ -3194,6 +3568,8 @@ fn prepare(mut p: Page, opt: Prep, first: bool) -> Prepared {
         fields,
         text_read,
         codes,
+        kind,
+        raw,
     }
 }
 
@@ -3232,6 +3608,8 @@ fn prepare_all(
                                 fields: None,
                                 text_read: None,
                                 codes: Vec::new(),
+                                kind: None,
+                                raw: None,
                             }
                         });
                     if i == 0 && opt.doc_text {
@@ -3507,6 +3885,8 @@ mod tests {
             fields: None,
             text_read: None,
             codes: Vec::new(),
+            kind: None,
+            raw: None,
         }
     }
 

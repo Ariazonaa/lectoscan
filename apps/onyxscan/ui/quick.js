@@ -8,6 +8,8 @@ let savedPath = '';
 let savedFolder = '';
 let ocrOn = true;
 let saveText = '';
+// the scan's profile is the automatic one: each document is saved with its own profile
+let automatic = false;
 
 function plural(n) { return n === 1 ? T('pages.one') : T('pages.many', { n }); }
 
@@ -59,6 +61,7 @@ async function load() {
     return;
   }
   $('wait').hidden = true;
+  automatic = !!q.automatic;
   // saving uses the scan's profile: its folder, format and processing (JPEG: no text
   // recognition), even when the main window chose another one meanwhile
   ocrOn = q.ocr && q.format !== 'jpeg';
@@ -80,7 +83,8 @@ async function load() {
   $('blank').textContent = T('file.blank_dropped', { pages: plural(pages.length), n: gone });
   // the profile splits the scan: how many documents, with their pages
   const parts = q.parts || [];
-  $('parts').hidden = parts.length < 2;
+  // the automatic profile lists its documents below instead
+  $('parts').hidden = parts.length < 2 || automatic;
   $('parts').textContent = parts.length > 1 ? T('file.documents', { n: parts.length, sizes: parts.join(', ') }) : '';
   const box = $('sheets');
   box.replaceChildren();
@@ -98,9 +102,13 @@ async function load() {
     more.textContent = `+${pages.length - 3}`;
     box.append(more);
   }
-  box.hidden = !pages.length;
+  // several documents of the automatic profile need the room for their list
+  box.hidden = !pages.length || (automatic && (q.docs || []).length > 1);
   $('name').value = q.name;
-  $('target').textContent = q.destination === 'paperless' ? T('quick.target_paperless')
+  $('name').closest('label').hidden = automatic;
+  showDocs(q);
+  $('target').textContent = automatic ? T('quick.target_auto')
+    : q.destination === 'paperless' ? T('quick.target_paperless')
     : q.destination === 'both' ? T('quick.target_both', { folder: q.folder })
     : T('quick.target', { folder: q.folder });
   $('error').hidden = !q.result.error;
@@ -108,13 +116,41 @@ async function load() {
   $('save').disabled = !pages.length;
   $('review').hidden = !pages.length;
   $('drop').textContent = pages.length ? T('quick.discard') : T('common.close');
-  $('name').focus();
-  $('name').select();
+  if (automatic) $('save').focus();
+  else { $('name').focus(); $('name').select(); }
+}
+
+// The automatic profile's documents: what each was recognised as, and the profile it is saved
+// with (a choice; the window remembers it).
+function showDocs(q) {
+  const box = $('docs');
+  box.replaceChildren();
+  const docs = q.automatic ? q.docs || [] : [];
+  docs.forEach((d, i) => {
+    const row = document.createElement('label');
+    row.className = 'autodoc';
+    const text = document.createElement('span');
+    text.textContent = T('auto.recognised', { n: i + 1, kind: d.kind_name, pages: plural(d.pages.length) });
+    const sel = document.createElement('select');
+    sel.className = 'input';
+    for (const [id, name] of q.profiles || []) {
+      const o = document.createElement('option');
+      o.value = id;
+      o.textContent = name;
+      sel.append(o);
+    }
+    sel.value = d.profile;
+    sel.onchange = () => invoke('quick_choose', { first: d.pages[0], profile: sel.value }).catch(() => {});
+    row.append(text, sel);
+    box.append(row);
+  });
+  box.hidden = !docs.length;
 }
 
 async function save() {
   const name = $('name').value.trim();
-  if (!name || $('save').disabled) return;
+  // the automatic profile names each document by its own profile's pattern
+  if ((!name && !automatic) || $('save').disabled) return;
   for (const b of ['save', 'review', 'drop']) $(b).disabled = true;
   // reading the text takes a moment per page: say so, but not for quick saves
   const slow = setTimeout(() => { $('save').textContent = ocrOn ? T('file.reading_text') : T('file.saving'); }, 300);
