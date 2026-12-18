@@ -238,6 +238,15 @@ this, the iX1600 has not been asked yet.
 - **Still open:** which picture each `icon_id` shows (the pictures are PFU's and are not copied);
   what `color_id` does.
 
+## Page counters (`D9`, captured 2026-12-19)
+
+ScanSnap Home 4.1 sends `D9 00 00 00 20 00` on the scan connection (after `12`/`E7`/`12 01 f0` and `C2`)
+when its scanner "Details" dialog opens; the reply is 32 bytes: three big-endian u32 counters followed by
+20 zero bytes. On the test device all three were 2008, and the dialog showed "Total pages: 2,008", so one
+of them is the total page count; the other two are most likely the counters of the roller set and since the
+last cleaning (both never reset on this device), which only a reset on the panel or in ScanSnap Home can tell
+apart. ScanSnap Home 4.1 shows only the total for the iX1600. No reset command seen yet.
+
 ## Open for Phase 1
 
 - Is 0x0610 needed for a PC-started scan? (A button scan works without it.) Is `F1 0F 01` required?
