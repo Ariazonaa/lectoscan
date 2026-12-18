@@ -154,6 +154,47 @@ sends color, the PC converts). Common options go **before** the command, e.g.
 0 ok, 2 no paper, 3 scanner not found, not reachable, busy or Onyxscan not selected, 4 other errors,
 130 cancelled with Ctrl+C.
 
+## Headless (Raspberry Pi, NAS, Docker)
+
+`onyxscan-service` (built from `tools/onyxscan-service`) runs Onyxscan without a window on Linux
+(x86_64 and ARM64), so the Scan button works with no PC switched on: each scan is prepared like in
+the app and saved right away with the profile chosen on the panel, into the profile's folder (a
+mounted network share works) or to Paperless-ngx. It reconnects on its own, logs to standard output
+(the journal, `docker logs`) with the same redacted log as the app, and a stop lets a running scan
+finish first. A scan that cannot be saved where its profile says goes into `unsaved` in the
+configuration folder.
+
+```
+onyxscan-service --config /var/lib/onyxscan import backup.json --folder /srv/scans
+onyxscan-service --config /var/lib/onyxscan pair     # then choose "Onyxscan" on the panel, pair again
+onyxscan-service --config /var/lib/onyxscan check    # settings, profiles, secrets; no scanner needed
+onyxscan-service --config /var/lib/onyxscan run      # the service itself
+```
+
+- **Settings**: `import` takes them from a backup of the desktop app (*Back up* in its settings);
+  `--folder` puts every profile's scans into one folder of this machine, `--with-identity` takes
+  the app's pairing too (then use only one of the two with the scanner). Or write `settings.json`
+  by hand: `{"folder": "/srv/scans", "language": "de"}` is enough for the four standard profiles.
+- **Secrets** (Paperless-ngx token, PDF password) never go into `settings.json`: put them into
+  `secrets.json` next to it, readable by its owner only (`chmod 600`, the service refuses it
+  otherwise), or into the environment as `ONYXSCAN_PAPERLESS_TOKEN` and `ONYXSCAN_PDF_PASSWORD`.
+  A profile's own entry (by name) wins over the environment, which wins over the file's value for
+  all profiles:
+
+  ```json
+  { "paperless_token": "...", "profiles": { "Invoices": { "paperless_token": "..." } } }
+  ```
+- **systemd**: [`packaging/linux/onyxscan.service`](packaging/linux/onyxscan.service) runs it as
+  its own user with `/var/lib/onyxscan` as the configuration folder (install steps at its top).
+- **Docker**: [`packaging/docker/Dockerfile`](packaging/docker/Dockerfile) builds a small image with
+  Tesseract (German, English), running as a non-root user (uid 10001), volumes `/config` and
+  `/scans`. It needs the host's network (`--network host`): the scanner is found by a UDP
+  broadcast and is told the machine's address.
+
+Without `--ip` the service searches the network and remembers the address it found. Exit code 2
+means the configuration is wrong (the message says what); systemd does not restart it then. More
+in the [guide](https://ariazonaa.github.io/onyxscan/guide.html#headless).
+
 ## Building from source
 
 ```

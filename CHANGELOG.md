@@ -56,6 +56,16 @@ First update: smarter file names, cleaner pages, smaller files, and Paperless-ng
   are about as long; reading receipts and business cards got a row of its own; "Print separator
   sheet" is a button. After saving, the notes about Paperless and receipts stay as narrow as the
   file path, one line per document.
+- **Without a PC: Raspberry Pi, NAS, Docker**: the new `onyxscan-service` runs Onyxscan without a
+  window on Linux (x86_64 and ARM64). The Scan button on the scanner then works with no PC
+  switched on: each scan is prepared as in the app and saved right away with the profile chosen on
+  the panel, into its folder (also a mounted network share) or to Paperless-ngx. It connects again
+  on its own, logs to the journal or `docker logs` (redacted like the app's log), and a stop lets a
+  running scan finish; a scan that cannot be saved goes into a fallback folder. Settings come from
+  a backup of the desktop app (`onyxscan-service import`), the Paperless-ngx token and PDF password
+  from a `secrets.json` only its owner can read or from the environment. With a systemd unit
+  (`packaging/linux/onyxscan.service`) and a Dockerfile (`packaging/docker/Dockerfile`, with
+  Tesseract); see "Without a PC" in the guide.
 
 ## 0.1.0 – 2026-12-17
 

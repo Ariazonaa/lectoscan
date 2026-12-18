@@ -1,0 +1,494 @@
+//! `onyxscan-service`: Onyxscan without a window. Waits for the Scan button on the scanner and
+//! saves every scan with the profile chosen on the panel; see the guide's "Headless" part.
+
+use std::net::Ipv4Addr;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use clap::{Parser, Subcommand};
+use onyxscan_app::backup::IdentityPlan;
+use onyxscan_app::core::{AppDirs, Core};
+use onyxscan_app::diag::{self, Secret};
+use onyxscan_app::i18n;
+use onyxscan_app::profiles::{Destination, Format, Profile};
+use onyxscan_app::secrets::MemoryStore;
+use onyxscan_app::settings::Settings;
+use onyxscan_net::Endpoint;
+use onyxscan_service::config::{self, EnvSecrets, Report};
+use onyxscan_service::service::{self, Options};
+use tokio::sync::watch;
+
+#[cfg(feature = "fake")]
+mod fake;
+
+#[derive(Parser)]
+#[command(
+    name = "onyxscan-service",
+    version,
+    about = "Onyxscan without a window: waits for the Scan button on the ScanSnap iX1600 and saves \
+             every scan with the profile chosen on its panel"
+)]
+struct Cli {
+    /// Folder with settings.json, identity.json and the log (default: ~/.config/onyxscan); the
+    /// service writes into it
+    #[arg(long, env = "ONYXSCAN_CONFIG", global = true)]
+    config: Option<PathBuf>,
+    /// The scanner's IPv4 address (default: search the network, remember the address found)
+    #[arg(long, env = "ONYXSCAN_IP", global = true)]
+    ip: Option<Ipv4Addr>,
+    /// File with Paperless-ngx tokens and PDF passwords, readable by its owner only (default:
+    /// secrets.json in the configuration folder, if it is there)
+    #[arg(long, env = "ONYXSCAN_SECRETS", global = true)]
+    secrets: Option<PathBuf>,
+    #[arg(long, default_value_t = 53219, hide = true, global = true)]
+    control_port: u16,
+    #[arg(long, default_value_t = 53218, hide = true, global = true)]
+    scan_port: u16,
+    #[arg(long, default_value_t = 52217, hide = true, global = true)]
+    discovery_port: u16,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Wait for the Scan button and save every scan, until stopped (the default)
+    Run,
+    /// Add Onyxscan as a user on the scanner; then choose "Onyxscan" on the panel and pair again
+    /// to write the profiles there
+    Pair,
+    /// Take the settings from a backup of the desktop app ("Back up" in its settings)
+    Import {
+        /// The backup file (.json)
+        file: PathBuf,
+        /// Take the desktop app's pairing as well: the panel keeps its "Onyxscan" user and
+        /// profiles. Then use only one of the two with the scanner.
+        #[arg(long)]
+        with_identity: bool,
+        /// Save every profile's scans into this folder (the desktop's folders are paths of
+        /// another computer)
+        #[arg(long)]
+        folder: Option<PathBuf>,
+    },
+    /// Check the configuration and list the profiles (does not talk to the scanner)
+    Check,
+}
+
+/// Exit code: the configuration is incomplete or wrong (systemd does not restart on it).
+const CONFIG_ERROR: u8 = 2;
+/// Exit code: pairing or another step failed.
+const FAILED: u8 = 1;
+
+fn config_dir(cli: &Cli) -> PathBuf {
+    cli.config
+        .clone()
+        .unwrap_or_else(|| AppDirs::standard().base)
+}
+
+/// The scanner's fixed endpoint (`--ip`), or `None` to search.
+fn endpoint(cli: &Cli) -> Option<Endpoint> {
+    cli.ip.map(|ip| Endpoint {
+        ip,
+        control_port: cli.control_port,
+        scan_port: cli.scan_port,
+        discovery_port: cli.discovery_port,
+    })
+}
+
+/// A core on `dir` with the secrets in `store`, never the system's credential store.
+fn build_core(dir: &Path, ep: Option<Endpoint>, store: Arc<MemoryStore>) -> Core {
+    let dirs = AppDirs {
+        base: dir.to_path_buf(),
+    };
+    let core = match ep {
+        Some(ep) => Core::with_endpoint(dirs, ep),
+        None => Core::new(dirs),
+    };
+    let core = core.with_secret_store(store);
+    i18n::set_language(core.settings().language.resolve());
+    core
+}
+
+fn print_report(r: &Report) {
+    for w in &r.warnings {
+        eprintln!("Warning: {w}");
+    }
+    for e in &r.errors {
+        eprintln!("Error: {e}");
+    }
+}
+
+/// Reads the secrets file: the one given, else `secrets.json` in `dir` if it is there.
+fn read_secrets(cli: &Cli, dir: &Path) -> Result<config::SecretsFile, String> {
+    match &cli.secrets {
+        Some(path) => config::read_secrets(path, true),
+        None => config::read_secrets(&dir.join(config::SECRETS), false),
+    }
+}
+
+/// Fills `store` for the profiles of `s` and checks them; the secrets are kept out of `core`'s
+/// log from now on.
+fn secrets_and_check(
+    core: &Core,
+    file: &config::SecretsFile,
+    store: &MemoryStore,
+) -> Result<Report, String> {
+    let s = core.settings();
+    let filled = config::fill_store(&s, file, &EnvSecrets::from_env(), store)?;
+    for v in &filled.values {
+        core.log().protect(Secret::Id, v);
+    }
+    let mut report = config::check_profiles(&s, store);
+    for k in filled.unknown {
+        report.warnings.push(format!(
+            "the secrets file names \"{k}\", which is no profile"
+        ));
+    }
+    Ok(report)
+}
+
+/// Whether the `tesseract` program answers (text recognition and turning pages on Linux).
+fn tesseract_found() -> bool {
+    std::process::Command::new("tesseract")
+        .arg("--version")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// SIGTERM and SIGINT (Ctrl+C) on Unix, Ctrl+C elsewhere.
+struct Signals {
+    #[cfg(unix)]
+    term: tokio::signal::unix::Signal,
+    #[cfg(unix)]
+    int: tokio::signal::unix::Signal,
+}
+
+impl Signals {
+    fn new() -> std::io::Result<Signals> {
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{SignalKind, signal};
+            Ok(Signals {
+                term: signal(SignalKind::terminate())?,
+                int: signal(SignalKind::interrupt())?,
+            })
+        }
+        #[cfg(not(unix))]
+        Ok(Signals {})
+    }
+
+    async fn next(&mut self) {
+        #[cfg(unix)]
+        tokio::select! {
+            _ = self.term.recv() => {}
+            _ = self.int.recv() => {}
+        }
+        #[cfg(not(unix))]
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
+/// The scanner to talk to: the built-in test scanner when it is on, else `--ip` or a search.
+async fn scanner(cli: &Cli, dir: &Path) -> Option<Endpoint> {
+    #[cfg(feature = "fake")]
+    if let Some(ep) = fake::start(dir).await {
+        return Some(ep);
+    }
+    let _ = dir;
+    endpoint(cli)
+}
+
+async fn run(cli: &Cli, dir: &Path) -> u8 {
+    if let Err(e) = config::check_settings_file(dir).and_then(|()| config::check_identity(dir)) {
+        eprintln!("Error: {e}");
+        return CONFIG_ERROR;
+    }
+    let file = match read_secrets(cli, dir) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("Error: {e}");
+            return CONFIG_ERROR;
+        }
+    };
+    let store = config::new_store();
+    let core = Arc::new(build_core(dir, scanner(cli, dir).await, store.clone()));
+    // the same redacted lines as logs/onyxscan.log, for the journal or `docker logs`
+    let journal = std::env::var_os("JOURNAL_STREAM").is_some();
+    core.log().mirror(Box::new(std::io::stdout()), journal);
+    diag::install_panic_hook(core.log().clone());
+    let report = match secrets_and_check(&core, &file, &store) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("Error: {e}");
+            return CONFIG_ERROR;
+        }
+    };
+    print_report(&report);
+    if !report.errors.is_empty() {
+        eprintln!("The service does not start until the errors above are fixed.");
+        return CONFIG_ERROR;
+    }
+    let s = core.settings();
+    let on = |b: bool| if b { "on" } else { "off" };
+    core.log().info(format!(
+        "service {} started: {} profiles, profiles on the panel {}, scanner {}, fallback folder \"{}\"",
+        env!("CARGO_PKG_VERSION"),
+        s.profiles.len(),
+        on(s.panel_profiles),
+        if cli.ip.is_some() {
+            "at a fixed address"
+        } else {
+            "searched on the network"
+        },
+        diag::folder_name(&config::fallback_folder(dir)),
+    ));
+    if cfg!(not(windows)) && s.profiles.iter().any(|p| p.ocr || p.auto_rotate) && !tesseract_found()
+    {
+        core.log().warn(
+            "text recognition: the tesseract program is not installed; PDFs get no text layer \
+             and pages are not turned upright",
+        );
+    }
+    let mut signals = match Signals::new() {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("Error: cannot watch for stop signals: {e}");
+            return FAILED;
+        }
+    };
+    let (tx, rx) = watch::channel(false);
+    let opts = Options::new(config::fallback_folder(dir));
+    let mut svc = {
+        let core = core.clone();
+        tokio::spawn(async move { service::run(&core, rx, &opts).await })
+    };
+    tokio::select! {
+        r = &mut svc => {
+            core.log().error(format!("service: the loop ended by itself: {r:?}"));
+            return FAILED;
+        }
+        () = signals.next() => {}
+    }
+    core.log()
+        .info("service: stop signal; a running scan is finished and saved first");
+    let _ = tx.send(true);
+    tokio::select! {
+        r = &mut svc => match r {
+            Ok(()) => {
+                core.log().info("service: stopped");
+                0
+            }
+            Err(e) => {
+                core.log().error(format!("service: the loop failed: {e}"));
+                FAILED
+            }
+        },
+        () = signals.next() => {
+            core.log().warn("service: second stop signal, ending at once");
+            FAILED
+        }
+    }
+}
+
+/// Awaits `fut` to the end: a stop signal must not cut a write to the scanner's user list short,
+/// the scanner would stay on "Wird verarbeitet".
+async fn to_the_end<T>(fut: impl std::future::Future<Output = T>) -> T {
+    tokio::pin!(fut);
+    let Ok(mut signals) = Signals::new() else {
+        return fut.await;
+    };
+    loop {
+        tokio::select! {
+            r = &mut fut => break r,
+            () = signals.next() => {
+                eprintln!("Please wait: pairing is being finished cleanly ...");
+            }
+        }
+    }
+}
+
+async fn pair(cli: &Cli, dir: &Path) -> u8 {
+    // the panel gets the profiles of the settings: they come first
+    if let Err(e) = config::check_settings_file(dir) {
+        eprintln!("Error: {e}");
+        return CONFIG_ERROR;
+    }
+    let core = build_core(dir, scanner(cli, dir).await, config::new_store());
+    match to_the_end(core.pair()).await {
+        Ok(o) if o.profile_written => {
+            println!("Paired, and the profiles are on the scanner's panel. Start the service now.");
+            0
+        }
+        Ok(_) => {
+            println!(
+                "Paired. On the scanner's touch panel tap the user name at the top, choose \
+                 \"Onyxscan\", then run `onyxscan-service pair` again to put the profiles there."
+            );
+            0
+        }
+        Err(e) => {
+            eprintln!("Error: {e}");
+            FAILED
+        }
+    }
+}
+
+/// One line about a profile for `import` and `check`.
+fn describe(p: &Profile) -> String {
+    let format = match p.format {
+        Format::Pdf => "PDF",
+        Format::Jpeg => "JPEG",
+    };
+    let to = match (p.sends_to_paperless(), p.destination) {
+        (true, Destination::Paperless) => "Paperless-ngx".to_owned(),
+        (true, _) => format!("{} and Paperless-ngx", p.folder.display()),
+        (false, _) => p.folder.display().to_string(),
+    };
+    format!("{}: {} dpi, {format}, to {to}", p.name, p.dpi)
+}
+
+fn import(dir: &Path, file: &Path, with_identity: bool, folder: Option<&Path>) -> u8 {
+    if let Some(f) = folder
+        && !f.is_absolute()
+    {
+        eprintln!("Error: --folder needs a full path, such as /srv/scans");
+        return CONFIG_ERROR;
+    }
+    let core = build_core(dir, None, config::new_store());
+    let info = match core.read_backup(file) {
+        Ok(i) => i,
+        Err(e) => {
+            eprintln!("Error: {e}");
+            return CONFIG_ERROR;
+        }
+    };
+    let Some(mut s) = info.settings else {
+        eprintln!("Error: {} holds no settings", file.display());
+        return CONFIG_ERROR;
+    };
+    if with_identity {
+        match core.import_backup(file, true) {
+            Ok(o) => {
+                match o.identity {
+                    IdentityPlan::Take => println!(
+                        "Pairing taken over: the panel keeps its \"Onyxscan\" user and profiles. \
+                         Use only the service or the desktop app with the scanner, not both."
+                    ),
+                    IdentityPlan::Same => println!("The pairing is the same as before."),
+                    IdentityPlan::Kept => println!(
+                        "Note: this folder has a pairing of its own already; it stays (the \
+                         backup's was not taken)."
+                    ),
+                    IdentityPlan::None => {
+                        println!("Note: the backup holds no pairing; run `onyxscan-service pair`.")
+                    }
+                }
+                s = core.settings();
+            }
+            Err(e) => {
+                eprintln!("Error: {e}");
+                return CONFIG_ERROR;
+            }
+        }
+    }
+    if let Some(f) = folder {
+        s.folder = f.to_path_buf();
+        for p in &mut s.profiles {
+            p.folder = f.to_path_buf();
+        }
+    }
+    // the desktop's recently used folders mean nothing here
+    s.recent_folders.clear();
+    if let Err(e) = core.set_settings(s) {
+        eprintln!("Error: {e}");
+        return CONFIG_ERROR;
+    }
+    println!(
+        "Settings taken over into {}:",
+        dir.join(config::SETTINGS).display()
+    );
+    for p in &core.settings().profiles {
+        println!("  {}", describe(p));
+    }
+    println!("Next: `onyxscan-service check`.");
+    0
+}
+
+fn check(cli: &Cli, dir: &Path) -> u8 {
+    println!("Configuration folder: {}", dir.display());
+    if let Err(e) = config::check_settings_file(dir) {
+        eprintln!("Error: {e}");
+        return CONFIG_ERROR;
+    }
+    let mut report = Report::default();
+    let paired = config::check_identity(dir);
+    if let Err(e) = &paired {
+        report.errors.push(e.clone());
+    }
+    let file = match read_secrets(cli, dir) {
+        Ok(f) => f,
+        Err(e) => {
+            report.errors.push(e);
+            config::SecretsFile::default()
+        }
+    };
+    let store = config::new_store();
+    let core = build_core(dir, endpoint(cli), store.clone());
+    match secrets_and_check(&core, &file, &store) {
+        Ok(r) => {
+            report.errors.extend(r.errors);
+            report.warnings.extend(r.warnings);
+        }
+        Err(e) => report.errors.push(e),
+    }
+    let s: Settings = core.settings();
+    println!("Paired: {}", if paired.is_ok() { "yes" } else { "no" });
+    match cli.ip {
+        Some(ip) => println!("Scanner: {ip}"),
+        None => println!("Scanner: searched on the network"),
+    }
+    println!(
+        "Profiles ({}; {}):",
+        s.profiles.len(),
+        if s.panel_profiles {
+            "all on the panel, the Scan button uses the one chosen there"
+        } else {
+            "the panel shows \"Onyxscan\", the Scan button uses the active profile"
+        }
+    );
+    for p in &s.profiles {
+        let active = if p.id == s.profile { " (active)" } else { "" };
+        println!("  {}{active}", describe(p));
+    }
+    println!(
+        "Scans that cannot be saved go into: {}",
+        config::fallback_folder(dir).display()
+    );
+    print_report(&report);
+    if report.errors.is_empty() {
+        println!("OK");
+        0
+    } else {
+        CONFIG_ERROR
+    }
+}
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let dir = config_dir(&cli);
+    let code = match &cli.command {
+        None | Some(Command::Run) => run(&cli, &dir).await,
+        Some(Command::Pair) => pair(&cli, &dir).await,
+        Some(Command::Import {
+            file,
+            with_identity,
+            folder,
+        }) => import(&dir, file, *with_identity, folder.as_deref()),
+        Some(Command::Check) => check(&cli, &dir),
+    };
+    ExitCode::from(code)
+}

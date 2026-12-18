@@ -183,6 +183,80 @@ fn a_log_without_a_folder_keeps_the_lines_in_memory() {
     assert!(log.text().contains("hello"));
 }
 
+/// A sink the test can read afterwards.
+#[derive(Clone, Default)]
+struct Sink(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Sink {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Sink {
+    fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
+}
+
+#[test]
+fn a_mirrored_log_writes_the_same_redacted_lines_to_the_sink() {
+    let log = Log::in_memory();
+    log.info("before the mirror");
+    let sink = Sink::default();
+    log.mirror(Box::new(sink.clone()), false);
+    protect_known(&log);
+    log.info("scanner at 192.0.2.41 for ERIKAS-PC");
+    log.error("folder C:\\Users\\Erika Musterfrau\\Documents\\Steuer 2026 is gone");
+    let out = sink.text();
+    assert_clean("mirror", &out);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        lines.len(),
+        2,
+        "only lines written after the mirror:\n{out}"
+    );
+    assert_eq!(lines, log.lines()[1..], "the same lines as the log keeps");
+    assert!(
+        lines[0].contains("INFO  scanner at <ip-1> for <pc>"),
+        "{out}"
+    );
+    assert!(lines[1].contains("ERROR folder <folder> is gone"), "{out}");
+}
+
+#[test]
+fn a_mirror_for_the_journal_marks_each_line_with_its_level() {
+    let log = Log::in_memory();
+    let sink = Sink::default();
+    log.mirror(Box::new(sink.clone()), true);
+    log.info("a");
+    log.warn("b");
+    log.error("c");
+    let out = sink.text();
+    let lines: Vec<&str> = out.lines().collect();
+    // sd-daemon(3) prefixes: informational, warning, error
+    assert!(
+        lines[0].starts_with("<6>") && lines[0].ends_with("INFO  a"),
+        "{out}"
+    );
+    assert!(
+        lines[1].starts_with("<4>") && lines[1].ends_with("WARN  b"),
+        "{out}"
+    );
+    assert!(
+        lines[2].starts_with("<3>") && lines[2].ends_with("ERROR c"),
+        "{out}"
+    );
+    assert!(
+        !log.lines()[0].starts_with('<'),
+        "the kept lines carry no prefix"
+    );
+}
+
 const IDENTITY: &str = r#"{
   "host_id": "a1b2c3d4e5f60718",
   "host_mac": "0200000000ab",

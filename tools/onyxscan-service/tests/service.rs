@@ -1,0 +1,452 @@
+//! The headless service against the test scanner: button scans are saved right away, a lost
+//! connection is opened again, a stop ends it cleanly, and configuration errors say what is wrong.
+//! Every value below is made up.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use onyxscan_app::core::{AppDirs, Core};
+use onyxscan_app::secrets::MemoryStore;
+use onyxscan_net::fake::{FakeHandle, FakeScanner};
+use onyxscan_service::service::{self, Options};
+use serde_json::json;
+use tokio::sync::watch;
+
+const IDENTITY: &str = r#"{
+  "host_id": "1122334455667788",
+  "host_mac": "020000000001",
+  "host_port": 55265,
+  "json_calls": [
+    {"sub": "0x0410", "request": {"current_user_id": "user-1"}},
+    {"sub": "0x0610", "request": {"prof_id": "prof-1"}}
+  ]
+}"#;
+
+fn temp(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("onyxscan-service-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// A configuration folder: identity, settings saving into `<dir>/out` in English.
+fn config(name: &str) -> PathBuf {
+    let dir = temp(name);
+    std::fs::write(dir.join("identity.json"), IDENTITY).unwrap();
+    write_settings(&dir, &json!({"folder": dir.join("out"), "language": "en"}));
+    dir
+}
+
+fn write_settings(dir: &Path, v: &serde_json::Value) {
+    std::fs::write(dir.join("settings.json"), v.to_string()).unwrap();
+}
+
+fn files(dir: &Path, ext: &str) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut v: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == ext))
+        .collect();
+    v.sort();
+    v
+}
+
+/// Waits until `dir` holds at least `n` PDFs (at most 60 s).
+async fn wait_for_pdfs(dir: &Path, n: usize) -> Vec<PathBuf> {
+    let until = Instant::now() + Duration::from_secs(60);
+    loop {
+        let found = files(dir, "pdf");
+        if found.len() >= n || Instant::now() > until {
+            return found;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+fn quick(fallback: PathBuf) -> Options {
+    Options {
+        fallback,
+        retry: Duration::from_millis(100),
+        poll: Duration::from_millis(50),
+    }
+}
+
+struct Rig {
+    core: Arc<Core>,
+    h: FakeHandle,
+    stop: watch::Sender<bool>,
+    task: tokio::task::JoinHandle<()>,
+    dir: PathBuf,
+}
+
+/// The service loop on `dir` against a fresh test scanner.
+async fn start(dir: PathBuf) -> Rig {
+    let (ep, h) = FakeScanner::start().await;
+    let core = Arc::new(
+        Core::with_endpoint(AppDirs { base: dir.clone() }, ep)
+            .with_secret_store(Arc::new(MemoryStore::default())),
+    );
+    let (stop, rx) = watch::channel(false);
+    let opts = quick(dir.join("unsaved"));
+    let task = {
+        let core = core.clone();
+        tokio::spawn(async move { service::run(&core, rx, &opts).await })
+    };
+    Rig {
+        core,
+        h,
+        stop,
+        task,
+        dir,
+    }
+}
+
+impl Rig {
+    async fn stop(self) -> (Arc<Core>, PathBuf) {
+        self.stop.send(true).unwrap();
+        tokio::time::timeout(Duration::from_secs(30), self.task)
+            .await
+            .expect("the service stops")
+            .unwrap();
+        (self.core, self.dir)
+    }
+
+    fn log(&self) -> String {
+        self.core.log().lines().join("\n")
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_button_scan_is_saved_into_the_profile_folder_right_away() {
+    let rig = start(config("button")).await;
+    rig.h.pages(2);
+    rig.h.button_after(Duration::ZERO);
+    let out = rig.dir.join("out");
+    let pdfs = wait_for_pdfs(&out, 1).await;
+    assert_eq!(pdfs.len(), 1, "{}", rig.log());
+    assert!(std::fs::read(&pdfs[0]).unwrap().starts_with(b"%PDF-"));
+    assert_eq!(rig.h.sheets_fed(), 2);
+    let (core, dir) = rig.stop().await;
+    assert_eq!(core.held_pages(), 0, "nothing is kept in memory");
+    let log = core.log().lines().join("\n");
+    assert!(log.contains("scan started (panel button)"), "{log}");
+    assert!(
+        log.contains("service: stopping, closing the session"),
+        "{log}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_connection_saves_what_arrived_and_the_next_scan_works() {
+    let rig = start(config("drop")).await;
+    rig.h.pages(2);
+    // the connection drops while the second sheet is read: the first one has arrived
+    rig.h.drop_connection_after(2);
+    rig.h.button_after(Duration::ZERO);
+    let out = rig.dir.join("out");
+    let first = wait_for_pdfs(&out, 1).await;
+    assert_eq!(
+        first.len(),
+        1,
+        "the sheet that arrived is saved:\n{}",
+        rig.log()
+    );
+    // the service connects again on its own; the next press scans as usual
+    rig.h.pages(1);
+    rig.h.button_after(Duration::ZERO);
+    let both = wait_for_pdfs(&out, 2).await;
+    assert_eq!(both.len(), 2, "{}", rig.log());
+    let log = rig.log();
+    assert!(log.contains("the scan stopped early, saving the"), "{log}");
+    let (core, dir) = rig.stop().await;
+    assert_eq!(core.held_pages(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connection_lost_before_any_page_does_not_stop_the_next_scan() {
+    let rig = start(config("drop-first")).await;
+    rig.h.pages(1);
+    rig.h.drop_connection_after(1);
+    rig.h.button_after(Duration::ZERO);
+    let until = Instant::now() + Duration::from_secs(30);
+    while !rig.log().contains("scan failed") && Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    rig.h.pages(1);
+    rig.h.button_after(Duration::ZERO);
+    let pdfs = wait_for_pdfs(&rig.dir.join("out"), 1).await;
+    assert_eq!(pdfs.len(), 1, "{}", rig.log());
+    let (_core, dir) = rig.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_that_cannot_be_written_sends_the_scan_to_the_fallback_folder() {
+    let dir = config("fallback");
+    // a file where the folder should be: saving there fails
+    std::fs::write(dir.join("blocker"), b"a file, not a folder").unwrap();
+    write_settings(
+        &dir,
+        &json!({"folder": dir.join("blocker").join("sub"), "language": "en"}),
+    );
+    let rig = start(dir).await;
+    rig.h.button_after(Duration::ZERO);
+    let saved = wait_for_pdfs(&rig.dir.join("unsaved"), 1).await;
+    assert_eq!(saved.len(), 1, "{}", rig.log());
+    let log = rig.log();
+    assert!(
+        log.contains("could not be saved where the profile says"),
+        "{log}"
+    );
+    let (core, dir) = rig.stop().await;
+    assert_eq!(core.held_pages(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_while_the_scanner_is_away_ends_at_once() {
+    let dir = config("away");
+    let rig = start(dir).await;
+    // registration refused (another program holds the scanner): the loop keeps trying
+    rig.h.reject_registration();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let began = Instant::now();
+    let (_core, dir) = rig.stop().await;
+    assert!(
+        began.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        began.elapsed()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_during_a_scan_lets_it_finish_and_save() {
+    let rig = start(config("finish")).await;
+    rig.h.pages(3);
+    rig.h.feed_delay(Duration::from_millis(400));
+    rig.h.button_after(Duration::ZERO);
+    // wait for the scan to begin, then ask to stop
+    let until = Instant::now() + Duration::from_secs(30);
+    while rig.h.sheets_fed() == 0 && Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let out = rig.dir.join("out");
+    let (core, dir) = rig.stop().await;
+    let pdfs = files(&out, "pdf");
+    assert_eq!(pdfs.len(), 1, "{}", core.log().lines().join("\n"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---- the program itself ---------------------------------------------------------------------
+
+fn service() -> Command {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_onyxscan-service"));
+    // never the real scanner or the person's secrets
+    c.env_remove("ONYXSCAN_IP")
+        .env_remove("ONYXSCAN_SECRETS")
+        .env_remove("ONYXSCAN_CONFIG")
+        .env_remove("ONYXSCAN_PAPERLESS_TOKEN")
+        .env_remove("ONYXSCAN_PDF_PASSWORD")
+        .env_remove("ONYXSCAN_FAKE");
+    c
+}
+
+fn output(c: &mut Command) -> (Option<i32>, String, String) {
+    let o = c.output().unwrap();
+    (
+        o.status.code(),
+        String::from_utf8_lossy(&o.stdout).into_owned(),
+        String::from_utf8_lossy(&o.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn config_errors_say_what_is_wrong_and_exit_with_2() {
+    let dir = temp("errors");
+    let run = |dir: &Path| {
+        // 192.0.2.1 is documentation space and never asked: the checks come first
+        output(
+            service()
+                .arg("--config")
+                .arg(dir)
+                .args(["--ip", "192.0.2.1", "run"]),
+        )
+    };
+    let (code, _, err) = run(&dir);
+    assert_eq!(code, Some(2), "{err}");
+    assert!(err.contains("no settings.json"), "{err}");
+
+    std::fs::write(dir.join("settings.json"), "{\"folder\": ").unwrap();
+    let (code, _, err) = run(&dir);
+    assert_eq!(code, Some(2));
+    assert!(err.contains("is not valid JSON"), "{err}");
+
+    write_settings(&dir, &json!({"folder": dir.join("out"), "language": "en"}));
+    let (code, _, err) = run(&dir);
+    assert_eq!(code, Some(2));
+    assert!(err.contains("not paired yet"), "{err}");
+
+    std::fs::write(dir.join("identity.json"), IDENTITY).unwrap();
+    write_settings(
+        &dir,
+        &json!({"language": "en", "profiles": [{
+            "id": "p1", "name": "Rechnungen", "folder": dir.join("out"),
+            "destination": "paperless", "paperless_url": "https://paperless.example"
+        }]}),
+    );
+    let (code, _, err) = run(&dir);
+    assert_eq!(code, Some(2), "{err}");
+    assert!(
+        err.contains("profile \"Rechnungen\" sends to Paperless-ngx but has no API token"),
+        "{err}"
+    );
+    // with the token from the environment the check passes
+    let (code, out, err) = output(
+        service()
+            .arg("--config")
+            .arg(&dir)
+            .arg("check")
+            .env("ONYXSCAN_PAPERLESS_TOKEN", "made-up-token"),
+    );
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert!(
+        out.contains("Rechnungen: 300 dpi, PDF, to Paperless-ngx"),
+        "{out}"
+    );
+    assert!(!out.contains("made-up-token") && !err.contains("made-up-token"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn import_takes_the_desktop_settings_with_a_folder_of_this_machine() {
+    let dir = temp("import");
+    let backup = dir.join("backup.json");
+    let desktop = json!({
+        "format": "onyxscan-sicherung", "version": 1, "created": "2026-12-18T10:00",
+        "app_version": "0.1.1",
+        "identity": serde_json::from_str::<serde_json::Value>(IDENTITY).unwrap(),
+        "settings": {"language": "en", "folder": "C:\\Users\\Erika\\Documents\\Scans",
+            "profiles": [
+                {"id": "p1", "name": "Dokument", "folder": "C:\\Users\\Erika\\Documents\\Scans"},
+                {"id": "p2", "name": "Belege", "folder": "D:\\Belege", "dpi": 200}
+            ], "profile": "p1"},
+        "scanner": null
+    });
+    std::fs::write(&backup, desktop.to_string()).unwrap();
+    let conf = dir.join("conf");
+    let scans = dir.join("scans");
+    let (code, out, err) = output(
+        service()
+            .arg("--config")
+            .arg(&conf)
+            .arg("import")
+            .arg(&backup)
+            .arg("--folder")
+            .arg(&scans),
+    );
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert!(out.contains("Belege: 200 dpi, PDF"), "{out}");
+    assert!(
+        !conf.join("identity.json").exists(),
+        "the pairing only on request"
+    );
+    let s: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(conf.join("settings.json")).unwrap())
+            .unwrap();
+    for p in s["profiles"].as_array().unwrap() {
+        assert_eq!(p["folder"], json!(scans), "{p}");
+    }
+    let (code, out, err) = output(
+        service()
+            .arg("--config")
+            .arg(&conf)
+            .arg("import")
+            .arg(&backup)
+            .arg("--with-identity")
+            .arg("--folder")
+            .arg(&scans),
+    );
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert!(out.contains("Pairing taken over"), "{out}");
+    assert!(conf.join("identity.json").exists());
+    let (code, out, err) = output(service().arg("--config").arg(&conf).arg("check"));
+    assert_eq!(code, Some(0), "{out}{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The program against the test scanner: a button scan lands in the folder, the log goes to
+/// standard output, and SIGTERM ends it cleanly.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_program_saves_a_button_scan_and_stops_on_sigterm() {
+    use std::io::Read;
+    let dir = config("program");
+    let (ep, h) = FakeScanner::start().await;
+    let mut child = service()
+        .arg("--config")
+        .arg(&dir)
+        .arg("--ip")
+        .arg(ep.ip.to_string())
+        .arg("--control-port")
+        .arg(ep.control_port.to_string())
+        .arg("--scan-port")
+        .arg(ep.scan_port.to_string())
+        .arg("--discovery-port")
+        .arg(ep.discovery_port.to_string())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    h.pages(1);
+    h.button_after(Duration::ZERO);
+    let pdfs = wait_for_pdfs(&dir.join("out"), 1).await;
+    // the shell's own kill: a bare container has no kill program
+    let term = Command::new("sh")
+        .args(["-c", &format!("kill -TERM {}", child.id())])
+        .status()
+        .unwrap();
+    assert!(term.success());
+    let until = Instant::now() + Duration::from_secs(30);
+    let status = loop {
+        if let Some(s) = child.try_wait().unwrap() {
+            break s;
+        }
+        assert!(Instant::now() < until, "still running after SIGTERM");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    let mut out = String::new();
+    child
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut out)
+        .unwrap();
+    let mut err = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut err)
+        .unwrap();
+    assert_eq!(pdfs.len(), 1, "{out}{err}");
+    assert_eq!(status.code(), Some(0), "{out}{err}");
+    assert!(out.contains("service 0.1.1 started"), "{out}");
+    assert!(
+        out.contains("saved 2 pages as PDF") || out.contains("saved 1 pages as PDF"),
+        "{out}"
+    );
+    assert!(out.contains("service: stopped"), "{out}");
+    // the redacted log: no address, no folder, no identity
+    assert!(!out.contains("127.0.0.1"), "{out}");
+    assert!(!out.contains(&dir.display().to_string()), "{out}");
+    assert!(!out.contains("1122334455667788"), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
