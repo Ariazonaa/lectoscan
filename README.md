@@ -207,7 +207,9 @@ and Windows 11 (*Add device* in *Printers & scanners*, best effort). They find i
 - The feeder single or double sided, 150 / 200 / 300 / 600 dpi, colour, grey or black and white,
   JPEG (one per page) or PDF (one for the stack, searchable where Tesseract is installed). Pages are
   cut to the paper and turned upright as in the app; empty back sides of a double-sided scan stay
-  out. Nothing is saved on the service's machine.
+  out. Nothing is saved on the service's machine. SANE puts each page into the scan area chosen
+  (by default the largest, 216 x 360 mm): choose the paper size in the scan program, such as
+  `scanimage -x 210 -y 297` for A4.
 - One host at a time: while any scan runs (from the button, AirScan or another computer holding
   the scanner) a new AirScan job is refused with "busy", and the Scan button waits while an
   AirScan job scans.

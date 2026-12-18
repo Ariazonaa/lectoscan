@@ -331,10 +331,13 @@ impl Jobs {
                     (Phase::Ready, DocFormat::Jpeg) => {
                         let page = job.order.get(job.next).copied();
                         job.next += 1;
-                        if job.next >= job.order.len() {
+                        if job.next == job.order.len() {
                             // the last page: handed out below, the job is done
                             job.phase = Phase::Completed;
                             job.ended = Some(Instant::now());
+                            self.core
+                                .log()
+                                .info(format!("eSCL: all {} pages fetched", job.order.len()));
                         }
                         match page {
                             Some(p) => Some(p),
@@ -377,6 +380,8 @@ impl Jobs {
         let Some(job) = list.iter_mut().find(|j| j.id == id) else {
             return false;
         };
+        // clients also delete a job they fetched completely: nothing to cancel then
+        let open = matches!(job.phase, Phase::Scanning | Phase::Ready);
         match job.phase {
             // `run` forgets the pages when the scan is over
             Phase::Scanning => {
@@ -387,8 +392,10 @@ impl Jobs {
             _ => {}
         }
         drop(list);
-        self.core.log().info("eSCL: scan job cancelled");
-        self.notify();
+        if open {
+            self.core.log().info("eSCL: scan job cancelled");
+            self.notify();
+        }
         true
     }
 
