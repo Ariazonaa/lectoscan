@@ -39,6 +39,10 @@ First update: smarter file names, cleaner pages, smaller files, and Paperless-ng
   mobile and fax, e-mail, website and address. Everything is read on your PC. New file name
   placeholders `{amount}` and `{shop}` (`{betrag}`, `{haendler}`) take a receipt's total and
   shop.
+- **Text in every script**: the searchable text of a PDF keeps letters outside Western European
+  ones, such as ł, ő, ě, Cyrillic and Greek, so they can be found and copied (before, ł became l
+  and Cyrillic was lost). The text sits on the words as before. PDFs without a password are now
+  PDF/A-2u (every character maps to Unicode); a file with text grows by about 2 KB.
 
 ## 0.1.0 – 2026-12-17
 

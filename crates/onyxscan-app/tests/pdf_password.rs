@@ -93,7 +93,7 @@ async fn pdfs_are_pdf_a_unless_the_profile_has_a_password() {
     let ids = scan(&core, &h).await;
     let order: Vec<(u64, u16)> = ids.iter().map(|id| (*id, 0)).collect();
 
-    // the default: PDF/A-2b
+    // the default: PDF/A-2u
     let path = core
         .save_pdf(&order, Some("Archiv"))
         .await
@@ -102,6 +102,10 @@ async fn pdfs_are_pdf_a_unless_the_profile_has_a_password() {
         .unwrap();
     let pdf = std::fs::read(&path).unwrap();
     assert!(contains(&pdf, b"<pdfaid:part>2</pdfaid:part>"));
+    assert!(contains(
+        &pdf,
+        b"<pdfaid:conformance>U</pdfaid:conformance>"
+    ));
     assert!(contains(&pdf, b"/S /GTS_PDFA1"));
     assert!(!contains(&pdf, b"/Encrypt"));
     assert!(contains(

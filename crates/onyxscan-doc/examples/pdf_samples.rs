@@ -1,10 +1,10 @@
 //! Writes made-up sample PDFs for checking the writer with outside tools (veraPDF, qpdf):
 //! `cargo run -p onyxscan-doc --example pdf_samples -- <folder> [password]`
 //!
-//! Without a password: PDF/A-2b files in colour, grey and black and white (CCITT Group 4), with
+//! Without a password: PDF/A-2u files in colour, grey and black and white (CCITT Group 4), with
 //! and without text layer, turned pages, a stack whose pages were each judged colour, grey or
-//! black and white, and a title with umlauts. With a password: the same pages encrypted, as
-//! `locked-*.pdf`.
+//! black and white, a title with umlauts, and text in several scripts (`unicode.pdf`: ł ő Ж Ω €).
+//! With a password: the same pages encrypted, as `locked-*.pdf`.
 
 use std::path::Path;
 
@@ -127,6 +127,18 @@ fn main() {
         ("Straße", 440.0, 100.0, 260.0, 50.0),
         ("gjpqy", 720.0, 100.0, 230.0, 50.0),
     ]);
+    // characters outside Windows-1252 (Polish, Hungarian, Czech, Cyrillic, Greek) and the euro
+    let mut scripts = words(&[
+        ("Łódź", 124.0, 120.0, 160.0, 40.0),
+        ("Győr", 300.0, 120.0, 150.0, 40.0),
+        ("Ještě", 470.0, 120.0, 170.0, 40.0),
+    ]);
+    scripts.extend(words(&[
+        ("Жёлтый", 124.0, 200.0, 250.0, 40.0),
+        ("Ωμέγα", 390.0, 200.0, 200.0, 40.0),
+        ("12,50", 610.0, 200.0, 150.0, 40.0),
+        ("€", 775.0, 200.0, 40.0, 40.0),
+    ]));
     let page = |jpeg, rotate, text| sample_page(jpeg, rotate, text, w, h);
     // black and white pages and a stack decided page by page, made as a scan would be
     let bw = scanned(w, h, Mode::BlackWhite, false, false);
@@ -159,6 +171,15 @@ fn main() {
                 page(&grey, 180, &text),
                 page(&colour, 270, &sideways),
                 page(&grey, 0, none),
+            ],
+        ),
+        (
+            "unicode",
+            "Łódź, Győr, Жёлтый, Ωμέγα, 12,50 €",
+            vec![
+                page(&colour, 0, &scripts),
+                prepared(&bw, 90, &scripts),
+                page(&grey, 0, &text),
             ],
         ),
         ("bw", "Schwarzweiß", vec![prepared(&bw, 0, none)]),

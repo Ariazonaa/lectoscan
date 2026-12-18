@@ -25,7 +25,7 @@ Apache-2.0 code we copy or link keeps its NOTICE.
 | Orientation | `orient.rs`: Tesseract OSD (`--psm 0`) first, otherwise OCR in all four turns and count plausible words | Fine. Windows OCR has no OSD, so it is the four-reading path (4× the OCR time). |
 | Grey | `page.rs`: colour JPEG → 1-component grey JPEG, quality 80 | No B&W (1 bit), no automatic colour decision, no background whitening. |
 | OCR | `ocr.rs`: Windows.Media.Ocr, or `tesseract` program with TSV, `--psm 3`, confidence filter | Image passed as PGM on stdin: Tesseract gets no resolution (see §3.1). |
-| PDF | `pdf.rs`: PDF 1.7, JPEG embedded unchanged (DCTDecode), `/Rotate`, invisible text in Helvetica/WinAnsi, one `Tz` per word, space after each word; PDF/A-2b by default, or AES-256 with a password (`pdf_crypt.rs`) | PDF/A-2b done (§4.1, veraPDF in CI). Text limited to Windows-1252 characters. |
+| PDF | `pdf.rs`: PDF 1.7, JPEG embedded unchanged (DCTDecode), `/Rotate`, invisible text in an embedded glyphless Type0 font with ToUnicode (`glyphless.rs`), one `Tz` per word, space after each word; PDF/A-2u by default, or AES-256 with a password (`pdf_crypt.rs`) | PDF/A-2u done (§4.1, veraPDF in CI). Text in any script (§4.2). |
 
 Embedding the scanner's JPEG without re-encoding is already best practice for quality: every
 re-encode loses detail. The proposals below keep that rule where they can.
@@ -45,7 +45,7 @@ re-encode loses detail. The proposals below keep that rule where they can.
 | 7 | **Release pipeline**: GitHub Actions build, Tauri updater, SBOM (`cargo-cyclonedx`), `cargo-auditable`, build attestations, `cargo-deny` licence gate | M | High (trust, needed before publishing) | §5.4, §5.5 |
 | 8 | **Windows code signing**: SignPath Foundation (free for OSS) or Certum Open Source certificate; Azure Artifact Signing is closed to individuals outside US/Canada | S (paperwork) – M | High (SmartScreen, Store, winget trust) | §5.1 |
 | 9 | **Channels**: winget + Flathub + AUR first, Microsoft Store next | M | High (reach) | §5.2 |
-| 10 | **Unicode text layer**: glyphless Type0 font with ToUnicode (Tesseract/OCRmyPDF approach) instead of Helvetica/WinAnsi, keeping our per-word `Tz` placement | M | Med–High (ł, ő, Greek, Cyrillic searchable and copyable) | §4.2 |
+| 10 | **Done:** **Unicode text layer**: glyphless Type0 font with ToUnicode (Tesseract/OCRmyPDF approach) instead of Helvetica/WinAnsi, keeping our per-word `Tz` placement | M | Med–High (ł, ő, Greek, Cyrillic searchable and copyable) | §4.2 |
 | 11 | **Fuzzing the protocol parsers** (`cargo-fuzz`) and property tests (`proptest`) for frames, status, user list, TSV, JPEG header | S | Med (parsers face the network) | §6.1 |
 | 12 | **English UI with Fluent** (`.ftl` files shared by Rust and JS) plus a keyboard/screen-reader pass | M | High for a public release | §6.4, §6.5 |
 
@@ -308,18 +308,17 @@ engine + model + version in the PDF's XMP (`xmp:CreatorTool` / custom) for later
 
 ## 4. PDF excellence
 
-### 4.1 PDF/A — S–M, High — done (2b)
+### 4.1 PDF/A — S–M, High — done (2u)
 
-**Status (done):** every PDF without password is written as PDF/A-2b: header `%PDF-1.7`, trailer
+**Status (done):** every PDF without password is written as PDF/A-2u (2b until 0.1.0): header `%PDF-1.7`, trailer
 `/ID`, `/OutputIntents` with `/S /GTS_PDFA1` and sRGB-v2-micro.icc (CC0, vendored in
-`crates/onyxscan-doc/assets/`), uncompressed XMP with `pdfaid:part=2`, `pdfaid:conformance=B`,
+`crates/onyxscan-doc/assets/`), uncompressed XMP with `pdfaid:part=2`, `pdfaid:conformance=U`,
 `dc:title`, `xmp:CreateDate`/`ModifyDate`, `xmp:CreatorTool`, `pdf:Producer`, and an `/Info`
 dictionary with the same values. The alternative per profile is a PDF with a password (standard
 security handler, AES-256, `/V 5 /R 6`, Algorithm 2.B), without any PDF/A objects; the password
 lives in the system's credential store. CI (`.github/workflows/pdfa.yml`) writes sample PDFs with
-the `pdf_samples` example and runs veraPDF 1.30.4 (`--flavour 2b`) and qpdf on them. Still open:
-2u (needs `pdfaid:conformance=U`; the WinAnsi layer already qualifies) and a grey output intent
-for grey-only files (sRGB is valid for DeviceGray too).
+the `pdf_samples` example and runs veraPDF 1.30.4 (`--flavour 2u`) and qpdf on them. Still open:
+a grey output intent for grey-only files (sRGB is valid for DeviceGray too).
 
 Which part: **PDF/A-2b** (ISO 19005-2, based on PDF 1.7) as default, **2u** when every text code
 maps to Unicode (true for our current WinAnsi layer and for a Type0 layer with ToUnicode). PDF/A-1
@@ -355,6 +354,15 @@ switching. Revisit krilla if tagged PDF/UA (§4.5) becomes a goal (check first t
 data through unchanged).
 
 ### 4.2 Text layer: Helvetica + `Tz` vs. glyphless font
+
+**Status (done):** the text layer uses our own glyphless font (`crates/onyxscan-doc/src/glyphless.rs`,
+648 bytes, built in code, no third-party font data): Type0 + CIDFontType2, Identity-H, one code
+per distinct character of the document, a CIDToGIDMap sending every code to glyph 1 and a
+ToUnicode map (ligatures map to their letters). Glyph 1 is a zero-area line across its cell, so it
+has a bounding box: with an empty glyph PDFium (Chrome, Edge) gave zero-height character boxes and
+found no text at all on turned pages. Placement is unchanged (word boxes in `pdftotext -bbox`
+within 0.01 pt of the Helvetica layer). Checked with veraPDF (2u and 2b), Poppler, MuPDF, PDFium,
+PDF.js and qpdf, also encrypted. Cost: about 2 KB per file with text (font, CMap, two-byte codes).
 
 | | Onyxscan now: Helvetica, WinAnsi, not embedded, `Tz` per word | Tesseract / OCRmyPDF: "GlyphLessFont" |
 |---|---|---|

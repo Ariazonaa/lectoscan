@@ -2503,7 +2503,7 @@ fn pdf_meta(name: &str, pages: &[(StoredPage, u16)]) -> PdfMeta {
     }
 }
 
-/// The PDF of `pages` (page, clockwise turn): PDF/A-2b, or encrypted with `password`. With `ocr`
+/// The PDF of `pages` (page, clockwise turn): PDF/A-2u, or encrypted with `password`. With `ocr`
 /// each page's text is read first, several pages side by side, for the text layer; with
 /// `keep_text` too, and returned (empty otherwise) for reading receipts and business cards.
 fn build_pdf(

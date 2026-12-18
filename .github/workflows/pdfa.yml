@@ -1,7 +1,8 @@
 # Checks the PDF writer with outside tools: sample PDFs (colour, grey and black and white, with and
-# without text layer, turned pages, a stack decided page by page) must pass veraPDF as PDF/A-2b,
-# and the same pages with a password must open in qpdf with the password only and keep their text
-# and their CCITT images. Any violation fails the job.
+# without text layer, turned pages, a stack decided page by page, text in several scripts) must
+# pass veraPDF as PDF/A-2u, their text must come back from Poppler and MuPDF, and the same pages
+# with a password must open in qpdf with the password only and keep their text and their CCITT
+# images. Any violation fails the job.
 name: PDF check
 
 on:
@@ -32,9 +33,9 @@ jobs:
           cargo run --locked -p onyxscan-doc --example pdf_samples -- samples
           cargo run --locked -p onyxscan-doc --example pdf_samples -- locked "Probe 4711"
           ls -la samples locked
-      - name: veraPDF, PDF/A-2b
+      - name: veraPDF, PDF/A-2u
         run: |
-          docker run --rm -v "$PWD/samples:/data" "$VERAPDF_IMAGE" --flavour 2b --format text --recurse /data \
+          docker run --rm -v "$PWD/samples:/data" "$VERAPDF_IMAGE" --flavour 2u --format text --recurse /data \
             | tee verapdf.txt
           # the exit code alone is not trusted: every file must be listed as passing
           test "$(grep -c '^PASS ' verapdf.txt)" -eq "$(ls samples/*.pdf | wc -l)"
@@ -42,7 +43,7 @@ jobs:
       - name: Password files (qpdf, pdftotext)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends qpdf poppler-utils
+          sudo apt-get install -y -qq --no-install-recommends qpdf poppler-utils mupdf-tools
           for f in locked/*.pdf; do
             qpdf --check --password="Probe 4711" "$f"
             if qpdf --check "$f" 2>/dev/null; then echo "::error::$f opens without password"; exit 1; fi
@@ -54,6 +55,17 @@ jobs:
           pdftotext locked/locked-colour-text-open.pdf - | grep -q "Rechnung"
           pdftotext locked/locked-rotated-mixed-open.pdf - | grep -q "Straße"
           pdftotext locked/locked-bw-text-open.pdf - | grep -q "Straße"
+          # text outside Windows-1252 comes back unchanged (Poppler and MuPDF, also encrypted;
+          # page 2 is turned)
+          want='Łódź Győr Ještě Жёлтый Ωμέγα 12,50 €'
+          for f in samples/unicode.pdf locked/locked-unicode-open.pdf; do
+            for p in 1 2; do
+              got=$(pdftotext -f $p -l $p "$f" - | tr -s ' \n\f' ' ' | sed 's/ *$//')
+              test "$got" = "$want" || { echo "::error::pdftotext $f page $p: $got"; exit 1; }
+              got=$(mutool draw -q -F txt -o - "$f" $p 2>/dev/null | tr -s ' \n\f' ' ' | sed 's/ *$//')
+              test "$got" = "$want" || { echo "::error::mutool $f page $p: $got"; exit 1; }
+            done
+          done
           # black and white pages are CCITT Group 4, also after decrypting
           pdfimages -list locked/locked-bw-open.pdf | grep -q " ccitt "
           test "$(pdfimages -list samples/auto-mixed.pdf | grep -c ' ccitt ')" -eq 1

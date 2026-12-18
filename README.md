@@ -42,8 +42,8 @@ Website: [ariazonaa.github.io/onyxscan](https://ariazonaa.github.io/onyxscan/)
 - **Clean pages**: cut to the paper with a little margin, straightened, turned upright by reading
   the text, blank back sides left out.
 - **Searchable PDFs**: text recognition runs locally (Windows' built-in OCR, Tesseract on Linux);
-  the text can be searched and copied.
-- **PDF/A or password**: PDFs are PDF/A-2b for archiving; a profile can save them with a password
+  the text can be searched and copied, in any script (ł, ő, Cyrillic, Greek …).
+- **PDF/A or password**: PDFs are PDF/A-2u for archiving; a profile can save them with a password
   instead (AES-256, kept in the system's password store).
 - **Paperless-ngx**: a profile sends its PDFs to Paperless-ngx over its API (with correspondent,
   document type and tags), into its folder, or both; when sending fails the PDF stays in the

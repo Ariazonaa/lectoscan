@@ -372,13 +372,26 @@ async fn saved_pdf_has_the_text_layer_unless_switched_off() {
     )
     .unwrap();
     let text = String::from_utf8_lossy(&pdf);
-    assert!(text.contains("/BaseFont /Helvetica"), "no font");
+    assert!(
+        text.contains("/Subtype /Type0 /BaseFont /GlyphLessFont /Encoding /Identity-H"),
+        "no font"
+    );
     assert!(
         text.contains("q -1 0 0 -1 240.96 156 cm BT 3 Tr"),
         "no turned text layer"
     );
-    // "Mustermann" as hex string
-    assert!(text.contains("<4D75737465726D616E6E"), "word missing");
+    // "Mustermann" in the font's codes, which the ToUnicode map gives (`<0007> <004D>`: code 7
+    // is "M")
+    let code = |c: char| {
+        let target = format!("> <{:04X}>", u32::from(c));
+        let line = text
+            .lines()
+            .find(|l| l.ends_with(&target))
+            .unwrap_or_else(|| panic!("{c} not in the ToUnicode map"));
+        line[1..5].to_owned()
+    };
+    let hex: String = "Mustermann".chars().map(code).collect();
+    assert!(text.contains(&format!("<{hex}")), "word missing");
 
     let mut s = core.settings();
     s.ocr = false;
