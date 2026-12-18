@@ -27,6 +27,8 @@ serde_json.workspace = true
 # the test page generator for the test scanner (tools/app-test/README.md); as a dev-dependency
 # the font rasteriser stays out of the shipped tool and THIRD_PARTY_NOTICES.md
 ab_glyph = "0.2"
+# the QR code of the printable separator sheet (docs/separator-sheet.pdf)
+qrcode = { version = "0.15", default-features = false }
 
 [[example]]
 name = "test-pages"

@@ -269,6 +269,16 @@
           <span class="hint" id="peColorHint" hidden></span></div>
         <div class="field"><span data-i18n="profiles.sides"></span><div class="seg" id="peSides"></div></div>
         <div class="field"><span data-i18n="profiles.format"></span><div class="seg" id="peFormat"></div></div>
+        <!-- PDF only: one PDF, or several (at separator sheets, every sheet, every few pages) -->
+        <div class="field" id="peSplitBox">
+          <span id="peSplitLabel" data-i18n="profiles.split"></span>
+          <div class="iconpick">
+            <select class="input" id="peSplit" aria-labelledby="peSplitLabel"></select>
+            <input class="input num" type="number" id="peSplitPages" min="1" max="999" step="1" inputmode="numeric" data-i18n-aria="profiles.split_pages_label" hidden>
+          </div>
+          <span class="hint" id="peSplitHint" hidden></span>
+          <button type="button" class="link" id="peSplitPrint" data-i18n="profiles.split_print" hidden></button>
+        </div>
         <!-- PDF only: PDF/A or a password (the password goes to the system's credential store) -->
         <div class="field" id="peProtectBox">
           <span data-i18n="profiles.protection"></span>

@@ -15,4 +15,5 @@ pub mod scansnap_home;
 pub mod scansnap_profiles;
 pub mod secrets;
 pub mod settings;
+pub mod split;
 pub mod update_backup;

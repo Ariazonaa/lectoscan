@@ -49,6 +49,9 @@ Website: [ariazonaa.github.io/onyxscan](https://ariazonaa.github.io/onyxscan/)
   document type and tags), into its folder, or both; when sending fails the PDF stays in the
   folder. The token is kept in the system's password store. A folder that is Paperless's consume
   folder works too.
+- **Several documents in one go**: a profile can split a stack into several PDFs, at separator
+  sheets (a blank sheet, or the printable [separator sheet](docs/separator-sheet.pdf) with its QR
+  code, which can also name the next document), after every sheet, or every few pages.
 - **Check the pages** before saving: reorder, turn, delete, undo.
 - **Quiet in the background**: starts with Windows in the notification area and needs a few MB
   there; reconnects on its own about two seconds after the scanner wakes up.

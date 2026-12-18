@@ -22,8 +22,9 @@ use std::time::Duration;
 
 use onyxscan_app::backup::{BackupInfo, ImportOutcome};
 use onyxscan_app::core::{
-    AppDirs, Connection, Core, ImportView, MissingOcrLanguage, PairOutcome, Saved, ScanProgress,
-    ScanResult, connection_message, missing_ocr_languages, progress_message, save_order,
+    AppDirs, Connection, Core, ImportView, MissingOcrLanguage, PairOutcome, SavedParts,
+    ScanProgress, ScanResult, connection_message, missing_ocr_languages, progress_message,
+    save_order,
 };
 use onyxscan_app::diag::{self, Environment, Log};
 use onyxscan_app::i18n::{self as texts, t, tf};
@@ -66,28 +67,61 @@ struct StateView {
     conn: Option<Connection>,
 }
 
-/// What the windows show after saving.
+/// What the windows show after saving (one document, or several of a split scan).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 struct SavedView {
-    /// The file on this PC; `None` when the PDF went to Paperless-ngx only.
+    /// The (first) file on this PC; `None` when the PDF went to Paperless-ngx only.
     path: Option<String>,
-    /// Paperless-ngx took the PDF.
+    /// Every file on this PC, one per document.
+    paths: Vec<String>,
+    /// How many documents were saved.
+    documents: usize,
+    /// Paperless-ngx took the PDF (of a split scan: at least one).
     sent: bool,
-    /// Sending to Paperless-ngx failed; the PDF is at `path` instead.
+    /// Sending to Paperless-ngx failed; the PDF is at `path` instead (of a split scan: for at
+    /// least one document).
     failed: bool,
-    /// The task id and names left out, or why sending failed (active language).
+    /// The task id and names left out, or why sending failed (active language); one line per
+    /// document that has one.
     note: Option<String>,
 }
 
-impl From<&Saved> for SavedView {
-    fn from(s: &Saved) -> SavedView {
+impl From<&SavedParts> for SavedView {
+    fn from(s: &SavedParts) -> SavedView {
+        let paths: Vec<String> = s
+            .parts
+            .iter()
+            .filter_map(|p| p.path.as_ref().map(|p| p.display().to_string()))
+            .collect();
+        let mut notes: Vec<String> = Vec::new();
+        for note in s.parts.iter().filter_map(|p| p.note()) {
+            if !notes.contains(&note) {
+                notes.push(note);
+            }
+        }
         SavedView {
-            path: s.path.as_ref().map(|p| p.display().to_string()),
-            sent: s.paperless_task.is_some(),
-            failed: s.paperless_error.is_some(),
-            note: s.note(),
+            path: s
+                .parts
+                .first()
+                .and_then(|p| p.path.as_ref())
+                .map(|p| p.display().to_string()),
+            paths,
+            documents: s.parts.len(),
+            sent: s.parts.iter().any(|p| p.paperless_task.is_some()),
+            failed: s.parts.iter().any(|p| p.paperless_error.is_some()),
+            note: (!notes.is_empty()).then(|| notes.join("\n")),
         }
     }
+}
+
+/// What saving from a window did: what was saved and, when a later document of a split scan
+/// failed, which pages are done and why the rest is not.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+struct SaveOutcome {
+    saved: SavedView,
+    /// The pages saved; with `error` the others stay in the window.
+    done: Vec<u64>,
+    error: Option<String>,
 }
 
 /// What the small window after the Scan button shows.
@@ -106,6 +140,9 @@ struct QuickView {
     drop_blank: bool,
     /// Where the profile's PDFs go (JPEGs: always the folder).
     destination: Destination,
+    /// The page counts of the documents saving makes (one entry when the profile does not
+    /// split).
+    parts: Vec<usize>,
     /// Set when the scan's profile was deleted: saving uses the active one and says so.
     note: Option<String>,
     /// What saving did, when the button is set to save directly.
@@ -123,6 +160,7 @@ impl QuickView {
         self.format = p.format;
         self.ocr = p.ocr;
         self.drop_blank = p.drop_blank;
+        self.parts = Vec::new();
         self.destination = if p.sends_to_paperless() {
             p.destination
         } else {
@@ -378,16 +416,22 @@ async fn on_button(app: &AppHandle) {
                 && result.error.is_none()
                 && !result.pages.is_empty()
             {
-                // blank back sides stay out, as in the windows
+                // blank back sides stay out, as in the windows; split as the profile says
                 let order = save_order(&result.pages, profile.drop_blank);
                 set_saving(app, true);
-                let saved_to = core.save_as(&order, None, &profile).await;
+                let saved_to = core.save_parts_as(&order, None, &profile).await;
                 set_saving(app, false);
                 match saved_to {
-                    Ok(done) => {
+                    Ok(done) if done.error.is_none() => {
                         let ids: Vec<u64> = result.pages.iter().map(|p| p.id).collect();
                         core.discard(&ids);
                         saved = Some(SavedView::from(&done));
+                    }
+                    // a later document failed: the small window keeps the unsaved ones
+                    Ok(done) => {
+                        core.discard(&done.done);
+                        result.pages.retain(|p| !done.done.contains(&p.id));
+                        result.error = done.error;
                     }
                     Err(e) => result.error = Some(e),
                 }
@@ -402,12 +446,14 @@ async fn on_button(app: &AppHandle) {
                 ocr: profile.ocr,
                 drop_blank: profile.drop_blank,
                 destination: Destination::Folder,
+                parts: Vec::new(),
                 note: None,
                 result,
                 saved,
                 saving: false,
             };
             view.show_profile(&profile, gone);
+            view.parts = quick_parts(&core, &view.result, &profile);
             // A second button scan while the small window is open: keep the earlier pages too.
             {
                 let st = app.state::<AppState>();
@@ -482,22 +528,62 @@ async fn scan(app: AppHandle, st: State<'_, AppState>) -> Result<(), String> {
     Ok(())
 }
 
+/// Saves the main window's pages, split into documents as the active profile says. An error
+/// when nothing was saved; when a later document failed, the answer names the pages saved.
 #[tauri::command]
 async fn save_pdf(
     st: State<'_, AppState>,
     order: Vec<(u64, u16)>,
     name: String,
     folder: Option<String>,
-) -> Result<SavedView, String> {
+) -> Result<SaveOutcome, String> {
     let saved = match folder.filter(|f| !f.trim().is_empty()) {
         Some(f) => {
             st.core
-                .save_pdf_in(&order, Some(&name), std::path::Path::new(&f))
+                .save_parts_in(&order, Some(&name), std::path::Path::new(&f))
                 .await
         }
-        None => st.core.save_pdf(&order, Some(&name)).await,
-    };
-    saved.map(|s| SavedView::from(&s))
+        None => st.core.save_parts(&order, Some(&name)).await,
+    }?;
+    Ok(SaveOutcome {
+        saved: SavedView::from(&saved),
+        done: saved.done,
+        error: saved.error,
+    })
+}
+
+/// The page counts of the documents the main window's `pages` (in their order, without those
+/// left out) become with the active profile; one entry when it does not split.
+#[tauri::command]
+fn part_sizes(st: State<'_, AppState>, pages: Vec<u64>) -> Vec<usize> {
+    st.core.part_sizes(&pages)
+}
+
+/// The printable separator sheet (`docs/separator-sheet.pdf`, with the QR code
+/// `ONYXSCAN-SPLIT` and a short explanation in German and English).
+const SEPARATOR_SHEET: &[u8] = include_bytes!("../../../../docs/separator-sheet.pdf");
+
+/// Opens the separator sheet in the system's PDF viewer, for printing: written to the temporary
+/// folder first (or opened from there when a viewer holds it already).
+#[tauri::command]
+fn separator_sheet() -> Result<(), String> {
+    let path = std::env::temp_dir().join("onyxscan-separator-sheet.pdf");
+    let same = std::fs::read(&path).is_ok_and(|b| b == SEPARATOR_SHEET);
+    if !same {
+        std::fs::write(&path, SEPARATOR_SHEET)
+            .map_err(|e| tf("error.separator_sheet", &[("error", &e.to_string())]))?;
+    }
+    open_path(&path.display().to_string());
+    Ok(())
+}
+
+/// The page counts of the documents the small window's pages become with `profile`.
+fn quick_parts(core: &Core, result: &ScanResult, profile: &Profile) -> Vec<usize> {
+    let ids: Vec<u64> = save_order(&result.pages, profile.drop_blank)
+        .iter()
+        .map(|(id, _)| *id)
+        .collect();
+    core.part_sizes_for(profile, &ids)
 }
 
 #[tauri::command]
@@ -985,6 +1071,7 @@ fn quick_get(st: State<'_, AppState>) -> Option<QuickView> {
     if q.saved.is_none() {
         let (p, gone) = st.core.bound_profile(&q.result.profile);
         q.show_profile(&p, gone);
+        q.parts = quick_parts(&st.core, &q.result, &p);
     }
     Some(q)
 }
@@ -997,8 +1084,10 @@ struct QuickSaved {
 }
 
 /// Saves the pages of the small window with the profile of their scan: its folder, name
-/// pattern, format and processing (without blank pages, if so set). When that profile was
-/// deleted, with the active one, and the answer says so.
+/// pattern, format and processing (without blank pages, if so set), split into documents as it
+/// says. When that profile was deleted, with the active one, and the answer says so. When a
+/// later document of a split scan fails, the saved ones are done and the window keeps the
+/// rest with the error.
 #[tauri::command]
 async fn quick_save(st: State<'_, AppState>, name: String) -> Result<QuickSaved, String> {
     let (order, ids, profile, gone) = {
@@ -1021,12 +1110,21 @@ async fn quick_save(st: State<'_, AppState>, name: String) -> Result<QuickSaved,
             .log()
             .warn("small window: the scan's profile was deleted, saving with the active one");
     }
-    let saved = st.core.save_as(&order, Some(&name), &profile).await;
+    let saved = st.core.save_parts_as(&order, Some(&name), &profile).await;
     let mut q = lock(&st.quick);
     if let Some(view) = q.as_mut() {
         view.saving = false;
     }
-    let saved = SavedView::from(&saved?);
+    let saved = saved?;
+    if let Some(error) = saved.error {
+        st.core.discard(&saved.done);
+        if let Some(view) = q.as_mut() {
+            view.result.pages.retain(|p| !saved.done.contains(&p.id));
+            view.result.error = Some(error.clone());
+        }
+        return Err(error);
+    }
+    let saved = SavedView::from(&saved);
     st.core.discard(&ids);
     if let Some(view) = q.as_mut() {
         view.saved = Some(saved.clone());
@@ -1574,6 +1672,8 @@ fn main() {
             has_identity,
             scan,
             save_pdf,
+            part_sizes,
+            separator_sheet,
             discard,
             suggested_name,
             settings_get,

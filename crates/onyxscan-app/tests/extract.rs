@@ -143,3 +143,56 @@ async fn a_business_card_becomes_a_vcard_next_to_its_jpegs() {
     assert!(note.contains("Karte 1.vcf"), "{note}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn each_receipt_of_a_split_stack_gets_its_own_name_and_line() {
+    let pages = pages();
+    let (core, h, dir) = setup("split", "{haendler} {betrag}").await;
+    let p = profile(&core, |p| {
+        p.receipt_csv = true;
+        p.ocr = false;
+        p.split = onyxscan_app::profiles::Split::Sheet;
+    });
+    core.save_profile(p.clone()).unwrap();
+    // two receipts in one go
+    h.pages(2);
+    h.images(
+        vec![
+            pages[4].0.clone(),
+            pages[5].0.clone(),
+            pages[4].0.clone(),
+            pages[5].0.clone(),
+        ],
+        pages[4].1,
+        pages[4].2,
+    );
+    core.connect().await;
+    let r = core.scan(Trigger::Pc).await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    let order = onyxscan_app::core::save_order(&r.pages, true);
+    assert_eq!(order.len(), 2);
+    let p = core.bound_profile(&r.profile).0;
+    let saved = core.save_parts_as(&order, None, &p).await.unwrap();
+    assert!(saved.error.is_none());
+    let out = dir.join("out");
+    let paths: Vec<_> = saved
+        .parts
+        .iter()
+        .map(|s| s.path.clone().unwrap())
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            out.join("Bäckerei Musterkorn 18,50.pdf"),
+            out.join("Bäckerei Musterkorn 18,50-2.pdf")
+        ]
+    );
+    for s in &saved.parts {
+        assert!(s.note().unwrap().contains("belege.csv"));
+    }
+    let text = std::fs::read_to_string(out.join("belege.csv")).unwrap();
+    eprintln!("{text}");
+    assert_eq!(text.lines().count(), 3, "header and one line per receipt");
+    assert!(text.contains("Bäckerei Musterkorn 18,50-2.pdf;2026-12-12;"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

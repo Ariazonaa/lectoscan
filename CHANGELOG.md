@@ -43,6 +43,14 @@ First update: smarter file names, cleaner pages, smaller files, and Paperless-ng
   ones, such as ł, ő, ě, Cyrillic and Greek, so they can be found and copied (before, ł became l
   and Cyrillic was lost). The text sits on the words as before. PDFs without a password are now
   PDF/A-2u (every character maps to Unicode); a file with text grows by about 2 KB.
+- **Several documents in one stack**: a profile can split a scan into several PDFs, at separator
+  sheets, after every sheet or every few pages. A separator sheet is a sheet blank on both sides
+  (a blank back side alone does not split) or the printable separator sheet with its QR code
+  (`docs/separator-sheet.pdf`, also in the profile editor); it is never saved. A QR code
+  `ONYXSCAN-SPLIT:Name` names the next document. Each document gets its own name from the pattern
+  (its own `{nr}`, sender, type …). The small window and the main window show how many documents
+  and pages; if one cannot be saved, those before it stay saved and the rest stays in the window.
+  Saving right away after the Scan button splits the same way.
 
 ## 0.1.0 – 2026-12-17
 

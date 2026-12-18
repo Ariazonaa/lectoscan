@@ -47,6 +47,7 @@ const ui = {
   editHasPw: false,   // a PDF password is stored for the profile in the editor
   editHasToken: false, // a Paperless token is stored for the profile in the editor
   imported: null,     // profiles found in ScanSnap Home, waiting for a choice
+  parts: { key: '', sizes: [] }, // page counts of the documents saving makes (split scans)
 };
 
 // ---------- helpers ----------
@@ -197,16 +198,47 @@ async function selectProfile(id) {
   renderSettings();
 }
 
+// The pages that start another document when the profile splits the scan (not the first).
+function cutSet(gone) {
+  const cuts = new Set();
+  const sizes = ui.parts.sizes;
+  if (sizes.length < 2) return cuts;
+  const kept = ui.pages.filter((p) => !gone.has(p.id));
+  let at = 0;
+  for (const size of sizes.slice(0, -1)) {
+    at += size;
+    if (kept[at]) cuts.add(kept[at].id);
+  }
+  return cuts;
+}
+
+// Asks how the pages split into documents with the active profile, when that may have changed.
+function refreshParts(gone) {
+  const p = activeProfile();
+  const ids = ui.pages.filter((q) => !gone.has(q.id)).map((q) => q.id);
+  const key = JSON.stringify([p && p.id, p && p.split, p && p.split_pages, p && p.format, ids]);
+  if (key === ui.parts.key) return;
+  ui.parts = { key, sizes: [] };
+  if (!ids.length || !p || p.format === 'jpeg' || !p.split || p.split === 'off') return;
+  invoke('part_sizes', { pages: ids }).then((sizes) => {
+    if (ui.parts.key !== key) return;
+    ui.parts.sizes = sizes;
+    render();
+  }, () => {});
+}
+
 function renderStrip(gone) {
   const strip = $('strip');
   strip.replaceChildren();
+  const cuts = cutSet(gone);
   let n = 0;
   ui.pages.forEach((p, i) => {
     const out = gone.has(p.id);
     if (!out) n++;
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = 'thumb' + (i === ui.sel ? ' on' : '') + (out ? ' gone' : '');
+    b.className = 'thumb' + (i === ui.sel ? ' on' : '') + (out ? ' gone' : '') + (cuts.has(p.id) ? ' cut' : '');
+    if (cuts.has(p.id)) b.title = T('strip.new_document');
     b.draggable = true;
     b.setAttribute('aria-label', out ? T('strip.show_gone') : T('strip.show_page', { n }));
     const paper = document.createElement('span');
@@ -259,6 +291,7 @@ function render() {
   const has = ui.pages.length > 0;
   const gone = goneSet();
   const kept = ui.pages.length - gone.size;
+  refreshParts(gone);
 
   for (const v of ['viewMain', 'viewSettings', 'viewSetup']) $(v).hidden = true;
   $({ main: 'viewMain', settings: 'viewSettings', setup: 'viewSetup' }[ui.view]).hidden = false;
@@ -298,13 +331,17 @@ function render() {
   $('msgSaved').hidden = !(ui.saved && !has && !scanning);
   if (ui.saved) {
     const r = ui.saved;
-    $('savedTitle').textContent = r.failed ? T('saved.not_sent_title') : r.sent ? T('saved.paperless_title') : T('saved.title');
-    $('savedPath').textContent = r.path || '';
+    const several = r.documents > 1;
+    $('savedTitle').textContent = r.failed ? T('saved.not_sent_title') : r.sent ? T('saved.paperless_title')
+      : several ? T('saved.documents', { n: r.documents }) : T('saved.title');
+    // a split scan: every file, one per line
+    $('savedPath').textContent = several ? (r.paths || []).join('\n') : r.path || '';
+    $('savedPath').classList.toggle('lines-pre', several);
     $('savedPath').hidden = !r.path;
     $('savedNote').textContent = r.note || '';
     $('savedNote').hidden = !r.note;
     $('savedNote').classList.toggle('err', !!r.failed);
-    $('openPdf').hidden = !r.path;
+    $('openPdf').hidden = !r.path || several;
     $('openDir').hidden = !r.path;
   }
   const dest = activeProfile();
@@ -349,7 +386,9 @@ function render() {
 
   renderFolders();
   $('mainCrop').checked = !!(ui.settings && ui.settings.crop);
+  const sizes = ui.parts.sizes;
   $('summary').textContent = !has ? T('file.nothing')
+    : sizes.length > 1 ? T('file.documents', { n: sizes.length, sizes: sizes.join(', ') })
     : gone.size ? T('file.blank_dropped', { pages: plural(kept), n: gone.size }) : plural(kept);
   $('dropBlank').checked = !!(ui.settings && ui.settings.drop_blank);
   $('saveBtn').disabled = !kept || scanning || ui.saving || !$('name').value.trim();
@@ -455,11 +494,21 @@ async function save() {
   // reading the text takes a moment per page: say so, but not for quick saves
   const slow = setTimeout(() => { ui.savingLong = true; render(); }, 300);
   try {
-    const saved = await invoke('save_pdf', {
+    const r = await invoke('save_pdf', {
       order: kept.map((p) => [p.id, rot(p.rot)]),
       name,
       folder: targetFolder(),
     });
+    if (r.error) {
+      // a split scan: the documents before the failed one are saved, the rest stays here
+      await invoke('discard', { ids: r.done });
+      const done = new Set(r.done);
+      ui.pages = ui.pages.filter((p) => !done.has(p.id));
+      ui.undo = [];
+      ui.sel = 0;
+      throw r.error;
+    }
+    const saved = r.saved;
     await invoke('discard', { ids: ui.pages.map((p) => p.id).concat(ui.dropped) });
     ui.pages = []; ui.dropped = []; ui.undo = []; ui.banner = '';
     ui.saved = saved;
@@ -702,6 +751,8 @@ function panelIcons() {
 }
 const DEFAULT_PANEL_ICON = 7;
 const MAX_PANEL_ICON = 30;
+/** The most pages per document a profile splits after (as `MAX_SPLIT_PAGES` in Rust). */
+const MAX_SPLIT_PAGES = 999;
 const PHOTO_PANEL_ICON = 12;
 
 /** Whether a profile cleans the background: as chosen, else (as `Profile::cleans_background`)
@@ -738,6 +789,21 @@ function openEditor(p) {
   $('peRotate').checked = p.auto_rotate;
   $('peBlank').checked = p.drop_blank;
   $('peOcr').checked = p.ocr;
+  if (!['off', 'separator', 'sheet', 'pages'].includes(p.split)) p.split = 'off';
+  $('peSplit').replaceChildren(...[['off', T('profiles.split_off')], ['separator', T('profiles.split_separator')],
+    ['sheet', T('profiles.split_sheet')], ['pages', T('profiles.split_pages')]].map(([v, text]) => {
+    const o = document.createElement('option');
+    o.value = v;
+    o.textContent = text;
+    return o;
+  }));
+  $('peSplit').value = p.split;
+  $('peSplit').onchange = () => {
+    p.split = $('peSplit').value;
+    renderEditor();
+    if (p.split === 'pages') $('peSplitPages').focus();
+  };
+  $('peSplitPages').value = String(Number.isInteger(p.split_pages) && p.split_pages > 0 ? p.split_pages : 2);
   $('peReceipt').checked = !!p.receipt_csv;
   $('peCard').checked = !!p.card_vcard;
   $('peReceipt').onchange = renderEditor;
@@ -843,6 +909,13 @@ function renderEditor() {
   $('peOcr').disabled = jpeg;
   $('peOcrRow').classList.toggle('off', jpeg);
   $('peOcrHint').hidden = !jpeg;
+  // JPEG files are one per page anyway: no splitting
+  $('peSplitBox').hidden = jpeg;
+  $('peSplitPages').hidden = p.split !== 'pages';
+  const splitHint = p.split === 'separator' ? T('profiles.split_separator_hint') : p.split !== 'off' ? T('profiles.split_hint') : '';
+  $('peSplitHint').textContent = splitHint;
+  $('peSplitHint').hidden = !splitHint;
+  $('peSplitPrint').hidden = p.split !== 'separator';
   $('peExtractHint').hidden = !($('peReceipt').checked || $('peCard').checked);
 }
 
@@ -889,6 +962,16 @@ async function saveEditor() {
       return;
     }
   }
+  let splitPages = p.split_pages;
+  if (p.format !== 'jpeg' && p.split === 'pages') {
+    splitPages = Number($('peSplitPages').value.trim() || NaN);
+    if (!Number.isInteger(splitPages) || splitPages < 1 || splitPages > MAX_SPLIT_PAGES) {
+      $('peError').textContent = T('profiles.split_pages_range', { max: MAX_SPLIT_PAGES });
+      $('peError').hidden = false;
+      $('peSplitPages').focus();
+      return;
+    }
+  }
   let password = null;
   if (p.format !== 'jpeg' && p.pdf_protection === 'password') {
     const pw = $('pePw').value;
@@ -925,6 +1008,8 @@ async function saveEditor() {
     auto_rotate: $('peRotate').checked,
     drop_blank: $('peBlank').checked,
     ocr: $('peOcr').checked,
+    split: p.split,
+    split_pages: splitPages,
     receipt_csv: $('peReceipt').checked,
     card_vcard: $('peCard').checked,
     paperless_url: $('pePlUrl').value.trim(),
@@ -1391,6 +1476,9 @@ function wire() {
   $('peSave').onclick = saveEditor;
   $('pePlUrl').oninput = () => { $('pePlHttp').hidden = !/^\s*http:\/\//i.test($('pePlUrl').value); };
   $('pePlCheck').onclick = checkPaperless;
+  $('peSplitPrint').onclick = () => {
+    invoke('separator_sheet').catch((e) => { $('peError').textContent = errText(e); $('peError').hidden = false; });
+  };
   $('peCancel').onclick = closeEditor;
   $('peName').onkeydown = (e) => { if (e.key === 'Enter') saveEditor(); };
   $('profEdit').onkeydown = (e) => { if (e.key === 'Escape') closeEditor(); };

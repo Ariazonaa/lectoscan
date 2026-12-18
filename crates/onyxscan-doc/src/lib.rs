@@ -11,6 +11,7 @@ pub mod orient;
 pub mod page;
 pub mod pdf;
 mod pdf_crypt;
+pub mod qr;
 pub mod receipt;
 mod textrows;
 pub mod tone;
