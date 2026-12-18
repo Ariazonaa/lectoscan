@@ -102,6 +102,29 @@ pub enum Destination {
     Both,
 }
 
+/// Whether a profile's scan becomes one PDF or several (see [`crate::split`]). JPEG files are
+/// one per page anyway and never split.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Split {
+    /// One PDF with all pages.
+    #[default]
+    Off,
+    /// A new PDF after each separator sheet: a sheet blank on both sides, or one with the
+    /// separator QR code (see [`crate::split::separator_code`]). The separator sheet is never
+    /// saved.
+    Separator,
+    /// One PDF per sheet (front and back).
+    Sheet,
+    /// A new PDF every [`Profile::split_pages`] pages.
+    Pages,
+}
+
+/// The page count a profile splits after (with [`Split::Pages`]) when none was chosen.
+pub const DEFAULT_SPLIT_PAGES: u16 = 2;
+/// The highest page count the profile editor accepts.
+pub const MAX_SPLIT_PAGES: u16 = 999;
+
 /// One profile. Missing fields take their defaults, so profiles written by an older version
 /// still load.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,6 +176,10 @@ pub struct Profile {
     pub paperless_correspondent: String,
     pub paperless_document_type: String,
     pub paperless_tags: Vec<String>,
+    /// Split a scan into several PDFs (PDF only, see [`Profile::splits`]).
+    pub split: Split,
+    /// Pages per PDF with [`Split::Pages`] (1 to [`MAX_SPLIT_PAGES`]).
+    pub split_pages: u16,
 }
 
 /// The panel icon of a profile that has none chosen: the document icon.
@@ -199,6 +226,8 @@ impl Default for Profile {
             paperless_correspondent: String::new(),
             paperless_document_type: String::new(),
             paperless_tags: Vec::new(),
+            split: Split::Off,
+            split_pages: DEFAULT_SPLIT_PAGES,
         }
     }
 }
@@ -245,6 +274,21 @@ impl Profile {
     pub fn cleans_background(&self) -> bool {
         self.clean_background
             .unwrap_or(self.format == Format::Pdf && self.panel_icon != PHOTO_PANEL_ICON)
+    }
+
+    /// How the profile splits its scans: as chosen for PDFs, never for JPEG files (one per page
+    /// anyway).
+    pub fn splits(&self) -> Split {
+        if self.format == Format::Pdf {
+            self.split
+        } else {
+            Split::Off
+        }
+    }
+
+    /// The pages per PDF with [`Split::Pages`], kept within 1 to [`MAX_SPLIT_PAGES`].
+    pub fn pages_per_part(&self) -> u16 {
+        self.split_pages.clamp(1, MAX_SPLIT_PAGES)
     }
 
     /// Whether the profile sends its files to Paperless-ngx (PDFs only).
@@ -427,6 +471,33 @@ mod tests {
         assert!(p.cleans_background());
         let p: Profile = serde_json::from_str(r#"{"id":"p1","clean_background":false}"#).unwrap();
         assert_eq!(p.clean_background, Some(false));
+    }
+
+    #[test]
+    fn only_pdfs_are_split_and_older_profiles_are_not() {
+        let p: Profile = serde_json::from_str(r#"{"id":"p1","name":"Brief"}"#).unwrap();
+        assert_eq!(p.split, Split::Off, "no choice yet: one PDF");
+        assert_eq!(p.split_pages, DEFAULT_SPLIT_PAGES);
+        let p: Profile = serde_json::from_str(r#"{"split":"separator","split_pages":3}"#).unwrap();
+        assert_eq!(p.splits(), Split::Separator);
+        assert_eq!(p.pages_per_part(), 3);
+        let jpeg = Profile {
+            format: Format::Jpeg,
+            ..p
+        };
+        assert_eq!(
+            jpeg.splits(),
+            Split::Off,
+            "JPEG files are one per page anyway"
+        );
+        for (n, per) in [(0, 1), (1, 1), (5, 5), (999, 999), (u16::MAX, 999)] {
+            let p = Profile {
+                split: Split::Pages,
+                split_pages: n,
+                ..Profile::default()
+            };
+            assert_eq!(p.pages_per_part(), per);
+        }
     }
 
     #[test]

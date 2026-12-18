@@ -137,3 +137,56 @@ async fn patterns_without_document_text_stay_as_they_were() {
     assert_eq!(core.suggested_name(&ids), "Scan 1");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn each_document_of_a_split_stack_is_named_after_its_own_first_page() {
+    let pages = pages();
+    let (core, h, dir) = setup("split").await;
+    let mut p = core.settings().active().cloned().unwrap();
+    p.name_pattern = "{docdate} {sender} {type}".into();
+    p.split = onyxscan_app::profiles::Split::Separator;
+    p.ocr = false;
+    core.save_profile(p).unwrap();
+    // the two-page invoice, a sheet blank on both sides, the till receipt
+    let sheets = [(0, 1), (2, 3), (1, 3), (4, 5)];
+    h.pages(sheets.len() as u32);
+    h.images(
+        sheets
+            .iter()
+            .flat_map(|(f, b)| [pages[*f].0.clone(), pages[*b].0.clone()])
+            .collect(),
+        pages[0].1,
+        pages[0].2,
+    );
+    core.connect().await;
+    let r = core.scan(Trigger::Pc).await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    assert_eq!(r.pages.len(), 6, "the separator sheet is left out");
+    let order = onyxscan_app::core::save_order(&r.pages, true);
+    let ids: Vec<u64> = order.iter().map(|(id, _)| *id).collect();
+    assert_eq!(core.part_sizes(&ids), [2, 1]);
+    let name = core.suggested_name(&ids);
+    let saved = core.save_parts(&order, Some(&name)).await.unwrap();
+    let names: Vec<String> = saved
+        .parts
+        .iter()
+        .map(|s| {
+            s.path
+                .as_ref()
+                .unwrap()
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    eprintln!("split: {names:?}");
+    assert_eq!(
+        names,
+        [
+            "2026-12-08 Musterwerke GmbH Rechnung.pdf",
+            "2026-12-12 Bäckerei Musterkorn Beleg.pdf"
+        ]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

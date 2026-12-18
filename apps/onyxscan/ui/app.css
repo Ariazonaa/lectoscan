@@ -90,6 +90,10 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .thumb.on .paper { outline-color: var(--accent); }
 .thumb.drop .paper { outline-color: #71717a; }
 .thumb.gone img { opacity: .35; }
+/* the first page of another document of a split scan: a gap and a line before it */
+.thumb.cut { margin-left: 14px; position: relative; }
+.thumb.cut::before { content: ''; position: absolute; left: -15px; top: 4px; height: 82px; border-left: 2px solid var(--accent); }
+.lines-pre { white-space: pre-line; }
 .tools .keep { min-width: 140px; }
 .frame img.gone { opacity: .35; }
 

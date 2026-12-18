@@ -3,14 +3,17 @@
 //! ```text
 //! cargo run -p onyxscan-cli --example test-pages -- simple <folder>   p1.jpg .. p6.jpg
 //! cargo run -p onyxscan-cli --example test-pages -- scans <folder>    p01.jpg .. p08.jpg
+//! cargo run -p onyxscan-cli --example test-pages -- separator <file>  the separator sheet PDF
 //! ```
 //!
 //! `simple`: six numbered pages (three sheets, front and back) for the app tests. `scans`: eight
 //! made-up scans (invoice, receipt, business card, slightly askew on the grey feeder) for the
-//! README screenshots. Fonts are bundled, nothing else is needed.
+//! README screenshots. `separator`: the printable separator sheet (`docs/separator-sheet.pdf`,
+//! see `separator.rs`). Fonts are bundled, nothing else is needed.
 
 mod draw;
 mod scans;
+mod separator;
 mod simple;
 
 use image::RgbImage;
@@ -18,7 +21,7 @@ use image::codecs::jpeg::{JpegEncoder, PixelDensity};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: test-pages <simple|scans> <folder>";
+const USAGE: &str = "usage: test-pages <simple|scans> <folder> | separator <file>";
 
 /// Writes the pages of `kind` into `dir` (created if missing); returns the files written.
 fn generate(kind: &str, dir: &Path) -> Result<Vec<PathBuf>, String> {
@@ -52,6 +55,19 @@ fn main() -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
+    if kind == "separator" {
+        let pdf = separator::pdf(&separator::sheet(&draw::Fonts::load()));
+        return match std::fs::write(dir, &pdf) {
+            Ok(()) => {
+                println!("separator sheet in {dir} ({} bytes)", pdf.len());
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("{dir}: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     match generate(kind, Path::new(dir)) {
         Ok(files) => {
             println!("{} pages in {dir}", files.len());
@@ -126,6 +142,72 @@ mod tests {
             assert_eq!(check_jpeg(f), (scans::FEED_W, h), "{}", f.display());
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_separator_sheet_carries_the_code_and_reads_back() {
+        let img = separator::sheet(&draw::Fonts::load());
+        assert_eq!(
+            (img.width(), img.height()),
+            (separator::WIDTH, separator::HEIGHT)
+        );
+        let gray = image::DynamicImage::ImageRgb8(img.clone()).to_luma8();
+        assert_eq!(
+            onyxscan_doc::qr::codes_in(&gray, separator::DPI),
+            [separator::CODE]
+        );
+        let pdf = separator::pdf(&img);
+        assert!(pdf.starts_with(b"%PDF-"));
+        assert!(pdf.len() < 200_000, "{} bytes", pdf.len());
+    }
+
+    /// The black and white image of a PDF written by `separator::pdf` (one CCITT image).
+    fn ccitt_image(pdf: &[u8]) -> image::GrayImage {
+        let find = |from: usize, what: &[u8]| -> usize {
+            from + pdf[from..]
+                .windows(what.len())
+                .position(|w| w == what)
+                .unwrap_or_else(|| panic!("{} missing", String::from_utf8_lossy(what)))
+        };
+        let number = |from: usize, key: &[u8]| -> usize {
+            let at = find(from, key) + key.len();
+            let digits: String = pdf[at..]
+                .iter()
+                .skip_while(|b| **b == b' ')
+                .take_while(|b| b.is_ascii_digit())
+                .map(|b| char::from(*b))
+                .collect();
+            digits.parse().unwrap()
+        };
+        let dict = find(0, b"/Subtype /Image");
+        let (w, h) = (number(dict, b"/Width"), number(dict, b"/Height"));
+        assert!(find(dict, b"/Filter /CCITTFaxDecode") < find(dict, b"stream"));
+        let len = number(dict, b"/Length");
+        let data = find(dict, b">>\nstream\n") + 10;
+        let bw = onyxscan_doc::tone::decode_g4(&pdf[data..data + len], w as u32, h as u32)
+            .expect("CCITT data");
+        image::GrayImage::from_fn(w as u32, h as u32, |x, y| {
+            image::Luma([if bw.black(x, y) { 0 } else { 255 }])
+        })
+    }
+
+    #[test]
+    fn the_separator_sheet_in_the_docs_is_current_and_reads_back() {
+        let committed = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/separator-sheet.pdf"),
+        )
+        .expect("docs/separator-sheet.pdf (test-pages separator writes it)");
+        let img = ccitt_image(&committed);
+        assert_eq!(
+            onyxscan_doc::qr::codes_in(&img, separator::DPI),
+            [separator::CODE]
+        );
+        // the committed sheet is the one drawn now
+        let drawn = ccitt_image(&separator::pdf(&separator::sheet(&draw::Fonts::load())));
+        assert!(
+            img == drawn,
+            "docs/separator-sheet.pdf is out of date: run test-pages separator"
+        );
     }
 
     #[test]

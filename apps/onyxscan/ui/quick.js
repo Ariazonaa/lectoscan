@@ -5,6 +5,7 @@ const { listen } = window.__TAURI__.event;
 const $ = (id) => document.getElementById(id);
 
 let savedPath = '';
+let savedFolder = '';
 let ocrOn = true;
 let saveText = '';
 
@@ -27,13 +28,18 @@ function showWait(s) {
 // profile because the scan's own was deleted
 function showDone(saved, note) {
   savedPath = saved.path || '';
+  const several = saved.documents > 1;
+  // several documents: "Open" opens their folder
+  savedFolder = several && savedPath ? savedPath.replace(/[\\/][^\\/]*$/, '') : '';
   $('wait').hidden = true;
   $('open').hidden = true;
   $('done').hidden = false;
   $('head').textContent = 'Onyxscan';
-  $('doneTitle').textContent = saved.failed ? T('saved.not_sent_title') : saved.sent ? T('saved.paperless_title') : T('saved.title');
-  $('doneText').textContent = savedPath;
+  $('doneTitle').textContent = saved.failed ? T('saved.not_sent_title') : saved.sent ? T('saved.paperless_title')
+    : several ? T('saved.documents', { n: saved.documents }) : T('saved.title');
+  $('doneText').textContent = several ? (saved.paths || []).join('\n') : savedPath;
   $('doneText').hidden = !savedPath;
+  $('openPdf').textContent = savedFolder ? T('saved.open_folder') : T('common.open');
   $('donePaperless').textContent = saved.note || '';
   $('donePaperless').hidden = !saved.note;
   $('donePaperless').classList.toggle('err', !!saved.failed);
@@ -72,6 +78,10 @@ async function load() {
   $('head').textContent = all.length ? T('quick.scanned', { pages: plural(all.length) }) : T('quick.nothing');
   $('blank').hidden = !gone;
   $('blank').textContent = T('file.blank_dropped', { pages: plural(pages.length), n: gone });
+  // the profile splits the scan: how many documents, with their pages
+  const parts = q.parts || [];
+  $('parts').hidden = parts.length < 2;
+  $('parts').textContent = parts.length > 1 ? T('file.documents', { n: parts.length, sizes: parts.join(', ') }) : '';
   const box = $('sheets');
   box.replaceChildren();
   for (const p of pages.slice(0, 3)) {
@@ -112,6 +122,8 @@ async function save() {
     const r = await invoke('quick_save', { name });
     showDone(r.saved, r.note);
   } catch (e) {
+    // a split scan may have saved some documents: show what is left
+    await load();
     $('error').textContent = String(e);
     $('error').hidden = false;
   } finally {
@@ -126,7 +138,11 @@ $('name').onkeydown = (e) => { if (e.key === 'Enter') save(); if (e.key === 'Esc
 $('review').onclick = () => invoke('quick_review');
 $('drop').onclick = () => invoke('quick_discard');
 $('close').onclick = () => invoke('quick_close');
-$('openPdf').onclick = () => { invoke('open_file', { path: savedPath }); invoke('quick_close'); };
+$('openPdf').onclick = () => {
+  if (savedFolder) invoke('open_folder', { path: savedFolder });
+  else invoke('open_file', { path: savedPath });
+  invoke('quick_close');
+};
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('done').hidden) invoke('quick_close'); });
 
 loadTexts().then(() => {

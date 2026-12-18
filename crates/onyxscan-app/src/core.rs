@@ -29,10 +29,13 @@ use crate::i18n::{self, Lang, t, tf};
 use crate::messages::net_error;
 use crate::panel;
 use crate::paperless;
-use crate::profiles::{Destination, Format, MAX_PANEL_ICON, PdfProtection, Profile, new_id};
+use crate::profiles::{
+    Destination, Format, MAX_PANEL_ICON, MAX_SPLIT_PAGES, PdfProtection, Profile, Split, new_id,
+};
 use crate::scansnap_profiles::{self, ImportError, Imported, Note};
 use crate::secrets::{Kind, SecretStore, SystemStore};
 use crate::settings::Settings;
+use crate::split::{self, Mark, Part, Piece, ScanPage};
 
 /// Where the app keeps its files (`settings.json`, `identity.json`, `scanner.json`, `backups/`).
 #[derive(Debug, Clone)]
@@ -200,13 +203,31 @@ struct StoredPage {
     width: u32,
     height: u32,
     dpi: u16,
-    /// What the first page of its scan says about the document, for the file name.
+    /// What the first page of its scan says about the document, for the file name (with a
+    /// profile that splits: what each page says, as each may start a document).
     doc: Option<Arc<Fields>>,
+    /// The scan (counted in this run) and sheet it came from.
+    sheet: (u64, u32),
+    /// The document between separator sheets it belongs to (see [`split::find_separators`]).
+    part: u64,
+    /// The name a separator code gave that document.
+    part_name: Option<Arc<str>>,
 }
 
-/// A prepared page for [`Core::store`]: the page, its turn, whether it is blank, what it says
-/// about the document and its black and white image.
-type StoredScan = (Page, u16, bool, Option<Fields>, Option<Vec<u8>>);
+/// A prepared page for [`Core::store`].
+struct StoredScan {
+    page: Page,
+    /// Clockwise turn that makes it readable.
+    turn: u16,
+    blank: bool,
+    /// What it says about the document.
+    fields: Option<Fields>,
+    /// Its black and white image.
+    ccitt: Option<Vec<u8>>,
+    /// Its document between separator sheets, numbered in the scan (see [`Mark::Doc`]).
+    part: u32,
+    part_name: Option<Arc<str>>,
+}
 
 /// Resets the scan flag when a scan ends, also when its future is dropped.
 struct ScanFlag<'a>(&'a AtomicBool);
@@ -229,6 +250,11 @@ pub struct Core {
     profile_missing: AtomicBool,
     pages: Mutex<BTreeMap<u64, StoredPage>>,
     next_id: AtomicU64,
+    /// Scans in this run, to tell their sheets apart.
+    scans: AtomicU64,
+    /// The document between separator sheets the last scan ended in, and the last number given
+    /// to one: a scan that does not start with a separator sheet continues that document.
+    parts: Mutex<(u64, u64)>,
     /// When the network was last searched for a scanner that moved to another address.
     last_search: Mutex<Option<Instant>>,
     /// ScanSnap Home profile file to import instead of the installed one (tests).
@@ -248,6 +274,18 @@ pub struct Core {
     secrets: Arc<dyn SecretStore>,
     /// Longest time for an upload to Paperless-ngx.
     paperless_timeout: Duration,
+}
+
+/// What saving a scan split into several documents did (see [`Core::save_parts_as`]).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+pub struct SavedParts {
+    /// What saving each document did, in order; at least one.
+    pub parts: Vec<Saved>,
+    /// The pages saved: those of the documents in `parts`. The others stay held.
+    pub done: Vec<u64>,
+    /// Why the next document could not be saved, in the user's language, saying how many were;
+    /// that one and the rest stay unsaved, so saving them can be tried again.
+    pub error: Option<String>,
 }
 
 /// What saving did.
@@ -343,6 +381,9 @@ struct Target {
     paperless_correspondent: String,
     paperless_document_type: String,
     paperless_tags: Vec<String>,
+    /// How the pages split into documents (never for JPEG), and pages per document.
+    split: Split,
+    split_pages: u16,
 }
 
 impl Target {
@@ -351,12 +392,18 @@ impl Target {
         let base = s
             .active()
             .map_or_else(|| Target::of(&Profile::default()), Target::of);
+        let format = s.format();
         Target {
             folder: s.folder.clone(),
             name_pattern: s.name_pattern.clone(),
-            format: s.format(),
+            format,
             ocr: s.ocr,
             profile: s.profile.clone(),
+            split: if format == Format::Pdf {
+                base.split
+            } else {
+                Split::Off
+            },
             ..base
         }
     }
@@ -375,6 +422,8 @@ impl Target {
             paperless_correspondent: p.paperless_correspondent.clone(),
             paperless_document_type: p.paperless_document_type.clone(),
             paperless_tags: p.paperless_tags.clone(),
+            split: p.splits(),
+            split_pages: p.pages_per_part(),
         }
     }
 
@@ -466,6 +515,8 @@ impl Core {
             profile_missing: AtomicBool::new(false),
             pages: Mutex::new(BTreeMap::new()),
             next_id: AtomicU64::new(1),
+            scans: AtomicU64::new(0),
+            parts: Mutex::new((0, 0)),
             last_search: Mutex::new(None),
             scansnap_file: None,
             log,
@@ -668,6 +719,12 @@ impl Core {
         }
         if p.name_pattern.trim().is_empty() {
             p.name_pattern = Settings::default().name_pattern;
+        }
+        if p.split == Split::Pages && !(1..=MAX_SPLIT_PAGES).contains(&p.split_pages) {
+            return Err(tf(
+                "profiles.split_pages_range",
+                &[("max", &MAX_SPLIT_PAGES.to_string())],
+            ));
         }
         let known = !p.id.is_empty() && self.settings().profiles.iter().any(|q| q.id == p.id);
         if !known {
@@ -1224,6 +1281,10 @@ impl Core {
         // each page is prepared as soon as its sheet is read, while the scanner feeds the next
         let tracker = Arc::new(Tracker::new(progress));
         let today = now_local();
+        // splitting is the scan's profile's choice: separator sheets are left out right away
+        let splits = s.active().map_or(Split::Off, Profile::splits);
+        let doc_text = uses_doc_parts(&s.name_pattern)
+            || s.profiles.iter().any(|p| uses_doc_parts(&p.name_pattern));
         let prep = Prep {
             dpi: settings.dpi,
             crop: s.crop,
@@ -1231,8 +1292,10 @@ impl Core {
             clean: s.active().is_none_or(Profile::cleans_background),
             orient: s.auto_rotate,
             // any profile may save these pages (the main window can switch)
-            doc_text: uses_doc_parts(&s.name_pattern)
-                || s.profiles.iter().any(|p| uses_doc_parts(&p.name_pattern)),
+            doc_text,
+            // each page may start a document of its own
+            every_text: doc_text && splits != Split::Off,
+            separators: splits == Split::Separator,
             today: (today.year(), today.month().into(), today.day()),
         };
         let (tx, rx) = std::sync::mpsc::channel::<(usize, Page)>();
@@ -1295,10 +1358,38 @@ impl Core {
             self.log.info(tone_summary(&prepared));
         }
         let turns = final_turns(&prepared);
+        let marks = if prep.separators {
+            let seen: Vec<ScanPage> = prepared
+                .iter()
+                .map(|p| ScanPage {
+                    sheet: p.page.sheet,
+                    blank: p.blank,
+                    codes: p.codes.clone(),
+                })
+                .collect();
+            let marks = split::find_separators(&seen);
+            self.log.info(separator_summary(&seen, &marks));
+            marks
+        } else {
+            vec![Mark::Doc { nr: 0, name: None }; prepared.len()]
+        };
         let pages = prepared
             .into_iter()
             .zip(turns)
-            .map(|(p, turn)| (p.page, turn, p.blank, p.fields, p.ccitt))
+            .zip(marks)
+            .filter_map(|((p, turn), mark)| match mark {
+                // the separator sheet is never saved
+                Mark::Separator => None,
+                Mark::Doc { nr, name } => Some(StoredScan {
+                    page: p.page,
+                    turn,
+                    blank: p.blank,
+                    fields: p.fields,
+                    ccitt: p.ccitt,
+                    part: nr,
+                    part_name: name.map(Arc::from),
+                }),
+            })
             .collect();
         let pages = self.store(pages, settings.dpi);
         if !(pages.is_empty() && error.is_some()) {
@@ -1313,10 +1404,31 @@ impl Core {
     }
 
     fn store(&self, pages: Vec<StoredScan>, dpi: u16) -> Vec<PageInfo> {
+        let scan = self.scans.fetch_add(1, Ordering::SeqCst) + 1;
+        // the scan's documents numbered across scans: its document 0 continues the last one
+        let mut parts = self.parts.lock().unwrap_or_else(|p| p.into_inner());
+        let (mut current, mut last) = *parts;
+        let mut numbers: BTreeMap<u32, u64> = BTreeMap::new();
         let mut map = self.pages.lock().unwrap_or_else(|p| p.into_inner());
-        pages
+        let infos = pages
             .into_iter()
-            .map(|(p, rotate, blank, fields, ccitt)| {
+            .map(|kept| {
+                let StoredScan {
+                    page: p,
+                    turn: rotate,
+                    blank,
+                    fields,
+                    ccitt,
+                    part,
+                    part_name,
+                } = kept;
+                current = match part {
+                    0 => current,
+                    nr => *numbers.entry(nr).or_insert_with(|| {
+                        last += 1;
+                        last
+                    }),
+                };
                 let id = self.next_id.fetch_add(1, Ordering::SeqCst);
                 let info = PageInfo {
                     id,
@@ -1339,11 +1451,16 @@ impl Core {
                         height: p.height,
                         dpi,
                         doc: fields.map(Arc::new),
+                        sheet: (scan, p.sheet),
+                        part: current,
+                        part_name,
                     },
                 );
                 info
             })
-            .collect()
+            .collect();
+        *parts = (current, last);
+        infos
     }
 
     /// The JPEG of a page, if it still exists.
@@ -1400,17 +1517,81 @@ impl Core {
     }
 
     fn suggested_in(&self, target: &Target, doc: &DocParts) -> String {
+        self.suggested_besides(target, doc, &[])
+    }
+
+    /// Like [`suggested_in`](Self::suggested_in); `{nr}` also counts past the names in `taken`
+    /// (given to the documents saved before in the same go, which Paperless-ngx may have taken
+    /// without a file in the folder).
+    fn suggested_besides(&self, target: &Target, doc: &DocParts, taken: &[String]) -> String {
         let t = now_local();
         let now = (t.year(), t.month().into(), t.day(), t.hour(), t.minute());
         let dir = &target.folder;
+        let used = |n: &str| taken.iter().any(|t| t == n);
         match target.format {
             Format::Pdf => file_name_with(&target.name_pattern, now, doc, |n| {
-                dir.join(format!("{n}.pdf")).exists()
+                used(n) || dir.join(format!("{n}.pdf")).exists()
             }),
             Format::Jpeg => file_name_with(&target.name_pattern, now, doc, |n| {
-                dir.join(format!("{n}.jpg")).exists() || dir.join(format!("{n}_01.jpg")).exists()
+                used(n)
+                    || dir.join(format!("{n}.jpg")).exists()
+                    || dir.join(format!("{n}_01.jpg")).exists()
             }),
         }
+    }
+
+    /// The held pages of `order` as splitting sees them.
+    fn pieces(&self, order: &[(u64, u16)]) -> Result<Vec<Piece>, String> {
+        let map = self.pages.lock().unwrap_or_else(|p| p.into_inner());
+        order
+            .iter()
+            .map(|(id, rotate)| {
+                let p = map.get(id).ok_or_else(|| t("error.page_gone"))?;
+                Ok(Piece {
+                    id: *id,
+                    rotate: *rotate,
+                    sheet: p.sheet,
+                    doc: p.part,
+                    name: p.part_name.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// The documents the pages of `order` (id, turn) become with `target`'s splitting.
+    fn parts_of(&self, order: &[(u64, u16)], target: &Target) -> Result<Vec<Part>, String> {
+        Ok(split::parts(
+            &self.pieces(order)?,
+            target.split,
+            target.split_pages,
+        ))
+    }
+
+    /// How many pages each document has that saving `pages` (in this order) with the active
+    /// profile makes; one entry when it does not split. Pages no longer held are left out.
+    pub fn part_sizes(&self, pages: &[u64]) -> Vec<usize> {
+        self.sizes_with(&Target::active(&self.settings()), pages)
+    }
+
+    /// Like [`part_sizes`](Self::part_sizes) with the profile `p`.
+    pub fn part_sizes_for(&self, p: &Profile, pages: &[u64]) -> Vec<usize> {
+        self.sizes_with(&Target::of(p), pages)
+    }
+
+    fn sizes_with(&self, target: &Target, pages: &[u64]) -> Vec<usize> {
+        let held: Vec<(u64, u16)> = {
+            let map = self.pages.lock().unwrap_or_else(|p| p.into_inner());
+            pages
+                .iter()
+                .filter(|id| map.contains_key(id))
+                .map(|id| (*id, 0))
+                .collect()
+        };
+        self.parts_of(&held, target)
+            .unwrap_or_default()
+            .iter()
+            .map(|p| p.pages.len())
+            .collect()
     }
 
     /// The profile `id` and `false`; when it no longer exists, the active one and `true` (the
@@ -1471,6 +1652,128 @@ impl Core {
         p: &Profile,
     ) -> Result<Saved, String> {
         self.save_into(order, name, &p.folder, Target::of(p)).await
+    }
+
+    /// Like [`save_pdf`](Self::save_pdf), split into several PDFs as the active profile says
+    /// (see [`crate::split`]); see [`save_parts_as`](Self::save_parts_as).
+    pub async fn save_parts(
+        &self,
+        order: &[(u64, u16)],
+        name: Option<&str>,
+    ) -> Result<SavedParts, String> {
+        let target = Target::active(&self.settings());
+        let folder = target.folder.clone();
+        self.save_parts_into(order, name, &folder, target).await
+    }
+
+    /// Like [`save_pdf_in`](Self::save_pdf_in), split as the active profile says.
+    pub async fn save_parts_in(
+        &self,
+        order: &[(u64, u16)],
+        name: Option<&str>,
+        folder: &Path,
+    ) -> Result<SavedParts, String> {
+        self.save_parts_into(order, name, folder, Target::active(&self.settings()))
+            .await
+    }
+
+    /// Like [`save_as`](Self::save_as), split into several PDFs as the profile `p` says: at
+    /// separator sheets, after every sheet or every few pages. One document is saved as
+    /// [`save_as`](Self::save_as) does. Of several, each gets a name: the one its separator
+    /// code gives; else, when `name` is the suggestion (or none), its own suggestion from the
+    /// pattern (its own `{nr}` and the text of its own first page); else `name` with `_01`,
+    /// `_02` … The documents are saved one after the other; when one fails, those before it
+    /// stay saved and [`SavedParts::error`] says why, the pages from it on stay held. When the
+    /// first fails, nothing was saved and it is an error.
+    pub async fn save_parts_as(
+        &self,
+        order: &[(u64, u16)],
+        name: Option<&str>,
+        p: &Profile,
+    ) -> Result<SavedParts, String> {
+        self.save_parts_into(order, name, &p.folder, Target::of(p))
+            .await
+    }
+
+    async fn save_parts_into(
+        &self,
+        order: &[(u64, u16)],
+        name: Option<&str>,
+        folder: &Path,
+        target: Target,
+    ) -> Result<SavedParts, String> {
+        let parts = self.parts_of(order, &target)?;
+        if parts.len() <= 1 {
+            let saved = self.save_into(order, name, folder, target).await?;
+            return Ok(SavedParts {
+                parts: vec![saved],
+                done: order.iter().map(|(id, _)| *id).collect(),
+                error: None,
+            });
+        }
+        let ids = |part: &Part| -> Vec<u64> { part.pages.iter().map(|(id, _)| *id).collect() };
+        let typed = name
+            .map(str::trim)
+            .map(|n| n.strip_suffix(".pdf").unwrap_or(n))
+            .filter(|n| !n.is_empty());
+        // a name typed by hand is numbered; the suggestion (for all pages, or the first
+        // document's) gives way to each document's own
+        let own_names = typed.is_none_or(|n| {
+            let all: Vec<u64> = order.iter().map(|(id, _)| *id).collect();
+            n == self.suggested_in(&target, &self.doc_parts(&all))
+                || n == self.suggested_in(&target, &self.doc_parts(&ids(&parts[0])))
+        });
+        let stems = typed
+            .filter(|_| !own_names)
+            .map(|n| numbered_stems(n, parts.len()));
+        self.log.info(format!(
+            "saving {} documents of {} pages",
+            parts.len(),
+            parts
+                .iter()
+                .map(|p| p.pages.len().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+        let mut out = SavedParts::default();
+        let mut taken: Vec<String> = Vec::new();
+        for (i, part) in parts.iter().enumerate() {
+            let name = match (&part.name, &stems) {
+                (Some(n), _) => n.clone(),
+                (None, Some(stems)) => stems[i].clone(),
+                (None, None) => {
+                    self.suggested_besides(&target, &self.doc_parts(&ids(part)), &taken)
+                }
+            };
+            taken.push(name.clone());
+            match self
+                .save_into(&part.pages, Some(&name), folder, target.clone())
+                .await
+            {
+                Ok(saved) => {
+                    out.parts.push(saved);
+                    out.done.extend(ids(part));
+                }
+                Err(e) if out.parts.is_empty() => return Err(e),
+                Err(e) => {
+                    self.log.warn(format!(
+                        "{} of {} documents saved, the rest stays unsaved",
+                        out.parts.len(),
+                        parts.len()
+                    ));
+                    out.error = Some(tf(
+                        "split.partly_saved",
+                        &[
+                            ("done", &out.parts.len().to_string()),
+                            ("total", &parts.len().to_string()),
+                            ("error", &e),
+                        ],
+                    ));
+                    break;
+                }
+            }
+        }
+        Ok(out)
     }
 
     async fn save_into(
@@ -2465,6 +2768,11 @@ struct Prep {
     /// A file name pattern takes text from the document: the first page is read even when
     /// finding its turn does not read it.
     doc_text: bool,
+    /// With `doc_text`: every page is read like the first, as each may start a document of
+    /// its own (the profile splits).
+    every_text: bool,
+    /// Look for QR codes, for separator sheets (see [`crate::split`]).
+    separators: bool,
     /// For telling dates far in the future apart.
     today: (i32, u8, u8),
 }
@@ -2507,6 +2815,8 @@ struct Prepared {
     fields: Option<Fields>,
     /// How long reading the first page again for its text took, when that was needed.
     text_read: Option<Duration>,
+    /// The texts of the QR codes on it, when looked for.
+    codes: Vec<String>,
 }
 
 /// Cuts a page to its paper, checks whether it is blank, cleans its background, converts it to
@@ -2515,6 +2825,7 @@ struct Prepared {
 /// from the reading for its turn, read again (reduced in size) only when that gave no text and a
 /// pattern needs it.
 fn prepare(mut p: Page, opt: Prep, first: bool) -> Prepared {
+    let first = first || opt.every_text;
     let done = onyxscan_doc::page::prepare(
         &p.jpeg,
         onyxscan_doc::page::Options {
@@ -2562,6 +2873,12 @@ fn prepare(mut p: Page, opt: Prep, first: bool) -> Prepared {
         _ => None,
     };
     let fields = lines.map(|l| onyxscan_doc::fields::suggest(&l, opt.today));
+    // a code that cannot be read is no separator: the page stays a page
+    let codes = if opt.separators {
+        onyxscan_doc::qr::read_codes(&p.jpeg, opt.dpi).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     Prepared {
         page: p,
         blank,
@@ -2570,6 +2887,7 @@ fn prepare(mut p: Page, opt: Prep, first: bool) -> Prepared {
         turn: reading.turn,
         fields,
         text_read,
+        codes,
     }
 }
 
@@ -2607,6 +2925,7 @@ fn prepare_all(
                                 turn: None,
                                 fields: None,
                                 text_read: None,
+                                codes: Vec::new(),
                             }
                         });
                     if i == 0 && opt.doc_text {
@@ -2794,6 +3113,39 @@ fn tone_summary(pages: &[Prepared]) -> String {
     format!("colour: {}", list.join(", "))
 }
 
+/// The log line of a scan with separator sheets: how many there were, how many named the next
+/// document (never the names, which can name people) and how many documents there are.
+fn separator_summary(pages: &[ScanPage], marks: &[Mark]) -> String {
+    let mut sheets: Vec<u32> = Vec::new();
+    let mut named = 0;
+    let mut docs: Vec<u32> = Vec::new();
+    for (p, mark) in pages.iter().zip(marks) {
+        match mark {
+            Mark::Separator if sheets.last() != Some(&p.sheet) => {
+                sheets.push(p.sheet);
+                named += usize::from(
+                    pages
+                        .iter()
+                        .filter(|q| q.sheet == p.sheet)
+                        .flat_map(|q| &q.codes)
+                        .any(|c| matches!(split::separator_code(c), Some(Some(_)))),
+                );
+            }
+            Mark::Separator => {}
+            Mark::Doc { nr, .. } => {
+                if docs.last() != Some(nr) {
+                    docs.push(*nr);
+                }
+            }
+        }
+    }
+    format!(
+        "separator sheets: {}, {named} of them naming the next document; {} documents",
+        sheets.len(),
+        docs.len()
+    )
+}
+
 /// The log line after a scan: pages, blank ones, and every page turned upright (by sheet and side,
 /// so it can be matched with the paper).
 fn scan_summary(pages: &[PageInfo]) -> String {
@@ -2846,6 +3198,7 @@ mod tests {
             turn,
             fields: None,
             text_read: None,
+            codes: Vec::new(),
         }
     }
 

@@ -102,7 +102,34 @@
         date), <code>{sender}</code>, <code>{type}</code> (invoice, bank statement, notice …) and
         <code>{subject}</code> from the text of the first page, read on your PC. What is not found is left
         out; the name stays editable before saving.</li>
+      <li><strong>Several documents in one go:</strong> <em>Split into documents</em> makes several PDFs from
+        one stack: <em>at separator sheets</em>, <em>every sheet</em> or <em>every few pages</em>. See below.</li>
     </ul>
+
+    <h3 id="split">Several documents in one stack</h3>
+    <p>Put the whole pile into the feeder and let a profile split it (PDF only; JPEG files are one per page
+      anyway). In the profile editor, set <em>Split into documents</em> to:</p>
+    <ul>
+      <li><strong>At separator sheets:</strong> a sheet that is blank on both sides starts a new document, and
+        so does the printable <a href="https://github.com/Ariazonaa/onyxscan/raw/main/docs/separator-sheet.pdf">separator
+        sheet</a> with its QR code (also under <em>Print separator sheet</em> in the profile editor). The
+        separator sheet itself is never saved. A blank back side of a printed page does not split. With
+        <em>front only</em> a blank front counts as a blank sheet.</li>
+      <li><strong>Every sheet:</strong> each sheet (front and back) becomes a PDF of its own, for a pile of
+        receipts or one-page letters.</li>
+      <li><strong>Every few pages:</strong> a new PDF every so many pages (after blank pages are left out).</li>
+    </ul>
+    <p>Each document gets its own name from the pattern: <code>{nr}</code> counts on, and <code>{sender}</code>,
+      <code>{type}</code> and the others come from the document's own first page. A name you type yourself
+      is numbered (<code>Name_01</code>, <code>Name_02</code> …). The small window and the main window say how
+      many documents there will be; saving writes all of them. If one cannot be saved, the ones before it
+      stay saved and the rest stays in the window, so nothing is lost.</p>
+    <p><strong>A name on the separator sheet:</strong> a QR code with the text
+      <code>ONYXSCAN-SPLIT:</code> followed by a name (such as <code>ONYXSCAN-SPLIT:Taxes 2026</code>) gives the
+      next document that name; make one with any QR code generator. Slashes and characters Windows does not
+      allow are replaced, so the name always stays in the profile's folder (<code>Taxes 2026/Receipts</code>
+      becomes <code>Taxes 2026 - Receipts</code>). Other QR codes, such as the payment code on an invoice, never
+      split a stack.</p>
 
     <h2 id="paperless">5. Paperless-ngx and other document systems</h2>
     <p>A profile can send its PDFs straight to <a href="https://docs.paperless-ngx.com/">Paperless-ngx</a>.

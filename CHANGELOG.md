@@ -29,6 +29,14 @@ First update: smarter file names, cleaner pages, smaller files, and Paperless-ng
   PDF/A and searchable). *Black and white* does that for every page. Pencil and light print stay
   visible. JPEG files of black and white pages are grey. ScanSnap Home profiles with automatic
   colour or black and white are taken over as such.
+- **Several documents in one stack**: a profile can split a scan into several PDFs, at separator
+  sheets, after every sheet or every few pages. A separator sheet is a sheet blank on both sides
+  (a blank back side alone does not split) or the printable separator sheet with its QR code
+  (`docs/separator-sheet.pdf`, also in the profile editor); it is never saved. A QR code
+  `ONYXSCAN-SPLIT:Name` names the next document. Each document gets its own name from the pattern
+  (its own `{nr}`, sender, type …). The small window and the main window show how many documents
+  and pages; if one cannot be saved, those before it stay saved and the rest stays in the window.
+  Saving right away after the Scan button splits the same way.
 
 ## 0.1.0 – 2026-12-17
 

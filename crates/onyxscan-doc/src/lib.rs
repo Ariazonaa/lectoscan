@@ -9,6 +9,7 @@ pub mod orient;
 pub mod page;
 pub mod pdf;
 mod pdf_crypt;
+pub mod qr;
 pub mod tone;
 
 pub use ocr::{TextLine, TextWord, read_text};
