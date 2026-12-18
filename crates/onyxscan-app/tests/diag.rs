@@ -210,7 +210,11 @@ async fn the_diagnostics_tell_what_happened_without_private_data() {
     let r = core.scan(Trigger::Pc).await;
     assert!(r.error.is_none(), "{:?}", r.error);
     let order: Vec<(u64, u16)> = r.pages.iter().map(|p| (p.id, 0)).collect();
-    core.save_pdf(&order, Some("Befund")).await.unwrap();
+    core.save_pdf(&order, Some("Befund"))
+        .await
+        .unwrap()
+        .path
+        .unwrap();
     // a save into a folder that cannot exist logs the error with its path
     std::fs::write(dir.join("blocker"), b"x").unwrap();
     let blocked = dir.join("blocker").join("Privat");

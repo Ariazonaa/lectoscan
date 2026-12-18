@@ -27,9 +27,10 @@ use crate::files::{
 use crate::i18n::{self, Lang, t, tf};
 use crate::messages::net_error;
 use crate::panel;
-use crate::profiles::{Format, MAX_PANEL_ICON, PdfProtection, Profile, new_id};
+use crate::paperless;
+use crate::profiles::{Destination, Format, MAX_PANEL_ICON, PdfProtection, Profile, new_id};
 use crate::scansnap_profiles::{self, ImportError, Imported, Note};
-use crate::secrets::{SecretStore, SystemStore};
+use crate::secrets::{Kind, SecretStore, SystemStore};
 use crate::settings::Settings;
 
 /// Where the app keeps its files (`settings.json`, `identity.json`, `scanner.json`, `backups/`).
@@ -234,8 +235,46 @@ pub struct Core {
     panel: Mutex<PanelState>,
     /// How long profile changes must rest before they are written to the panel.
     panel_delay: Duration,
-    /// Where the profiles' PDF passwords are kept (see [`crate::secrets`]).
+    /// Where the profiles' PDF passwords and Paperless-ngx tokens are kept (see
+    /// [`crate::secrets`]).
     secrets: Arc<dyn SecretStore>,
+    /// Longest time for an upload to Paperless-ngx.
+    paperless_timeout: Duration,
+}
+
+/// What saving did.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+pub struct Saved {
+    /// The file on this PC (the first one of several JPEGs); `None` when the PDF went to
+    /// Paperless-ngx only.
+    pub path: Option<PathBuf>,
+    /// The id of the task Paperless-ngx consumes the PDF with, when it took it.
+    pub paperless_task: Option<String>,
+    /// Correspondent, document type or tag names Paperless-ngx does not know (left out).
+    pub paperless_missing: Vec<String>,
+    /// Why sending to Paperless-ngx failed, in the user's language; the PDF is kept at `path`.
+    pub paperless_error: Option<String>,
+}
+
+impl Saved {
+    /// What to say besides the path, in the active language: sent to Paperless-ngx (with the
+    /// task id and the names left out), or why not and that the PDF stayed on this PC. `None`
+    /// for a file saved into a folder only.
+    pub fn note(&self) -> Option<String> {
+        if let Some(e) = &self.paperless_error {
+            return Some(tf("paperless.kept_local", &[("error", e)]));
+        }
+        let task = self.paperless_task.as_ref()?;
+        let mut text = tf("paperless.sent", &[("task", task)]);
+        if !self.paperless_missing.is_empty() {
+            text.push(' ');
+            text.push_str(&tf(
+                "paperless.missing",
+                &[("names", &self.paperless_missing.join(", "))],
+            ));
+        }
+        Some(text)
+    }
 }
 
 /// A ScanSnap Home profile offered for import, with what differs as text in the active language.
@@ -286,24 +325,31 @@ struct Target {
     name_pattern: String,
     format: Format,
     ocr: bool,
-    /// PDF/A or a password, and the profile whose password it is (id and name).
+    /// PDF/A or a password, and the profile whose password (or token) it is (id and name).
     protection: PdfProtection,
     profile: String,
     profile_name: String,
+    /// Where PDFs go, and Paperless-ngx's address and what documents get there.
+    destination: Destination,
+    paperless_url: String,
+    paperless_correspondent: String,
+    paperless_document_type: String,
+    paperless_tags: Vec<String>,
 }
 
 impl Target {
     /// The scan values, which mirror the active profile.
     fn active(s: &Settings) -> Target {
-        let active = s.active();
+        let base = s
+            .active()
+            .map_or_else(|| Target::of(&Profile::default()), Target::of);
         Target {
             folder: s.folder.clone(),
             name_pattern: s.name_pattern.clone(),
             format: s.format(),
             ocr: s.ocr,
-            protection: active.map_or(PdfProtection::Archive, |p| p.pdf_protection),
             profile: s.profile.clone(),
-            profile_name: active.map(|p| p.name.clone()).unwrap_or_default(),
+            ..base
         }
     }
 
@@ -316,12 +362,22 @@ impl Target {
             protection: p.pdf_protection,
             profile: p.id.clone(),
             profile_name: p.name.clone(),
+            destination: p.destination,
+            paperless_url: p.paperless_url.clone(),
+            paperless_correspondent: p.paperless_correspondent.clone(),
+            paperless_document_type: p.paperless_document_type.clone(),
+            paperless_tags: p.paperless_tags.clone(),
         }
     }
 
     /// Whether the files are PDFs with a password.
     fn locked(&self) -> bool {
         self.format == Format::Pdf && self.protection == PdfProtection::Password
+    }
+
+    /// Whether the PDF goes to Paperless-ngx (JPEGs always go into the folder).
+    fn sends(&self) -> bool {
+        self.format == Format::Pdf && self.destination != Destination::Folder
     }
 }
 
@@ -410,13 +466,20 @@ impl Core {
             panel: Mutex::new(PanelState::default()),
             panel_delay: PANEL_DELAY,
             secrets: Arc::new(SystemStore),
+            paperless_timeout: paperless::UPLOAD_TIMEOUT,
         }
     }
 
-    /// Keeps the PDF passwords in `store` instead of the system's credential store (tests, the
-    /// test build).
+    /// Keeps the PDF passwords and Paperless-ngx tokens in `store` instead of the system's
+    /// credential store (tests, the test build).
     pub fn with_secret_store(mut self, store: Arc<dyn SecretStore>) -> Core {
         self.secrets = store;
+        self
+    }
+
+    /// Gives up uploads to Paperless-ngx after `d` instead of five minutes (tests).
+    pub fn with_paperless_timeout(mut self, d: Duration) -> Core {
+        self.paperless_timeout = d;
         self
     }
 
@@ -521,7 +584,7 @@ impl Core {
         s.save(&self.dirs.base)
             .map_err(|e| tf("error.settings_not_saved", &[("error", &e.to_string())]))?;
         *self.settings.lock().unwrap_or_else(|p| p.into_inner()) = s.clone();
-        self.forget_passwords(&old, &s);
+        self.forget_secrets(&old, &s);
         if let Some(ident) = &ident
             && panel::wanted(&old, ident) != panel::wanted(&s, ident)
         {
@@ -567,8 +630,23 @@ impl Core {
     /// given now or stored before; switched back to PDF/A its password is removed.
     pub fn save_profile_with(
         &self,
+        p: Profile,
+        password: Option<&str>,
+    ) -> Result<Settings, String> {
+        self.save_profile_secrets(p, password, None)
+    }
+
+    /// Like [`save_profile_with`](Self::save_profile_with), with a new Paperless-ngx API token
+    /// as well (`None` or empty: keep the stored one). It goes into the system's credential
+    /// store like the password. A profile that sends PDFs to Paperless-ngx needs a readable
+    /// address and a token, given now or stored before; switched back to the folder only, its
+    /// token is removed. Paperless-ngx cannot read PDFs with a password, so a profile does not
+    /// send those.
+    pub fn save_profile_secrets(
+        &self,
         mut p: Profile,
         password: Option<&str>,
+        token: Option<&str>,
     ) -> Result<Settings, String> {
         p.name = p.name.trim().to_owned();
         if p.name.is_empty() {
@@ -589,18 +667,44 @@ impl Core {
             p.id = new_id();
             p.panel_id.clear();
         }
+        p.paperless_url = p.paperless_url.trim().to_owned();
+        p.paperless_correspondent = p.paperless_correspondent.trim().to_owned();
+        p.paperless_document_type = p.paperless_document_type.trim().to_owned();
+        p.paperless_tags = p
+            .paperless_tags
+            .iter()
+            .map(|t| t.trim().to_owned())
+            .filter(|t| !t.is_empty())
+            .collect();
+        let token = token.map(str::trim).filter(|t| !t.is_empty());
+        if p.sends_to_paperless() {
+            if p.pdf_protection == PdfProtection::Password {
+                return Err(t("profiles.paperless_password"));
+            }
+            paperless::base_url(&p.paperless_url).map_err(|e| paperless::error_message(&e))?;
+            if token.is_none() && !self.has_paperless_token(&p.id)? {
+                return Err(t("profiles.paperless_token_missing"));
+            }
+        }
         let password = password.filter(|pw| !pw.is_empty());
         if p.pdf_protection == PdfProtection::Password {
             match password {
                 Some(pw) => self
                     .secrets
-                    .set(&p.id, pw)
+                    .set(Kind::PdfPassword, &p.id, pw)
                     .map_err(|e| tf("error.password_store", &[("error", &e)]))?,
                 None if p.format == Format::Pdf && !self.has_pdf_password(&p.id)? => {
                     return Err(t("profiles.password_missing"));
                 }
                 None => {}
             }
+        }
+        if p.destination != Destination::Folder
+            && let Some(token) = token
+        {
+            self.secrets
+                .set(Kind::PaperlessToken, &p.id, token)
+                .map_err(|e| tf("error.password_store", &[("error", &e)]))?;
         }
         self.change(|s| {
             match s.profiles.iter_mut().find(|q| q.id == p.id) {
@@ -640,30 +744,127 @@ impl Core {
 
     /// Whether a PDF password is stored for the profile `id`.
     pub fn has_pdf_password(&self, id: &str) -> Result<bool, String> {
+        self.has_secret(Kind::PdfPassword, id)
+    }
+
+    /// Whether a Paperless-ngx token is stored for the profile `id`.
+    pub fn has_paperless_token(&self, id: &str) -> Result<bool, String> {
+        self.has_secret(Kind::PaperlessToken, id)
+    }
+
+    fn has_secret(&self, kind: Kind, id: &str) -> Result<bool, String> {
         self.secrets
-            .get(id)
+            .get(kind, id)
             .map(|p| p.is_some_and(|p| !p.is_empty()))
             .map_err(|e| tf("error.password_store", &[("error", &e)]))
     }
 
-    /// Removes the stored passwords of profiles that had one in `old` and are gone in `new` or
-    /// save PDF/A now. A failure is only logged: the entry stays unused.
-    fn forget_passwords(&self, old: &Settings, new: &Settings) {
-        for p in old
-            .profiles
-            .iter()
-            .filter(|p| p.pdf_protection == PdfProtection::Password)
-        {
-            let kept = new
-                .profiles
-                .iter()
-                .any(|q| q.id == p.id && q.pdf_protection == PdfProtection::Password);
-            if !kept && let Err(e) = self.secrets.delete(&p.id) {
-                self.log.warn(format!(
-                    "removing a PDF password from the credential store: {e}"
-                ));
+    /// Removes the stored secrets of profiles that had one in `old` and are gone in `new` or no
+    /// longer use it: the password when saving PDF/A, the token when saving into the folder
+    /// only. A failure is only logged: the entry stays unused.
+    fn forget_secrets(&self, old: &Settings, new: &Settings) {
+        let uses = |p: &Profile, kind: Kind| match kind {
+            Kind::PdfPassword => p.pdf_protection == PdfProtection::Password,
+            Kind::PaperlessToken => p.destination != Destination::Folder,
+        };
+        for kind in [Kind::PdfPassword, Kind::PaperlessToken] {
+            for p in old.profiles.iter().filter(|p| uses(p, kind)) {
+                let kept = new.profiles.iter().any(|q| q.id == p.id && uses(q, kind));
+                if !kept && let Err(e) = self.secrets.delete(kind, &p.id) {
+                    self.log.warn(format!(
+                        "removing a {} from the credential store: {e}",
+                        match kind {
+                            Kind::PdfPassword => "PDF password",
+                            Kind::PaperlessToken => "Paperless-ngx token",
+                        }
+                    ));
+                }
             }
         }
+    }
+
+    /// Checks a Paperless-ngx address and token (`GET /api/`): `token`, or when it is `None` or
+    /// empty the one stored for the profile `id`. Returns what to show, in the active language.
+    pub async fn check_paperless(
+        &self,
+        url: &str,
+        token: Option<&str>,
+        id: &str,
+    ) -> Result<String, String> {
+        let token = match token.map(str::trim).filter(|t| !t.is_empty()) {
+            Some(t) => Some(t.to_owned()),
+            None => self.stored_token(id).await?,
+        };
+        let Some(token) = token else {
+            return Err(paperless::error_message(&paperless::Error::NoToken));
+        };
+        self.protect_paperless(url, &token);
+        let result = match paperless::Server::new(url, &token, paperless::CHECK_TIMEOUT) {
+            Ok(server) => server.check().await,
+            Err(e) => Err(e),
+        };
+        match result {
+            Ok(info) => {
+                self.log.info("Paperless-ngx connection check: ok");
+                Ok(match info.version {
+                    Some(v) => tf("paperless.check_ok_version", &[("version", &v)]),
+                    None => t("paperless.check_ok"),
+                })
+            }
+            Err(e) => {
+                self.log
+                    .warn(format!("Paperless-ngx connection check failed: {e}"));
+                Err(paperless::error_message(&e))
+            }
+        }
+    }
+
+    /// The Paperless-ngx token stored for the profile `id` (asking the store may block, hence
+    /// off the async threads).
+    async fn stored_token(&self, id: &str) -> Result<Option<String>, String> {
+        let store = self.secrets.clone();
+        let id = id.to_owned();
+        tokio::task::spawn_blocking(move || store.get(Kind::PaperlessToken, &id))
+            .await
+            .map_err(|e| tf("error.password_store", &[("error", &e.to_string())]))?
+            .map(|t| t.filter(|t| !t.is_empty()))
+            .map_err(|e| tf("error.password_store", &[("error", &e)]))
+    }
+
+    /// Keeps a token and Paperless-ngx's host out of the log, should either ever reach it.
+    fn protect_paperless(&self, url: &str, token: &str) {
+        self.log.protect(diag::Secret::Id, token);
+        if let Some(host) = paperless::host(url) {
+            self.log.protect(diag::Secret::Pc, &host);
+        }
+    }
+
+    /// Sends the PDF `pdf` named `name` (without `.pdf`) to the Paperless-ngx of `target`,
+    /// titled with the name.
+    async fn send_to_paperless(
+        &self,
+        target: &Target,
+        name: &str,
+        pdf: &[u8],
+    ) -> Result<paperless::Sent, paperless::Error> {
+        let token = self
+            .stored_token(&target.profile)
+            .await
+            .map_err(paperless::Error::Other)?
+            .ok_or(paperless::Error::NoToken)?;
+        self.protect_paperless(&target.paperless_url, &token);
+        let server = paperless::Server::new(&target.paperless_url, &token, self.paperless_timeout)?;
+        let file_name = format!("{name}.pdf");
+        server
+            .upload(&paperless::Upload {
+                file_name: &file_name,
+                title: name,
+                pdf,
+                correspondent: &target.paperless_correspondent,
+                document_type: &target.paperless_document_type,
+                tags: &target.paperless_tags,
+            })
+            .await
     }
 
     /// Moves the profile `id` one place up (`up`) or down; at the edge nothing changes.
@@ -1220,11 +1421,15 @@ impl Core {
     /// the async threads, as turned for the PDF); pages that cannot be read, or a system without
     /// text recognition, give pages without text. Never overwrites; on failure the pages stay
     /// so saving can be retried.
+    ///
+    /// A profile that sends its PDFs to Paperless-ngx uploads them once built (and with "both"
+    /// keeps a copy in the folder first). When the upload fails the PDF goes into the folder
+    /// instead and [`Saved::paperless_error`] says why: a scan is never lost.
     pub async fn save_pdf(
         &self,
         order: &[(u64, u16)],
         name: Option<&str>,
-    ) -> Result<PathBuf, String> {
+    ) -> Result<Saved, String> {
         let target = Target::active(&self.settings());
         let folder = target.folder.clone();
         self.save_into(order, name, &folder, target).await
@@ -1239,7 +1444,7 @@ impl Core {
         order: &[(u64, u16)],
         name: Option<&str>,
         folder: &Path,
-    ) -> Result<PathBuf, String> {
+    ) -> Result<Saved, String> {
         self.save_into(order, name, folder, Target::active(&self.settings()))
             .await
     }
@@ -1252,7 +1457,7 @@ impl Core {
         order: &[(u64, u16)],
         name: Option<&str>,
         p: &Profile,
-    ) -> Result<PathBuf, String> {
+    ) -> Result<Saved, String> {
         self.save_into(order, name, &p.folder, Target::of(p)).await
     }
 
@@ -1262,7 +1467,7 @@ impl Core {
         name: Option<&str>,
         folder: &Path,
         target: Target,
-    ) -> Result<PathBuf, String> {
+    ) -> Result<Saved, String> {
         let what = format!(
             "{} pages as {}{}{}",
             order.len(),
@@ -1283,13 +1488,29 @@ impl Core {
             }
         );
         match self.write_files(order, name, folder, &target).await {
-            Ok(path) => {
-                self.log.info(format!(
-                    "saved {what} into folder \"{}\"",
-                    folder_name(folder)
-                ));
-                self.remember_folder(folder);
-                Ok(path)
+            Ok(saved) => {
+                if let Some(task) = &saved.paperless_task {
+                    // the task id is redacted like every id; it still tells two uploads apart
+                    self.log.info(format!(
+                        "sent {what} to Paperless-ngx, task {task}{}",
+                        if saved.paperless_missing.is_empty() {
+                            String::new()
+                        } else {
+                            format!(
+                                ", {} names not found there and left out",
+                                saved.paperless_missing.len()
+                            )
+                        }
+                    ));
+                }
+                if saved.path.is_some() {
+                    self.log.info(format!(
+                        "saved {what} into folder \"{}\"",
+                        folder_name(folder)
+                    ));
+                    self.remember_folder(folder);
+                }
+                Ok(saved)
             }
             Err(e) => {
                 self.log.error(format!("saving {what} failed: {e}"));
@@ -1304,7 +1525,7 @@ impl Core {
         name: Option<&str>,
         folder: &Path,
         target: &Target,
-    ) -> Result<PathBuf, String> {
+    ) -> Result<Saved, String> {
         let ids: Vec<u64> = order.iter().map(|(id, _)| *id).collect();
         let doc = self.doc_parts(&ids);
         let name = match name.map(str::trim).filter(|n| !n.is_empty()) {
@@ -1354,7 +1575,7 @@ impl Core {
                 })
                 .await
                 .map_err(|e| tf("error.pdf_failed", &[("error", &e.to_string())]))??;
-                write_unique(folder, &name, "pdf", &bytes).map_err(|e| save_error(folder, &e))?
+                return self.deliver_pdf(folder, &name, &bytes, target).await;
             }
             Format::Jpeg => {
                 let files = tokio::task::spawn_blocking(move || build_jpegs(&pages))
@@ -1398,7 +1619,61 @@ impl Core {
                 first.ok_or_else(|| t("error.page_gone"))?
             }
         };
-        Ok(path)
+        Ok(Saved {
+            path: Some(path),
+            ..Saved::default()
+        })
+    }
+
+    /// Puts the built PDF where `target` says: into `folder`, to Paperless-ngx or both. When the
+    /// upload fails the PDF goes into `folder` (if it is not there already) and the reason is
+    /// kept; only when that fails too is it an error (the pages stay for another try).
+    async fn deliver_pdf(
+        &self,
+        folder: &Path,
+        name: &str,
+        bytes: &[u8],
+        target: &Target,
+    ) -> Result<Saved, String> {
+        let mut saved = Saved::default();
+        if target.destination != Destination::Paperless || !target.sends() {
+            saved.path =
+                Some(write_unique(folder, name, "pdf", bytes).map_err(|e| save_error(folder, &e))?);
+        }
+        if !target.sends() {
+            return Ok(saved);
+        }
+        match self.send_to_paperless(target, name, bytes).await {
+            Ok(sent) => {
+                saved.paperless_task = Some(sent.task);
+                saved.paperless_missing = sent.missing;
+            }
+            Err(e) => {
+                let reason = paperless::error_message(&e);
+                if saved.path.is_none() {
+                    // never lose the scan: into the folder instead
+                    match write_unique(folder, name, "pdf", bytes) {
+                        Ok(path) => saved.path = Some(path),
+                        Err(io) => {
+                            self.log
+                                .error(format!("sending to Paperless-ngx failed: {e}"));
+                            return Err(tf(
+                                "paperless.not_sent_not_saved",
+                                &[
+                                    ("error", &reason),
+                                    ("folder_error", &save_error(folder, &io)),
+                                ],
+                            ));
+                        }
+                    }
+                }
+                self.log.warn(format!(
+                    "sending to Paperless-ngx failed: {e}; the PDF was saved into the folder"
+                ));
+                saved.paperless_error = Some(reason);
+            }
+        }
+        Ok(saved)
     }
 
     /// Puts `folder` first in the list of recently used folders (at most five, no duplicates).
@@ -1853,8 +2128,8 @@ impl Core {
         ];
         for (i, p) in s.profiles.iter().enumerate() {
             settings.push(format!(
-                "  {}: {} dpi, {}, {}, {}, text recognition {}, drop blank pages {}, turn {}, crop {}",
-                // the password itself never appears anywhere
+                "  {}: {} dpi, {}, {}, {}, text recognition {}, drop blank pages {}, turn {}, crop {}, to {}",
+                // the password, the token and Paperless-ngx's address never appear anywhere
                 i + 1,
                 p.dpi,
                 match p.color {
@@ -1871,6 +2146,22 @@ impl Core {
                 on(p.drop_blank),
                 on(p.auto_rotate),
                 on(p.crop),
+                match (p.sends_to_paperless(), p.destination) {
+                    (false, _) | (_, Destination::Folder) => "the folder".to_owned(),
+                    (true, d) => format!(
+                        "{}Paperless-ngx{}",
+                        if d == Destination::Both {
+                            "the folder and "
+                        } else {
+                            ""
+                        },
+                        if paperless::is_plain_http(&p.paperless_url) {
+                            " (plain http)"
+                        } else {
+                            ""
+                        }
+                    ),
+                },
             ));
         }
         diag::report(&self.log, &head, &[("Settings", settings)])
@@ -2042,7 +2333,7 @@ fn save_error(folder: &Path, e: &std::io::Error) -> String {
 
 /// The PDF password stored in `store` for the profile `id` (named `name`), or why there is none.
 fn stored_password(store: &dyn SecretStore, id: &str, name: &str) -> Result<String, String> {
-    match store.get(id) {
+    match store.get(Kind::PdfPassword, id) {
         Ok(Some(pw)) if !pw.is_empty() => Ok(pw),
         Ok(_) => Err(tf("error.pdf_password_missing", &[("profile", name)])),
         Err(e) => Err(tf("error.password_store", &[("error", &e)])),

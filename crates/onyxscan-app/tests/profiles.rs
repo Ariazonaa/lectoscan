@@ -220,6 +220,8 @@ async fn jpeg_profiles_save_one_file_per_page_in_order() {
     let first = core
         .save_pdf(&[(id[2], 0), (id[0], 90), (id[1], 0)], Some("Fotos"))
         .await
+        .unwrap()
+        .path
         .unwrap();
     let out = dir.join("out");
     assert_eq!(first, out.join("Fotos_01.jpg"));
@@ -233,6 +235,8 @@ async fn jpeg_profiles_save_one_file_per_page_in_order() {
     let one = core
         .save_pdf(&[(id[3], 0)], Some("Einzeln.jpg"))
         .await
+        .unwrap()
+        .path
         .unwrap();
     assert_eq!(one, out.join("Einzeln.jpg"));
     assert_eq!(size(&std::fs::read(&one).unwrap()), (400, 600));
@@ -246,7 +250,12 @@ async fn jpeg_profiles_save_one_file_per_page_in_order() {
 
     // back to PDF: one file
     set_format(&core, Format::Pdf);
-    let pdf = core.save_pdf(&[(id[3], 0)], Some("Brief")).await.unwrap();
+    let pdf = core
+        .save_pdf(&[(id[3], 0)], Some("Brief"))
+        .await
+        .unwrap()
+        .path
+        .unwrap();
     assert_eq!(pdf, out.join("Brief.pdf"));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -277,6 +286,8 @@ async fn jpeg_pages_take_the_next_free_numbers_of_the_pattern() {
     let first = core
         .save_pdf(&[(id[0], 0), (id[1], 0), (id[2], 0)], Some(&name))
         .await
+        .unwrap()
+        .path
         .unwrap();
     assert_eq!(first, out.join(format!("{stem}_1.jpg")));
     let read = |n: &str| std::fs::read(out.join(n)).unwrap();
@@ -300,6 +311,8 @@ async fn jpeg_pages_take_the_next_free_numbers_of_the_pattern() {
     let one = core
         .save_pdf(&[(id[3], 0)], Some(&core.suggested_name(&[])))
         .await
+        .unwrap()
+        .path
         .unwrap();
     assert_eq!(one, out.join(format!("{stem}_5.jpg")));
     let _ = std::fs::remove_dir_all(&dir);
@@ -502,7 +515,7 @@ async fn a_scan_bound_to_a_profile_saves_with_it_after_switching() {
     assert!(p.drop_blank);
     assert_eq!(core.suggested_name_for(&p, &[]), "Alpha 1");
     let order: Vec<(u64, u16)> = r.pages.iter().map(|p| (p.id, 0)).collect();
-    let path = core.save_as(&order, None, &p).await.unwrap();
+    let path = core.save_as(&order, None, &p).await.unwrap().path.unwrap();
     assert_eq!(path, dir.join("a").join("Alpha 1.pdf"));
     assert!(!dir.join("b").exists(), "nothing lands in B's folder");
     // B stays the active profile
@@ -522,7 +535,12 @@ async fn a_deleted_profile_falls_back_to_the_active_one() {
     assert!(gone, "the caller says so");
     assert_eq!(p.id, b);
     let order: Vec<(u64, u16)> = r.pages.iter().map(|p| (p.id, 0)).collect();
-    let path = core.save_as(&order, Some("Rest"), &p).await.unwrap();
+    let path = core
+        .save_as(&order, Some("Rest"), &p)
+        .await
+        .unwrap()
+        .path
+        .unwrap();
     assert_eq!(path, dir.join("b").join("Rest_01.jpg"));
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -44,6 +44,20 @@ pub enum PdfProtection {
     Password,
 }
 
+/// Where a profile's PDFs go. JPEGs always go into the folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Destination {
+    /// Into the profile's folder.
+    #[default]
+    Folder,
+    /// To Paperless-ngx only (see [`crate::paperless`]); into the folder only when sending
+    /// fails, so no scan is lost.
+    Paperless,
+    /// To Paperless-ngx and a copy into the folder.
+    Both,
+}
+
 /// One profile. Missing fields take their defaults, so profiles written by an older version
 /// still load.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,6 +99,16 @@ pub struct Profile {
     /// `ProfileIcon` (see [`PANEL_ICONS`]), 1 to 30 (each shows a picture on the iX1600; higher
     /// numbers were not tried).
     pub panel_icon: u16,
+    /// Where the PDFs go: the folder, Paperless-ngx or both.
+    pub destination: Destination,
+    /// Paperless-ngx's address (`https://` unless the user typed `http://`); its API token is
+    /// kept in the system's credential store (see [`crate::secrets`]), never here.
+    pub paperless_url: String,
+    /// Correspondent, document type and tags given to the uploaded documents, by name (looked
+    /// up in Paperless-ngx; a name it does not know is left out). Empty: none.
+    pub paperless_correspondent: String,
+    pub paperless_document_type: String,
+    pub paperless_tags: Vec<String>,
 }
 
 /// The panel icon of a profile that has none chosen: the document icon.
@@ -126,6 +150,11 @@ impl Default for Profile {
             clean_background: None,
             panel_id: String::new(),
             panel_icon: DEFAULT_PANEL_ICON,
+            destination: Destination::Folder,
+            paperless_url: String::new(),
+            paperless_correspondent: String::new(),
+            paperless_document_type: String::new(),
+            paperless_tags: Vec::new(),
         }
     }
 }
@@ -163,6 +192,7 @@ impl Profile {
             clean_background: None,
             panel_id: String::new(),
             panel_icon: DEFAULT_PANEL_ICON,
+            ..Profile::default()
         }
     }
 
@@ -171,6 +201,11 @@ impl Profile {
     pub fn cleans_background(&self) -> bool {
         self.clean_background
             .unwrap_or(self.format == Format::Pdf && self.panel_icon != PHOTO_PANEL_ICON)
+    }
+
+    /// Whether the profile sends its files to Paperless-ngx (PDFs only).
+    pub fn sends_to_paperless(&self) -> bool {
+        self.format == Format::Pdf && self.destination != Destination::Folder
     }
 }
 
@@ -297,6 +332,24 @@ mod tests {
         );
         assert!(p.crop);
         assert_eq!(p.panel_icon, 7, "no icon yet: the document icon");
+        assert_eq!(
+            p.destination,
+            Destination::Folder,
+            "no choice yet: the folder"
+        );
+        assert!(p.paperless_url.is_empty() && p.paperless_tags.is_empty());
+        assert!(!p.sends_to_paperless());
+    }
+
+    #[test]
+    fn only_pdfs_go_to_paperless() {
+        let mut p = Profile {
+            destination: Destination::Both,
+            ..Profile::default()
+        };
+        assert!(p.sends_to_paperless());
+        p.format = Format::Jpeg;
+        assert!(!p.sends_to_paperless(), "JPEGs stay in the folder");
     }
 
     #[test]

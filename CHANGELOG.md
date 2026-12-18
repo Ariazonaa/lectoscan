@@ -14,6 +14,12 @@ release notes, which the app also shows in its update note.
   print of the back shining through disappear, while print, pencil notes, photos and coloured logos
   stay as they are. Text recognition reads better, and pages get smaller (a letter about 35-45 %).
   On by default for document profiles, off for photos and JPEG; a switch in each profile.
+- **Paperless-ngx**: a profile can send its PDFs straight to Paperless-ngx instead of (or as well
+  as) a folder, with correspondent, document type and tags by name. The API token is kept in the
+  system's password store; HTTPS unless you type `http://`; "Test connection" in the profile
+  editor. If sending fails (offline, wrong token, server error), the PDF goes into the profile's
+  folder and Onyxscan says why, so no scan is lost. Saving into Paperless's consume folder works
+  as before.
 - README and website: a short demo animation, from the Scan button on the scanner to a searchable
   PDF.
 

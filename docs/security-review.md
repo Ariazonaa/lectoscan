@@ -158,6 +158,49 @@ existing folders, or of existing `.pdf` / `.jpg` / `.jpeg` files, are opened.
   `core:event:default`, and the CSP could add `base-uri 'none'; form-action 'none'`. Both need a
   run of the window to check.
 
+## Paperless-ngx upload: token, TLS, failure paths
+
+Reviewed 2026-12-18 on branch `paperless` (reqwest 0.13.5 with rustls 0.23 and ring,
+rustls-platform-verifier 0.7; tested against Paperless-ngx in a throwaway container).
+
+- **Token**: kept in the system's credential store like the PDF password (`secrets.rs`, account
+  `paperless-token:<profile id>`), never in `settings.json`, the backup, the log or the
+  diagnostics. The window sends a new token only with `profile_save`; no command returns it
+  (`profile_has_token` answers yes or no; "Test connection" uses the typed token or the stored
+  one inside the core). It is removed when its profile is deleted or set back to the folder
+  only. Once used, it and Paperless-ngx's host are registered with the log's redactor, so even a
+  stray log line would blank them; error texts never contain the address (reqwest's URL is
+  stripped) or the token, and the header is marked sensitive. `tests/paperless.rs` checks the
+  settings file, the log and the diagnostics after uploads, failures and a deliberately logged
+  token.
+- **TLS**: HTTPS unless the user types `http://` (the editor then warns that the token travels
+  unencrypted). Certificates are checked by the operating system's verifier (Windows certificate
+  store, the distribution's on Linux), so a private CA works once installed there; there is no
+  "accept anyway". Self-signed, expired and wrong-host certificates fail with a plain message
+  (ignored test `untrusted_certificates_are_errors`, run against badssl.com). An `https://`
+  address never falls back to `http://`.
+- **Connection check**: `GET /api/ui_settings/` with the token (it needs only a valid token and
+  names the token's user; `GET /api/` merely redirects to the schema view in Paperless-ngx 3,
+  without looking at the token).
+- **No surprises on the way**: no proxy (neither the system's nor `HTTP(S)_PROXY`), no
+  redirects (a token must not follow one to another host; a redirect is shown as an error that
+  asks to check the address), connect timeout 10 s, 20 s for the check and lookups, 5 min for an
+  upload. Answers are read as JSON only; anything else is "not Paperless-ngx".
+- **Never losing a scan**: the PDF is built first. "Paperless" uploads it and writes it into the
+  profile's folder only when the upload fails; "Both" writes the folder copy first. When the
+  folder fails too, saving fails and the pages stay in the window. A Paperless-ngx task id shows
+  only that the upload was accepted; consumption can still fail on the server (then it shows in
+  Paperless-ngx's own task list).
+- **Names**: correspondent, document type and tags are looked up by name (`name__iexact`) and sent
+  as ids; unknown names are left out and listed, nothing is created on the server. The title is
+  the file name; the multipart field values come from the profile and the sanitised file name,
+  quotes and line breaks are removed from the file name parameter.
+- Paperless-ngx cannot read encrypted PDFs, so a profile with a PDF password cannot send to it
+  (refused when saving the profile).
+- Residual: the token has the rights of its Paperless-ngx user; a dedicated user that may only
+  add documents limits what a leaked token can do (worth a line in the guide later). Plain
+  `http://` exposes the token to anyone on the path; it is the user's explicit choice.
+
 ## Network: data from the network and capture files
 
 Review of everything Onyxscan reads from the local network (a malicious device can answer instead

@@ -88,7 +88,7 @@ The biggest switching reason: "my ScanSnap works again over Wi-Fi, with the butt
 From the scanner's button straight into the archive, also without a PC running a window.
 
 - Headless service mode for a Raspberry Pi, NAS or container (Linux) with the button working.
-- Destinations: Paperless-ngx upload with metadata, WebDAV/Nextcloud, SMB folders with atomic
+- Destinations: Paperless-ngx upload with metadata (done after 0.1.0), WebDAV/Nextcloud, SMB folders with atomic
   writes; several destinations per profile; notifications (ntfy, Pushover).
 - Several own profiles on the scanner's touch panel (icon, colour), separator sheets (blank page,
   QR, Paperless PATCHT/ASN).

@@ -26,7 +26,7 @@ const ui = {
   undo: [],           // stack of { pages, sel }, newest last
   dropped: [],        // ids removed from the document, freed on save / next
   banner: '',
-  saved: '',
+  saved: null,        // what the last save did: { path, sent, failed, note }
   folder: '',         // target folder for the current document ('' = standard folder)
   nameTouched: false,
   busy: false,        // scan from this window running
@@ -45,6 +45,7 @@ const ui = {
   edit: null,         // profile in the editor (a copy; id '' for a new one)
   editIconOther: false, // the editor's panel icon is a number of its own, not a named one
   editHasPw: false,   // a PDF password is stored for the profile in the editor
+  editHasToken: false, // a Paperless token is stored for the profile in the editor
   imported: null,     // profiles found in ScanSnap Home, waiting for a choice
 };
 
@@ -76,7 +77,12 @@ function profileInfo(p) {
   if (!p.duplex) parts.push(T('profiles.info_front'));
   if (p.format === 'jpeg') parts.push(T('profiles.info_jpeg'));
   else if (p.pdf_protection === 'password') parts.push(T('profiles.info_password'));
+  if (sendsToPaperless(p)) parts.push(p.destination === 'both' ? T('profiles.info_both') : T('profiles.info_paperless'));
   return parts.join(' \u00b7 ');
+}
+// PDFs only: JPEGs always go into the folder
+function sendsToPaperless(p) {
+  return !!p && p.format !== 'jpeg' && (p.destination === 'paperless' || p.destination === 'both');
 }
 function errText(e) { return typeof e === 'string' ? e : (e && e.message) || String(e); }
 
@@ -282,7 +288,20 @@ function render() {
   $('scanningText').textContent = prep ? T('scan.preparing', prep) : T('scan.running');
   $('preview').hidden = !has;
   $('msgSaved').hidden = !(ui.saved && !has && !scanning);
-  $('savedPath').textContent = ui.saved;
+  if (ui.saved) {
+    const r = ui.saved;
+    $('savedTitle').textContent = r.failed ? T('saved.not_sent_title') : r.sent ? T('saved.paperless_title') : T('saved.title');
+    $('savedPath').textContent = r.path || '';
+    $('savedPath').hidden = !r.path;
+    $('savedNote').textContent = r.note || '';
+    $('savedNote').hidden = !r.note;
+    $('savedNote').classList.toggle('err', !!r.failed);
+    $('openPdf').hidden = !r.path;
+    $('openDir').hidden = !r.path;
+  }
+  const dest = activeProfile();
+  $('destHint').hidden = !sendsToPaperless(dest);
+  $('destHint').textContent = sendsToPaperless(dest) ? (dest.destination === 'both' ? T('file.to_both') : T('file.to_paperless')) : '';
   $('msgEmpty').hidden = !(!offline && !scanning && !has && !ui.saved);
   renderUpdate();
   $('banner').hidden = !ui.banner;
@@ -392,7 +411,7 @@ function movePage(from, to) {
 function addPages(result) {
   const wasEmpty = ui.pages.length === 0;
   if (result.pages && result.pages.length) {
-    if (wasEmpty) ui.saved = '';
+    if (wasEmpty) ui.saved = null;
     // the scan suggests a turn when the text lies upside down or sideways
     for (const p of result.pages) ui.pages.push({ id: p.id, rot: p.rotate || 0, blank: !!p.blank, keep: false });
     if (wasEmpty) { ui.sel = 0; ui.undo = []; refreshName(false).then(render); }
@@ -428,14 +447,14 @@ async function save() {
   // reading the text takes a moment per page: say so, but not for quick saves
   const slow = setTimeout(() => { ui.savingLong = true; render(); }, 300);
   try {
-    const path = await invoke('save_pdf', {
+    const saved = await invoke('save_pdf', {
       order: kept.map((p) => [p.id, rot(p.rot)]),
       name,
       folder: targetFolder(),
     });
     await invoke('discard', { ids: ui.pages.map((p) => p.id).concat(ui.dropped) });
     ui.pages = []; ui.dropped = []; ui.undo = []; ui.banner = '';
-    ui.saved = path;
+    ui.saved = saved;
     ui.savedFolder = targetFolder();
     ui.folder = '';
     ui.settings = await invoke('settings_get');
@@ -712,10 +731,25 @@ function openEditor(p) {
   $('pePw').value = '';
   $('pePw2').value = '';
   ui.editHasPw = false;
+  // the same for Paperless's token
+  if (!['folder', 'paperless', 'both'].includes(p.destination)) p.destination = 'folder';
+  $('pePlUrl').value = p.paperless_url || '';
+  $('pePlToken').value = '';
+  $('pePlCorr').value = p.paperless_correspondent || '';
+  $('pePlType').value = p.paperless_document_type || '';
+  $('pePlTags').value = (p.paperless_tags || []).join(', ');
+  $('pePlCheckText').textContent = '';
+  $('pePlCheckText').classList.remove('err');
+  ui.editHasToken = false;
   if (p.id) {
     invoke('profile_has_password', { id: p.id }).then((has) => {
       if (ui.edit !== p) return;
       ui.editHasPw = !!has;
+      renderEditor();
+    }, () => {});
+    invoke('profile_has_token', { id: p.id }).then((has) => {
+      if (ui.edit !== p) return;
+      ui.editHasToken = !!has;
       renderEditor();
     }, () => {});
   }
@@ -769,6 +803,15 @@ function renderEditor() {
   const unchanged = ui.editHasPw ? T('profiles.password_unchanged') : '';
   $('pePw').placeholder = unchanged;
   $('pePw2').placeholder = unchanged;
+  // the folder, Paperless or both (PDF only)
+  segment($('peDest'), [['folder', T('profiles.dest_folder')], ['paperless', T('profiles.dest_paperless')], ['both', T('profiles.dest_both')]],
+    p.destination, (v) => { p.destination = v; });
+  const sends = !jpeg && p.destination !== 'folder';
+  $('peDestBox').hidden = jpeg;
+  $('peConsumeHint').hidden = sends;
+  $('pePaperless').hidden = !sends;
+  $('pePlToken').placeholder = ui.editHasToken ? T('profiles.password_unchanged') : '';
+  $('pePlHttp').hidden = !/^\s*http:\/\//i.test($('pePlUrl').value);
   $('peIcon').value = ui.editIconOther ? 'other' : String(p.panel_icon);
   $('peIconNr').hidden = !ui.editIconOther;
   $('peIconHint').hidden = !ui.editIconOther;
@@ -778,10 +821,33 @@ function renderEditor() {
   $('peOcrHint').hidden = !jpeg;
 }
 
+// "Test connection": GET /api/ with the token typed now, or the stored one
+async function checkPaperless() {
+  const p = ui.edit;
+  if (!p) return;
+  const out = $('pePlCheckText');
+  out.classList.remove('err');
+  out.textContent = T('profiles.paperless_checking');
+  $('pePlCheck').disabled = true;
+  try {
+    out.textContent = await invoke('paperless_check', {
+      url: $('pePlUrl').value.trim(),
+      token: $('pePlToken').value.trim() || null,
+      id: p.id || '',
+    });
+  } catch (e) {
+    out.textContent = errText(e);
+    out.classList.add('err');
+  } finally {
+    $('pePlCheck').disabled = false;
+  }
+}
+
 function closeEditor() {
   ui.edit = null;
   $('pePw').value = '';
   $('pePw2').value = '';
+  $('pePlToken').value = '';
   $('profEdit').hidden = true;
 }
 
@@ -811,6 +877,19 @@ async function saveEditor() {
     }
     password = pw || null;
   }
+  let token = null;
+  const tags = $('pePlTags').value.split(',').map((t) => t.trim()).filter(Boolean);
+  if (sendsToPaperless(p)) {
+    token = $('pePlToken').value.trim() || null;
+    const problem = !$('pePlUrl').value.trim() ? T('paperless.error.no_url')
+      : !token && !ui.editHasToken ? T('profiles.paperless_token_missing') : '';
+    if (problem) {
+      $('peError').textContent = problem;
+      $('peError').hidden = false;
+      $(!$('pePlUrl').value.trim() ? 'pePlUrl' : 'pePlToken').focus();
+      return;
+    }
+  }
   const profile = {
     ...p,
     panel_icon: icon,
@@ -821,9 +900,13 @@ async function saveEditor() {
     auto_rotate: $('peRotate').checked,
     drop_blank: $('peBlank').checked,
     ocr: $('peOcr').checked,
+    paperless_url: $('pePlUrl').value.trim(),
+    paperless_correspondent: $('pePlCorr').value.trim(),
+    paperless_document_type: $('pePlType').value.trim(),
+    paperless_tags: tags,
   };
   try {
-    ui.settings = await invoke('profile_save', { profile, password });
+    ui.settings = await invoke('profile_save', { profile, password, token });
   } catch (e) {
     $('peError').textContent = errText(e);
     $('peError').hidden = false;
@@ -1212,9 +1295,9 @@ function wire() {
     render();
   };
   $('mainCrop').onchange = () => saveSettings({ crop: $('mainCrop').checked });
-  $('openPdf').onclick = () => invoke('open_file', { path: ui.saved });
+  $('openPdf').onclick = () => { if (ui.saved && ui.saved.path) invoke('open_file', { path: ui.saved.path }); };
   $('openDir').onclick = () => invoke('open_folder', { path: ui.savedFolder || ui.settings.folder });
-  $('nextDoc').onclick = () => { ui.saved = ''; render(); };
+  $('nextDoc').onclick = () => { ui.saved = null; render(); };
 
   document.addEventListener('keydown', (e) => {
     if (ui.view !== 'main' || e.target.tagName === 'INPUT' || !ui.pages.length) return;
@@ -1279,6 +1362,8 @@ function wire() {
   };
   $('pePattern').oninput = renderEditor;
   $('peSave').onclick = saveEditor;
+  $('pePlUrl').oninput = () => { $('pePlHttp').hidden = !/^\s*http:\/\//i.test($('pePlUrl').value); };
+  $('pePlCheck').onclick = checkPaperless;
   $('peCancel').onclick = closeEditor;
   $('peName').onkeydown = (e) => { if (e.key === 'Enter') saveEditor(); };
   $('profEdit').onkeydown = (e) => { if (e.key === 'Escape') closeEditor(); };
