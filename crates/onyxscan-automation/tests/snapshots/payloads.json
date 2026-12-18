@@ -1,0 +1,33 @@
+{
+  "state": {
+    "connected": true,
+    "scanning": false,
+    "paper": true,
+    "connection": "connected",
+    "profile": "Dokumente"
+  },
+  "last": {
+    "name": "2026-12-18 Scan 001.pdf",
+    "pages": 3,
+    "time": "2026-12-18T09:30:00Z",
+    "profile": "Dokumente"
+  },
+  "last_none": {
+    "name": "",
+    "pages": 0,
+    "time": null,
+    "profile": ""
+  },
+  "event_saved": {
+    "name": "2026-12-18 Scan 001.pdf",
+    "pages": 3,
+    "time": "2026-12-18T09:30:00Z",
+    "profile": "Dokumente",
+    "event_type": "scan_saved"
+  },
+  "event_failed": {
+    "event_type": "scan_failed",
+    "profile": "Belege",
+    "message": "Papierstau"
+  }
+}

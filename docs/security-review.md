@@ -335,3 +335,75 @@ About 4.7 CPU hours in all (December 2026, nightly 1.102). No target exceeded 70
   with jobs one after the other (each needs paper).
 - The multicast DNS responder answers on every network adapter (or the one of `--escl-bind`); its
   announcement names the port, the UUID of the installation (`escl.json`) and the name set.
+
+## Local API and MQTT (scripts and Home Assistant)
+
+`crates/onyxscan-automation`: a local HTTP API (hyper 1, HTTP/1.1, no TLS) and an MQTT 3.1.1 client
+of our own (`src/mqtt/client.rs`; TLS with rustls and ring through tokio-rustls, certificates
+checked against the system's store by `rustls-platform-verifier`) with Home Assistant discovery. In
+the service and in the desktop app, both off by default. December 2026, branch `homeauto`.
+
+The MQTT client is our own because the pure-Rust client crates (`rumqttc` 0.25) bring
+`rustls-webpki` 0.102 with five open advisories (RUSTSEC-2026-0049, -0098, -0099, -0104, -0382),
+even when TLS is set up from outside. It speaks only what Onyxscan needs: CONNECT with clean
+session, last will and login, PUBLISH (QoS 1, acknowledgements not waited for; the state is
+published anew at every connect), SUBSCRIBE (QoS 1), PUBACK for incoming QoS 1, PINGREQ and
+DISCONNECT. Incoming packets larger than 1 MiB end the connection; lengths are checked before
+anything is read into memory.
+
+### By design
+
+- **What goes out**: the connection state, scanning, paper in the feeder, the active profile's
+  name, and per saved document its file name (or Paperless-ngx title), page count, time and
+  profile. The API (local, with the token) also gives the file paths and Paperless-ngx task ids;
+  MQTT never gives a path. Never the text of a document, never a file's content, never the
+  scanner's serial number or address (topics use the first eight hex digits of the installation's
+  UUID).
+- **Who can scan**: whoever has the API token, and whoever may publish to the MQTT broker (the
+  profile buttons). A scan saves where the profile says, as the Scan button would; it cannot pick
+  a folder, a name or anything outside the profiles.
+
+### Measures
+
+- **Token**: 32 bytes from the system's random source (`getrandom`), 64 hex digits. The desktop
+  app keeps it in the credential store (`api-token:automation`) and shows it once, when it is made;
+  *New token* replaces it at once. The service takes `ONYXSCAN_API_TOKEN` or `api_token` from
+  `secrets.json` and writes a new one there at its first start (through a temporary file with mode
+  600; the file is refused when others may read it). Compared in constant time for equal lengths
+  (every byte looked at); kept out of the log (redacted like an id).
+- **Every request needs the token**, unknown paths included (401 with `WWW-Authenticate: Bearer`);
+  refused requests are logged at most once a minute, without the address.
+- **No browsers**: a request with an `Origin` header (any cross-site request of a page's script,
+  any cross-site POST) gets 403 before the token is looked at, and no CORS headers are sent, so a
+  web site cannot use the API even on 127.0.0.1. A page that points its own DNS name at 127.0.0.1
+  (DNS rebinding; its GET requests are same-origin and carry no `Origin`) still lacks the token:
+  the browser never adds an `Authorization: Bearer` header by itself.
+- **Listening**: 127.0.0.1 in the desktop app, always. The service listens on 127.0.0.1 unless
+  `ONYXSCAN_API_BIND` says otherwise (the guide warns that the token then crosses the network in
+  plain HTTP).
+- **Limits**: request header and body within 10 s each, scan request at most 4 KiB (413 above),
+  unknown fields refused (a typo is no scan with the active profile), at most 16 connections at a
+  time (event streams included; they get a comment line every 20 s and end when the client goes).
+  One scan at a time through the core's scan lock: a second gets 409. A scan runs in its own task,
+  so a client that hangs up does not cut the scan or its saving short.
+- **MQTT**: the password comes from the credential store or `secrets.json`/the environment and is
+  kept out of the log; the broker address must not carry credentials. Commands are only taken from
+  `onyxscan/<id>/scan/<profile>`, only as `PRESS` and only when not retained (a retained message
+  would scan at every connect; the empty message that clears one does not scan either). A last will makes the broker set `offline`; discovery of deleted profiles' buttons is
+  removed (also stale ones left at the broker from an earlier run).
+- No `unsafe`. Tests: `crates/onyxscan-automation/tests/api.rs` (token, Origin, status, scan,
+  events, refusals), `tests/mqtt_payloads.rs` (snapshots of every message), `src/mqtt/client.rs`
+  (packet encoding, lengths, size limit), `tests/mqtt_broker.rs` (a real Mosquitto: discovery,
+  button scan, retained command ignored, button removal, clean stop, last will),
+  `tools/onyxscan-service/tests/service.rs` (the command line against the API); by hand the
+  service against Mosquitto with `mosquitto_sub`/`mosquitto_pub` and `kill -9` (last will).
+
+### Residual risks
+
+- Plain HTTP: on 127.0.0.1 only processes of this machine see the traffic; with another bind
+  address anyone on the path reads the token. No TLS offered for the API.
+- Any program running as the user can read the token where it is kept (credential store,
+  `secrets.json`), as it can read the scans themselves.
+- MQTT without TLS (`mqtt://`) shows the password and the messages to the network; a broker without
+  access control lets anyone press the scan buttons (scans need paper in the feeder and only save
+  where the profiles say).

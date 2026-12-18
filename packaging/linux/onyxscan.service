@@ -41,6 +41,12 @@ TimeoutStopSec=120
 # AirScan (eSCL) for phones, Macs and Linux: TCP 8080 (or a free port, see the journal) and
 # multicast DNS (UDP 5353) from the local network. No password: switch it off if you do not want it:
 #Environment=ONYXSCAN_ESCL=off
+# Scripts (`onyxscan-service scan`, curl) on this machine: the local API on 127.0.0.1:8765 with a
+# token, written into secrets.json at the first start (see "Scripts and Home Assistant" in the guide)
+#Environment=ONYXSCAN_API=on
+# Home Assistant over MQTT (the password as ONYXSCAN_MQTT_PASSWORD in the EnvironmentFile above, or
+# "mqtt_password" in secrets.json)
+#Environment=ONYXSCAN_MQTT=mqtt://192.0.2.10:1883 ONYXSCAN_MQTT_USER=onyxscan
 
 NoNewPrivileges=yes
 PrivateTmp=yes

@@ -228,6 +228,37 @@ and Windows 11 (*Add device* in *Printers & scanners*, best effort). They find i
   8080 and UDP 5353 in a firewall on the machine. Avahi on the same machine does not get in the
   way.
 
+## Scripts and Home Assistant
+
+Both the desktop app (*Settings > Automation*, off by default) and the service can tell scripts and
+Home Assistant what the scanner does, scan with a profile when asked, and say when a scan is saved.
+Only names, page counts, times and profiles go out, never a document's text or a file's content.
+
+- **Local API** on `127.0.0.1:8765` with a bearer token (the app shows it once; the service writes
+  it as `api_token` into `secrets.json` at its first start with `ONYXSCAN_API=on`, or takes
+  `ONYXSCAN_API_TOKEN`). Requests from web pages (with an `Origin` header) are refused.
+
+  ```
+  curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8765/api/v1/status
+  curl -H "Authorization: Bearer $TOKEN" -d '{"profile": "Documents"}' http://127.0.0.1:8765/api/v1/scan
+  curl -N -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8765/api/v1/events
+  ```
+
+  `GET /api/v1/status`, `/profiles`, `/recent`; `POST /api/v1/scan` scans and saves with the profile
+  (as the Scan button does) and answers with the files once they are saved; `/events` streams
+  `scan_started`, `page`, `saved`, `scan_failed` and `scan_finished` as server-sent events. On the
+  service's machine `onyxscan-service scan --profile Documents` and `onyxscan-service status` do
+  the same from a shell script or a cron job. The desktop app has the API only (no command line).
+- **MQTT with Home Assistant discovery** (`ONYXSCAN_MQTT=mqtt://broker:1883` or `mqtts://` for TLS,
+  `ONYXSCAN_MQTT_USER`, `ONYXSCAN_MQTT_PASSWORD` or `mqtt_password` in `secrets.json`): a device
+  *Onyxscan* with *Scanning*, *Paper in the feeder*, *Connected*, *Last saved*, an event entity
+  (`scan_saved`, `scan_failed`) and a button per profile ("Scan: Documents") that scans with it.
+  Topics are `onyxscan/<id>/...` with the start of the installation's UUID, never a serial number;
+  `onyxscan/<id>/availability` turns `offline` when Onyxscan stops or goes away (last will).
+
+An automation that notifies when a scan is saved, and more, is in the
+[guide](https://ariazonaa.github.io/onyxscan/guide.html#automation).
+
 ## Building from source
 
 ```

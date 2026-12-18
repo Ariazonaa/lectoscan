@@ -749,6 +749,13 @@ impl Core {
         self
     }
 
+    /// Where the secrets are kept: the system's credential store, or the one given with
+    /// [`with_secret_store`](Self::with_secret_store). The automation's API token and MQTT
+    /// password live there too.
+    pub fn secret_store(&self) -> Arc<dyn SecretStore> {
+        self.secrets.clone()
+    }
+
     /// Gives up uploads to Paperless-ngx after `d` instead of five minutes (tests).
     pub fn with_paperless_timeout(mut self, d: Duration) -> Core {
         self.paperless_timeout = d;
@@ -1054,6 +1061,8 @@ impl Core {
         let uses = |p: &Profile, kind: Kind| match kind {
             Kind::PdfPassword => p.pdf_protection == PdfProtection::Password,
             Kind::PaperlessToken => p.destination != Destination::Folder,
+            // not a profile's
+            Kind::ApiToken | Kind::MqttPassword => false,
         };
         for kind in [Kind::PdfPassword, Kind::PaperlessToken] {
             for p in old.profiles.iter().filter(|p| uses(p, kind)) {
@@ -1064,6 +1073,8 @@ impl Core {
                         match kind {
                             Kind::PdfPassword => "PDF password",
                             Kind::PaperlessToken => "Paperless-ngx token",
+                            Kind::ApiToken => "API token",
+                            Kind::MqttPassword => "MQTT password",
                         }
                     ));
                 }
@@ -1471,6 +1482,21 @@ impl Core {
     pub async fn scan_values(&self, values: ScanValues) -> ScanResult {
         let s = values.settings(&self.settings());
         self.scan_in(Trigger::Pc, |_| {}, Some(s)).await
+    }
+
+    /// Scans everything in the feeder from the PC with the profile `id` instead of the active
+    /// one (a script or Home Assistant asked for it): its scan values, processing and splitting.
+    /// The active profile stays as it is. `None` when there is no such profile.
+    pub async fn scan_profile(
+        &self,
+        id: &str,
+        progress: impl Fn(ScanProgress) + Send + Sync + 'static,
+    ) -> Option<ScanResult> {
+        let mut s = self.settings();
+        if !s.select(id) {
+            return None;
+        }
+        Some(self.scan_in(Trigger::Pc, progress, Some(s)).await)
     }
 
     /// Whether a scan runs right now (from the PC, the button or an eSCL client).

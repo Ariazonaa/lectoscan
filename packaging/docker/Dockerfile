@@ -11,6 +11,9 @@
 #     -v /srv/onyxscan:/config -v /srv/scans:/scans onyxscan-service
 # The host's network also lets phones, Macs and Linux find the scanner as AirScan (eSCL): TCP 8080
 # (or a free port, see the log) and multicast DNS. -e ONYXSCAN_ESCL=off switches that off.
+# Home Assistant: -e ONYXSCAN_MQTT=mqtt://192.0.2.10:1883 (see "Scripts and Home Assistant" in the
+# guide); scripts on the host: -e ONYXSCAN_API=on, then
+#   docker exec onyxscan onyxscan-service scan --profile Documents
 
 # ---- build ---------------------------------------------------------------------------------
 FROM debian:bookworm AS build

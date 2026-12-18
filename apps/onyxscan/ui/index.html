@@ -203,6 +203,39 @@
         <div class="hint" style="margin-top:8px" data-i18n="settings.start.hint"></div>
       </section>
 
+      <!-- scripts and Home Assistant: the local API and MQTT, both off by default -->
+      <section class="card wide">
+        <h2 data-i18n="settings.auto.title"></h2>
+        <label class="check"><input type="checkbox" id="autoApi"><span data-i18n="settings.auto.api"></span></label>
+        <div class="hint" data-i18n="settings.auto.api_hint"></div>
+        <div class="line" style="margin-top:14px">
+          <label class="field"><span data-i18n="settings.auto.port"></span><input class="input" type="number" id="autoPort" min="1" max="65535" style="width:120px"></label>
+        </div>
+        <div class="line" style="margin-top:14px">
+          <button type="button" class="outline" id="autoToken" data-i18n="settings.auto.token_new"></button>
+          <span class="muted" id="autoApiState"></span>
+        </div>
+        <div id="autoTokenBox" hidden style="margin-top:14px">
+          <div class="hint" data-i18n="settings.auto.token_once"></div>
+          <code class="cmd" id="autoTokenText"></code>
+        </div>
+        <label class="check" style="margin-top:14px"><input type="checkbox" id="autoMqtt"><span data-i18n="settings.auto.mqtt"></span></label>
+        <div class="hint" data-i18n="settings.auto.mqtt_hint"></div>
+        <label class="field" style="margin-top:14px">
+          <span data-i18n="settings.auto.mqtt_url"></span>
+          <input class="input" type="text" id="autoUrl" spellcheck="false" placeholder="mqtt://homeassistant.local:1883">
+        </label>
+        <div class="line" style="margin-top:14px">
+          <label class="field"><span data-i18n="settings.auto.mqtt_user"></span><input class="input" type="text" id="autoUser" spellcheck="false" autocomplete="off"></label>
+          <label class="field" style="margin-top:0"><span data-i18n="settings.auto.mqtt_password"></span><input class="input" type="password" id="autoPass" autocomplete="new-password"></label>
+        </div>
+        <div class="line" style="margin-top:14px">
+          <button type="button" class="white" id="autoSave" data-i18n="settings.auto.save"></button>
+          <span class="muted" id="autoMqttState"></span>
+        </div>
+        <div class="err" id="autoError" hidden></div>
+      </section>
+
       <section class="card">
         <h2 data-i18n="settings.updates.title"></h2>
         <label class="check"><input type="checkbox" id="updateCheck"><span data-i18n="settings.updates.auto"></span></label>

@@ -1,5 +1,6 @@
 //! The service's configuration: the app folder (`settings.json`, `identity.json`) and the secrets
-//! (Paperless-ngx tokens, PDF passwords) from `secrets.json` or the environment.
+//! (Paperless-ngx tokens, PDF passwords, the API token, the MQTT password) from `secrets.json` or
+//! the environment.
 //!
 //! Everything here speaks plain English, like the command-line tool: the messages go to the
 //! terminal or the journal of the person setting the service up.
@@ -23,6 +24,10 @@ pub const SECRETS: &str = "secrets.json";
 pub const ENV_TOKEN: &str = "ONYXSCAN_PAPERLESS_TOKEN";
 /// Environment variable with the password for every profile that saves PDFs with a password.
 pub const ENV_PASSWORD: &str = "ONYXSCAN_PDF_PASSWORD";
+/// Environment variable with the local API's token (wins over `api_token` in the secrets file).
+pub const ENV_API_TOKEN: &str = "ONYXSCAN_API_TOKEN";
+/// Environment variable with the MQTT broker's password (wins over `mqtt_password`).
+pub const ENV_MQTT_PASSWORD: &str = "ONYXSCAN_MQTT_PASSWORD";
 
 /// Checks that `settings.json` in `dir` exists and is a JSON object. The app reads the file value
 /// by value and quietly keeps the default for what it cannot read; a service should rather not
@@ -90,6 +95,10 @@ pub struct SecretsFile {
     pub pdf_password: Option<String>,
     #[serde(default)]
     pub profiles: BTreeMap<String, ProfileSecrets>,
+    /// The token for the local API (written at the first start with the API on).
+    pub api_token: Option<String>,
+    /// The password for the MQTT broker.
+    pub mqtt_password: Option<String>,
 }
 
 /// Secrets from the environment (see [`ENV_TOKEN`], [`ENV_PASSWORD`]).
@@ -124,6 +133,70 @@ pub fn read_secrets(path: &Path, required: bool) -> Result<SecretsFile, String> 
     check_private(path)?;
     serde_json::from_str(&text)
         .map_err(|e| format!("secrets file {} cannot be read: {e}", path.display()))
+}
+
+/// The API token: from the environment, else from the secrets file; `None` when neither has
+/// one. A token too short or with spaces is an error.
+pub fn api_token(file: &SecretsFile) -> Result<Option<String>, String> {
+    let env = std::env::var(ENV_API_TOKEN).ok();
+    let Some(token) = given(env.as_ref()).or(given(file.api_token.as_ref())) else {
+        return Ok(None);
+    };
+    if !onyxscan_automation::token_ok(token) {
+        return Err(format!(
+            "the API token must be at least 16 characters without spaces ({ENV_API_TOKEN} or \
+             \"api_token\" in {SECRETS})"
+        ));
+    }
+    Ok(Some(token.to_owned()))
+}
+
+/// The MQTT password: from the environment, else from the secrets file.
+pub fn mqtt_password(file: &SecretsFile) -> Option<String> {
+    let env = std::env::var(ENV_MQTT_PASSWORD).ok();
+    given(env.as_ref())
+        .or(given(file.mqtt_password.as_ref()))
+        .map(str::to_owned)
+}
+
+/// Puts `token` as `api_token` into the secrets file at `path` (made when missing, readable by
+/// its owner only); everything else in it stays.
+pub fn store_api_token(path: &Path, token: &str) -> Result<(), String> {
+    let mut v = match std::fs::read_to_string(path) {
+        Ok(text) => match serde_json::from_str::<serde_json::Value>(&text) {
+            Ok(serde_json::Value::Object(m)) => m,
+            _ => return Err(format!("secrets file {} cannot be read", path.display())),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
+        Err(e) => return Err(format!("secrets file {}: {e}", path.display())),
+    };
+    v.insert("api_token".into(), serde_json::Value::String(token.into()));
+    let text = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?;
+    write_private(path, &text).map_err(|e| {
+        format!(
+            "the API token cannot be stored in {}: {e}; set {ENV_API_TOKEN} or put \
+             \"api_token\" into the file yourself",
+            path.display()
+        )
+    })
+}
+
+/// Writes `text` to `path` through a temporary file that only its owner may read.
+fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let tmp = path.with_extension("json.tmp");
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let mut f = o.open(&tmp)?;
+    f.write_all(text.as_bytes())?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&tmp, path)
 }
 
 /// Refuses a secrets file other users may read or change.
@@ -170,6 +243,8 @@ fn needs(p: &Profile, kind: Kind) -> bool {
     match kind {
         Kind::PaperlessToken => p.sends_to_paperless(),
         Kind::PdfPassword => p.format == Format::Pdf && p.pdf_protection == PdfProtection::Password,
+        // the automation's, not a profile's
+        Kind::ApiToken | Kind::MqttPassword => false,
     }
 }
 
@@ -212,6 +287,7 @@ pub fn fill_store(
                     env.pdf_password.as_ref(),
                     file.pdf_password.as_ref(),
                 ),
+                Kind::ApiToken | Kind::MqttPassword => None,
             };
             if let Some(v) = value {
                 store.set(kind, &p.id, v)?;
@@ -458,6 +534,41 @@ mod tests {
         }
         let e = read_secrets(&path, false).unwrap_err();
         assert!(e.contains("paperless_tokn"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_api_token_is_stored_beside_the_other_secrets() {
+        let dir =
+            std::env::temp_dir().join(format!("onyxscan-service-token-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(SECRETS);
+        store_api_token(&path, "0123456789abcdef0123").unwrap();
+        let first = read_secrets(&path, true).unwrap();
+        assert_eq!(first.api_token.as_deref(), Some("0123456789abcdef0123"));
+        std::fs::write(&path, r#"{"paperless_token": "pt", "mqtt_password": "mp"}"#).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        store_api_token(&path, "fedcba9876543210fedc").unwrap();
+        let f = read_secrets(&path, true).unwrap();
+        assert_eq!(f.paperless_token.as_deref(), Some("pt"));
+        assert_eq!(f.api_token.as_deref(), Some("fedcba9876543210fedc"));
+        assert_eq!(mqtt_password(&f).as_deref(), Some("mp"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        let short = SecretsFile {
+            api_token: Some("short".into()),
+            ..SecretsFile::default()
+        };
+        assert!(api_token(&short).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

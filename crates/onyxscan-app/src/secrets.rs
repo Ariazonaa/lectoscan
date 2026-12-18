@@ -1,6 +1,7 @@
-//! Secrets of the profiles (PDF passwords, Paperless-ngx API tokens), kept in the system's
-//! credential store (Windows Credential Manager, the Secret Service on Linux), never in
-//! `settings.json`, a backup, the log or the diagnostics.
+//! Secrets of the profiles (PDF passwords, Paperless-ngx API tokens) and of the automation (the
+//! local API's token, the MQTT password), kept in the system's credential store (Windows
+//! Credential Manager, the Secret Service on Linux), never in `settings.json`, a backup, the log
+//! or the diagnostics.
 //!
 //! One entry per profile and kind, named after the profile's id. Only profiles that use a secret
 //! have one: switching a profile back to PDF/A (or to saving into the folder only) or deleting it
@@ -16,7 +17,14 @@ pub enum Kind {
     PdfPassword,
     /// The API token a profile sends its PDFs to Paperless-ngx with.
     PaperlessToken,
+    /// The token scripts use for Onyxscan's local API (one, under [`AUTOMATION`]).
+    ApiToken,
+    /// The password for the MQTT broker (one, under [`AUTOMATION`]).
+    MqttPassword,
 }
+
+/// The id the automation's secrets ([`Kind::ApiToken`], [`Kind::MqttPassword`]) are kept under.
+pub const AUTOMATION: &str = "automation";
 
 /// Where the secrets are kept. Errors are plain English (the store's own words); the core puts
 /// them into the user's language.
@@ -37,6 +45,8 @@ fn account(kind: Kind, id: &str) -> String {
     match kind {
         Kind::PdfPassword => format!("pdf-password:{id}"),
         Kind::PaperlessToken => format!("paperless-token:{id}"),
+        Kind::ApiToken => format!("api-token:{id}"),
+        Kind::MqttPassword => format!("mqtt-password:{id}"),
     }
 }
 
@@ -167,6 +177,11 @@ mod tests {
         assert_eq!(
             account(Kind::PaperlessToken, "p18f3a"),
             "paperless-token:p18f3a"
+        );
+        assert_eq!(account(Kind::ApiToken, AUTOMATION), "api-token:automation");
+        assert_eq!(
+            account(Kind::MqttPassword, AUTOMATION),
+            "mqtt-password:automation"
         );
     }
 }

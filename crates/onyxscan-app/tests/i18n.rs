@@ -98,7 +98,8 @@ fn used_keys() -> BTreeSet<String> {
     let mut used = BTreeSet::new();
     let rust = files_in("crates/onyxscan-app/src", &["rs"])
         .into_iter()
-        .chain(files_in("apps/onyxscan/src-tauri/src", &["rs"]));
+        .chain(files_in("apps/onyxscan/src-tauri/src", &["rs"]))
+        .chain(files_in("crates/onyxscan-automation/src", &["rs"]));
     for f in rust {
         let src = std::fs::read_to_string(&f).unwrap();
         for call in ["t(", "tf(", "text(", "text_f("] {

@@ -2828,6 +2828,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "onyxscan-automation"
+version = "0.1.1"
+dependencies = [
+ "getrandom 0.4.4",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "onyxscan-app",
+ "onyxscan-net",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "uuid",
+]
+
+[[package]]
 name = "onyxscan-cli"
 version = "0.1.1"
 dependencies = [
@@ -2849,6 +2869,7 @@ version = "0.1.1"
 dependencies = [
  "auto-launch",
  "onyxscan-app",
+ "onyxscan-automation",
  "onyxscan-net",
  "onyxscan-proto",
  "serde",
@@ -2931,6 +2952,7 @@ version = "0.1.1"
 dependencies = [
  "clap",
  "onyxscan-app",
+ "onyxscan-automation",
  "onyxscan-escl",
  "onyxscan-net",
  "onyxscan-proto",
