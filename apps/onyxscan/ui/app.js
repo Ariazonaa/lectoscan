@@ -515,6 +515,8 @@ function example(pattern, ext) {
     [['{sender}', '{absender}'], T('pattern.example_sender')],
     [['{type}', '{typ}'], T('pattern.example_type')],
     [['{subject}', '{betreff}'], T('pattern.example_subject')],
+    [['{amount}', '{betrag}'], T('pattern.example_amount')],
+    [['{shop}', '{haendler}'], T('pattern.example_shop')],
   ];
   let name = pattern || '';
   for (const [tags, value] of doc) for (const tag of tags) name = name.replaceAll(tag, value);
@@ -541,6 +543,8 @@ function docPatternHint() {
     T('pattern.sender_hint', { tag: tag(T('pattern.sender')), example: T('pattern.example_sender') }),
     T('pattern.type_hint', { tag: tag(T('pattern.type')), example: T('pattern.example_type') }),
     T('pattern.subject_hint', { tag: tag(T('pattern.subject')), example: T('pattern.example_subject') }),
+    T('pattern.amount_hint', { tag: tag(T('pattern.amount')), example: T('pattern.example_amount') }),
+    T('pattern.shop_hint', { tag: tag(T('pattern.shop')), example: T('pattern.example_shop') }),
   ].join('\n');
 }
 
@@ -734,6 +738,10 @@ function openEditor(p) {
   $('peRotate').checked = p.auto_rotate;
   $('peBlank').checked = p.drop_blank;
   $('peOcr').checked = p.ocr;
+  $('peReceipt').checked = !!p.receipt_csv;
+  $('peCard').checked = !!p.card_vcard;
+  $('peReceipt').onchange = renderEditor;
+  $('peCard').onchange = renderEditor;
   $('peError').hidden = true;
   // the password is never sent to the window; it only learns whether one is stored
   $('pePw').value = '';
@@ -835,6 +843,7 @@ function renderEditor() {
   $('peOcr').disabled = jpeg;
   $('peOcrRow').classList.toggle('off', jpeg);
   $('peOcrHint').hidden = !jpeg;
+  $('peExtractHint').hidden = !($('peReceipt').checked || $('peCard').checked);
 }
 
 // "Test connection": GET /api/ with the token typed now, or the stored one
@@ -916,6 +925,8 @@ async function saveEditor() {
     auto_rotate: $('peRotate').checked,
     drop_blank: $('peBlank').checked,
     ocr: $('peOcr').checked,
+    receipt_csv: $('peReceipt').checked,
+    card_vcard: $('peCard').checked,
     paperless_url: $('pePlUrl').value.trim(),
     paperless_correspondent: $('pePlCorr').value.trim(),
     paperless_document_type: $('pePlType').value.trim(),

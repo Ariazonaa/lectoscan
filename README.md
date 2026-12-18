@@ -34,7 +34,11 @@ Website: [ariazonaa.github.io/onyxscan](https://ariazonaa.github.io/onyxscan/)
   (read only; you see what differs before taking them over).
 - **File names from the document**: `{docdate} {sender} {type}` gives names like
   `2026-12-08 Musterwerke GmbH Rechnung`, read from the first page on your PC (also `{subject}`;
-  in German `{dokdatum}`, `{absender}`, `{typ}`, `{betreff}`).
+  in German `{dokdatum}`, `{absender}`, `{typ}`, `{betreff}`; for receipts `{amount}` and
+  `{shop}`, `{betrag}` and `{haendler}`).
+- **Receipts and business cards**: a profile can add each receipt to a list (`belege.csv` /
+  `receipts.csv`: date, shop, total, VAT, payment, fuel) and save each business card as a vCard
+  (`.vcf`) next to the file, read on your PC.
 - **Clean pages**: cut to the paper with a little margin, straightened, turned upright by reading
   the text, blank back sides left out.
 - **Searchable PDFs**: text recognition runs locally (Windows' built-in OCR, Tesseract on Linux);

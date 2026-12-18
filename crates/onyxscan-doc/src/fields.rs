@@ -98,6 +98,10 @@ pub struct Fields {
     pub doc_type: Option<DocType>,
     /// The subject line, at most [`SUBJECT_MAX`] characters.
     pub subject: Option<String>,
+    /// The amount to pay or paid, in cents (see [`crate::receipt`]).
+    pub amount: Option<i64>,
+    /// The shop or merchant: the sender, else the name at the top of a receipt.
+    pub shop: Option<String>,
 }
 
 impl Fields {
@@ -107,6 +111,8 @@ impl Fields {
             && self.sender.is_none()
             && self.doc_type.is_none()
             && self.subject.is_none()
+            && self.amount.is_none()
+            && self.shop.is_none()
     }
 }
 
@@ -117,9 +123,18 @@ pub const SENDER_MAX: usize = 40;
 /// Dates further than this many days after `today` are not the document's date.
 const FUTURE_DAYS: i64 = 90;
 
-/// The date, sender, kind and subject of a page from its recognised `lines` (boxes in pixels of
-/// the upright page, any scale). `today` tells dates far in the future apart.
+/// The date, sender, kind, subject, amount and shop of a page from its recognised `lines` (boxes
+/// in pixels of the upright page, any scale). `today` tells dates far in the future apart.
 pub fn suggest(lines: &[TextLine], today: Date) -> Fields {
+    let mut f = letter_fields(lines, today);
+    let r = crate::receipt::read_with(&[lines], &f);
+    f.amount = r.total;
+    f.shop = r.shop;
+    f
+}
+
+/// Date, sender, kind and subject only (what [`crate::receipt`] builds on).
+pub(crate) fn letter_fields(lines: &[TextLine], today: Date) -> Fields {
     let page = Page::new(lines);
     if page.segs.is_empty() {
         return Fields::default();
@@ -131,6 +146,7 @@ pub fn suggest(lines: &[TextLine], today: Date) -> Fields {
         sender: page.sender(sender_line.as_ref(), &recipient),
         doc_type: page.doc_type(),
         subject: page.subject(sender_line.as_ref().map(|s| s.0), &recipient),
+        ..Fields::default()
     }
 }
 
@@ -301,16 +317,16 @@ impl Page {
 // ---- words -----------------------------------------------------------------------------------
 
 /// `w` without punctuation around it.
-fn bare(w: &str) -> &str {
+pub(crate) fn bare(w: &str) -> &str {
     w.trim_matches(|c: char| !c.is_alphanumeric())
 }
 
-fn letters(s: &str) -> usize {
+pub(crate) fn letters(s: &str) -> usize {
     s.chars().filter(|c| c.is_alphabetic()).count()
 }
 
 /// Collapses spaces and trims separators and marks at the ends.
-fn tidy(s: &str) -> String {
+pub(crate) fn tidy(s: &str) -> String {
     let joined = s.split_whitespace().collect::<Vec<_>>().join(" ");
     joined
         .trim_matches(|c: char| {
@@ -320,7 +336,7 @@ fn tidy(s: &str) -> String {
 }
 
 /// `s` cut to at most `max` characters at a word boundary (hard cut for one long word).
-fn shorten(s: &str, max: usize) -> String {
+pub(crate) fn shorten(s: &str, max: usize) -> String {
     let s = tidy(s);
     if s.chars().count() <= max {
         return s;
@@ -380,7 +396,7 @@ fn street_at(words: &[String], k: usize) -> bool {
 }
 
 /// The words of a street line (German: name then number; English: number then name).
-fn is_street(words: &[String]) -> bool {
+pub(crate) fn is_street(words: &[String]) -> bool {
     if (0..words.len()).any(|k| street_at(words, k)) {
         return true;
     }
@@ -399,7 +415,7 @@ fn is_street(words: &[String]) -> bool {
 
 /// A postcode and town: `12345 Musterstadt`, `D-12345 Musterstadt`, `1010 Wien`, a British
 /// postcode (`AB1 2CD`) or a US state and ZIP code at the end.
-fn is_postcode(words: &[String]) -> bool {
+pub(crate) fn is_postcode(words: &[String]) -> bool {
     let Some(first) = words.first() else {
         return false;
     };
@@ -983,7 +999,7 @@ const INSTITUTION_ENDS: &[&str] = &[
 /// Words ending like an institution that are none.
 const NOT_INSTITUTIONS: &[&str] = &["gesamt", "insgesamt", "kasse", "datenbank"];
 
-fn is_legal_form(w: &str) -> bool {
+pub(crate) fn is_legal_form(w: &str) -> bool {
     let t = w.trim_end_matches([',', ';', ':', ')']);
     LEGAL_EXACT.contains(&t) || LEGAL_ANY_CASE.contains(&t.to_lowercase().as_str())
 }
@@ -1004,7 +1020,7 @@ fn is_institution(w: &str) -> bool {
 }
 
 /// Splits a line at its separators (`·`, `•`, `|`, ` - `, ` . `, `, `) into its parts' words.
-fn parts(words: &[String]) -> Vec<Vec<String>> {
+pub(crate) fn parts(words: &[String]) -> Vec<Vec<String>> {
     let mut out: Vec<Vec<String>> = vec![Vec::new()];
     for w in words {
         let sep = matches!(w.as_str(), "·" | "•" | "|" | "-" | "–" | "." | "*" | "/");
@@ -1226,7 +1242,7 @@ impl Page {
 }
 
 /// The company or authority named in `part`, cut after its legal form.
-fn company(part: &[String]) -> Option<String> {
+pub(crate) fn company(part: &[String]) -> Option<String> {
     if let Some(k) = part.iter().position(|w| is_legal_form(w)) {
         // "GmbH & Co. KG" stays whole
         let mut end = k + 1;

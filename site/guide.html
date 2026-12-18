@@ -100,8 +100,14 @@
       <li><strong>File names from the document:</strong> besides <code>{date}</code>, <code>{time}</code> and
         <code>{nr}</code>, a file name can take <code>{docdate}</code> (the date in the letter, else the scan
         date), <code>{sender}</code>, <code>{type}</code> (invoice, bank statement, notice …) and
-        <code>{subject}</code> from the text of the first page, read on your PC. What is not found is left
-        out; the name stays editable before saving.</li>
+        <code>{subject}</code> from the text of the first page, read on your PC; for receipts also
+        <code>{amount}</code> (the total) and <code>{shop}</code>. What is not found is left out; the name
+        stays editable before saving.</li>
+      <li><strong>Receipts and business cards:</strong> with <em>Read receipts</em> on, each saved receipt
+        adds a line to <code>receipts.csv</code> (<code>belege.csv</code> in German) in the profile's folder:
+        date, time, shop, total, payment, VAT per rate, tip, and litres and price per litre for fuel. With
+        <em>Read business cards</em> on, the contact on both sides of a card is saved as a vCard
+        (<code>.vcf</code>) next to the file. Both are off until you turn them on.</li>
     </ul>
 
     <h2 id="paperless">5. Paperless-ngx and other document systems</h2>

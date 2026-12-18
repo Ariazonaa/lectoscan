@@ -21,6 +21,7 @@ use serde::Serialize;
 
 use crate::backup::{self, BackupFile, BackupInfo, IdentityPlan, ImportOutcome, ScannerEntry};
 use crate::diag::{self, Environment, Log, folder_name};
+use crate::extract;
 use crate::files::{
     DocParts, NumberedName, file_name_with, numbered_stems, uses_doc_parts, with_doc_parts,
     write_new, write_unique,
@@ -262,26 +263,32 @@ pub struct Saved {
     pub paperless_missing: Vec<String>,
     /// Why sending to Paperless-ngx failed, in the user's language; the PDF is kept at `path`.
     pub paperless_error: Option<String>,
+    /// What reading the document as a receipt or business card gave (the line added to the
+    /// receipts list, the contact saved, or why not), in the user's language.
+    pub extract_notes: Vec<String>,
 }
 
 impl Saved {
     /// What to say besides the path, in the active language: sent to Paperless-ngx (with the
-    /// task id and the names left out), or why not and that the PDF stayed on this PC. `None`
-    /// for a file saved into a folder only.
+    /// task id and the names left out), or why not and that the PDF stayed on this PC; then
+    /// what reading a receipt or business card gave. `None` for a file saved into a folder only.
     pub fn note(&self) -> Option<String> {
+        let mut parts: Vec<String> = Vec::new();
         if let Some(e) = &self.paperless_error {
-            return Some(tf("paperless.kept_local", &[("error", e)]));
+            parts.push(tf("paperless.kept_local", &[("error", e)]));
+        } else if let Some(task) = &self.paperless_task {
+            let mut text = tf("paperless.sent", &[("task", task)]);
+            if !self.paperless_missing.is_empty() {
+                text.push(' ');
+                text.push_str(&tf(
+                    "paperless.missing",
+                    &[("names", &self.paperless_missing.join(", "))],
+                ));
+            }
+            parts.push(text);
         }
-        let task = self.paperless_task.as_ref()?;
-        let mut text = tf("paperless.sent", &[("task", task)]);
-        if !self.paperless_missing.is_empty() {
-            text.push(' ');
-            text.push_str(&tf(
-                "paperless.missing",
-                &[("names", &self.paperless_missing.join(", "))],
-            ));
-        }
-        Some(text)
+        parts.extend(self.extract_notes.iter().cloned());
+        (!parts.is_empty()).then(|| parts.join(" "))
     }
 }
 
@@ -343,6 +350,9 @@ struct Target {
     paperless_correspondent: String,
     paperless_document_type: String,
     paperless_tags: Vec<String>,
+    /// Read the document as a receipt into the receipts list, as a business card into a vCard.
+    receipt_csv: bool,
+    card_vcard: bool,
 }
 
 impl Target {
@@ -375,6 +385,8 @@ impl Target {
             paperless_correspondent: p.paperless_correspondent.clone(),
             paperless_document_type: p.paperless_document_type.clone(),
             paperless_tags: p.paperless_tags.clone(),
+            receipt_csv: p.receipt_csv,
+            card_vcard: p.card_vcard,
         }
     }
 
@@ -386,6 +398,11 @@ impl Target {
     /// Whether the PDF goes to Paperless-ngx (JPEGs always go into the folder).
     fn sends(&self) -> bool {
         self.format == Format::Pdf && self.destination != Destination::Folder
+    }
+
+    /// Whether the saved document is read as a receipt or business card.
+    fn extracts(&self) -> bool {
+        self.receipt_csv || self.card_vcard
     }
 }
 
@@ -1396,6 +1413,10 @@ impl Core {
             sender: f.sender.clone(),
             doc_type: f.doc_type.map(doc_type_name),
             subject: f.subject.clone(),
+            amount: f
+                .amount
+                .map(|a| onyxscan_doc::receipt::format_cents(a, i18n::language() == Lang::De)),
+            shop: f.shop.clone(),
         }
     }
 
@@ -1564,7 +1585,7 @@ impl Core {
                 })
                 .collect::<Result<_, _>>()?
         };
-        let path = match format {
+        let (path, texts) = match format {
             Format::Pdf => {
                 let lookup = target.locked().then(|| {
                     (
@@ -1574,25 +1595,38 @@ impl Core {
                     )
                 });
                 let ocr = target.ocr;
+                let extracts = target.extracts();
                 let log = self.log.clone();
                 let meta = pdf_meta(&name, &pages);
-                let bytes = tokio::task::spawn_blocking(move || {
+                let (bytes, texts) = tokio::task::spawn_blocking(move || {
                     // without its password a protected PDF is not written at all (never
                     // unprotected); asking the store may block, hence off the async threads
                     let password = match lookup {
                         Some((store, id, name)) => Some(stored_password(&*store, &id, &name)?),
                         None => None,
                     };
-                    build_pdf(&pages, ocr, &meta, password.as_deref(), &log)
+                    build_pdf(&pages, ocr, extracts, &meta, password.as_deref(), &log)
                 })
                 .await
                 .map_err(|e| tf("error.pdf_failed", &[("error", &e.to_string())]))??;
-                return self.deliver_pdf(folder, &name, &bytes, target).await;
+                let mut saved = self.deliver_pdf(folder, &name, &bytes, target).await?;
+                self.extract(&mut saved, target, &texts);
+                return Ok(saved);
             }
             Format::Jpeg => {
-                let files = tokio::task::spawn_blocking(move || build_jpegs(&pages))
-                    .await
-                    .map_err(|e| tf("error.jpeg_failed", &[("error", &e.to_string())]))??;
+                let extracts = target.extracts();
+                let log = self.log.clone();
+                let (files, texts) = tokio::task::spawn_blocking(move || {
+                    let files = build_jpegs(&pages)?;
+                    let texts = if extracts {
+                        read_texts(&pages, &log)
+                    } else {
+                        Vec::new()
+                    };
+                    Ok::<_, String>((files, texts))
+                })
+                .await
+                .map_err(|e| tf("error.jpeg_failed", &[("error", &e.to_string())]))??;
                 // the pattern as filled for this document, so its text reads back
                 let pattern = with_doc_parts(&target.name_pattern, &doc);
                 let numbered = (files.len() > 1)
@@ -1628,13 +1662,113 @@ impl Core {
                         }
                     }
                 }
-                first.ok_or_else(|| t("error.page_gone"))?
+                (first.ok_or_else(|| t("error.page_gone"))?, texts)
             }
         };
-        Ok(Saved {
+        let mut saved = Saved {
             path: Some(path),
             ..Saved::default()
-        })
+        };
+        self.extract(&mut saved, target, &texts);
+        Ok(saved)
+    }
+
+    /// Reads the saved document's `texts` (one per page) as a receipt or business card, as
+    /// `target` asks, and writes the receipts list's line or the contact next to the saved file;
+    /// says what came of it in `saved`'s notes. A failure here never fails the save: the file is
+    /// written already. Nothing happens for a PDF sent to Paperless-ngx only (no folder file).
+    fn extract(&self, saved: &mut Saved, target: &Target, texts: &[Vec<TextLine>]) {
+        if !target.extracts() {
+            return;
+        }
+        let Some(path) = saved.path.clone() else {
+            self.log
+                .info("receipt or business card not read: the PDF went to Paperless-ngx only");
+            return;
+        };
+        let (Some(folder), Some(file), Some(stem)) =
+            (path.parent(), path.file_name(), path.file_stem())
+        else {
+            return;
+        };
+        let (file, stem) = (file.to_string_lossy(), stem.to_string_lossy());
+        let lang = i18n::language();
+        if target.receipt_csv {
+            let t = now_local();
+            let r = onyxscan_doc::receipt::read(texts, (t.year(), t.month().into(), t.day()));
+            let list = extract::receipts_file(lang);
+            // which parts were found, never their text
+            let found = [
+                ("date", r.date.is_some()),
+                ("shop", r.shop.is_some()),
+                ("total", r.total.is_some()),
+                ("vat", !r.vat.is_empty()),
+                ("payment", r.payment.is_some()),
+                ("fuel", r.fuel.is_some()),
+            ]
+            .iter()
+            .filter(|(_, has)| *has)
+            .map(|(n, _)| *n)
+            .collect::<Vec<_>>()
+            .join(", ");
+            if r.is_empty() {
+                self.log.info("receipt: nothing recognised, no line added");
+                saved
+                    .extract_notes
+                    .push(tf("extract.receipt_empty", &[("file", &list)]));
+            } else {
+                match extract::add_receipt(folder, &file, &r, lang) {
+                    Ok(_) => {
+                        self.log
+                            .info(format!("receipt: line added to the list ({found})"));
+                        saved
+                            .extract_notes
+                            .push(tf("extract.receipt_added", &[("file", &list)]));
+                    }
+                    Err(e) => {
+                        self.log
+                            .warn(format!("receipt: adding the line failed: {e}"));
+                        saved.extract_notes.push(tf(
+                            "extract.receipt_failed",
+                            &[("file", &list), ("error", &save_error(folder, &e))],
+                        ));
+                    }
+                }
+            }
+        }
+        if target.card_vcard {
+            let card = onyxscan_doc::card::read(texts);
+            if card.is_empty() {
+                self.log
+                    .info("business card: no contact details recognised");
+                saved.extract_notes.push(t("extract.card_empty"));
+            } else {
+                match extract::write_vcard(folder, &stem, &card) {
+                    Ok(p) => {
+                        self.log.info(format!(
+                            "business card: contact saved ({} phones, {} e-mail addresses)",
+                            card.phones.len(),
+                            card.emails.len()
+                        ));
+                        let name = p
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        saved
+                            .extract_notes
+                            .push(tf("extract.card_saved", &[("file", &name)]));
+                    }
+                    Err(e) => {
+                        self.log
+                            .warn(format!("business card: writing the contact failed: {e}"));
+                        saved.extract_notes.push(tf(
+                            "extract.card_failed",
+                            &[("error", &save_error(folder, &e))],
+                        ));
+                    }
+                }
+            }
+        }
     }
 
     /// Puts the built PDF where `target` says: into `folder`, to Paperless-ngx or both. When the
@@ -2370,19 +2504,22 @@ fn pdf_meta(name: &str, pages: &[(StoredPage, u16)]) -> PdfMeta {
 }
 
 /// The PDF of `pages` (page, clockwise turn): PDF/A-2b, or encrypted with `password`. With `ocr`
-/// each page's text is read first, several pages side by side.
+/// each page's text is read first, several pages side by side, for the text layer; with
+/// `keep_text` too, and returned (empty otherwise) for reading receipts and business cards.
 fn build_pdf(
     pages: &[(StoredPage, u16)],
     ocr: bool,
+    keep_text: bool,
     meta: &PdfMeta,
     password: Option<&str>,
     log: &Log,
-) -> Result<Vec<u8>, String> {
-    let texts: Vec<Vec<TextLine>> = if ocr {
+) -> Result<(Vec<u8>, Vec<Vec<TextLine>>), String> {
+    let texts: Vec<Vec<TextLine>> = if ocr || keep_text {
         read_texts(pages, log)
     } else {
         vec![Vec::new(); pages.len()]
     };
+    let none = Vec::new();
     let pdf_pages: Vec<PdfPage> = pages
         .iter()
         .zip(&texts)
@@ -2393,15 +2530,16 @@ fn build_pdf(
             height: p.height,
             dpi: p.dpi,
             rotate: *rotate,
-            text,
+            text: if ocr { text } else { &none },
         })
         .collect();
     let protection = match password {
         Some(pw) => Protection::Password(pw),
         None => Protection::Archive,
     };
-    write_pdf_with(&pdf_pages, meta, protection)
-        .map_err(|e| tf("error.pdf_failed", &[("error", &e.to_string())]))
+    let bytes = write_pdf_with(&pdf_pages, meta, protection)
+        .map_err(|e| tf("error.pdf_failed", &[("error", &e.to_string())]))?;
+    Ok((bytes, if keep_text { texts } else { Vec::new() }))
 }
 
 /// Each page as a JPEG turned upright (unturned pages are written as scanned).
@@ -2654,6 +2792,8 @@ fn doc_text_log(p: &Prepared) -> String {
             ("sender", f.sender.is_some()),
             ("type", f.doc_type.is_some()),
             ("subject", f.subject.is_some()),
+            ("amount", f.amount.is_some()),
+            ("shop", f.shop.is_some()),
         ]
         .iter()
         .filter(|(_, has)| *has)

@@ -114,7 +114,8 @@ pub struct Profile {
     /// Folder the files go to.
     pub folder: PathBuf,
     /// File name pattern with `{datum}`, `{zeit}`, `{nr}` and the document's `{docdate}`,
-    /// `{sender}`, `{type}`, `{subject}` (see [`crate::files::with_doc_parts`]).
+    /// `{sender}`, `{type}`, `{subject}`, `{amount}`, `{shop}` (see
+    /// [`crate::files::with_doc_parts`]).
     pub name_pattern: String,
     /// Resolution: 150, 200, 300 or 600.
     pub dpi: u16,
@@ -153,6 +154,12 @@ pub struct Profile {
     pub paperless_correspondent: String,
     pub paperless_document_type: String,
     pub paperless_tags: Vec<String>,
+    /// Read each saved document as a till receipt and add a line to the receipts list
+    /// (`belege.csv` / `receipts.csv`) in the folder (see [`crate::extract`]).
+    pub receipt_csv: bool,
+    /// Read each saved document as a business card and write its contact as a vCard
+    /// (`.vcf`) next to it.
+    pub card_vcard: bool,
 }
 
 /// The panel icon of a profile that has none chosen: the document icon.
@@ -199,6 +206,8 @@ impl Default for Profile {
             paperless_correspondent: String::new(),
             paperless_document_type: String::new(),
             paperless_tags: Vec::new(),
+            receipt_csv: false,
+            card_vcard: false,
         }
     }
 }

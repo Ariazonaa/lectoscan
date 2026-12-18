@@ -1,0 +1,145 @@
+//! Receipts into the receipts list and business cards into vCards, end to end: the made-up test
+//! pages (the test page generator's till receipt and business card) come through the test
+//! scanner, are cut, turned and read like real scans, and saving with a profile that asks for it
+//! writes the list's line or the contact next to the file. Windows only, like the other tests
+//! that need text recognition here (Windows OCR is always there).
+#![cfg(windows)]
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use onyxscan_app::core::{AppDirs, Core};
+use onyxscan_app::profiles::{Format, Profile};
+use onyxscan_net::Trigger;
+use onyxscan_net::fake::{FakeHandle, FakeScanner};
+
+/// The text drawing of the test page generator (bundled Go fonts), shared rather than copied.
+#[allow(dead_code)]
+#[path = "../../../tools/onyxscan-cli/examples/test-pages/draw.rs"]
+mod draw;
+/// The made-up scans of `test-pages scans`.
+#[allow(dead_code)]
+#[path = "../../../tools/onyxscan-cli/examples/test-pages/scans.rs"]
+mod scans;
+
+const IDENTITY: &str = r#"{
+  "host_id": "1122334455667788",
+  "host_mac": "020000000001",
+  "host_port": 55265,
+  "json_calls": [
+    {"sub": "0x0410", "request": {"current_user_id": "user-1"}},
+    {"sub": "0x0610", "request": {"prof_id": "prof-1"}}
+  ]
+}"#;
+
+async fn setup(name: &str, pattern: &str) -> (Arc<Core>, FakeHandle, PathBuf) {
+    let dir = std::env::temp_dir().join(format!("onyxscan-extract-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("identity.json"), IDENTITY).unwrap();
+    let (ep, h) = FakeScanner::start().await;
+    let core = Arc::new(Core::with_endpoint(AppDirs { base: dir.clone() }, ep));
+    let mut s = core.settings();
+    s.folder = dir.join("out");
+    // the test pages are drawn at 150 dpi
+    s.dpi = 150;
+    s.name_pattern = pattern.into();
+    core.set_settings(s).unwrap();
+    (core, h, dir)
+}
+
+/// The test pages `p01.jpg` … `p08.jpg` as JPEGs, with their size.
+fn pages() -> Vec<(Vec<u8>, u32, u32)> {
+    let fonts = draw::Fonts::load();
+    scans::pages(&fonts)
+        .into_iter()
+        .map(|(_, img)| {
+            let mut out = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 88)
+                .encode_image(&img)
+                .unwrap();
+            (out, img.width(), img.height())
+        })
+        .collect()
+}
+
+/// Scans one sheet, `front` and `back`; returns the page ids.
+async fn scan_sheet(
+    core: &Core,
+    h: &FakeHandle,
+    front: &(Vec<u8>, u32, u32),
+    back: &(Vec<u8>, u32, u32),
+) -> Vec<u64> {
+    h.pages(1);
+    h.images(vec![front.0.clone(), back.0.clone()], front.1, front.2);
+    core.connect().await;
+    let r = core.scan(Trigger::Pc).await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    r.pages.iter().map(|p| p.id).collect()
+}
+
+/// The active profile with `f` applied.
+fn profile(core: &Core, f: impl FnOnce(&mut Profile)) -> Profile {
+    let mut p = core.settings().active().cloned().unwrap();
+    f(&mut p);
+    p
+}
+
+#[tokio::test]
+async fn a_receipt_is_named_after_its_shop_and_total_and_goes_into_the_list() {
+    let pages = pages();
+    let (core, h, dir) = setup("receipt", "{haendler} {betrag}").await;
+    let ids = scan_sheet(&core, &h, &pages[4], &pages[5]).await;
+    let name = core.suggested_name(&ids);
+    assert_eq!(name, "Bäckerei Musterkorn 18,50");
+    // without a text layer in the PDF: the receipt is read for the list all the same
+    let p = profile(&core, |p| {
+        p.receipt_csv = true;
+        p.ocr = false;
+    });
+    let saved = core.save_as(&[(ids[0], 0)], None, &p).await.unwrap();
+    let out = dir.join("out");
+    assert_eq!(saved.path, Some(out.join(format!("{name}.pdf"))));
+    let note = saved.note().unwrap();
+    assert!(note.contains("belege.csv"), "{note}");
+    let bytes = std::fs::read(out.join("belege.csv")).unwrap();
+    assert!(bytes.starts_with(&[0xEF, 0xBB, 0xBF]));
+    let text = String::from_utf8(bytes[3..].to_vec()).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    eprintln!("{text}");
+    assert_eq!(lines.len(), 2);
+    assert!(lines[0].starts_with("Datei;Datum;Uhrzeit;Händler;Betrag;Währung;Zahlungsart;"));
+    assert_eq!(
+        lines[1],
+        "Bäckerei Musterkorn 18,50.pdf;2026-12-12;08:42;Bäckerei Musterkorn;18,50;EUR;EC;0,82;0,96;11,68;5,04;;;;"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_business_card_becomes_a_vcard_next_to_its_jpegs() {
+    let pages = pages();
+    let (core, h, dir) = setup("card", "Karte {nr}").await;
+    let ids = scan_sheet(&core, &h, &pages[6], &pages[7]).await;
+    let p = profile(&core, |p| {
+        p.card_vcard = true;
+        p.format = Format::Jpeg;
+    });
+    let order: Vec<(u64, u16)> = ids.iter().map(|id| (*id, 0)).collect();
+    let saved = core.save_as(&order, None, &p).await.unwrap();
+    let out = dir.join("out");
+    assert_eq!(saved.path, Some(out.join("Karte 1.jpg")));
+    let vcf = std::fs::read_to_string(out.join("Karte 1.vcf")).unwrap();
+    eprintln!("{vcf}");
+    assert!(vcf.starts_with("BEGIN:VCARD\r\nVERSION:3.0\r\n"));
+    assert!(vcf.contains("N:Beispiel;Lena;;;\r\n"), "{vcf}");
+    assert!(vcf.contains("FN:Lena Beispiel\r\n"));
+    assert!(vcf.contains("TITLE:Projektleitung Gebäudetechnik\r\n"));
+    assert!(vcf.contains("EMAIL;TYPE=INTERNET:lena.beispiel@musterwerke.example\r\n"));
+    assert!(vcf.contains("TEL;TYPE=WORK,VOICE:0123 456789-21\r\n"));
+    assert!(vcf.contains("ADR;TYPE=WORK:;;Beispielstraße 12;Musterstadt;;12345;\r\n"));
+    assert!(vcf.contains("ORG:Musterwerke"), "{vcf}");
+    let note = saved.note().unwrap();
+    assert!(note.contains("Karte 1.vcf"), "{note}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

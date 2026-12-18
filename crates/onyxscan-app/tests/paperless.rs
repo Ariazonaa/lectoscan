@@ -310,6 +310,7 @@ async fn a_pdf_goes_to_paperless_with_title_token_and_the_known_names() {
             paperless_task: Some(TASK.into()),
             paperless_missing: vec!["Brief".into()],
             paperless_error: None,
+            extract_notes: Vec::new(),
         }
     );
     assert!(
