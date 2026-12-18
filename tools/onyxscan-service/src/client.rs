@@ -110,6 +110,9 @@ pub fn describe_status(v: &Value) -> String {
         }
     ));
     out.push(format!("Active profile: {}", text(&v["profile"])));
+    if let Some(n) = v["pages_total"].as_u64() {
+        out.push(format!("Pages scanned in total: {n}"));
+    }
     let last = &v["last_scan"];
     if last.is_object() {
         out.push(format!(
@@ -173,6 +176,9 @@ mod tests {
         assert!(s.contains("Scanner: ready"), "{s}");
         assert!(s.contains("not known yet"), "{s}");
         assert!(s.contains("Last saved: a.pdf (2 pages"), "{s}");
+        assert!(!s.contains("Pages scanned"), "not read yet: no line");
+        let s = describe_status(&json!({"connected": true, "pages_total": 2008}));
+        assert!(s.contains("Pages scanned in total: 2008"), "{s}");
         let s = describe_scan(&json!({
             "profile": "Gray", "pages": 4, "error": null,
             "documents": [{"file": "/srv/scans/a.pdf", "paperless_task": null, "note": null}]

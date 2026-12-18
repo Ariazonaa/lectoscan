@@ -303,8 +303,9 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8765/api/v1/recent
 curl -N -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8765/api/v1/events</code></pre>
     <ul>
       <li><code>GET /api/v1/status</code>: <code>connected</code>, <code>scanning</code>, <code>paper</code>
-        (in the feeder; <code>null</code> until the first look), the active <code>profile</code> and
-        <code>last_scan</code> (name, pages, time, profile, files).</li>
+        (in the feeder; <code>null</code> until the first look), the active <code>profile</code>,
+        <code>last_scan</code> (name, pages, time, profile, files) and <code>pages_total</code> (pages the
+        scanner has scanned since it was new; <code>null</code> until read).</li>
       <li><code>POST /api/v1/scan</code> with <code>{"profile": "name or id"}</code> (empty: the active
         profile) scans and saves as the Scan button does with that profile, and answers when the documents
         are saved: <code>200</code> with the files and Paperless-ngx tasks, <code>503</code> when the scan

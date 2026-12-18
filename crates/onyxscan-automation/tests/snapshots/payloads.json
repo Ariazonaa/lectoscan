@@ -4,7 +4,8 @@
     "scanning": false,
     "paper": true,
     "connection": "connected",
-    "profile": "Dokumente"
+    "profile": "Dokumente",
+    "pages_total": 2008
   },
   "last": {
     "name": "2026-12-18 Scan 001.pdf",

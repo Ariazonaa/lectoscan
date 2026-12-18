@@ -335,6 +335,12 @@ async fn the_diagnostics_tell_what_happened_without_private_data() {
     ] {
         assert!(text.contains(s), "the diagnostics lack {s:?}:\n{text}");
     }
+    // the fake's counters (1234) plus the sheet scanned
+    assert!(
+        text.lines().any(|l| l.starts_with("Page counters")
+            && l.ends_with("total 1235, second 1235, third 1235")),
+        "{text}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

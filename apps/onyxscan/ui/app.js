@@ -41,6 +41,7 @@ const ui = {
   restore: null,      // picked backup waiting for confirmation: { path, info }
   update: { current: '', version: null, notes: null }, // from update_known / update-available
   updateLater: '',    // version the user put off in this window
+  rollerLater: false, // the roller set reminder was put off in this window
   updateNotes: false, // release notes shown
   updateBusy: false,  // downloading and installing
   updateProgress: null, // { done, total } of the download
@@ -420,6 +421,7 @@ function render() {
   $('destHint').textContent = sendsToPaperless(dest) ? (dest.destination === 'both' ? T('file.to_both') : T('file.to_paperless')) : '';
   $('msgEmpty').hidden = !(!offline && !scanning && !has && !ui.saved);
   renderUpdate();
+  renderDevice();
   $('banner').hidden = !ui.banner;
   $('bannerText').textContent = ui.banner;
 
@@ -1383,6 +1385,37 @@ function renderUpdate() {
   $('updateInstallSettings').hidden = !installable;
   $('updateInstallSettings').disabled = ui.updateBusy;
   $('updateState').textContent = installable && ui.updateBusy ? updateBusyText(u) : ui.updateMsg;
+}
+
+// ---------- the scanner's details and the roller set ----------
+
+// A count as the language writes it (2.008 in German, 2,008 in English).
+function fmtCount(n) {
+  return new Intl.NumberFormat(I18N.lang === 'de' ? 'de-DE' : 'en-US').format(n);
+}
+
+// The settings' Scanner card and the reminder in the main window. Until the counter of the roller
+// set is known, the pages scanned since the scanner was new count for it.
+function renderDevice() {
+  const d = ui.conn.device || null;
+  const unknown = T('settings.device.unknown');
+  $('devModel').textContent = (d && d.model) || unknown;
+  $('devFirmware').textContent = (d && d.firmware) || unknown;
+  const on = ui.conn.state === 'connected' || ui.conn.state === 'profile_missing';
+  $('devConn').textContent = on ? T('settings.device.wifi') : T('settings.device.wifi_off');
+  const total = d && typeof d.pages_total === 'number' ? d.pages_total : null;
+  $('devPages').textContent = total === null ? unknown : fmtCount(total);
+  $('devRoller').hidden = total === null;
+  const due = total !== null && !!d.roller_due && !ui.rollerLater;
+  $('rollerBar').hidden = !due;
+  if (total === null) return;
+  const max = d.roller_sheets;
+  const args = { n: fmtCount(total), max: fmtCount(max) };
+  $('devRollerText').textContent = T('settings.device.roller', args);
+  $('devRollerBar').style.width = `${Math.min(100, (total / max) * 100)}%`;
+  $('devRollerMeter').setAttribute('aria-valuemax', String(max));
+  $('devRollerMeter').setAttribute('aria-valuenow', String(Math.min(total, max)));
+  if (due) $('rollerText').textContent = total >= max ? T('roller.due', args) : T('roller.soon', args);
 }
 
 async function updateCheckNow() {
@@ -2587,6 +2620,7 @@ function wire() {
     }
     render();
   };
+  $('rollerLater').onclick = () => { ui.rollerLater = true; render(); };
   $('updateNow').onclick = updateCheckNow;
   $('updateCheck').onchange = () => saveSettings({ update_check: $('updateCheck').checked });
   $('autoApi').onchange = renderAuto;

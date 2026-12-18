@@ -56,6 +56,9 @@ Website: [ariazonaa.github.io/onyxscan](https://ariazonaa.github.io/onyxscan/)
   sheets (a blank sheet, or the printable [separator sheet](docs/separator-sheet.pdf) with its QR
   code, which can also name the next document), after every sheet, or every few pages.
 - **Check the pages** before saving: reorder, turn, delete, undo.
+- **Scanner details**: model, firmware and the pages scanned in total in the settings, with how far
+  the roller set is along (change at 200,000 sheets) and a quiet reminder in the main window from
+  190,000 on.
 - **Quiet in the background**: starts with Windows in the notification area and needs a few MB
   there; reconnects on its own about two seconds after the scanner wakes up.
 - **Updates**: looks for new versions once a day (can be turned off), installs only on your click,
@@ -144,6 +147,7 @@ onyxscan pair                 # add Onyxscan as a user on the scanner (see "Firs
 onyxscan scan                 # once, started from the PC (color, 300 dpi, both sides)
 onyxscan listen               # wait for the Scan button on the panel, scan, repeat (Ctrl+C ends)
 onyxscan status               # paper loaded? button pressed?
+onyxscan info                 # model, firmware and page counters (never the serial number)
 onyxscan find                 # search the network for scanners
 onyxscan find --all           # every reply of any ScanSnap model, redacted, to report a new model
 onyxscan users                # users and profiles on the scanner (read only)
@@ -253,6 +257,7 @@ Only names, page counts, times and profiles go out, never a document's text or a
   `ONYXSCAN_MQTT_USER`, `ONYXSCAN_MQTT_PASSWORD` or `mqtt_password` in `secrets.json`): a device
   *Onyxscan* with *Scanning*, *Paper in the feeder*, *Connected*, *Last saved*, an event entity
   (`scan_saved`, `scan_failed`) and a button per profile ("Scan: Documents") that scans with it.
+  The state topic also carries `pages_total`, the pages scanned since the scanner was new.
   Topics are `onyxscan/<id>/...` with the start of the installation's UUID, never a serial number;
   `onyxscan/<id>/availability` turns `offline` when Onyxscan stops or goes away (last will).
 

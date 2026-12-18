@@ -14,7 +14,7 @@ mod watch;
 pub use error::{Error, Step};
 pub use find::{Found, MAX_REPLIES, discover, find_scanners, merge};
 pub use identity::{HOST_PORT, Identity};
-pub use onyxscan_proto::scsi::Inquiry;
+pub use onyxscan_proto::scsi::{Counters, Inquiry};
 pub use onyxscan_proto::users::{PanelProfile, SelectedProfile, panel_prof_id};
 pub use onyxscan_proto::{ScanMode, ScanSettings};
 pub use pair::{

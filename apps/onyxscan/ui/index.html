@@ -32,6 +32,11 @@
             <button type="button" class="pill plain" id="updateLater" data-i18n="update.later"></button>
             <div class="notes" id="updateNotes" hidden></div>
           </div>
+          <!-- quiet reminder of the roller set, never a popup -->
+          <div class="remind" id="rollerBar" role="status" hidden>
+            <span id="rollerText"></span>
+            <button type="button" class="pill plain" id="rollerLater" data-i18n="update.later"></button>
+          </div>
           <div class="banner" id="banner" hidden>
             <span id="bannerText"></span>
             <button type="button" class="pill light" id="bannerAgain" data-i18n="banner.again"></button>
@@ -144,6 +149,18 @@
     <div class="grid">
       <section class="card">
         <h2 data-i18n="settings.scanner.title"></h2>
+        <!-- what the scanner told about itself; never its serial number -->
+        <dl class="facts">
+          <dt data-i18n="settings.device.model"></dt><dd id="devModel"></dd>
+          <dt data-i18n="settings.device.firmware"></dt><dd id="devFirmware"></dd>
+          <dt data-i18n="settings.device.connection"></dt><dd id="devConn"></dd>
+          <dt data-i18n="settings.device.pages"></dt><dd id="devPages"></dd>
+        </dl>
+        <div class="roller" id="devRoller" hidden>
+          <div id="devRollerText"></div>
+          <div class="meter" id="devRollerMeter" role="progressbar" aria-valuemin="0" aria-labelledby="devRollerText"><i id="devRollerBar"></i></div>
+          <div class="hint" data-i18n="settings.device.roller_hint"></div>
+        </div>
         <label class="field">
           <span data-i18n="settings.scanner.address"></span>
           <input class="input" type="text" id="ip" spellcheck="false" data-i18n-placeholder="settings.scanner.auto">

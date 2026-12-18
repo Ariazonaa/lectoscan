@@ -247,6 +247,9 @@ of them is the total page count; the other two are most likely the counters of t
 last cleaning (both never reset on this device), which only a reset on the panel or in ScanSnap Home can tell
 apart. ScanSnap Home 4.1 shows only the total for the iX1600. No reset command seen yet.
 
+In the code: `cdb::counters` and `parse_counters` in `crates/onyxscan-proto/src/scsi.rs`,
+`Session::read_counters` in `crates/onyxscan-net/src/session.rs`.
+
 ## Open for Phase 1
 
 - Is 0x0610 needed for a PC-started scan? (A button scan works without it.) Is `F1 0F 01` required?

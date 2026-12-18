@@ -86,6 +86,11 @@ struct State {
     replies: Vec<FakeReply>,
     /// Tags of the discovery probes received, in order.
     probes: Vec<[u8; 4]>,
+    /// The page counters the `D9` read answers (total, second, third); every sheet fed adds one
+    /// to each (made up: how the real counters count is not known).
+    counters: [u32; 3],
+    /// Bytes the `D9` read answers instead of the counters (see [`FakeHandle::counter_reply`]).
+    counter_reply: Option<Vec<u8>>,
 }
 
 /// One way the fake answers discovery (see [`FakeHandle::answer_as`]). All replies are made up;
@@ -243,6 +248,8 @@ impl FakeScanner {
             panel_profile: None,
             replies: vec![FakeReply::Ix1600],
             probes: Vec::new(),
+            counters: [1234, 1234, 1234],
+            counter_reply: None,
         }));
         let tasks = vec![
             serve(control, state.clone(), control_conn),
@@ -270,6 +277,20 @@ impl FakeHandle {
     /// Tags of the discovery probes received so far, in order.
     pub fn probes_received(&self) -> Vec<[u8; 4]> {
         lock(&self.state).probes.clone()
+    }
+    /// Sets the page counters the `D9` read answers (default: 1234 each); every sheet fed adds
+    /// one to each.
+    pub fn counters(&self, total: u32, b: u32, c: u32) {
+        lock(&self.state).counters = [total, b, c];
+    }
+    /// The page counters now.
+    pub fn counters_now(&self) -> [u32; 3] {
+        lock(&self.state).counters
+    }
+    /// The `D9` read answers exactly these bytes (status 0) instead of the counters; `None`
+    /// answers the counters again.
+    pub fn counter_reply(&self, bytes: Option<Vec<u8>>) {
+        lock(&self.state).counter_reply = bytes;
     }
     /// Sets the number of sheets in the feeder.
     pub fn pages(&self, n: u32) {
@@ -771,6 +792,9 @@ fn scsi(st: &mut State, cdb: &[u8], in_len: usize) -> Option<(u32, Vec<u8>)> {
         0xE0 if st.pages > 0 => {
             st.pages -= 1;
             st.sheets_fed += 1;
+            for c in &mut st.counters {
+                *c = c.saturating_add(1);
+            }
             st.read_state = [(0, false); 2];
             st.last_side = None;
             (0, vec![])
@@ -863,6 +887,15 @@ fn scsi(st: &mut State, cdb: &[u8], in_len: usize) -> Option<(u32, Vec<u8>)> {
             (0, d)
         }
         0x03 => (0, st.pending_sense.take().unwrap_or_else(|| vec![0; 18])),
+        // page counters: three big-endian u32, then zero bytes up to the 32 asked for
+        0xD9 => match &st.counter_reply {
+            Some(bytes) => (0, bytes.clone()),
+            None => {
+                let mut d: Vec<u8> = st.counters.iter().flat_map(|c| c.to_be_bytes()).collect();
+                d.resize(in_len.max(12), 0);
+                (0, d)
+            }
+        },
         0xD5 => (0, vec![0; 8]),
         0xD6 => {
             st.button_at = None;

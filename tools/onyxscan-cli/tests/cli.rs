@@ -120,6 +120,49 @@ fn status_reports_paper() {
 }
 
 #[test]
+fn info_prints_model_firmware_and_counters() {
+    let dir = temp_dir("info");
+    let id = dir.join("identity.json");
+    std::fs::write(&id, IDENTITY).unwrap();
+    let o = with_fake(1, |ep, h| {
+        h.counters(2008, 15, 3);
+        run(&ep, &id, &dir.join("out"), "info")
+    });
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let out = String::from_utf8_lossy(&o.stdout);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "Model: FAKE ScanSnap iX1600",
+            "Firmware: 0T00",
+            "Pages in total: 2008",
+            "Counter 2: 15",
+            "Counter 3: 3",
+        ]
+    );
+}
+
+#[test]
+fn info_with_a_short_counter_reply_fails_plainly() {
+    let dir = temp_dir("info-short");
+    let id = dir.join("identity.json");
+    std::fs::write(&id, IDENTITY).unwrap();
+    let o = with_fake(1, |ep, h| {
+        h.counter_reply(Some(vec![0; 5]));
+        run(&ep, &id, &dir.join("out"), "info")
+    });
+    assert_ne!(o.status.code(), Some(0));
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("page counters: reply of 5 bytes"), "{err}");
+}
+
+#[test]
 fn refused_registration_exits_3_with_hint() {
     let dir = temp_dir("busy");
     let id = dir.join("identity.json");

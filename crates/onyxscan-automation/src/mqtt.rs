@@ -6,8 +6,8 @@
 //!
 //! - `onyxscan/<id>/availability`: `online`, `offline` (retained; the broker sets `offline` when
 //!   Onyxscan goes away without saying so)
-//! - `onyxscan/<id>/state`: `{"connected", "scanning", "paper", "connection", "profile"}`
-//!   (retained)
+//! - `onyxscan/<id>/state`: `{"connected", "scanning", "paper", "connection", "profile",
+//!   "pages_total"}` (retained)
 //! - `onyxscan/<id>/last`: the document saved last, `{"name", "pages", "time", "profile"}`
 //!   (retained)
 //! - `onyxscan/<id>/event`: `{"event_type": "scan_saved" | "scan_failed", ...}`
@@ -333,6 +333,7 @@ pub fn state_payload(s: &Status) -> Value {
         "paper": s.paper,
         "connection": s.connection,
         "profile": s.profile,
+        "pages_total": s.pages_total,
     })
 }
 

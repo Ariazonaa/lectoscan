@@ -70,6 +70,9 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .update .light { background: var(--accent); color: #fff; font-weight: 600; }
 .update .plain { color: #c7d7ff; }
 .update .notes { flex-basis: 100%; white-space: pre-wrap; font-size: 13px; color: #c7d7ff; padding: 4px 0 8px; max-height: 220px; overflow: auto; }
+/* the roller set reminder: quiet, in the card colours */
+.remind { padding: 8px 10px 8px 20px; border: 1px solid var(--line2); border-radius: 28px; background: var(--panel); color: var(--muted); display: flex; flex-wrap: wrap; align-items: center; gap: 12px; max-width: 760px; }
+.remind .plain { color: var(--text); }
 .banner { padding: 8px 10px 8px 20px; border: 1px solid #7f1d1d; border-radius: 28px; background: #1a0606; color: #fecaca; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .banner .light { background: #fecaca; color: #1a0606; font-weight: 600; }
 .banner .plain { color: #fecaca; }
@@ -191,6 +194,15 @@ select.input option { background: #000; color: var(--text); }
 .check { min-height: 44px; display: flex; align-items: center; gap: 12px; cursor: pointer; }
 .note { margin-top: 8px; font-size: 13px; color: var(--muted); min-height: 18px; }
 .err { color: var(--bad); overflow-wrap: anywhere; }
+
+/* the scanner card: what the scanner told, and how far the roller set is along */
+.facts { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 8px 18px; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.roller { margin-top: 18px; display: flex; flex-direction: column; gap: 8px; }
+.meter { height: 8px; border-radius: 4px; background: var(--field); overflow: hidden; }
+.meter i { display: block; width: 0; height: 100%; border-radius: 4px; background: var(--accent); }
+.card .facts + .field, .card .roller + .field { margin-top: 22px; }
 
 /* profiles */
 .grid .wide { grid-column: 1 / -1; }

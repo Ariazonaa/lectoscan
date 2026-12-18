@@ -479,3 +479,44 @@ async fn a_feeder_that_never_runs_empty_stops_after_the_sheet_limit() {
     assert_eq!(h.sheets_fed(), limit, "no sheet is fed past the limit");
     assert_eq!(h.cdbs().last(), Some(&cdb::release()));
 }
+
+#[tokio::test]
+async fn counters_are_read_with_d9() {
+    let (_ep, h, mut s) = open().await;
+    h.counters(2008, 17, 5);
+    let c = s.read_counters().await.unwrap();
+    assert_eq!((c.total, c.counter_b, c.counter_c), (2008, 17, 5));
+    assert_eq!(h.cdbs().last().unwrap(), &cdb::counters());
+    // the fake counts each sheet; a read after the scan sees it
+    h.pages(2);
+    s.scan(MODE, Trigger::Pc).await.unwrap();
+    assert_eq!(s.read_counters().await.unwrap().total, 2010);
+    s.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_short_counter_reply_is_an_error_not_a_panic() {
+    let (_ep, h, mut s) = open().await;
+    h.counter_reply(Some(vec![0, 0, 7, 0xd8, 0, 0]));
+    assert!(matches!(s.read_counters().await, Err(Error::Protocol(_))));
+    // the channel stays usable
+    h.counter_reply(None);
+    assert_eq!(s.read_counters().await.unwrap().total, 1234);
+    s.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_refused_counter_read_reports_the_sense() {
+    let (_ep, h, mut s) = open().await;
+    let mut sense = [0u8; 18];
+    sense[0] = 0xf0;
+    sense[2] = 0x05;
+    sense[7] = 0x0a;
+    sense[12] = 0x20;
+    h.fail_on(&[0xD9], sense);
+    match s.read_counters().await {
+        Err(Error::Scanner(sn)) => assert_eq!((sn.key, sn.asc), (5, 0x20)),
+        other => panic!("{other:?}"),
+    }
+    s.close().await.unwrap();
+}

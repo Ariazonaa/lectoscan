@@ -17,7 +17,8 @@ use onyxscan_doc::ocr::OcrSystem;
 use onyxscan_doc::tone::Tone;
 use onyxscan_doc::{PdfDate, PdfMeta, PdfPage, Protection, TextLine, write_pdf_with};
 use onyxscan_net::{
-    Endpoint, Error, Identity, Inquiry, Page, PanelProfile, ScanSettings, Session, Trigger,
+    Counters, Endpoint, Error, Identity, Inquiry, Page, PanelProfile, ScanSettings, Session,
+    Trigger,
 };
 use onyxscan_proto::scsi::Side;
 use serde::Serialize;
@@ -45,6 +46,17 @@ use crate::split::{self, Mark, Part, Piece, ScanPage};
 
 mod edit;
 pub use edit::{Frame, FrameView, MAX_FILE_MB, can_add_pdf};
+
+/// Sheets after which a roller set (pick and brake roller) of the iX1600 is to be changed.
+pub const ROLLER_SET_SHEETS: u32 = 200_000;
+/// From this page count on the main window reminds of the roller set.
+pub const ROLLER_DUE_SOON: u32 = 190_000;
+
+/// Whether the roller set is due soon by `total` pages. Until the counter of the roller set is
+/// known (see `onyxscan_proto::scsi::Counters`), the total since the scanner was new counts.
+pub fn roller_due_soon(total: u32) -> bool {
+    total >= ROLLER_DUE_SOON
+}
 
 /// Where the app keeps its files (`settings.json`, `identity.json`, `scanner.json`, `backups/`).
 #[derive(Debug, Clone)]
@@ -385,6 +397,8 @@ pub struct Core {
     log: Arc<Log>,
     /// Model and firmware of the scanner, once a session told them.
     device: Mutex<Option<Inquiry>>,
+    /// The scanner's page counters as last read (when a session opened, after each scan).
+    counters: Mutex<Option<Counters>>,
     /// The connection state seen last, to log changes only.
     last_conn: Mutex<Option<Connection>>,
     /// The profiles on the scanner's panel.
@@ -731,6 +745,7 @@ impl Core {
             scansnap_file: None,
             log,
             device: Mutex::new(None),
+            counters: Mutex::new(None),
             last_conn: Mutex::new(None),
             panel: Mutex::new(PanelState::default()),
             panel_delay: PANEL_DELAY,
@@ -1360,7 +1375,7 @@ impl Core {
     async fn opened(
         &self,
         slot: &mut Option<Session>,
-        s: Session,
+        mut s: Session,
         ip: Ipv4Addr,
         id: &Identity,
     ) -> Connection {
@@ -1376,6 +1391,7 @@ impl Core {
         } else {
             self.log.info("session opened (the scanner named no model)");
         }
+        self.read_counters(&mut s).await;
         *slot = Some(s);
         let list = read_list(self.endpoint(ip), id).await;
         let missing = list
@@ -1385,6 +1401,37 @@ impl Core {
         // compared with the profiles by the next sync_panel
         self.panel_state().seen = list;
         self.open_state()
+    }
+
+    /// Reads the page counters and keeps them; logs the total when it changed. A failed read is
+    /// logged and changes nothing else (the values read before stay).
+    async fn read_counters(&self, s: &mut Session) {
+        match s.read_counters().await {
+            Ok(c) => {
+                let before = self
+                    .counters
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .replace(c);
+                if before.map(|b| b.total) != Some(c.total) {
+                    self.log.info(format!("counters: total {}", c.total));
+                }
+            }
+            Err(e) => self.log.warn(format!("counters not read: {e}")),
+        }
+    }
+
+    /// Model and firmware of the scanner, once a session told them (also after it closed).
+    pub fn device(&self) -> Option<Inquiry> {
+        self.device
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+
+    /// The scanner's page counters as last read: when a session opened and after each scan.
+    pub fn counters(&self) -> Option<Counters> {
+        *self.counters.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     /// State of an open session.
@@ -1645,6 +1692,12 @@ impl Core {
                 Some(net_error(&e))
             }
         };
+        // the counters moved with the sheets fed; the job is released by now
+        if arrived > 0
+            && let Some(session) = slot.as_mut()
+        {
+            self.read_counters(session).await;
+        }
         drop(slot);
         let prepared = match workers.await {
             Ok(p) => p,
@@ -3223,6 +3276,16 @@ impl Core {
                 match &device {
                     Some(d) => format!("{} {}, firmware {}", d.vendor, d.product, d.revision),
                     None => "not known (no connection since the start)".to_owned(),
+                },
+            ),
+            (
+                "Page counters",
+                match self.counters() {
+                    Some(c) => format!(
+                        "total {}, second {}, third {}",
+                        c.total, c.counter_b, c.counter_c
+                    ),
+                    None => "not read".to_owned(),
                 },
             ),
             ("Paired", yes(self.has_identity()).to_owned()),

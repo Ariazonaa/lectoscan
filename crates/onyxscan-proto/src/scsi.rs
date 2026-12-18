@@ -138,6 +138,40 @@ pub fn parse_inquiry(data: &[u8]) -> Option<Inquiry> {
     })
 }
 
+/// Allocation length of the page counter read (`D9`).
+pub const COUNTERS_LEN: u32 = 0x20;
+
+/// The scanner's page counters, as the `D9` read answers them (see
+/// `docs/protocol/ix1600-notes.md`, "Page counters").
+///
+/// On the test device all three were equal, and ScanSnap Home showed the same number as its
+/// "Total pages", so the first is taken as the total. Which of the other two counts the pages since
+/// the roller set was changed and which since the last cleaning is not known yet (neither was ever
+/// reset there): they keep neutral names until a reset tells them apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Counters {
+    /// Pages scanned since the scanner was new (bytes 0..4).
+    pub total: u32,
+    /// Second counter (bytes 4..8): most likely the roller set or the cleaning counter.
+    pub counter_b: u32,
+    /// Third counter (bytes 8..12): most likely the other one of those two.
+    pub counter_c: u32,
+}
+
+/// Parses the answer to the counter read: three big-endian u32 at the start; `None` below 12
+/// bytes. Bytes after the third counter (20 zero bytes on the iX1600) are ignored.
+pub fn parse_counters(data: &[u8]) -> Option<Counters> {
+    let be = |o: usize| -> Option<u32> {
+        let b = data.get(o..o + 4)?;
+        Some(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    Some(Counters {
+        total: be(0)?,
+        counter_b: be(4)?,
+        counter_c: be(8)?,
+    })
+}
+
 /// Command descriptor blocks, exactly as the scanner expects them.
 pub mod cdb {
     use super::Side;
@@ -206,6 +240,10 @@ pub mod cdb {
     pub fn release() -> Vec<u8> {
         vec![0xD6, 0, 0, 0, 0, 0]
     }
+    /// Reads the page counters (D9), 32 bytes in.
+    pub fn counters() -> Vec<u8> {
+        vec![0xD9, 0, 0, 0, super::COUNTERS_LEN as u8, 0]
+    }
 }
 
 #[cfg(test)]
@@ -252,6 +290,44 @@ mod tests {
         assert_eq!(cdb::feed(), hex("e00000000000"));
         assert_eq!(cdb::request_sense(), hex("030000001200"));
         assert_eq!(cdb::release(), hex("d60000000000"));
+        assert_eq!(cdb::counters(), hex("d90000002000"));
+    }
+
+    #[test]
+    fn counters_from_the_notes() {
+        // the reply as captured: three times 2008, then 20 zero bytes
+        let d = hex(&format!("{}{}", "000007d8".repeat(3), "00".repeat(20)));
+        assert_eq!(d.len(), 32);
+        assert_eq!(
+            parse_counters(&d),
+            Some(Counters {
+                total: 2008,
+                counter_b: 2008,
+                counter_c: 2008
+            })
+        );
+    }
+
+    #[test]
+    fn counters_keep_their_order() {
+        let d = hex("0001e2400000000a000000ff");
+        let c = parse_counters(&d).unwrap();
+        assert_eq!((c.total, c.counter_b, c.counter_c), (123_456, 10, 255));
+    }
+
+    #[test]
+    fn a_short_counter_reply_is_none() {
+        assert_eq!(parse_counters(&[]), None);
+        assert_eq!(parse_counters(&[0; 11]), None);
+        assert!(parse_counters(&[0; 12]).is_some());
+    }
+
+    #[test]
+    fn extra_bytes_after_the_counters_are_ignored() {
+        let mut d = hex("000000010000000200000003");
+        d.extend_from_slice(&[0xAA; 40]);
+        let c = parse_counters(&d).unwrap();
+        assert_eq!((c.total, c.counter_b, c.counter_c), (1, 2, 3));
     }
 
     #[test]

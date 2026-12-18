@@ -89,7 +89,8 @@ fn state_last_document_and_events() {
         paper: Some(true),
         profile: "Dokumente".into(),
         last_scan: Some(document()),
-        version: "0.1.1",
+        pages_total: Some(2008),
+        version: "0.1.2",
     };
     let saved = Event::Saved(document());
     let failed = Event::ScanFailed {

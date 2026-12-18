@@ -119,6 +119,9 @@ pub struct Status {
     pub profile: String,
     /// The document saved last.
     pub last_scan: Option<Document>,
+    /// Pages the scanner has scanned since it was new, as last read from it (when Onyxscan
+    /// connected and after each scan); `None` before the first read.
+    pub pages_total: Option<u32>,
     pub version: &'static str,
 }
 
@@ -326,6 +329,7 @@ impl Hub {
             paper: self.core.paper_loaded(),
             profile: s.active().map(|p| p.name.clone()).unwrap_or_default(),
             last_scan: self.core.recent_entries().first().map(Document::from),
+            pages_total: self.core.counters().map(|c| c.total),
             version: env!("CARGO_PKG_VERSION"),
         }
     }

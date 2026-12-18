@@ -24,9 +24,9 @@ use std::time::Duration;
 
 use onyxscan_app::backup::{BackupInfo, ImportOutcome};
 use onyxscan_app::core::{
-    AppDirs, AutoDoc, Connection, Core, ImportView, OcrLanguages, PairOutcome, SavedParts,
-    ScanProgress, ScanResult, connection_message, ocr_languages as core_ocr_languages,
-    progress_message, save_order,
+    AppDirs, AutoDoc, Connection, Core, ImportView, OcrLanguages, PairOutcome, ROLLER_SET_SHEETS,
+    SavedParts, ScanProgress, ScanResult, connection_message, ocr_languages as core_ocr_languages,
+    progress_message, roller_due_soon, save_order,
 };
 use onyxscan_app::diag::{self, Environment, Log};
 use onyxscan_app::history;
@@ -66,9 +66,44 @@ struct StateView {
     scansnap_home: bool,
     /// A button scan is being saved at once (text recognition can take a moment).
     saving: bool,
+    /// What the scanner told about itself; `None` before the first session.
+    device: Option<DeviceView>,
     /// The connection state behind `text`, to word it again when the language changes.
     #[serde(skip)]
     conn: Option<Connection>,
+}
+
+/// The scanner as the settings' Scanner card and the roller set reminder show it. Never its
+/// serial number or address.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+struct DeviceView {
+    /// The model as the scanner names it (`ScanSnap iX1600`); empty when it named none.
+    model: String,
+    /// The firmware version; empty when not known.
+    firmware: String,
+    /// Pages scanned since the scanner was new; `None` until read.
+    pages_total: Option<u32>,
+    /// Sheets after which the roller set is to be changed.
+    roller_sheets: u32,
+    /// The roller set is due soon: the main window reminds of it.
+    roller_due: bool,
+}
+
+fn device_view(core: &Core) -> Option<DeviceView> {
+    let device = core.device();
+    let counters = core.counters();
+    if device.is_none() && counters.is_none() {
+        return None;
+    }
+    let (model, firmware) = device.map_or_else(Default::default, |d| (d.product, d.revision));
+    let pages_total = counters.map(|c| c.total);
+    Some(DeviceView {
+        model,
+        firmware,
+        pages_total,
+        roller_sheets: ROLLER_SET_SHEETS,
+        roller_due: pages_total.is_some_and(roller_due_soon),
+    })
 }
 
 /// What the windows show after saving (one document, or several of a split scan).
@@ -280,6 +315,7 @@ fn publish(app: &AppHandle, c: &Connection, scanning: bool) {
             None
         },
         saving: lock(&st.view).saving,
+        device: device_view(&st.core),
         // only looked at while busy: a few ms for the process list
         scansnap_home: *c == Connection::Busy
             && !scansnap_home::running_in(&scansnap_home_dir()).is_empty(),
@@ -296,6 +332,8 @@ fn set_scanning(app: &AppHandle, scanning: bool) {
     let st = app.state::<AppState>();
     let mut v = lock(&st.view).clone();
     v.scanning = scanning;
+    // the counters are read again after a scan
+    v.device = device_view(&st.core);
     v.progress = scanning.then_some(ScanProgress::Scanning);
     v.text = if scanning {
         t("status.scanning")
@@ -1957,6 +1995,7 @@ fn main() {
                 progress: None,
                 scansnap_home: false,
                 saving: false,
+                device: None,
                 conn: None,
             }),
             quick: Mutex::new(None),

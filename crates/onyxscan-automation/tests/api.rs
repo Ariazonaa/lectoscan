@@ -257,6 +257,7 @@ async fn status_and_profiles() {
     assert_eq!(s["last_scan"], Value::Null);
     assert_eq!(s["profile"], "Document");
     assert!(s["connection"].is_string());
+    assert_eq!(s["pages_total"], Value::Null, "not read before a session");
     let r = rig.get("/api/v1/profiles").await;
     assert_eq!(r.status, 200);
     let list = r.json();
@@ -354,6 +355,8 @@ async fn a_scan_is_saved_with_the_profile_asked_for_and_told_as_events() {
     assert_eq!(s["last_scan"]["name"], name.as_str());
     assert_eq!(s["last_scan"]["pages"], 4);
     assert_eq!(s["last_scan"]["profile"], "Gray");
+    // read again after the scan: the test scanner's 1234 and the two sheets
+    assert_eq!(s["pages_total"], 1236);
     let recent = rig.get("/api/v1/recent").await.json();
     assert_eq!(recent[0]["name"], name.as_str());
     assert_eq!(recent[0]["missing"], false);

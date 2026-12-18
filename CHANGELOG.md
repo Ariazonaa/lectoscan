@@ -3,6 +3,18 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
+## 0.1.2
+
+- **Scanner details**: the Scanner card in the settings shows the model, the firmware, the Wi-Fi
+  connection and the pages scanned in total, read from the scanner when Onyxscan connects and after
+  each scan. A bar shows how far the roller set is along (change at 200,000 sheets), counted for now
+  since the scanner was new; resetting it after a change follows in a later version. From 190,000
+  pages on, the main window shows a quiet reminder with "Later", never a popup.
+- **Automation**: `GET /api/v1/status` and the MQTT state carry `pages_total`; `onyxscan-service
+  status` prints it.
+- **Command line**: `onyxscan info` prints the model, the firmware and the page counters (never the
+  serial number).
+
 ## 0.1.1 – 2026-12-18
 
 First update: smarter file names, cleaner pages, smaller files, and Paperless-ngx.

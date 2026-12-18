@@ -455,7 +455,10 @@ async fn the_program_saves_a_button_scan_and_stops_on_sigterm() {
         .unwrap();
     assert_eq!(pdfs.len(), 1, "{out}{err}");
     assert_eq!(status.code(), Some(0), "{out}{err}");
-    assert!(out.contains("service 0.1.1 started"), "{out}");
+    assert!(
+        out.contains(&format!("service {} started", env!("CARGO_PKG_VERSION"))),
+        "{out}"
+    );
     assert!(
         out.contains("saved 2 pages as PDF") || out.contains("saved 1 pages as PDF"),
         "{out}"

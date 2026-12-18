@@ -83,6 +83,8 @@ enum Command {
     Listen(ScanArgs),
     /// Show paper and button request
     Status,
+    /// Show the scanner's model, firmware and page counters (never its serial number)
+    Info,
     /// Add Onyxscan as a user of its own on the scanner (creates the identity if it is missing)
     Pair,
     /// Search for scanners on the network and list them
@@ -399,6 +401,24 @@ async fn run(s: &mut Session, cli: &Cli) -> Result<(), Failure> {
         | Command::Panel(_)
         | Command::Capture(_) => {
             unreachable!("handled before the session opens")
+        }
+        Command::Info => {
+            let (model, firmware) = s.device().map_or_else(
+                || ("not named".to_owned(), "not named".to_owned()),
+                |d| {
+                    (
+                        printable(&format!("{} {}", d.vendor, d.product)),
+                        printable(&d.revision),
+                    )
+                },
+            );
+            println!("Model: {model}");
+            println!("Firmware: {firmware}");
+            let c = s.read_counters().await?;
+            println!("Pages in total: {}", c.total);
+            // which of the two is the roller set and which the cleaning counter is not known yet
+            println!("Counter 2: {}", c.counter_b);
+            println!("Counter 3: {}", c.counter_c);
         }
         Command::Status => {
             let st = s.status().await?;

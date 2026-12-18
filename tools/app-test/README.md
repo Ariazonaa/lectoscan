@@ -44,7 +44,8 @@ Driving the window:
   `pages`, `button`, `jam`, `slow` (each sheet is fed only after `n` ms), `drop` (the connection
   drops while the `n`-th next sheet is read), `select`, `deselect`, `busy`, `free`, `noprofile`,
   `panel` (`text`: the `panel_id` of the profile chosen on the panel, which the next Scan button
-  press uses); `busy` and `noprofile` show after the next connect, e.g. `invoke('test_connection')`). The main
+  press uses), `counters` (the page counters read at the next connect or scan are all `n`, e.g.
+  `190000` for the roller set reminder); `busy` and `noprofile` show after the next connect, e.g. `invoke('test_connection')`). The main
   window's page is `{"page":"=http://tauri.localhost/"}`. `invoke('dev_tray_texts')` returns the tray
   menu's texts as Windows holds them (to check a language switch).
 - Several test apps at once: give each its own identifier and debug port. Test apps with the same

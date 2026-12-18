@@ -10,7 +10,9 @@ use onyxscan_proto::control::{
 };
 use onyxscan_proto::frame::client_frame;
 use onyxscan_proto::probe::probe;
-use onyxscan_proto::scsi::{Inquiry, Sense, Side, cdb, parse_inquiry, parse_sense};
+use onyxscan_proto::scsi::{
+    COUNTERS_LEN, Counters, Inquiry, Sense, Side, cdb, parse_counters, parse_inquiry, parse_sense,
+};
 use onyxscan_proto::{ScanSettings, Status};
 use tokio::net::UdpSocket;
 use tokio::task::JoinHandle;
@@ -26,6 +28,9 @@ const CHUNK: u32 = 0x30_0000;
 /// Limit for the two `0x12` calls, whose reply is unused.
 pub(crate) const QUICK_T: Duration = Duration::from_millis(300);
 const HEARTBEAT: Duration = Duration::from_millis(500);
+/// Limit for the page counter read (`D9`): short, as it runs right after a scan, before the
+/// pages are handed on.
+const COUNTERS_T: Duration = Duration::from_secs(2);
 /// Sheets one scan reads at most. The feeder holds 50; a device that never reports an empty
 /// feeder would otherwise fill the memory with pages.
 pub const MAX_SHEETS: u32 = 1000;
@@ -260,6 +265,29 @@ impl Session {
         self.ensure_channel().await?;
         let r = self.ch()?.cmd(&cdb::status(0x30), 0x30, &[], CMD_T).await?;
         Ok(Status(r.data))
+    }
+
+    /// Reads the page counters (`D9`, 32 bytes). Never during a scan: a scan job left open by a
+    /// dropped scan is released first. A reply too short for the three counters is an
+    /// [`Error::Protocol`].
+    pub async fn read_counters(&mut self) -> Result<Counters, Error> {
+        self.ensure_channel().await?;
+        if self.job_open {
+            self.close_job().await?;
+        }
+        let r = self
+            .ch()?
+            .cmd(&cdb::counters(), COUNTERS_LEN, &[], COUNTERS_T)
+            .await?;
+        if r.status != 0 {
+            return Err(Error::Scanner(self.sense().await?));
+        }
+        parse_counters(&r.data).ok_or_else(|| {
+            Error::Protocol(format!(
+                "page counters: reply of {} bytes, 12 needed",
+                r.data.len()
+            ))
+        })
     }
 
     /// Scans every sheet in the feeder; the scanner session is always closed with `D6`. After at

@@ -310,6 +310,7 @@ async fn home_assistant_sees_the_scanner_and_its_buttons_scan() {
         .json();
     assert_eq!(state["connected"], true);
     assert_eq!(state["scanning"], false);
+    assert_eq!(state["pages_total"], 1234, "read when the session opened");
     assert!(matches!(running.link(), Link::Connected));
 
     tokio::time::sleep(Duration::from_secs(2)).await;

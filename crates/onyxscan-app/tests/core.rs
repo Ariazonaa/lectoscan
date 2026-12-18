@@ -828,3 +828,69 @@ async fn saved_documents_are_listed_and_can_be_renamed_moved_and_removed() {
     assert!(!diag.contains("Urlaub"), "{diag}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn counters_are_read_when_the_session_opens_and_after_each_scan() {
+    let (core, h, dir) = setup("counters", true).await;
+    h.counters(189_998, 40, 7);
+    assert_eq!(core.counters(), None, "nothing read before a session");
+    assert_eq!(core.connect().await, Connection::Connected);
+    let c = core.counters().unwrap();
+    assert_eq!((c.total, c.counter_b, c.counter_c), (189_998, 40, 7));
+    assert_eq!(core.device().unwrap().product, "ScanSnap iX1600");
+    let reads = |h: &FakeHandle| h.cdbs().iter().filter(|c| c[0] == 0xD9).count();
+    assert_eq!(reads(&h), 1);
+    // two sheets: the fake counts each one; the read comes after the job is released
+    h.pages(2);
+    let r = core.scan(Trigger::Pc).await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    assert_eq!(core.counters().unwrap().total, 190_000);
+    assert_eq!(reads(&h), 2);
+    let ops: Vec<u8> = h.cdbs().iter().map(|c| c[0]).collect();
+    let d6 = ops.iter().rposition(|&o| o == 0xD6).unwrap();
+    let d9 = ops.iter().rposition(|&o| o == 0xD9).unwrap();
+    assert!(d9 > d6, "never during a scan: {ops:02x?}");
+    // a scan that fed nothing reads nothing
+    let r = core.scan(Trigger::Pc).await;
+    assert!(r.pages.is_empty());
+    assert_eq!(reads(&h), 2);
+    let log = core.log().lines().join("\n");
+    assert!(log.contains("counters: total 189998"), "{log}");
+    assert!(log.contains("counters: total 190000"), "{log}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_failed_counter_read_keeps_the_session_and_the_last_values() {
+    let (core, h, dir) = setup("counters-short", true).await;
+    h.counters(500, 500, 500);
+    assert_eq!(core.connect().await, Connection::Connected);
+    h.counter_reply(Some(vec![0; 4]));
+    let r = core.scan(Trigger::Pc).await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    assert_eq!(r.pages.len(), 2);
+    assert_eq!(
+        core.counters().unwrap().total,
+        500,
+        "the values read before stay"
+    );
+    assert!(core.log().lines().join("\n").contains("counters not read"));
+    // still connected: the next scan works and reads again
+    h.counter_reply(None);
+    h.pages(1);
+    let r = core.scan(Trigger::Pc).await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    assert_eq!(core.counters().unwrap().total, 502);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_roller_reminder_starts_at_190000() {
+    use onyxscan_app::core::{ROLLER_DUE_SOON, ROLLER_SET_SHEETS, roller_due_soon};
+    assert_eq!(ROLLER_SET_SHEETS, 200_000);
+    assert_eq!(ROLLER_DUE_SOON, 190_000);
+    assert!(!roller_due_soon(0));
+    assert!(!roller_due_soon(189_999));
+    assert!(roller_due_soon(190_000));
+    assert!(roller_due_soon(250_000));
+}
