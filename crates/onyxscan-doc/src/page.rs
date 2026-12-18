@@ -9,6 +9,7 @@
 
 use image::{GrayImage, RgbImage};
 
+use crate::mrc::Quality;
 use crate::tone::{Mode, Tone};
 
 /// JPEG quality for grey pages. The iX1600's colour JPEGs use a brightness table close to
@@ -46,6 +47,9 @@ pub struct Options {
     pub mode: Mode,
     /// Whiten the paper and take away shine-through and shading (see [`crate::clean`]).
     pub clean: bool,
+    /// The JPEG quality of a page that is encoded again (see [`Quality::colour_quality`] and
+    /// [`Quality::gray_quality`]).
+    pub quality: Quality,
 }
 
 /// A prepared page.
@@ -80,13 +84,13 @@ pub fn to_gray(img: &RgbImage) -> GrayImage {
 
 /// An 8-bit greyscale JPEG (one component) of `img`.
 pub fn encode_gray(img: &RgbImage) -> Result<Vec<u8>, PageError> {
-    encode_luma(&to_gray(img))
+    encode_luma(&to_gray(img), GRAY_QUALITY)
 }
 
 /// An 8-bit greyscale JPEG of a grey image.
-fn encode_luma(img: &GrayImage) -> Result<Vec<u8>, PageError> {
+fn encode_luma(img: &GrayImage, quality: u8) -> Result<Vec<u8>, PageError> {
     let mut out = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, GRAY_QUALITY)
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality)
         .encode_image(img)
         .map_err(|e| PageError::Encode(e.to_string()))?;
     Ok(out)
@@ -204,10 +208,10 @@ fn finish(
                 &gray, opt.dpi,
             )));
         }
-        Some(encode_luma(&gray)?)
+        Some(encode_luma(&gray, opt.quality.gray_quality())?)
     } else if changed {
         let mut out = Vec::new();
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, crate::crop::QUALITY)
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, opt.quality.colour_quality())
             .encode_image(&img)
             .map_err(|e| PageError::Encode(e.to_string()))?;
         Some(out)
@@ -360,6 +364,7 @@ mod tests {
             dpi: 150,
             crop: false,
             straighten_text: false,
+            quality: Default::default(),
             mode: Mode::Color,
             clean: false,
         };
@@ -394,6 +399,7 @@ mod tests {
             dpi: 150,
             crop: false,
             straighten_text: false,
+            quality: Default::default(),
             mode: Mode::Color,
             clean: true,
         };
@@ -415,6 +421,7 @@ mod tests {
                 dpi: 150,
                 crop: true,
                 straighten_text: true,
+                quality: Default::default(),
                 mode: Mode::Gray,
                 clean: false,
             },
@@ -447,6 +454,7 @@ mod tests {
                 dpi: 150,
                 crop: true,
                 straighten_text: true,
+                quality: Default::default(),
                 mode: Mode::Gray,
                 clean: false,
             },

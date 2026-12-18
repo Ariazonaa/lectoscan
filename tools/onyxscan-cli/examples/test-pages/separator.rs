@@ -137,6 +137,7 @@ pub fn pdf(img: &RgbImage) -> Vec<u8> {
     let page = onyxscan_doc::PdfPage {
         jpeg: &jpeg,
         ccitt: Some(&fax),
+        mrc: None,
         width: img.width(),
         height: img.height(),
         dpi: DPI,

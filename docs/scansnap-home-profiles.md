@@ -108,6 +108,7 @@ Found by comparing the five profiles on this PC with each other and with the sca
 | `Config/BlnkSkip` | 1 = remove blank pages | 1 | likely |
 | `Config/Format` | file type: 0 = PDF, 1 = JPEG | 0, 1 | likely (the photo profile has 1) |
 | `Config/Searchable` | 1 = searchable PDF (OCR) | 0, 1 | likely |
+| `Config/Qtbl` | JPEG quality of the compression level (1 to 5) | 67, 95 | likely: 67 in all document profiles (the default level 3), 95 in the photo, card and receipt profiles; the other levels were not seen |
 | `Config/TypFN` | file name: 0 = ScanSnap Home's automatic name, 1 = own rule | 0, 1 | sure for the split; see below |
 | `Config/TypFNCustom`, `TypFNUseDate`, `TypFNDateFormat`, `TypFNUseTime`, `TypFNUseFileCounter`, `TypFNFileCounterDigits` | parts of the own rule: free text, date (format code), time, counter with n digits | text, 0, 6, 0, 1, 3 | the parts are clear; their order and separators in the final name are **not** verified (no file from a `TypFN = 1` profile on this PC) |
 | `Crop`, `PaperSize` (32769), `CropComplex` | paper size detection and cutting | – | unclear |
@@ -165,6 +166,7 @@ here, consistent with `Reso` 0/300/600).
 | `color` | `Config/ColMode` | 0 → `auto` (Onyxscan decides per page), 1 → `color`, 2 → `gray` and 3 → `black_white` (both guessed, with a note); anything else → `color` with a note |
 | `duplex` | `paper_handling` (scanner) or `ScanBtnSet` | `both` / 0 → true, `single` / 1 → false |
 | `auto_rotate` | `Config/Rotate` | 1 → true (likely meaning) |
+| `file_size` (per profile) | `Config/Qtbl` | 90 and up → highest, 75-89 → high, 60-74 → normal, 45-59 → small, below → smallest |
 | `panel_icon` (per profile) | `ProfileIcon` | the number as is (1 to 30); missing or anything else → 7 (document) |
 | `crop`, `after_button`, `autostart` | – | no safe counterpart; keep |
 

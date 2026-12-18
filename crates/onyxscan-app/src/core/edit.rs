@@ -257,6 +257,7 @@ impl Core {
                 straighten_text: false,
                 mode,
                 clean: false,
+                quality: Default::default(),
             },
             |r| r.made_with,
         );
@@ -321,6 +322,9 @@ impl Core {
             straighten_text: false,
             mode: s.color_mode().doc_mode(),
             clean: s.active().is_none_or(Profile::cleans_background),
+            quality: s
+                .active()
+                .map_or_else(Default::default, |p| p.file_size.quality()),
         };
         let mut made: Vec<Made> = Vec::new();
         for path in files {

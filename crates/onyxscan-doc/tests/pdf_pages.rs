@@ -26,6 +26,7 @@ fn pdf(pages: usize) -> Vec<u8> {
         .map(|_| PdfPage {
             jpeg: &j,
             ccitt: None,
+            mrc: None,
             width: 600,
             height: 800,
             dpi: 100,

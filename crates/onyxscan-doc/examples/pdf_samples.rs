@@ -4,11 +4,14 @@
 //! Without a password: PDF/A-2u files in colour, grey and black and white (CCITT Group 4), with
 //! and without text layer, turned pages, a stack whose pages were each judged colour, grey or
 //! black and white, a title with umlauts, text in several scripts (`unicode.pdf`: ł ő Ж Ω €), and
-//! a letter with all its metadata (`metadata.pdf`: author, subject, keywords, document date).
+//! a letter with all its metadata (`metadata.pdf`: author, subject, keywords, document date),
+//! and pages with high compression (`mrc.pdf`: background, foreground and CCITT mask as soft
+//! mask, in colour and grey, with text layer and turned).
 //! With a password: the same pages encrypted, as `locked-*.pdf`.
 
 use std::path::Path;
 
+use onyxscan_doc::mrc::{Compression, Encoded, Mrc, Quality};
 use onyxscan_doc::page::{Options, Prepared, gray_jpeg, prepare};
 use onyxscan_doc::tone::{Mode, Tone};
 use onyxscan_doc::{PdfDate, PdfMeta, PdfPage, Protection, TextLine, TextWord, write_pdf_with};
@@ -55,6 +58,7 @@ fn scanned(width: u32, height: u32, mode: Mode, colour: bool, picture: bool) -> 
         dpi: 150,
         crop: false,
         straighten_text: false,
+        quality: Default::default(),
         mode,
         clean: true,
     };
@@ -86,11 +90,24 @@ fn sample_page<'a>(
     PdfPage {
         jpeg,
         ccitt: None,
+        mrc: None,
         width,
         height,
         dpi: 150,
         rotate,
         text,
+    }
+}
+
+/// `p` with high compression: its layers (never kept as one JPEG: it is print on paper).
+fn layers(p: &Prepared) -> Mrc {
+    let c = Compression {
+        quality: Quality::Normal,
+        mrc: true,
+    };
+    match onyxscan_doc::mrc::encode(p.jpeg.as_deref().expect("encoded"), false, 150, c) {
+        Ok(Encoded::Mrc(m)) => m,
+        other => panic!("no layers: {other:?}"),
     }
 }
 
@@ -149,6 +166,10 @@ fn main() {
         scanned(w, h, Mode::Auto, true, false),
         scanned(w, h, Mode::Auto, false, true),
     ];
+    // high compression: a colour page with a red square, a grey one
+    let colour_page = scanned(w, h, Mode::Color, true, false);
+    let grey_page = scanned(w, h, Mode::Gray, false, false);
+    let (colour_layers, grey_layers) = (layers(&colour_page), layers(&grey_page));
     let tones: Vec<Tone> = auto.iter().map(|p| p.tone).collect();
     assert_eq!(tones, [Tone::BlackWhite, Tone::Color, Tone::Gray]);
     let none: &[TextLine] = &[];
@@ -197,6 +218,20 @@ fn main() {
                 prepared(&auto[0], 0, &text),
                 prepared(&auto[1], 0, &text),
                 prepared(&auto[2], 180, &text),
+            ],
+        ),
+        (
+            "mrc",
+            "Hohe Kompression",
+            vec![
+                PdfPage {
+                    mrc: Some(&colour_layers),
+                    ..prepared(&colour_page, 0, &text)
+                },
+                PdfPage {
+                    mrc: Some(&grey_layers),
+                    ..prepared(&grey_page, 90, &sideways)
+                },
             ],
         ),
     ];

@@ -103,6 +103,33 @@ pub enum Destination {
     Both,
 }
 
+/// How large the PDFs may get, from smallest to highest quality (ScanSnap Home's compression
+/// levels 5 to 1). Normal is what Onyxscan always wrote (see `onyxscan_doc::mrc::Quality`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum FileSize {
+    Smallest,
+    Small,
+    #[default]
+    Normal,
+    High,
+    Highest,
+}
+
+impl FileSize {
+    /// The quality the page preparation and the PDF writer use.
+    pub fn quality(self) -> onyxscan_doc::mrc::Quality {
+        use onyxscan_doc::mrc::Quality;
+        match self {
+            FileSize::Smallest => Quality::Smallest,
+            FileSize::Small => Quality::Small,
+            FileSize::Normal => Quality::Normal,
+            FileSize::High => Quality::High,
+            FileSize::Highest => Quality::Highest,
+        }
+    }
+}
+
 /// Whether a profile's scan becomes one PDF or several (see [`crate::split`]). JPEG files are
 /// one per page anyway and never split.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -240,6 +267,11 @@ pub struct Profile {
     /// and sender, author, subject, keywords and its date. Off: only the file name as title,
     /// the times and the program.
     pub pdf_metadata: bool,
+    /// How large the PDFs may get (JPEG quality, see [`FileSize`]).
+    pub file_size: FileSize,
+    /// High compression: colour and grey pages that are mostly print go into the PDF as a sharp
+    /// text mask over a small background (see `onyxscan_doc::mrc`). PDF only.
+    pub high_compression: bool,
 }
 
 /// The panel icon of a profile that has none chosen: the document icon.
@@ -299,6 +331,8 @@ impl Default for Profile {
             use_for: None,
             automatic: false,
             pdf_metadata: true,
+            file_size: FileSize::Normal,
+            high_compression: false,
         }
     }
 }
@@ -337,6 +371,14 @@ impl Profile {
             panel_id: String::new(),
             panel_icon: DEFAULT_PANEL_ICON,
             ..Profile::default()
+        }
+    }
+
+    /// How its pages go into the PDF.
+    pub fn compression(&self) -> onyxscan_doc::mrc::Compression {
+        onyxscan_doc::mrc::Compression {
+            quality: self.file_size.quality(),
+            mrc: self.high_compression,
         }
     }
 

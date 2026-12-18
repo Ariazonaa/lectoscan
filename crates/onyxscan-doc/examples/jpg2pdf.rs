@@ -60,6 +60,7 @@ fn main() {
             PdfPage {
                 jpeg: j,
                 ccitt: None,
+                mrc: None,
                 width,
                 height,
                 dpi,

@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use onyxscan_doc::fields::{DocType, Fields};
 use onyxscan_doc::kind::{Kind as DocKind, Look};
+use onyxscan_doc::mrc::{Compression, Encoded};
 use onyxscan_doc::ocr::OcrSystem;
 use onyxscan_doc::tone::Tone;
 use onyxscan_doc::{PdfDate, PdfMeta, PdfPage, Protection, TextLine, write_pdf_with};
@@ -572,6 +573,8 @@ struct Target {
     prep: Option<onyxscan_doc::page::Options>,
     /// Write what the document says about itself into the PDF's metadata.
     metadata: bool,
+    /// How the pages go into the PDF: file size and high compression.
+    compression: onyxscan_doc::mrc::Compression,
 }
 
 impl Target {
@@ -615,6 +618,7 @@ impl Target {
             receipt_csv: p.receipt_csv,
             card_vcard: p.card_vcard,
             metadata: p.pdf_metadata,
+            compression: p.compression(),
             prep: None,
         }
     }
@@ -1562,6 +1566,9 @@ impl Core {
             straighten_text: (s.crop || automatic) && s.active().is_none_or(Profile::is_document),
             mode: s.color_mode().doc_mode(),
             clean: s.active().is_none_or(Profile::cleans_background),
+            quality: s
+                .active()
+                .map_or_else(Default::default, |p| p.file_size.quality()),
             orient: s.auto_rotate,
             // any profile may save these pages (the main window can switch); the automatic
             // profile looks for a till receipt's words on every page
@@ -1800,7 +1807,16 @@ impl Core {
         tokio::task::spawn_blocking(move || match format {
             Format::Pdf => {
                 let meta = plain_pdf_meta("Scan", &pages);
-                build_pdf(&pages, ocr, false, &meta, None, &log).map(|(pdf, _)| vec![pdf])
+                build_pdf(
+                    &pages,
+                    ocr,
+                    false,
+                    Compression::default(),
+                    &meta,
+                    None,
+                    &log,
+                )
+                .map(|(pdf, _)| vec![pdf])
             }
             Format::Jpeg => build_jpegs(&pages),
         })
@@ -2401,6 +2417,7 @@ impl Core {
                 });
                 let ocr = target.ocr;
                 let extracts = target.extracts();
+                let compression = target.compression;
                 let log = self.log.clone();
                 let meta = pdf_meta(&name, &pages, &doc, target);
                 let (bytes, texts) = tokio::task::spawn_blocking(move || {
@@ -2410,7 +2427,15 @@ impl Core {
                         Some((store, id, name)) => Some(stored_password(&*store, &id, &name)?),
                         None => None,
                     };
-                    build_pdf(&pages, ocr, extracts, &meta, password.as_deref(), &log)
+                    build_pdf(
+                        &pages,
+                        ocr,
+                        extracts,
+                        compression,
+                        &meta,
+                        password.as_deref(),
+                        &log,
+                    )
                 })
                 .await
                 .map_err(|e| tf("error.pdf_failed", &[("error", &e.to_string())]))??;
@@ -3525,11 +3550,13 @@ fn pdf_meta(name: &str, pages: &[(StoredPage, u16)], doc: &DocParts, target: &Ta
 
 /// The PDF of `pages` (page, clockwise turn): PDF/A-2u, or encrypted with `password`. With `ocr`
 /// each page's text is read first, several pages side by side, for the text layer; with
-/// `keep_text` too, and returned (empty otherwise) for reading receipts and business cards.
+/// `keep_text` too, and returned (empty otherwise) for reading receipts and business cards. The
+/// pages go in as `compression` says (see [`encode_pages`]).
 fn build_pdf(
     pages: &[(StoredPage, u16)],
     ocr: bool,
     keep_text: bool,
+    compression: Compression,
     meta: &PdfMeta,
     password: Option<&str>,
     log: &Log,
@@ -3539,13 +3566,22 @@ fn build_pdf(
     } else {
         vec![Vec::new(); pages.len()]
     };
+    let encoded = encode_pages(pages, compression, log);
     let none = Vec::new();
     let pdf_pages: Vec<PdfPage> = pages
         .iter()
         .zip(&texts)
-        .map(|((p, rotate), text)| PdfPage {
-            jpeg: &p.jpeg,
+        .zip(&encoded)
+        .map(|(((p, rotate), text), enc)| PdfPage {
+            jpeg: match enc {
+                Encoded::Jpeg(j) => j,
+                _ => &p.jpeg,
+            },
             ccitt: p.ccitt.as_deref(),
+            mrc: match enc {
+                Encoded::Mrc(m) => Some(m),
+                _ => None,
+            },
             width: p.width,
             height: p.height,
             dpi: p.dpi,
@@ -3560,6 +3596,65 @@ fn build_pdf(
     let bytes = write_pdf_with(&pdf_pages, meta, protection)
         .map_err(|e| tf("error.pdf_failed", &[("error", &e.to_string())]))?;
     Ok((bytes, if keep_text { texts } else { Vec::new() }))
+}
+
+/// How each page goes into the PDF with `compression` (see `onyxscan_doc::mrc`), several pages
+/// side by side; a page that cannot be encoded goes in as it is (`log` says why). With the
+/// normal size and no high compression nothing is decoded.
+fn encode_pages(pages: &[(StoredPage, u16)], compression: Compression, log: &Log) -> Vec<Encoded> {
+    if compression == Compression::default() {
+        return vec![Encoded::Keep; pages.len()];
+    }
+    let started = std::time::Instant::now();
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .clamp(1, 4);
+    let mut out = Vec::with_capacity(pages.len());
+    for batch in pages.chunks(threads) {
+        std::thread::scope(|scope| {
+            let jobs: Vec<_> = batch
+                .iter()
+                .map(|(p, _)| {
+                    scope.spawn(move || {
+                        onyxscan_doc::mrc::encode(&p.jpeg, p.ccitt.is_some(), p.dpi, compression)
+                    })
+                })
+                .collect();
+            for job in jobs {
+                let page = out.len() + 1;
+                out.push(match job.join() {
+                    Ok(Ok(e)) => e,
+                    Ok(Err(e)) => {
+                        log.warn(format!("compression, page {page}: {e}"));
+                        Encoded::Keep
+                    }
+                    Err(_) => {
+                        log.error(format!("compression crashed on page {page}"));
+                        Encoded::Keep
+                    }
+                });
+            }
+        });
+    }
+    let before: usize = pages.iter().map(|(p, _)| p.jpeg.len()).sum();
+    let after: usize = pages
+        .iter()
+        .zip(&out)
+        .map(|((p, _), e)| match e {
+            Encoded::Keep => p.ccitt.as_ref().map_or(p.jpeg.len(), |c| c.len()),
+            Encoded::Jpeg(j) => j.len(),
+            Encoded::Mrc(m) => m.len(),
+        })
+        .sum();
+    let layered = out.iter().filter(|e| matches!(e, Encoded::Mrc(_))).count();
+    log.info(format!(
+        "compression: {layered} of {} pages as layers, images {} kB (pages {} kB), {:.1} s",
+        pages.len(),
+        after / 1000,
+        before / 1000,
+        started.elapsed().as_secs_f64()
+    ));
+    out
 }
 
 /// `p` prepared from the page as scanned with `opt` (its own resolution; with the user's frame
@@ -3651,6 +3746,8 @@ struct Prep {
     mode: onyxscan_doc::tone::Mode,
     /// Whiten the paper, remove shine-through and shading.
     clean: bool,
+    /// JPEG quality of pages encoded again.
+    quality: onyxscan_doc::mrc::Quality,
     /// Find the turn that makes the page readable.
     orient: bool,
     /// A file name pattern takes text from the document: the first page is read even when
@@ -3676,6 +3773,7 @@ impl Prep {
             straighten_text: self.straighten_text,
             mode: self.mode,
             clean: self.clean,
+            quality: self.quality,
         }
     }
 }
@@ -3689,6 +3787,7 @@ fn prep_of(p: &Profile, dpi: u16) -> onyxscan_doc::page::Options {
         straighten_text: p.crop && p.is_document(),
         mode: p.color.doc_mode(),
         clean: p.cleans_background(),
+        quality: p.file_size.quality(),
     }
 }
 
