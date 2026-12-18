@@ -22,12 +22,12 @@ use std::time::Duration;
 
 use onyxscan_app::backup::{BackupInfo, ImportOutcome};
 use onyxscan_app::core::{
-    AppDirs, Connection, Core, ImportView, MissingOcrLanguage, PairOutcome, ScanProgress,
+    AppDirs, Connection, Core, ImportView, MissingOcrLanguage, PairOutcome, Saved, ScanProgress,
     ScanResult, connection_message, missing_ocr_languages, progress_message, save_order,
 };
 use onyxscan_app::diag::{self, Environment, Log};
 use onyxscan_app::i18n::{self as texts, t, tf};
-use onyxscan_app::profiles::{Format, Profile};
+use onyxscan_app::profiles::{Destination, Format, Profile};
 use onyxscan_app::scansnap_home;
 use onyxscan_app::settings::{AfterButton, Language, Settings};
 use onyxscan_net::Trigger;
@@ -66,6 +66,30 @@ struct StateView {
     conn: Option<Connection>,
 }
 
+/// What the windows show after saving.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+struct SavedView {
+    /// The file on this PC; `None` when the PDF went to Paperless-ngx only.
+    path: Option<String>,
+    /// Paperless-ngx took the PDF.
+    sent: bool,
+    /// Sending to Paperless-ngx failed; the PDF is at `path` instead.
+    failed: bool,
+    /// The task id and names left out, or why sending failed (active language).
+    note: Option<String>,
+}
+
+impl From<&Saved> for SavedView {
+    fn from(s: &Saved) -> SavedView {
+        SavedView {
+            path: s.path.as_ref().map(|p| p.display().to_string()),
+            sent: s.paperless_task.is_some(),
+            failed: s.paperless_error.is_some(),
+            note: s.note(),
+        }
+    }
+}
+
 /// What the small window after the Scan button shows.
 #[derive(Debug, Clone, Serialize)]
 struct QuickView {
@@ -80,10 +104,12 @@ struct QuickView {
     ocr: bool,
     /// The profile leaves blank pages out.
     drop_blank: bool,
+    /// Where the profile's PDFs go (JPEGs: always the folder).
+    destination: Destination,
     /// Set when the scan's profile was deleted: saving uses the active one and says so.
     note: Option<String>,
-    /// Path of the saved PDF when the button is set to save directly.
-    saved: Option<String>,
+    /// What saving did, when the button is set to save directly.
+    saved: Option<SavedView>,
     /// Saving runs: closing the window then must not hand the pages to the main window.
     #[serde(skip)]
     saving: bool,
@@ -97,6 +123,11 @@ impl QuickView {
         self.format = p.format;
         self.ocr = p.ocr;
         self.drop_blank = p.drop_blank;
+        self.destination = if p.sends_to_paperless() {
+            p.destination
+        } else {
+            Destination::Folder
+        };
         self.note = gone.then(|| tf("quick.profile_gone", &[("profile", &p.name)]));
     }
 }
@@ -353,10 +384,10 @@ async fn on_button(app: &AppHandle) {
                 let saved_to = core.save_as(&order, None, &profile).await;
                 set_saving(app, false);
                 match saved_to {
-                    Ok(path) => {
+                    Ok(done) => {
                         let ids: Vec<u64> = result.pages.iter().map(|p| p.id).collect();
                         core.discard(&ids);
-                        saved = Some(path.display().to_string());
+                        saved = Some(SavedView::from(&done));
                     }
                     Err(e) => result.error = Some(e),
                 }
@@ -370,6 +401,7 @@ async fn on_button(app: &AppHandle) {
                 format: profile.format,
                 ocr: profile.ocr,
                 drop_blank: profile.drop_blank,
+                destination: Destination::Folder,
                 note: None,
                 result,
                 saved,
@@ -456,7 +488,7 @@ async fn save_pdf(
     order: Vec<(u64, u16)>,
     name: String,
     folder: Option<String>,
-) -> Result<String, String> {
+) -> Result<SavedView, String> {
     let saved = match folder.filter(|f| !f.trim().is_empty()) {
         Some(f) => {
             st.core
@@ -465,7 +497,7 @@ async fn save_pdf(
         }
         None => st.core.save_pdf(&order, Some(&name)).await,
     };
-    saved.map(|p| p.display().to_string())
+    saved.map(|s| SavedView::from(&s))
 }
 
 #[tauri::command]
@@ -501,20 +533,43 @@ fn profile_select(st: State<'_, AppState>, id: String) -> Result<Settings, Strin
 }
 
 /// Stores a profile (a new one when its id is empty or unknown) and, if given, its new PDF
-/// password (into the system's credential store, never the settings); returns the settings.
-/// Off the main thread: the credential store may take a moment (or ask to be unlocked).
+/// password and Paperless-ngx token (into the system's credential store, never the settings);
+/// returns the settings. Off the main thread: the credential store may take a moment (or ask to
+/// be unlocked).
 #[tauri::command]
 async fn profile_save(
     st: State<'_, AppState>,
     profile: Profile,
     password: Option<String>,
+    token: Option<String>,
 ) -> Result<Settings, String> {
     let core = st.core.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        core.save_profile_with(profile, password.as_deref())
+        core.save_profile_secrets(profile, password.as_deref(), token.as_deref())
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Whether a Paperless-ngx token is stored for the profile `id` (the editor shows "unchanged").
+#[tauri::command]
+async fn profile_has_token(st: State<'_, AppState>, id: String) -> Result<bool, String> {
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.has_paperless_token(&id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Checks a Paperless-ngx address with `token`, or without one the token stored for the
+/// profile `id`; returns what to show.
+#[tauri::command]
+async fn paperless_check(
+    st: State<'_, AppState>,
+    url: String,
+    token: Option<String>,
+    id: String,
+) -> Result<String, String> {
+    st.core.check_paperless(&url, token.as_deref(), &id).await
 }
 
 /// Whether a PDF password is stored for the profile `id` (the editor shows "unchanged").
@@ -934,10 +989,10 @@ fn quick_get(st: State<'_, AppState>) -> Option<QuickView> {
     Some(q)
 }
 
-/// Where the small window saved, and why with another profile than the scan's, if so.
+/// What the small window's save did, and why with another profile than the scan's, if so.
 #[derive(Serialize)]
 struct QuickSaved {
-    path: String,
+    saved: SavedView,
     note: Option<String>,
 }
 
@@ -971,14 +1026,13 @@ async fn quick_save(st: State<'_, AppState>, name: String) -> Result<QuickSaved,
     if let Some(view) = q.as_mut() {
         view.saving = false;
     }
-    let path = saved?;
+    let saved = SavedView::from(&saved?);
     st.core.discard(&ids);
-    let shown = path.display().to_string();
     if let Some(view) = q.as_mut() {
-        view.saved = Some(shown.clone());
+        view.saved = Some(saved.clone());
     }
     Ok(QuickSaved {
-        path: shown,
+        saved,
         note: gone.then(|| tf("quick.saved_with", &[("profile", &profile.name)])),
     })
 }
@@ -1527,6 +1581,8 @@ fn main() {
             profile_select,
             profile_save,
             profile_has_password,
+            profile_has_token,
+            paperless_check,
             profile_delete,
             profile_move,
             import_read,

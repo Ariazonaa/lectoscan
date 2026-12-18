@@ -40,6 +40,10 @@ Website: [ariazonaa.github.io/onyxscan](https://ariazonaa.github.io/onyxscan/)
   the text can be searched and copied.
 - **PDF/A or password**: PDFs are PDF/A-2b for archiving; a profile can save them with a password
   instead (AES-256, kept in the system's password store).
+- **Paperless-ngx**: a profile sends its PDFs to Paperless-ngx over its API (with correspondent,
+  document type and tags), into its folder, or both; when sending fails the PDF stays in the
+  folder. The token is kept in the system's password store. A folder that is Paperless's consume
+  folder works too.
 - **Check the pages** before saving: reorder, turn, delete, undo.
 - **Quiet in the background**: starts with Windows in the notification area and needs a few MB
   there; reconnects on its own about two seconds after the scanner wakes up.

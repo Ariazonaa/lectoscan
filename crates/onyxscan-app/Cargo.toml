@@ -24,6 +24,10 @@ sys-locale = "0.3"
 roxmltree = "0.21"
 # PDF passwords in the system's credential store (Windows Credential Manager, Secret Service)
 keyring = "4.2"
+# Paperless-ngx uploads: HTTP/1.1 over rustls with the system's certificate store, no proxies
+# (the same reqwest and rustls the updater already brings, with its ring crypto)
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [target.'cfg(windows)'.dependencies]
 # finding and ending ScanSnap Home's programs; reading its home folder from the registry

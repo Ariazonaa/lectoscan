@@ -10,6 +10,12 @@ release notes, which the app also shows in its update note.
   `{sender}` (such as "Musterwerke GmbH"), `{type}` (Rechnung, Kontoauszug, Bescheid …) and
   `{subject}` (the subject line). In German `{dokdatum}`, `{absender}`, `{typ}`, `{betreff}`. What
   is not found drops out of the name cleanly; your existing patterns stay as they are.
+- **Paperless-ngx**: a profile can send its PDFs straight to Paperless-ngx instead of (or as well
+  as) a folder, with correspondent, document type and tags by name. The API token is kept in the
+  system's password store; HTTPS unless you type `http://`; "Test connection" in the profile
+  editor. If sending fails (offline, wrong token, server error), the PDF goes into the profile's
+  folder and Onyxscan says why, so no scan is lost. Saving into Paperless's consume folder works
+  as before.
 - README and website: a short demo animation, from the Scan button on the scanner to a searchable
   PDF.
 

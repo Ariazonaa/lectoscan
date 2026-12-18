@@ -23,16 +23,23 @@ function showWait(s) {
   $('done').hidden = true;
 }
 
-// `note`: saved with the active profile because the scan's own was deleted
-function showDone(path, note) {
-  savedPath = path;
+// `saved`: what saving did ({ path, sent, failed, note }); `note`: saved with the active
+// profile because the scan's own was deleted
+function showDone(saved, note) {
+  savedPath = saved.path || '';
   $('wait').hidden = true;
   $('open').hidden = true;
   $('done').hidden = false;
   $('head').textContent = 'Onyxscan';
-  $('doneText').textContent = path;
+  $('doneTitle').textContent = saved.failed ? T('saved.not_sent_title') : saved.sent ? T('saved.paperless_title') : T('saved.title');
+  $('doneText').textContent = savedPath;
+  $('doneText').hidden = !savedPath;
+  $('donePaperless').textContent = saved.note || '';
+  $('donePaperless').hidden = !saved.note;
+  $('donePaperless').classList.toggle('err', !!saved.failed);
   $('doneNote').hidden = !note;
   $('doneNote').textContent = note || '';
+  $('openPdf').hidden = !savedPath;
   $('close').focus();
 }
 
@@ -83,7 +90,9 @@ async function load() {
   }
   box.hidden = !pages.length;
   $('name').value = q.name;
-  $('target').textContent = T('quick.target', { folder: q.folder });
+  $('target').textContent = q.destination === 'paperless' ? T('quick.target_paperless')
+    : q.destination === 'both' ? T('quick.target_both', { folder: q.folder })
+    : T('quick.target', { folder: q.folder });
   $('error').hidden = !q.result.error;
   $('error').textContent = q.result.error || '';
   $('save').disabled = !pages.length;
@@ -101,7 +110,7 @@ async function save() {
   const slow = setTimeout(() => { $('save').textContent = ocrOn ? T('file.reading_text') : T('file.saving'); }, 300);
   try {
     const r = await invoke('quick_save', { name });
-    showDone(r.path, r.note);
+    showDone(r.saved, r.note);
   } catch (e) {
     $('error').textContent = String(e);
     $('error').hidden = false;

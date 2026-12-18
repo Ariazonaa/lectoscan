@@ -69,8 +69,9 @@
           </div>
 
           <div class="msg" id="msgSaved" hidden>
-            <div class="big" data-i18n="saved.title"></div>
+            <div class="big" id="savedTitle" data-i18n="saved.title"></div>
             <div class="sub" id="savedPath"></div>
+            <div class="hint" id="savedNote" hidden></div>
             <div class="row">
               <button type="button" class="outline" id="openPdf" data-i18n="common.open"></button>
               <button type="button" class="outline" id="openDir" data-i18n="saved.open_folder"></button>
@@ -95,6 +96,7 @@
         <label class="field">
           <span data-i18n="file.folder"></span>
           <select class="input" id="folder"></select>
+          <span class="hint" id="destHint" hidden></span>
         </label>
         <div class="switches">
           <label class="swrow"><span data-i18n="file.ocr"></span><input class="sw" type="checkbox" id="ocrMain"></label>
@@ -283,6 +285,47 @@
           </label>
           <span class="hint" data-i18n="profiles.password_hint"></span>
         </div>
+      </div>
+    </div>
+    <!-- PDF only: the folder, Paperless-ngx or both (the token goes to the system's credential store) -->
+    <div class="field" id="peDestBox">
+      <span data-i18n="profiles.destination"></span>
+      <div class="seg" id="peDest"></div>
+      <span class="hint" id="peConsumeHint" data-i18n="profiles.consume_hint"></span>
+    </div>
+    <div class="pe" id="pePaperless" hidden>
+      <div class="pecol">
+        <label class="field">
+          <span data-i18n="profiles.paperless_url"></span>
+          <input class="input" type="url" id="pePlUrl" spellcheck="false" autocomplete="off" data-i18n-placeholder="profiles.paperless_url_placeholder">
+          <span class="hint" data-i18n="profiles.paperless_url_hint"></span>
+          <span class="err" id="pePlHttp" data-i18n="profiles.paperless_http" hidden></span>
+        </label>
+        <label class="field">
+          <span data-i18n="profiles.paperless_token"></span>
+          <input class="input" type="password" id="pePlToken" autocomplete="off" spellcheck="false">
+          <span class="hint" data-i18n="profiles.paperless_token_hint"></span>
+        </label>
+        <div class="line">
+          <button type="button" class="outline" id="pePlCheck" data-i18n="profiles.paperless_check"></button>
+          <span class="muted" id="pePlCheckText" role="status"></span>
+        </div>
+      </div>
+      <div class="pecol">
+        <label class="field">
+          <span data-i18n="profiles.paperless_correspondent"></span>
+          <input class="input" type="text" id="pePlCorr" spellcheck="false">
+        </label>
+        <label class="field">
+          <span data-i18n="profiles.paperless_type"></span>
+          <input class="input" type="text" id="pePlType" spellcheck="false">
+        </label>
+        <label class="field">
+          <span data-i18n="profiles.paperless_tags"></span>
+          <input class="input" type="text" id="pePlTags" spellcheck="false">
+          <span class="hint" data-i18n="profiles.paperless_names_hint"></span>
+        </label>
+        <span class="hint" data-i18n="profiles.destination_hint"></span>
       </div>
     </div>
     <div class="pechecks">

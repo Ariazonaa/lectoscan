@@ -7,7 +7,7 @@ use std::sync::Arc;
 use onyxscan_app::core::{AppDirs, Core};
 use onyxscan_app::i18n::{Lang, set_language};
 use onyxscan_app::profiles::{Format, PdfProtection, Profile};
-use onyxscan_app::secrets::{MemoryStore, SecretStore};
+use onyxscan_app::secrets::{Kind, MemoryStore, SecretStore};
 use onyxscan_net::Trigger;
 use onyxscan_net::fake::{FakeHandle, FakeScanner};
 
@@ -94,7 +94,12 @@ async fn pdfs_are_pdf_a_unless_the_profile_has_a_password() {
     let order: Vec<(u64, u16)> = ids.iter().map(|id| (*id, 0)).collect();
 
     // the default: PDF/A-2b
-    let path = core.save_pdf(&order, Some("Archiv")).await.unwrap();
+    let path = core
+        .save_pdf(&order, Some("Archiv"))
+        .await
+        .unwrap()
+        .path
+        .unwrap();
     let pdf = std::fs::read(&path).unwrap();
     assert!(contains(&pdf, b"<pdfaid:part>2</pdfaid:part>"));
     assert!(contains(&pdf, b"/S /GTS_PDFA1"));
@@ -108,8 +113,16 @@ async fn pdfs_are_pdf_a_unless_the_profile_has_a_password() {
     let active = core.settings().active().unwrap().clone();
     core.save_profile_with(locked(&active), Some(SECRET))
         .unwrap();
-    assert_eq!(store.get(&active.id), Ok(Some(SECRET.to_owned())));
-    let path = core.save_pdf(&order, Some("Geheim")).await.unwrap();
+    assert_eq!(
+        store.get(Kind::PdfPassword, &active.id),
+        Ok(Some(SECRET.to_owned()))
+    );
+    let path = core
+        .save_pdf(&order, Some("Geheim"))
+        .await
+        .unwrap()
+        .path
+        .unwrap();
     let pdf = std::fs::read(&path).unwrap();
     assert!(contains(&pdf, b"/Encrypt"));
     assert!(contains(&pdf, b"/V 5 /R 6"));
@@ -172,7 +185,12 @@ async fn button_scans_use_the_stored_password_of_their_profile() {
     let (profile, gone) = core.bound_profile(&other.id);
     assert!(!gone);
     let order: Vec<(u64, u16)> = ids.iter().map(|id| (*id, 0)).collect();
-    let path = core.save_as(&order, None, &profile).await.unwrap();
+    let path = core
+        .save_as(&order, None, &profile)
+        .await
+        .unwrap()
+        .path
+        .unwrap();
     assert!(contains(&std::fs::read(path).unwrap(), b"/Encrypt"));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -185,7 +203,7 @@ async fn without_its_password_nothing_is_written_and_the_pages_stay() {
         .unwrap();
     let ids = scan(&core, &h).await;
     // the credential store lost it (another PC after a backup, a cleaned keychain)
-    store.delete(&active.id).unwrap();
+    store.delete(Kind::PdfPassword, &active.id).unwrap();
     let order: Vec<(u64, u16)> = ids.iter().map(|id| (*id, 0)).collect();
     let err = core.save_pdf(&order, Some("Brief")).await.unwrap_err();
     assert!(err.contains("kein Passwort hinterlegt"), "{err}");
@@ -213,7 +231,11 @@ async fn an_unreachable_store_is_said_plainly() {
     // PDF/A profiles never ask the store
     let ids = scan(&core, &h).await;
     let order: Vec<(u64, u16)> = ids.iter().map(|id| (*id, 0)).collect();
-    core.save_pdf(&order, Some("Archiv")).await.unwrap();
+    core.save_pdf(&order, Some("Archiv"))
+        .await
+        .unwrap()
+        .path
+        .unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -239,7 +261,10 @@ async fn a_password_profile_needs_a_password_once() {
     assert!(core.has_pdf_password(&active.id).unwrap());
     // a new password replaces the old one
     core.save_profile_with(renamed, Some("neu")).unwrap();
-    assert_eq!(store.get(&active.id), Ok(Some("neu".to_owned())));
+    assert_eq!(
+        store.get(Kind::PdfPassword, &active.id),
+        Ok(Some("neu".to_owned()))
+    );
     // JPEG profiles need none (the choice only counts for PDF)
     let jpeg = Profile {
         id: String::new(),

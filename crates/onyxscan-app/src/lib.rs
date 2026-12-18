@@ -8,6 +8,7 @@ pub mod files;
 pub mod i18n;
 pub mod messages;
 pub mod panel;
+pub mod paperless;
 pub mod profiles;
 pub mod scansnap_home;
 pub mod scansnap_profiles;

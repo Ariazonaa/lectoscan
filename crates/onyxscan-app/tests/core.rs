@@ -52,6 +52,8 @@ async fn connect_scan_and_save_in_chosen_order_and_rotation() {
     let path = core
         .save_pdf(&[(back, 90), (front, 0)], Some("Test"))
         .await
+        .unwrap()
+        .path
         .unwrap();
     assert_eq!(path, dir.join("out").join("Test.pdf"));
     let pdf = std::fs::read(&path).unwrap();
@@ -68,8 +70,18 @@ async fn saving_twice_never_overwrites() {
     core.connect().await;
     let r = core.scan(Trigger::Pc).await;
     let order = [(r.pages[0].id, 0)];
-    let a = core.save_pdf(&order, Some("Gleich")).await.unwrap();
-    let b = core.save_pdf(&order, Some("Gleich")).await.unwrap();
+    let a = core
+        .save_pdf(&order, Some("Gleich"))
+        .await
+        .unwrap()
+        .path
+        .unwrap();
+    let b = core
+        .save_pdf(&order, Some("Gleich"))
+        .await
+        .unwrap()
+        .path
+        .unwrap();
     assert_ne!(a, b);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -351,7 +363,14 @@ async fn saved_pdf_has_the_text_layer_unless_switched_off() {
     let r = core.scan(Trigger::Pc).await;
     let order = [(r.pages[0].id, r.pages[0].rotate)];
     assert_eq!(order[0].1, 180);
-    let pdf = std::fs::read(core.save_pdf(&order, Some("Mit Text")).await.unwrap()).unwrap();
+    let pdf = std::fs::read(
+        core.save_pdf(&order, Some("Mit Text"))
+            .await
+            .unwrap()
+            .path
+            .unwrap(),
+    )
+    .unwrap();
     let text = String::from_utf8_lossy(&pdf);
     assert!(text.contains("/BaseFont /Helvetica"), "no font");
     assert!(
@@ -364,7 +383,14 @@ async fn saved_pdf_has_the_text_layer_unless_switched_off() {
     let mut s = core.settings();
     s.ocr = false;
     core.set_settings(s).unwrap();
-    let pdf = std::fs::read(core.save_pdf(&order, Some("Ohne Text")).await.unwrap()).unwrap();
+    let pdf = std::fs::read(
+        core.save_pdf(&order, Some("Ohne Text"))
+            .await
+            .unwrap()
+            .path
+            .unwrap(),
+    )
+    .unwrap();
     let text = String::from_utf8_lossy(&pdf);
     assert!(!text.contains("/Font") && !text.contains("BT 3 Tr"));
     let _ = std::fs::remove_dir_all(&dir);
@@ -484,12 +510,19 @@ async fn saving_into_another_folder_remembers_the_last_five() {
     let r = core.scan(Trigger::Pc).await;
     let order = [(r.pages[0].id, 0)];
     let other = dir.join("andere");
-    let p = core.save_pdf_in(&order, Some("x"), &other).await.unwrap();
+    let p = core
+        .save_pdf_in(&order, Some("x"), &other)
+        .await
+        .unwrap()
+        .path
+        .unwrap();
     assert!(p.starts_with(&other), "{p:?}");
     assert_eq!(core.settings().recent_folders.first(), Some(&other));
     for i in 0..7 {
         core.save_pdf_in(&order, Some("y"), &dir.join(format!("f{i}")))
             .await
+            .unwrap()
+            .path
             .unwrap();
     }
     let recent = core.settings().recent_folders;
@@ -498,6 +531,8 @@ async fn saving_into_another_folder_remembers_the_last_five() {
     // saving again into a known folder moves it to the front, no duplicates
     core.save_pdf_in(&order, Some("z"), &dir.join("f4"))
         .await
+        .unwrap()
+        .path
         .unwrap();
     let recent = core.settings().recent_folders;
     assert_eq!(recent.len(), 5);
@@ -547,7 +582,14 @@ async fn blank_back_sides_are_flagged_and_left_out_when_saving() {
     let order = save_order(&r.pages, true);
     assert_eq!(order, [(all[0], 0), (all[2], 0)]);
     assert_eq!(save_order(&r.pages, false).len(), 4);
-    let pdf = std::fs::read(core.save_pdf(&order, Some("Ohne leere")).await.unwrap()).unwrap();
+    let pdf = std::fs::read(
+        core.save_pdf(&order, Some("Ohne leere"))
+            .await
+            .unwrap()
+            .path
+            .unwrap(),
+    )
+    .unwrap();
     assert!(String::from_utf8_lossy(&pdf).contains("/Count 2"));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -590,6 +632,8 @@ async fn grey_pages_are_converted_on_the_pc_and_saved_as_grey() {
     let pdf = core
         .save_pdf(&[(r.pages[0].id, 0)], Some("Grau"))
         .await
+        .unwrap()
+        .path
         .unwrap();
     let text = String::from_utf8_lossy(&std::fs::read(pdf).unwrap()).into_owned();
     assert!(text.contains("/ColorSpace /DeviceGray"), "{text:.400}");

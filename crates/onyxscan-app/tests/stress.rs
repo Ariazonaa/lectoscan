@@ -183,7 +183,9 @@ async fn save_and_check(rig: &Rig, l: &mut Ledger, order: &[(u64, u16)]) {
         .core
         .save_pdf(order, Some(&name))
         .await
-        .unwrap_or_else(|e| panic!("save {name}: {e}"));
+        .unwrap_or_else(|e| panic!("save {name}: {e}"))
+        .path
+        .expect("a file in the folder");
     let tags: BTreeMap<u64, Tag> = l.held.iter().copied().collect();
     let want: Vec<Tag> = order.iter().map(|(id, _)| tags[id]).collect();
     let got: Vec<Tag> = match format {

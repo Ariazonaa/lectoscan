@@ -96,7 +96,12 @@ async fn the_invoice_is_named_after_its_date_sender_kind_and_subject() {
         "2026-12-08 Musterwerke GmbH Rechnung Nr. RE-2026-0417"
     );
     // saved without a name typed, the file gets the same one
-    let path = core.save_pdf(&[(ids[0], 0)], None).await.unwrap();
+    let path = core
+        .save_pdf(&[(ids[0], 0)], None)
+        .await
+        .unwrap()
+        .path
+        .unwrap();
     assert_eq!(path, dir.join("out").join(format!("{name}.pdf")));
     // a page without the first one of the scan: nothing from the document, the scan date
     let other = core.suggested_name(&ids[1..]);

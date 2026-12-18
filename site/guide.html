@@ -105,10 +105,29 @@
     </ul>
 
     <h2 id="paperless">5. Paperless-ngx and other document systems</h2>
-    <p>Onyxscan saves searchable PDFs into a folder, which is all a document system needs. Make a profile
-      whose folder is the consume folder of <a href="https://docs.paperless-ngx.com/">Paperless-ngx</a>
-      (on a network share or on the same machine), choose it on the panel, and every scan is filed
-      automatically. The text layer comes from Onyxscan, so Paperless-ngx can search it right away.</p>
+    <p>A profile can send its PDFs straight to <a href="https://docs.paperless-ngx.com/">Paperless-ngx</a>.
+      In the profile editor, set <em>Send PDFs to</em> to <em>Paperless</em> (or <em>Both</em> to keep a
+      copy in the folder) and enter:</p>
+    <ul>
+      <li><strong>Paperless address</strong>, such as <code>https://paperless.example</code>. Without
+        <code>https://</code> or <code>http://</code> in front, Onyxscan uses HTTPS; plain HTTP only when you
+        type it (the editor warns, as the token then crosses the network unencrypted). Certificates are
+        checked against the system's certificate store, so a certificate from your own CA works once it is
+        installed in Windows (or your Linux distribution).</li>
+      <li><strong>API token</strong>: in Paperless-ngx under <em>My Profile</em>. Onyxscan keeps it in the
+        system's password store, never in its settings, backups or diagnostics.</li>
+      <li>Optional <strong>correspondent, document type and tags</strong> by name, as they are called in
+        Paperless-ngx. Names it does not know are left out (Onyxscan creates nothing there).</li>
+    </ul>
+    <p><em>Test connection</em> checks the address and the token. The title in Paperless-ngx is the file
+      name. When sending fails (Paperless-ngx offline, token refused, server error), the PDF goes into the
+      profile's folder and Onyxscan tells you why: no scan is lost. Scans with the Scan button are sent
+      the same way, also with <em>save right away</em>. Paperless-ngx cannot read PDFs with a password, so
+      such profiles stay with PDF/A.</p>
+    <p>Without the API, the consume folder works just as well: make a profile whose folder is Paperless-ngx's
+      consume folder (on a network share or on the same machine), choose it on the panel, and every scan is
+      filed automatically. Either way the text layer comes from Onyxscan, so Paperless-ngx can search it
+      right away.</p>
 
     <h2 id="updates">6. Updates</h2>
     <p>Onyxscan looks for a new version once a day (you can turn this off in the settings) and installs only
