@@ -262,6 +262,18 @@ impl Settings {
         self.profiles.iter().find(|p| p.id == self.profile)
     }
 
+    /// The colour mode of a scan: the active profile's, with the colour switch of the scan
+    /// values (see [`ColorMode::with_colour`]); without profiles colour or grey.
+    pub fn color_mode(&self) -> ColorMode {
+        let plain = if self.color {
+            ColorMode::Color
+        } else {
+            ColorMode::Gray
+        };
+        self.active()
+            .map_or(plain, |p| p.color.with_colour(self.color))
+    }
+
     /// What scans are saved as: the active profile's format, PDF without profiles.
     pub fn format(&self) -> Format {
         self.active().map_or(Format::Pdf, |p| p.format)
@@ -297,7 +309,7 @@ impl Settings {
         self.folder = p.folder;
         self.name_pattern = p.name_pattern;
         self.dpi = p.dpi;
-        self.color = p.color == ColorMode::Color;
+        self.color = p.color.is_colour();
         self.duplex = p.duplex;
         self.ocr = p.ocr;
         self.drop_blank = p.drop_blank;
@@ -314,11 +326,7 @@ impl Settings {
             p.folder = s.folder;
             p.name_pattern = s.name_pattern;
             p.dpi = s.dpi;
-            p.color = if s.color {
-                ColorMode::Color
-            } else {
-                ColorMode::Gray
-            };
+            p.color = p.color.with_colour(s.color);
             p.duplex = s.duplex;
             p.ocr = s.ocr;
             p.drop_blank = s.drop_blank;
@@ -647,6 +655,58 @@ mod tests {
         assert_eq!(v["profiles"][1]["pdf_protection"], "archive");
         assert_eq!(v["profiles"][2]["pdf_protection"], "certificate");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn automatic_and_black_and_white_colour_load_and_unknown_ones_stay_in_the_file() {
+        let d = dir("colour-modes");
+        std::fs::write(
+            d.join("settings.json"),
+            r#"{"profile": "p1", "profiles": [
+                {"id": "p1", "name": "Post", "color": "auto"},
+                {"id": "p2", "name": "Akten", "color": "black_white"},
+                {"id": "p3", "name": "Neu", "color": "sepia", "dpi": 600}
+            ]}"#,
+        )
+        .unwrap();
+        let s = Settings::load(&d);
+        let modes: Vec<ColorMode> = s.profiles.iter().map(|p| p.color).collect();
+        assert_eq!(
+            modes,
+            [ColorMode::Auto, ColorMode::BlackWhite, ColorMode::Color]
+        );
+        assert_eq!(s.profiles[2].dpi, 600, "an unknown mode costs only itself");
+        // the scanner scans colour for both; the profile keeps its mode through the scan values
+        assert!(s.color);
+        assert_eq!(s.color_mode(), ColorMode::Auto);
+        let mut grey = s.clone();
+        grey.color = false;
+        assert_eq!(grey.color_mode(), ColorMode::Gray);
+        s.save(&d).unwrap();
+        let again = Settings::load(&d);
+        assert_eq!(again.profiles[0].color, ColorMode::Auto);
+        assert_eq!(again.profiles[1].color, ColorMode::BlackWhite);
+        let v: Value =
+            serde_json::from_str(&std::fs::read_to_string(d.join("settings.json")).unwrap())
+                .unwrap();
+        assert_eq!(v["profiles"][0]["color"], "auto");
+        assert_eq!(v["profiles"][1]["color"], "black_white");
+        assert_eq!(
+            v["profiles"][2]["color"], "sepia",
+            "a newer version's mode stays"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_colour_switch_keeps_the_automatic_and_black_and_white_mode() {
+        use ColorMode::*;
+        assert_eq!(Auto.with_colour(true), Auto);
+        assert_eq!(BlackWhite.with_colour(true), BlackWhite);
+        assert_eq!(Gray.with_colour(true), Color);
+        assert_eq!(Auto.with_colour(false), Gray);
+        assert_eq!(Color.with_colour(false), Gray);
+        assert!(Auto.is_colour() && BlackWhite.is_colour() && !Gray.is_colour());
     }
 
     #[test]

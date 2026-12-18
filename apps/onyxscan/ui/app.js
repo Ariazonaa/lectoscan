@@ -70,9 +70,17 @@ function activeProfile() {
 }
 const isJpeg = () => { const p = activeProfile(); return !!p && p.format === 'jpeg'; };
 
+// A profile's colour mode in words.
+function colorName(mode) {
+  if (mode === 'gray') return T('common.gray');
+  if (mode === 'auto') return T('common.auto_color');
+  if (mode === 'black_white') return T('common.black_white');
+  return T('common.color');
+}
+
 // The short line under a profile's name: colour and resolution, then what is special.
 function profileInfo(p) {
-  const parts = [T('profiles.info', { color: p.color === 'gray' ? T('common.gray') : T('common.color'), dpi: p.dpi })];
+  const parts = [T('profiles.info', { color: colorName(p.color), dpi: p.dpi })];
   if (!p.duplex) parts.push(T('profiles.info_front'));
   if (p.format === 'jpeg') parts.push(T('profiles.info_jpeg'));
   else if (p.pdf_protection === 'password') parts.push(T('profiles.info_password'));
@@ -757,7 +765,15 @@ function renderEditor() {
     p.dpi = DPI_STEPS[Number($('peDpi').value)];
     $('peDpiValue').textContent = T('profiles.dpi', { dpi: p.dpi });
   };
-  segment($('peColor'), [['color', T('common.color')], ['gray', T('common.gray')]], p.color, (v) => { p.color = v; });
+  segment($('peColor'), [['auto', T('common.auto_color')], ['color', T('common.color')], ['gray', T('common.gray')],
+    ['black_white', T('common.black_white')]], p.color, (v) => { p.color = v; });
+  // black and white only reaches PDFs; JPEG files of such pages are grey
+  const colorHint = [];
+  if (p.color === 'auto') colorHint.push(T('profiles.color_auto_hint'));
+  if (p.color === 'black_white') colorHint.push(T('profiles.color_bw_hint'));
+  if (jpeg && (p.color === 'auto' || p.color === 'black_white')) colorHint.push(T('profiles.color_jpeg_hint'));
+  $('peColorHint').textContent = colorHint.join(' ');
+  $('peColorHint').hidden = !colorHint.length;
   segment($('peSides'), [[true, T('profiles.duplex')], [false, T('profiles.simplex')]], p.duplex, (v) => { p.duplex = v; });
   segment($('peFormat'), [['pdf', T('profiles.pdf')], ['jpeg', T('profiles.jpeg')]], p.format, (v) => { p.format = v; });
   // PDF/A or a password, only for PDF (they exclude each other)
@@ -866,7 +882,7 @@ async function importRead() {
       p.name || T('import.no_name'),
       p.folder,
       T('profiles.dpi', { dpi: p.dpi }),
-      p.color === 'gray' ? T('common.gray') : T('common.color'),
+      colorName(p.color),
       p.duplex ? T('profiles.duplex') : T('profiles.simplex'),
       p.format === 'jpeg' ? T('profiles.info_jpeg') : T('profiles.pdf'),
       p.format === 'jpeg' ? '\u2013' : yesNo(p.ocr),

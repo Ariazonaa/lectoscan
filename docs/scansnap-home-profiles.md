@@ -162,14 +162,14 @@ here, consistent with `Reso` 0/300/600).
 | `folder` | `Destination/Folder` (+ `HomeFolder`) | only when `Destination/Type` = 0; relative → `HomeFolder\<Folder>` |
 | `name_pattern` | `TypFN*` | `TypFN = 1`: text + `{datum}` / `{zeit}` / `{nr}` as switched on, once the order is verified; `TypFN = 0`: keep Onyxscan's pattern and say so |
 | `dpi` | `resolution` (scanner) or `Reso` | 150 → 150, 200 → 300 (Onyxscan has no 200), 300 → 300, 600 → 600, automatic → 300 |
+| `color` | `Config/ColMode` | 0 → `auto` (Onyxscan decides per page), 1 → `color`, 2 → `gray` and 3 → `black_white` (both guessed, with a note); anything else → `color` with a note |
 | `duplex` | `paper_handling` (scanner) or `ScanBtnSet` | `both` / 0 → true, `single` / 1 → false |
 | `auto_rotate` | `Config/Rotate` | 1 → true (likely meaning) |
 | `panel_icon` (per profile) | `ProfileIcon` | the number as is (1 to 30); missing or anything else → 7 (document) |
 | `crop`, `after_button`, `autostart` | – | no safe counterpart; keep |
 
-Not taken over: colour mode (Onyxscan always scans in colour; gray is planned on the PC), blank
-page removal, document types (card, receipt, photo), JPEG output, OCR and Office export, cloud
-destinations, passwords.
+Not taken over: blank page removal, document types (card, receipt, photo), JPEG output, OCR and
+Office export, cloud destinations, passwords.
 
 ## Proposal for an import in Onyxscan
 

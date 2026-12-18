@@ -59,6 +59,7 @@ fn main() {
             let (width, height) = size(j).expect("jpeg size");
             PdfPage {
                 jpeg: j,
+                ccitt: None,
                 width,
                 height,
                 dpi,

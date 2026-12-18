@@ -1,6 +1,7 @@
-//! A minimal PDF writer: each page is one JPEG, embedded unchanged (DCTDecode), optionally with
-//! the recognised text as an invisible layer on top (text render mode 3), so the PDF can be
-//! searched and its text copied.
+//! A minimal PDF writer: each page is one JPEG, embedded unchanged (DCTDecode), or a black and
+//! white page as CCITT Group 4 (CCITTFaxDecode, see [`crate::tone`]), optionally with the
+//! recognised text as an invisible layer on top (text render mode 3), so the PDF can be searched
+//! and its text copied.
 //!
 //! The text uses the standard font Helvetica with WinAnsiEncoding (nothing embedded; covers
 //! German). Each word is placed at its box and stretched horizontally to the box width, so a
@@ -29,6 +30,9 @@ const SRGB_ICC: &[u8] = include_bytes!("../assets/sRGB-v2-micro.icc");
 pub struct PdfPage<'a> {
     /// The JPEG data (embedded as is).
     pub jpeg: &'a [u8],
+    /// The page in black and white: CCITT Group 4 data of `width` × `height` pixels (see
+    /// [`crate::tone::ccitt_g4`]), embedded instead of the JPEG.
+    pub ccitt: Option<&'a [u8]>,
     /// Width in pixels.
     pub width: u32,
     /// Height in pixels.
@@ -340,16 +344,30 @@ pub fn write_pdf_with(
             draw.push_str(layer);
         }
         w.stream("", draw.as_bytes());
-        w.stream(
-            &format!(
-                "/Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace {} \
-                 /BitsPerComponent 8 /Filter /DCTDecode ",
-                p.width,
-                p.height,
-                color_space(p.jpeg)
+        match p.ccitt {
+            // 1 bit per pixel; CCITT black runs decode to 0, which /DeviceGray shows black (the
+            // default /BlackIs1 false)
+            Some(fax) => w.stream(
+                &format!(
+                    "/Type /XObject /Subtype /Image /Width {w} /Height {h} \
+                     /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode \
+                     /DecodeParms << /K -1 /Columns {w} /Rows {h} >> ",
+                    w = p.width,
+                    h = p.height,
+                ),
+                fax,
             ),
-            p.jpeg,
-        );
+            None => w.stream(
+                &format!(
+                    "/Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace {} \
+                     /BitsPerComponent 8 /Filter /DCTDecode ",
+                    p.width,
+                    p.height,
+                    color_space(p.jpeg)
+                ),
+                p.jpeg,
+            ),
+        }
     }
     // the document information; with PDF/A the XMP below says the same
     let title = clean_title(&meta.title);
@@ -697,6 +715,7 @@ mod tests {
     fn page(jpeg: &[u8], rotate: u16) -> PdfPage<'_> {
         PdfPage {
             jpeg,
+            ccitt: None,
             width: 2608,
             height: 832,
             dpi: 300,
@@ -1288,6 +1307,86 @@ xref
             decode_text(&open(&hex_value(info, "Producer"))),
             "Onyxscan 9.9"
         );
+    }
+
+    /// A made-up black and white page: a frame and a few bars of "text".
+    fn bilevel_page() -> crate::tone::Bilevel {
+        let (w, h) = (301, 157);
+        let mut b = crate::tone::Bilevel::new(w, h);
+        for y in 0..h {
+            for x in 0..w {
+                let frame = x < 3 || y < 3 || x >= w - 3 || y >= h - 3;
+                let bar = (y / 9) % 3 == 1 && (20..280).contains(&x) && x % 13 != 0;
+                if frame || bar {
+                    b.set_black(x, y);
+                }
+            }
+        }
+        b
+    }
+
+    #[test]
+    fn a_black_and_white_page_is_embedded_as_ccitt_group_4() {
+        let b = bilevel_page();
+        let fax = crate::tone::ccitt_g4(&b);
+        let a = fake_jpeg(1);
+        let colour = page(&a, 0);
+        let bw = PdfPage {
+            ccitt: Some(&fax),
+            width: b.width,
+            height: b.height,
+            ..page(&a, 90)
+        };
+        let pdf = write_pdf(&[colour, bw]).unwrap();
+        let objs = objects(&pdf);
+        // objects: 1 catalog, 2 pages, 3-5 the colour page, 6-8 the black and white one
+        assert!(objs[4].0.contains("/Filter /DCTDecode"), "{}", objs[4].0);
+        let dict = &objs[7].0;
+        for want in [
+            "/Width 301 /Height 157",
+            "/ColorSpace /DeviceGray /BitsPerComponent 1",
+            "/Filter /CCITTFaxDecode",
+            "/DecodeParms << /K -1 /Columns 301 /Rows 157 >>",
+        ] {
+            assert!(dict.contains(want), "{want}: {dict}");
+        }
+        // black is the default: 0 bits black, no inverted decode
+        assert!(
+            !dict.contains("/BlackIs1") && !dict.contains("/Decode "),
+            "{dict}"
+        );
+        assert!(objs[5].0.contains("/Rotate 90"), "{}", objs[5].0);
+        let data = objs[7].1.as_ref().unwrap();
+        assert_eq!(data, &fax);
+        assert_eq!(crate::tone::decode_g4(data, 301, 157), Some(b));
+        // PDF/A all the same: the grey image needs no colour space of its own
+        assert!(text(&pdf).contains("/GTS_PDFA1"));
+    }
+
+    #[test]
+    fn a_black_and_white_page_is_encrypted_with_a_password() {
+        let b = bilevel_page();
+        let fax = crate::tone::ccitt_g4(&b);
+        let a = fake_jpeg(1);
+        let p = PdfPage {
+            ccitt: Some(&fax),
+            width: b.width,
+            height: b.height,
+            ..page(&a, 0)
+        };
+        let pdf = write_pdf_with(&[p], &meta(), Protection::Password("Probe 4711")).unwrap();
+        assert!(!pdf.windows(fax.len()).any(|w| w == fax.as_slice()));
+        let objs = objects(&pdf);
+        let enc = &objs[reference(&trailer(&pdf), "/Encrypt") - 1].0;
+        let key = crate::pdf_crypt::tests::file_key(enc, "Probe 4711").unwrap();
+        // object 3 is the page, 4 its content, 5 its image
+        assert!(
+            objs[4].0.contains("/Filter /CCITTFaxDecode"),
+            "{}",
+            objs[4].0
+        );
+        let open = crate::pdf_crypt::tests::decrypt(&key, objs[4].1.as_ref().unwrap());
+        assert_eq!(crate::tone::decode_g4(&open, 301, 157), Some(b));
     }
 
     #[test]

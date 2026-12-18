@@ -27,12 +27,10 @@ pub struct Imported {
 pub enum Note {
     /// The profile has no name in ScanSnap Home; the name is left empty.
     MissingName,
-    /// ScanSnap Home detects the colour itself; the profile scans in colour.
-    AutoColorAsColor,
     /// Colour mode code 2 was taken as grey (the code was never seen, so this is a guess).
     GrayUnverified,
-    /// Black and white (code 3, never seen, so a guess) is saved as grey.
-    BlackWhiteAsGray,
+    /// Colour mode code 3 was taken as black and white (never seen, so a guess).
+    BlackWhiteUnverified,
     /// An unknown colour mode code; the profile scans in colour.
     UnknownColorMode { code: String },
     /// ScanSnap Home picks the resolution itself; the profile uses 300 dpi.
@@ -217,17 +215,15 @@ fn convert(node: Node, home_folder: Option<&Path>) -> Imported {
     match setting("ColMode") {
         None => {}
         Some("1") => p.color = ColorMode::Color,
-        Some("0") => {
-            p.color = ColorMode::Color;
-            notes.push(Note::AutoColorAsColor);
-        }
+        // ScanSnap Home's automatic colour: Onyxscan decides per page as well
+        Some("0") => p.color = ColorMode::Auto,
         Some("2") => {
             p.color = ColorMode::Gray;
             notes.push(Note::GrayUnverified);
         }
         Some("3") => {
-            p.color = ColorMode::Gray;
-            notes.push(Note::BlackWhiteAsGray);
+            p.color = ColorMode::BlackWhite;
+            notes.push(Note::BlackWhiteUnverified);
         }
         Some(code) => {
             p.color = ColorMode::Color;
@@ -665,9 +661,12 @@ mod tests {
             (i.profile.color, i.notes)
         };
         assert_eq!(color("1"), (ColorMode::Color, vec![]));
-        assert_eq!(color("0"), (ColorMode::Color, vec![Note::AutoColorAsColor]));
+        assert_eq!(color("0"), (ColorMode::Auto, vec![]));
         assert_eq!(color("2"), (ColorMode::Gray, vec![Note::GrayUnverified]));
-        assert_eq!(color("3"), (ColorMode::Gray, vec![Note::BlackWhiteAsGray]));
+        assert_eq!(
+            color("3"),
+            (ColorMode::BlackWhite, vec![Note::BlackWhiteUnverified])
+        );
         assert_eq!(
             color("7"),
             (
@@ -882,8 +881,8 @@ mod tests {
     fn notes_carry_their_kind_for_the_user_interface() {
         let json = serde_json::to_string(&Note::ResolutionRounded { from: 200, to: 300 }).unwrap();
         assert_eq!(json, r#"{"kind":"resolution_rounded","from":200,"to":300}"#);
-        let json = serde_json::to_string(&Note::AutoColorAsColor).unwrap();
-        assert_eq!(json, r#"{"kind":"auto_color_as_color"}"#);
+        let json = serde_json::to_string(&Note::BlackWhiteUnverified).unwrap();
+        assert_eq!(json, r#"{"kind":"black_white_unverified"}"#);
     }
 
     #[cfg(not(windows))]

@@ -14,6 +14,13 @@ release notes, which the app also shows in its update note.
   print of the back shining through disappear, while print, pencil notes, photos and coloured logos
   stay as they are. Text recognition reads better, and pages get smaller (a letter about 35-45 %).
   On by default for document profiles, off for photos and JPEG; a switch in each profile.
+- **Automatic colour and black and white**: two new colour modes for profiles. *Automatic* looks
+  at each page after cleaning: colour where there is colour on it (a logo, a stamp, a photo, a
+  highlighter, a signature in blue), grey for grey pictures, and black and white for plain text,
+  which makes a letter page about 20 times smaller than grey (CCITT Group 4 in the PDF, still
+  PDF/A and searchable). *Black and white* does that for every page. Pencil and light print stay
+  visible. JPEG files of black and white pages are grey. ScanSnap Home profiles with automatic
+  colour or black and white are taken over as such.
 - README and website: a short demo animation, from the Scan button on the scanner to a searchable
   PDF.
 

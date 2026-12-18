@@ -605,6 +605,62 @@ async fn grey_pages_are_converted_on_the_pc_and_saved_as_grey() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A 300 dpi A6 sheet like [`sheet`] with print and a red stamp of 20 x 15 mm.
+fn stamped_sheet() -> Vec<u8> {
+    let mut img = image::load_from_memory(&sheet(true)).unwrap().to_rgb8();
+    for y in 1100..1280 {
+        for x in 700..940 {
+            img.put_pixel(x, y, image::Rgb([200, 40, 50]));
+        }
+    }
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85)
+        .encode_image(&img)
+        .unwrap();
+    out
+}
+
+#[tokio::test]
+async fn automatic_colour_makes_each_page_colour_grey_or_black_and_white() {
+    let (core, h, dir) = setup("auto-colour", true).await;
+    let mut p = core.settings().active().cloned().unwrap();
+    p.color = onyxscan_app::profiles::ColorMode::Auto;
+    let s = core.save_profile(p).unwrap();
+    assert!(s.color, "the scanner scans colour");
+    h.pages(1);
+    h.images(vec![sheet(true), stamped_sheet()], 1240, 1748);
+    core.connect().await;
+    let r = core.scan(Trigger::Pc).await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    assert_eq!(r.pages.len(), 2);
+    // the black and white page is shown, read and saved as JPEG in grey
+    let front = core.page_jpeg(r.pages[0].id).unwrap();
+    assert_eq!(onyxscan_doc::page::jpeg_components(&front), Some(1));
+    let back = core.page_jpeg(r.pages[1].id).unwrap();
+    assert_eq!(onyxscan_doc::page::jpeg_components(&back), Some(3));
+    assert!(
+        core.log()
+            .lines()
+            .iter()
+            .any(|l| l.ends_with("colour: sheet 1 front BW, sheet 1 back colour")),
+        "{:?}",
+        core.log().lines()
+    );
+    let pdf = core
+        .save_pdf(&[(r.pages[0].id, 0), (r.pages[1].id, 0)], Some("Gemischt"))
+        .await
+        .unwrap();
+    let text = String::from_utf8_lossy(&std::fs::read(pdf).unwrap()).into_owned();
+    assert_eq!(
+        text.matches("/Filter /CCITTFaxDecode").count(),
+        1,
+        "{text:.600}"
+    );
+    assert_eq!(text.matches("/Filter /DCTDecode").count(), 1, "{text:.600}");
+    assert!(text.contains("/GTS_PDFA1"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn search_offers_only_ssnr_scanners_and_lists_the_others() {
     let (core, h, dir) = setup("search-dialects", false).await;

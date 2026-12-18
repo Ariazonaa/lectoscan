@@ -2523,7 +2523,7 @@ mod tests {
                 let opt = crate::page::Options {
                     dpi: 300,
                     crop,
-                    gray: false,
+                    mode: crate::tone::Mode::Color,
                     clean: false,
                 };
                 let plain = crate::page::prepare(&sticky_note(0.8, rgb, false).1, opt).unwrap();
@@ -2588,7 +2588,7 @@ mod tests {
             let opt = crate::page::Options {
                 dpi: 150,
                 crop: true,
-                gray: false,
+                mode: crate::tone::Mode::Color,
                 clean: false,
             };
             let page = crate::page::prepare(&j, opt).unwrap();

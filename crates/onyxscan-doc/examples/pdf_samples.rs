@@ -1,14 +1,16 @@
 //! Writes made-up sample PDFs for checking the writer with outside tools (veraPDF, qpdf):
 //! `cargo run -p onyxscan-doc --example pdf_samples -- <folder> [password]`
 //!
-//! Without a password: PDF/A-2b files in colour and grey, with and without text layer, turned
-//! pages and a title with umlauts. With a password: the same pages encrypted, as `locked-*.pdf`.
+//! Without a password: PDF/A-2b files in colour, grey and black and white (CCITT Group 4), with
+//! and without text layer, turned pages, a stack whose pages were each judged colour, grey or
+//! black and white, and a title with umlauts. With a password: the same pages encrypted, as
+//! `locked-*.pdf`.
 
 use std::path::Path;
 
-use onyxscan_doc::{
-    PdfDate, PdfMeta, PdfPage, Protection, TextLine, TextWord, page::gray_jpeg, write_pdf_with,
-};
+use onyxscan_doc::page::{Options, Prepared, gray_jpeg, prepare};
+use onyxscan_doc::tone::{Mode, Tone};
+use onyxscan_doc::{PdfDate, PdfMeta, PdfPage, Protection, TextLine, TextWord, write_pdf_with};
 
 /// A page-sized JPEG with a few dark bars, like lines of text on paper.
 fn jpeg(width: u32, height: u32, tint: [u8; 3]) -> Vec<u8> {
@@ -25,6 +27,36 @@ fn jpeg(width: u32, height: u32, tint: [u8; 3]) -> Vec<u8> {
         .encode_image(&img)
         .expect("jpeg");
     out
+}
+
+/// A page as the scanner sends it (white paper, dark bars like lines of text) with a coloured
+/// square (`colour`) or a grey gradient (`picture`), prepared in `mode` at 150 dpi.
+fn scanned(width: u32, height: u32, mode: Mode, colour: bool, picture: bool) -> Prepared {
+    let img = image::RgbImage::from_fn(width, height, |x, y| {
+        let line = (y / 40) % 3 == 1 && x > width / 10 && x < width * 9 / 10 && x % 37 > 4;
+        let inside = (150..450).contains(&x) && (1200..1500).contains(&y);
+        if colour && inside {
+            image::Rgb([200, 40, 50])
+        } else if picture && inside {
+            let v = 80 + (x - 150) as u8 / 3;
+            image::Rgb([v, v, v])
+        } else if line {
+            image::Rgb([30, 30, 30])
+        } else {
+            image::Rgb([247, 246, 242])
+        }
+    });
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 80)
+        .encode_image(&img)
+        .expect("jpeg");
+    let opt = Options {
+        dpi: 150,
+        crop: false,
+        mode,
+        clean: true,
+    };
+    prepare(&jpeg, opt).expect("prepare")
 }
 
 fn words(list: &[(&str, f32, f32, f32, f32)]) -> Vec<TextLine> {
@@ -51,11 +83,26 @@ fn sample_page<'a>(
 ) -> PdfPage<'a> {
     PdfPage {
         jpeg,
+        ccitt: None,
         width,
         height,
         dpi: 150,
         rotate,
         text,
+    }
+}
+
+/// A prepared page for the PDF: its JPEG, and its CCITT data when it is black and white.
+fn prepared<'a>(p: &'a Prepared, rotate: u16, text: &'a [TextLine]) -> PdfPage<'a> {
+    PdfPage {
+        ccitt: p.ccitt.as_deref(),
+        ..sample_page(
+            p.jpeg.as_deref().expect("encoded"),
+            rotate,
+            text,
+            p.width,
+            p.height,
+        )
     }
 }
 
@@ -81,6 +128,15 @@ fn main() {
         ("gjpqy", 720.0, 100.0, 230.0, 50.0),
     ]);
     let page = |jpeg, rotate, text| sample_page(jpeg, rotate, text, w, h);
+    // black and white pages and a stack decided page by page, made as a scan would be
+    let bw = scanned(w, h, Mode::BlackWhite, false, false);
+    let auto = [
+        scanned(w, h, Mode::Auto, false, false),
+        scanned(w, h, Mode::Auto, true, false),
+        scanned(w, h, Mode::Auto, false, true),
+    ];
+    let tones: Vec<Tone> = auto.iter().map(|p| p.tone).collect();
+    assert_eq!(tones, [Tone::BlackWhite, Tone::Color, Tone::Gray]);
     let none: &[TextLine] = &[];
     let samples: Vec<(&str, &str, Vec<PdfPage>)> = vec![
         ("colour", "", vec![page(&colour, 0, none)]),
@@ -103,6 +159,21 @@ fn main() {
                 page(&grey, 180, &text),
                 page(&colour, 270, &sideways),
                 page(&grey, 0, none),
+            ],
+        ),
+        ("bw", "Schwarzweiß", vec![prepared(&bw, 0, none)]),
+        (
+            "bw-text",
+            "Schwarzweiß mit Text",
+            vec![prepared(&bw, 0, &text), prepared(&bw, 90, &sideways)],
+        ),
+        (
+            "auto-mixed",
+            "Farbe, Grau und Schwarzweiß",
+            vec![
+                prepared(&auto[0], 0, &text),
+                prepared(&auto[1], 0, &text),
+                prepared(&auto[2], 180, &text),
             ],
         ),
     ];

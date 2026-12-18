@@ -10,7 +10,7 @@ use onyxscan_proto::users::{
 };
 use serde_json::Value;
 
-use crate::profiles::{ColorMode, Profile, usable_panel_icon};
+use crate::profiles::{Profile, usable_panel_icon};
 use crate::settings::Settings;
 
 /// Gives every profile a panel ID, keeping the ones it has. One profile always carries the
@@ -65,7 +65,8 @@ pub fn wanted(s: &Settings, identity_prof_id: &str) -> Vec<PanelProfile> {
                 &p.panel_id,
                 panel_name(&p.name),
                 p.dpi,
-                p.color == ColorMode::Color,
+                // the scanner scans colour for the automatic and black and white modes too
+                p.color.is_colour(),
                 p.duplex,
             )
         })
@@ -130,6 +131,7 @@ fn same(have: &Value, want: &PanelProfile, values: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profiles::ColorMode;
     use serde_json::json;
 
     const IDENT: &str = "99998888777766665555444433332222";
@@ -236,6 +238,15 @@ mod tests {
         };
         let w = wanted(&off, IDENT);
         assert_eq!(w, [PanelProfile::new(IDENT, NAME, 300, true, true)]);
+    }
+
+    #[test]
+    fn automatic_and_black_and_white_profiles_scan_colour_on_the_panel() {
+        let mut s = settings();
+        s.profiles[0].color = ColorMode::Auto;
+        s.profiles[2].color = ColorMode::BlackWhite;
+        let colours: Vec<bool> = wanted(&s, IDENT).iter().map(|p| p.color).collect();
+        assert_eq!(colours, [true, false, true]);
     }
 
     #[test]
