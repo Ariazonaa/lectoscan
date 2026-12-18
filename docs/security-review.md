@@ -365,9 +365,11 @@ Home Assistant discovery. In the service and in the desktop app, both off by def
   (every byte looked at); kept out of the log (redacted like an id).
 - **Every request needs the token**, unknown paths included (401 with `WWW-Authenticate: Bearer`);
   refused requests are logged at most once a minute, without the address.
-- **No browsers**: a request with an `Origin` header (any page's script, any cross-site POST) gets
-  403 before the token is looked at, so neither a web site nor DNS rebinding reaches the API, even
-  on 127.0.0.1. No CORS headers are sent.
+- **No browsers**: a request with an `Origin` header (any cross-site request of a page's script,
+  any cross-site POST) gets 403 before the token is looked at, and no CORS headers are sent, so a
+  web site cannot use the API even on 127.0.0.1. A page that points its own DNS name at 127.0.0.1
+  (DNS rebinding; its GET requests are same-origin and carry no `Origin`) still lacks the token:
+  the browser never adds an `Authorization: Bearer` header by itself.
 - **Listening**: 127.0.0.1 in the desktop app, always. The service listens on 127.0.0.1 unless
   `ONYXSCAN_API_BIND` says otherwise (the guide warns that the token then crosses the network in
   plain HTTP).
@@ -378,8 +380,8 @@ Home Assistant discovery. In the service and in the desktop app, both off by def
   so a client that hangs up does not cut the scan or its saving short.
 - **MQTT**: the password comes from the credential store or `secrets.json`/the environment and is
   kept out of the log; the broker address must not carry credentials. Commands are only taken from
-  `onyxscan/<id>/scan/<profile>` and only when not retained (a retained message would scan at every
-  connect). A last will makes the broker set `offline`; discovery of deleted profiles' buttons is
+  `onyxscan/<id>/scan/<profile>`, only as `PRESS` and only when not retained (a retained message
+  would scan at every connect; the empty message that clears one does not scan either). A last will makes the broker set `offline`; discovery of deleted profiles' buttons is
   removed (also stale ones left at the broker from an earlier run).
 - No `unsafe`. Tests: `crates/onyxscan-automation/tests/api.rs` (token, Origin, status, scan,
   events, refusals), `tests/mqtt_payloads.rs` (snapshots of every message), `tests/mqtt_broker.rs`

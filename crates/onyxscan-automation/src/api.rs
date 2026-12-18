@@ -288,6 +288,10 @@ impl Site {
         let Some(profile) = self.hub.find_profile(&asked.profile) else {
             return error(StatusCode::NOT_FOUND, &Refused::UnknownProfile.message());
         };
+        self.hub
+            .core()
+            .log()
+            .info("API: scan asked for by a script");
         // its own task: a client that hangs up does not cut the scan or its saving short
         let hub = self.hub.clone();
         let job =
