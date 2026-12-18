@@ -12,13 +12,57 @@ use serde::{Deserialize, Serialize};
 
 use crate::settings::Settings;
 
-/// Colour of the saved pages. The scanner always sends colour; grey is made on the PC.
+/// Colour of the saved pages. The scanner always sends colour; grey and black and white are
+/// made on the PC (see `onyxscan_doc::tone`). Black and white only reaches PDFs: JPEG files of
+/// such pages are grey.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ColorMode {
     #[default]
     Color,
     Gray,
+    /// Each page colour, grey or black and white, as it needs.
+    Auto,
+    /// Every page black and white (1 bit).
+    BlackWhite,
+}
+
+impl ColorMode {
+    /// Whether the scan values' colour switch is on for this mode: everything but grey.
+    pub fn is_colour(self) -> bool {
+        self != ColorMode::Gray
+    }
+
+    /// This mode after the scan values' colour switch was set to `colour`: off makes grey; on
+    /// keeps the automatic and the black and white mode, and makes grey colour.
+    pub fn with_colour(self, colour: bool) -> ColorMode {
+        match (self, colour) {
+            (_, false) => ColorMode::Gray,
+            (ColorMode::Gray, true) => ColorMode::Color,
+            (mode, true) => mode,
+        }
+    }
+
+    /// What the page preparation does for this mode.
+    pub fn doc_mode(self) -> onyxscan_doc::tone::Mode {
+        use onyxscan_doc::tone::Mode;
+        match self {
+            ColorMode::Color => Mode::Color,
+            ColorMode::Gray => Mode::Gray,
+            ColorMode::Auto => Mode::Auto,
+            ColorMode::BlackWhite => Mode::BlackWhite,
+        }
+    }
+
+    /// A short English name for the log.
+    pub fn log_name(self) -> &'static str {
+        match self {
+            ColorMode::Color => "colour",
+            ColorMode::Gray => "grey",
+            ColorMode::Auto => "automatic colour",
+            ColorMode::BlackWhite => "black and white",
+        }
+    }
 }
 
 /// What a scan is saved as.

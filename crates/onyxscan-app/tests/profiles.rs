@@ -356,7 +356,7 @@ fn scansnap_file() -> String {
             "cccccccccccccccccccccccccccccccc",
             "Belege",
             "Belege",
-            &[("Reso", "300")]
+            &[("Reso", "300"), ("ColMode", "3")]
         ),
     )
 }
@@ -373,15 +373,23 @@ fn scansnap_home_notes_read_in_both_languages() {
     let en = import_views(Lang::En, parse(&scansnap_file(), None)).unwrap();
     assert_eq!(de.len(), 3);
     assert_eq!(de[0].profile.name, "Briefe");
+    // automatic colour is taken over as it is, black and white (code 3) with a note
+    assert_eq!(de[0].profile.color, ColorMode::Auto);
     assert!(
-        de[0].notes.iter().any(|n| n.contains("erkennt die Farbe")),
+        !de[0].notes.iter().any(|n| n.contains("Farb")),
         "{:?}",
         de[0].notes
     );
+    assert_eq!(de[2].profile.color, ColorMode::BlackWhite);
     assert!(
-        en[0].notes.iter().any(|n| n.contains("detects the color")),
+        de[2].notes.iter().any(|n| n.contains("Als Schwarzweiß")),
         "{:?}",
-        en[0].notes
+        de[2].notes
+    );
+    assert!(
+        en[2].notes.iter().any(|n| n.contains("black and white")),
+        "{:?}",
+        en[2].notes
     );
     assert!(de[1].notes.iter().any(|n| n.contains("1200 dpi")));
     assert!(

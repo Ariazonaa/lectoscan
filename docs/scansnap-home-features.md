@@ -51,7 +51,7 @@ present in a smaller form, **no** = missing, **n/a** = does not apply (other mod
 | Feature | What it does | Source | Onyxscan today |
 | --- | --- | --- | --- |
 | Image quality | Automatic, Normal 150, Better 200, Best 300, Excellent 600 dpi (B&W doubles: 300/400/600/1200) | L-Main `DisplayName_ImageQuality_*` | partly (150/300/600, no automatic, no 200) |
-| Colour mode | Automatic, Color, Gray, B & W; "Auto: depends on the document type" | L-Sub `TextColorType*`, `TextMixedMode` | partly (colour; grey converted on the PC; no automatic, no B&W) |
+| Colour mode | Automatic, Color, Gray, B & W; "Auto: depends on the document type" | L-Sub `TextColorType*`, `TextMixedMode` | yes (always scanned in colour; grey, B&W and the automatic choice per page made on the PC; B&W only in PDFs, JPEG files get grey) |
 | Scanning side | Duplex / Simplex | L-Sub `TextScanningSide*` | yes |
 | Document size | Automatic detection, A4, A5, A6, B5, B6, Letter, Legal, postcard, business card, custom sizes (50.8–216 × 50.8–360 mm, "Automatic length") | L-Sub `TextPaperSize*`, `TextAddCustomPaper*` | partly (always full width; edges found on the PC by cropping) |
 | Feed mode | Normal scan (whole stack), Continuous scan (several batches into one file, "Finish/Continue scanning"), Manual scan (one by one), Manual scan with front/back merging | L-Sub `TextMode*`, `ButtonScanConfirm*`, L-XML `Continue` | partly ("Weiter scannen" adds a batch; no manual-feed mode) |

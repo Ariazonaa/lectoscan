@@ -20,6 +20,13 @@ release notes, which the app also shows in its update note.
   editor. If sending fails (offline, wrong token, server error), the PDF goes into the profile's
   folder and Onyxscan says why, so no scan is lost. Saving into Paperless's consume folder works
   as before.
+- **Automatic colour and black and white**: two new colour modes for profiles. *Automatic* looks
+  at each page after cleaning: colour where there is colour on it (a logo, a stamp, a photo, a
+  highlighter, a signature in blue), grey for grey pictures, and black and white for plain text,
+  which makes a letter page about 20 times smaller than grey (CCITT Group 4 in the PDF, still
+  PDF/A and searchable). *Black and white* does that for every page. Pencil and light print stay
+  visible. JPEG files of black and white pages are grey. ScanSnap Home profiles with automatic
+  colour or black and white are taken over as such.
 - README and website: a short demo animation, from the Scan button on the scanner to a searchable
   PDF.
 

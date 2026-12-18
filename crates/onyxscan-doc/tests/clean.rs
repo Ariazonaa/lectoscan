@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use image::{Rgb, RgbImage};
 use onyxscan_doc::page::{Options, decode, prepare};
+use onyxscan_doc::tone::Mode;
 
 /// The text drawing of the test page generator (bundled Go fonts), shared rather than copied.
 #[allow(dead_code)]
@@ -198,10 +199,10 @@ fn paper_level(img: &RgbImage) -> f32 {
 #[test]
 fn a_cleaned_letter_reads_as_well_and_gets_smaller() {
     let scan = jpeg(&scanned_letter(42.0), 80);
-    let opt = |gray, clean| Options {
+    let opt = |gray: bool, clean| Options {
         dpi: DPI,
         crop: false,
-        gray,
+        mode: if gray { Mode::Gray } else { Mode::Color },
         clean,
     };
     let mut sizes = Vec::new();

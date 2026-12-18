@@ -3,6 +3,7 @@
 //! large it gets as grey JPEG, with and without cutting or cleaning the background.
 
 use onyxscan_doc::page::{Options, decode, prepare};
+use onyxscan_doc::tone::Mode;
 
 fn main() {
     let mut crop = false;
@@ -26,7 +27,7 @@ fn main() {
             Options {
                 dpi,
                 crop,
-                gray: false,
+                mode: Mode::Color,
                 clean,
             },
         );
@@ -51,7 +52,7 @@ fn main() {
             Options {
                 dpi,
                 crop,
-                gray: true,
+                mode: Mode::Gray,
                 clean,
             },
         )

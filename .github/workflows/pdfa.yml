@@ -1,6 +1,7 @@
-# Checks the PDF writer with outside tools: sample PDFs (colour and grey, with and without text
-# layer, turned pages) must pass veraPDF as PDF/A-2b, and the same pages with a password must open
-# in qpdf with the password only and keep their text. Any violation fails the job.
+# Checks the PDF writer with outside tools: sample PDFs (colour, grey and black and white, with and
+# without text layer, turned pages, a stack decided page by page) must pass veraPDF as PDF/A-2b,
+# and the same pages with a password must open in qpdf with the password only and keep their text
+# and their CCITT images. Any violation fails the job.
 name: PDF check
 
 on:
@@ -52,3 +53,7 @@ jobs:
           # the text layer is still there after decrypting
           pdftotext locked/locked-colour-text-open.pdf - | grep -q "Rechnung"
           pdftotext locked/locked-rotated-mixed-open.pdf - | grep -q "Straße"
+          pdftotext locked/locked-bw-text-open.pdf - | grep -q "Straße"
+          # black and white pages are CCITT Group 4, also after decrypting
+          pdfimages -list locked/locked-bw-open.pdf | grep -q " ccitt "
+          test "$(pdfimages -list samples/auto-mixed.pdf | grep -c ' ccitt ')" -eq 1

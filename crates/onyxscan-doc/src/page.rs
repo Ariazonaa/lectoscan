@@ -1,11 +1,15 @@
 //! Getting a scanned page ready: cut to the paper, tell whether it is blank, clean its
-//! background, turn it grey.
+//! background, turn it grey or black and white.
 //!
 //! The iX1600 always sends colour (asking it for grey still gave colour), so grey pages are made
 //! here: the colour JPEG becomes an 8-bit greyscale JPEG with one component. The page is decoded
-//! once and encoded at most once, also when it is cut, cleaned and turned grey.
+//! once and encoded at most once, also when it is cut, cleaned and turned grey. A black and
+//! white page (see [`crate::tone`]) gets its 1-bit image as CCITT Group 4 for the PDF, and a grey
+//! JPEG for everything else (the window, text recognition, JPEG files).
 
 use image::{GrayImage, RgbImage};
+
+use crate::tone::{Mode, Tone};
 
 /// JPEG quality for grey pages. The iX1600's colour JPEGs use a brightness table close to
 /// quality 75; 80 keeps the text at least as sharp. Measured on 300 dpi scans: a grey A4 page is
@@ -31,8 +35,8 @@ pub struct Options {
     pub dpi: u16,
     /// Cut to the paper and straighten (see [`crate::crop`]).
     pub crop: bool,
-    /// Make it greyscale.
-    pub gray: bool,
+    /// Colour, grey, black and white, or decided per page.
+    pub mode: Mode,
     /// Whiten the paper and take away shine-through and shading (see [`crate::clean`]).
     pub clean: bool,
 }
@@ -48,6 +52,11 @@ pub struct Prepared {
     pub height: u32,
     /// Nothing on the page but paper (see [`crate::blank`]).
     pub blank: bool,
+    /// What the page became (with [`Mode::Auto`] decided for this page).
+    pub tone: Tone,
+    /// A black and white page as CCITT Group 4 data (see [`crate::tone::ccitt_g4`]), the same
+    /// size as the JPEG; `None` for colour and grey pages.
+    pub ccitt: Option<Vec<u8>>,
 }
 
 /// Decodes a JPEG (colour or grey) to RGB.
@@ -64,9 +73,14 @@ pub fn to_gray(img: &RgbImage) -> GrayImage {
 
 /// An 8-bit greyscale JPEG (one component) of `img`.
 pub fn encode_gray(img: &RgbImage) -> Result<Vec<u8>, PageError> {
+    encode_luma(&to_gray(img))
+}
+
+/// An 8-bit greyscale JPEG of a grey image.
+fn encode_luma(img: &GrayImage) -> Result<Vec<u8>, PageError> {
     let mut out = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, GRAY_QUALITY)
-        .encode_image(&to_gray(img))
+        .encode_image(img)
         .map_err(|e| PageError::Encode(e.to_string()))?;
     Ok(out)
 }
@@ -106,7 +120,8 @@ pub fn gray_jpeg(jpeg: &[u8]) -> Result<Vec<u8>, PageError> {
 }
 
 /// Cuts (with `crop`), checks for a blank page, cleans the background (with `clean`; blank
-/// pages are judged on the page as scanned) and converts (with `gray`).
+/// pages are judged on the page as scanned) and converts as `mode` says (the automatic mode
+/// judges the cut and cleaned page).
 pub fn prepare(jpeg: &[u8], opt: Options) -> Result<Prepared, PageError> {
     let mut img = decode(jpeg)?;
     let mut changed = false;
@@ -120,8 +135,16 @@ pub fn prepare(jpeg: &[u8], opt: Options) -> Result<Prepared, PageError> {
     if opt.clean && crate::clean::clean(&mut img, opt.dpi) {
         changed = true;
     }
-    let jpeg = if opt.gray {
-        Some(encode_gray(&img)?)
+    let tone = opt.mode.tone(&img, opt.dpi);
+    let mut ccitt = None;
+    let jpeg = if tone != Tone::Color {
+        let gray = to_gray(&img);
+        if tone == Tone::BlackWhite {
+            ccitt = Some(crate::tone::ccitt_g4(&crate::tone::binarize(
+                &gray, opt.dpi,
+            )));
+        }
+        Some(encode_luma(&gray)?)
     } else if changed {
         let mut out = Vec::new();
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, crate::crop::QUALITY)
@@ -136,6 +159,8 @@ pub fn prepare(jpeg: &[u8], opt: Options) -> Result<Prepared, PageError> {
         width: img.width(),
         height: img.height(),
         blank,
+        tone,
+        ccitt,
     })
 }
 
@@ -274,15 +299,22 @@ mod tests {
         let opt = Options {
             dpi: 150,
             crop: false,
-            gray: false,
+            mode: Mode::Color,
             clean: false,
         };
         let p = prepare(&c, opt).unwrap();
         assert_eq!(
-            (p.jpeg, p.width, p.height, p.blank),
-            (None, 400, 300, false)
+            (p.jpeg, p.width, p.height, p.blank, p.tone, p.ccitt),
+            (None, 400, 300, false, Tone::Color, None)
         );
-        let p = prepare(&c, Options { gray: true, ..opt }).unwrap();
+        let p = prepare(
+            &c,
+            Options {
+                mode: Mode::Gray,
+                ..opt
+            },
+        )
+        .unwrap();
         assert_eq!(jpeg_components(p.jpeg.as_deref().unwrap()), Some(1));
         assert_eq!((p.width, p.height), (400, 300));
     }
@@ -300,7 +332,7 @@ mod tests {
         let opt = Options {
             dpi: 150,
             crop: false,
-            gray: false,
+            mode: Mode::Color,
             clean: true,
         };
         let p = prepare(&jpeg(&img), opt).unwrap();
@@ -320,7 +352,7 @@ mod tests {
             Options {
                 dpi: 150,
                 crop: true,
-                gray: true,
+                mode: Mode::Gray,
                 clean: false,
             },
         )
@@ -351,7 +383,7 @@ mod tests {
             Options {
                 dpi: 150,
                 crop: true,
-                gray: true,
+                mode: Mode::Gray,
                 clean: false,
             },
         )

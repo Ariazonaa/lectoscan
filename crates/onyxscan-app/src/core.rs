@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use onyxscan_doc::fields::{DocType, Fields};
+use onyxscan_doc::tone::Tone;
 use onyxscan_doc::{PdfDate, PdfMeta, PdfPage, Protection, TextLine, write_pdf_with};
 use onyxscan_net::{
     Endpoint, Error, Identity, Inquiry, Page, PanelProfile, ScanSettings, Session, Trigger,
@@ -191,14 +192,21 @@ pub struct PairOutcome {
 
 #[derive(Clone)]
 struct StoredPage {
-    /// Shared, so saving can work on the pages without holding the lock.
+    /// Shared, so saving can work on the pages without holding the lock. A black and white page
+    /// has a grey JPEG (shown, read, saved as JPEG file)…
     jpeg: Arc<[u8]>,
+    /// …and its black and white image as CCITT Group 4 for the PDF.
+    ccitt: Option<Arc<[u8]>>,
     width: u32,
     height: u32,
     dpi: u16,
     /// What the first page of its scan says about the document, for the file name.
     doc: Option<Arc<Fields>>,
 }
+
+/// A prepared page for [`Core::store`]: the page, its turn, whether it is blank, what it says
+/// about the document and its black and white image.
+type StoredScan = (Page, u16, bool, Option<Fields>, Option<Vec<u8>>);
 
 /// Resets the scan flag when a scan ends, also when its future is dropped.
 struct ScanFlag<'a>(&'a AtomicBool);
@@ -1203,7 +1211,7 @@ impl Core {
             },
             profile_place(&s),
             s.dpi,
-            if s.color { "colour" } else { "grey" },
+            s.color_mode().log_name(),
             if s.duplex { "both sides" } else { "front only" },
         ));
         // the scanner sends colour either way; grey is made in `prepare`
@@ -1219,7 +1227,7 @@ impl Core {
         let prep = Prep {
             dpi: settings.dpi,
             crop: s.crop,
-            gray: settings.needs_gray_conversion(),
+            mode: s.color_mode().doc_mode(),
             clean: s.active().is_none_or(Profile::cleans_background),
             orient: s.auto_rotate,
             // any profile may save these pages (the main window can switch)
@@ -1283,11 +1291,14 @@ impl Core {
                 scanned.elapsed().as_secs_f64()
             ));
         }
+        if prep.mode == onyxscan_doc::tone::Mode::Auto && !prepared.is_empty() {
+            self.log.info(tone_summary(&prepared));
+        }
         let turns = final_turns(&prepared);
         let pages = prepared
             .into_iter()
             .zip(turns)
-            .map(|(p, turn)| (p.page, turn, p.blank, p.fields))
+            .map(|(p, turn)| (p.page, turn, p.blank, p.fields, p.ccitt))
             .collect();
         let pages = self.store(pages, settings.dpi);
         if !(pages.is_empty() && error.is_some()) {
@@ -1301,11 +1312,11 @@ impl Core {
         }
     }
 
-    fn store(&self, pages: Vec<(Page, u16, bool, Option<Fields>)>, dpi: u16) -> Vec<PageInfo> {
+    fn store(&self, pages: Vec<StoredScan>, dpi: u16) -> Vec<PageInfo> {
         let mut map = self.pages.lock().unwrap_or_else(|p| p.into_inner());
         pages
             .into_iter()
-            .map(|(p, rotate, blank, fields)| {
+            .map(|(p, rotate, blank, fields, ccitt)| {
                 let id = self.next_id.fetch_add(1, Ordering::SeqCst);
                 let info = PageInfo {
                     id,
@@ -1323,6 +1334,7 @@ impl Core {
                     id,
                     StoredPage {
                         jpeg: p.jpeg.into(),
+                        ccitt: ccitt.map(Into::into),
                         width: p.width,
                         height: p.height,
                         dpi,
@@ -2132,10 +2144,7 @@ impl Core {
                 // the password, the token and Paperless-ngx's address never appear anywhere
                 i + 1,
                 p.dpi,
-                match p.color {
-                    crate::profiles::ColorMode::Color => "colour",
-                    crate::profiles::ColorMode::Gray => "grey",
-                },
+                p.color.log_name(),
                 if p.duplex { "both sides" } else { "front only" },
                 match (p.format, p.pdf_protection) {
                     (Format::Pdf, PdfProtection::Archive) => "PDF/A",
@@ -2277,9 +2286,8 @@ pub fn note_text(lang: Lang, note: &Note) -> String {
     use crate::i18n::{text, text_f};
     match note {
         Note::MissingName => text(lang, "import.note.missing_name"),
-        Note::AutoColorAsColor => text(lang, "import.note.auto_color_as_color"),
         Note::GrayUnverified => text(lang, "import.note.gray_unverified"),
-        Note::BlackWhiteAsGray => text(lang, "import.note.black_white_as_gray"),
+        Note::BlackWhiteUnverified => text(lang, "import.note.black_white_unverified"),
         Note::UnknownColorMode { code } => {
             text_f(lang, "import.note.unknown_color_mode", &[("code", code)])
         }
@@ -2380,6 +2388,7 @@ fn build_pdf(
         .zip(&texts)
         .map(|((p, rotate), text)| PdfPage {
             jpeg: &p.jpeg,
+            ccitt: p.ccitt.as_deref(),
             width: p.width,
             height: p.height,
             dpi: p.dpi,
@@ -2447,8 +2456,8 @@ struct Prep {
     dpi: u16,
     /// Cut to the paper and straighten.
     crop: bool,
-    /// Convert to grey (the scanner always sends colour).
-    gray: bool,
+    /// Colour, grey, black and white or decided per page (the scanner always sends colour).
+    mode: onyxscan_doc::tone::Mode,
     /// Whiten the paper, remove shine-through and shading.
     clean: bool,
     /// Find the turn that makes the page readable.
@@ -2481,12 +2490,17 @@ fn prep_threads(cores: usize, dpi: u16) -> usize {
     (cores / CORES_PER_PAGE).clamp(1, most)
 }
 
-/// A page after [`prepare`]: cut, maybe grey, and what was found out about it.
+/// A page after [`prepare`]: cut, maybe grey or black and white, and what was found out about
+/// it.
 #[derive(Debug)]
 struct Prepared {
     page: Page,
     /// Nothing on it but paper.
     blank: bool,
+    /// Colour, grey or black and white.
+    tone: Tone,
+    /// The black and white image (CCITT Group 4) of a black and white page.
+    ccitt: Option<Vec<u8>>,
     /// The turn its text asks for; `None` when that cannot be told (or was not looked for).
     turn: Option<u16>,
     /// What the first page of a scan says about the document (see `onyxscan_doc::fields`).
@@ -2506,20 +2520,21 @@ fn prepare(mut p: Page, opt: Prep, first: bool) -> Prepared {
         onyxscan_doc::page::Options {
             dpi: opt.dpi,
             crop: opt.crop,
-            gray: opt.gray,
+            mode: opt.mode,
             clean: opt.clean,
         },
     );
-    let blank = match done {
+    let (blank, tone, ccitt) = match done {
         Ok(d) => {
             if let Some(jpeg) = d.jpeg {
                 p.jpeg = jpeg;
                 p.width = d.width;
                 p.height = d.height;
             }
-            d.blank
+            (d.blank, d.tone, d.ccitt)
         }
-        Err(_) => false,
+        // stays as scanned: in colour
+        Err(_) => (false, Tone::Color, None),
     };
     // a blank page has nothing to read
     let reading = if opt.orient && !blank {
@@ -2550,6 +2565,8 @@ fn prepare(mut p: Page, opt: Prep, first: bool) -> Prepared {
     Prepared {
         page: p,
         blank,
+        tone,
+        ccitt,
         turn: reading.turn,
         fields,
         text_read,
@@ -2585,6 +2602,8 @@ fn prepare_all(
                             Prepared {
                                 page: kept,
                                 blank: false,
+                                tone: Tone::Color,
+                                ccitt: None,
                                 turn: None,
                                 fields: None,
                                 text_read: None,
@@ -2759,6 +2778,22 @@ pub fn connection_message(c: &Connection) -> String {
     }
 }
 
+/// The log line of an automatic colour scan: what each page became, by sheet and side (as the
+/// turned pages in [`scan_summary`]), never its content.
+fn tone_summary(pages: &[Prepared]) -> String {
+    let list: Vec<String> = pages
+        .iter()
+        .map(|p| {
+            let side = match p.page.side {
+                Side::Front => "front",
+                Side::Back => "back",
+            };
+            format!("sheet {} {side} {}", p.page.sheet, p.tone.name())
+        })
+        .collect();
+    format!("colour: {}", list.join(", "))
+}
+
 /// The log line after a scan: pages, blank ones, and every page turned upright (by sheet and side,
 /// so it can be matched with the paper).
 fn scan_summary(pages: &[PageInfo]) -> String {
@@ -2806,6 +2841,8 @@ mod tests {
                 height: 10,
             },
             blank,
+            tone: Tone::Color,
+            ccitt: None,
             turn,
             fields: None,
             text_read: None,
@@ -2900,6 +2937,21 @@ mod tests {
             "scan finished: 2 pages, 1 of them blank"
         );
         assert_eq!(scan_summary(&[]), "scan finished: 0 pages, 0 of them blank");
+    }
+
+    #[test]
+    fn the_colour_line_names_each_page_by_sheet_and_side() {
+        let mut pages = [
+            side(1, Side::Front, false, None),
+            side(1, Side::Back, true, None),
+            side(2, Side::Front, false, None),
+        ];
+        pages[1].tone = Tone::BlackWhite;
+        pages[2].tone = Tone::Gray;
+        assert_eq!(
+            tone_summary(&pages),
+            "colour: sheet 1 front colour, sheet 1 back BW, sheet 2 front grey"
+        );
     }
 
     #[test]
