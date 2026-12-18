@@ -391,6 +391,22 @@ impl Level {
             Level::Error => "ERROR",
         }
     }
+
+    /// The sd-daemon(3) priority prefix the systemd journal reads from a service's output.
+    fn journal_prefix(self) -> &'static str {
+        match self {
+            Level::Info => "<6>",
+            Level::Warn => "<4>",
+            Level::Error => "<3>",
+        }
+    }
+}
+
+/// Where a mirrored log writes its lines as well (see [`Log::mirror`]).
+struct Mirror {
+    sink: Box<dyn std::io::Write + Send>,
+    /// Each line starts with its journal priority.
+    journal: bool,
 }
 
 struct Inner {
@@ -399,6 +415,7 @@ struct Inner {
     /// Folder of `onyxscan.log`; `None` keeps the log in memory only.
     dir: Option<PathBuf>,
     limit: u64,
+    mirror: Option<Mirror>,
 }
 
 /// The app's log: redacted lines in memory and in `logs/onyxscan.log`. Share it as `Arc<Log>`.
@@ -432,8 +449,18 @@ impl Log {
                 lines: VecDeque::new(),
                 dir,
                 limit,
+                mirror: None,
             }),
         }
+    }
+
+    /// Writes every line from now on to `sink` as well, redacted like the file (the headless
+    /// service passes its standard output, which systemd's journal or `docker logs` collect).
+    /// With `journal` each line starts with its sd-daemon(3) priority (`<6>` info, `<4>` warning,
+    /// `<3>` error), which the journal turns into the entry's level. A failed write only loses the
+    /// mirrored copy.
+    pub fn mirror(&self, sink: Box<dyn std::io::Write + Send>, journal: bool) {
+        self.lock().mirror = Some(Mirror { sink, journal });
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -489,6 +516,16 @@ impl Log {
             inner.lines.pop_front();
         }
         inner.lines.push_back(line.clone());
+        if let Some(m) = inner.mirror.as_mut() {
+            let prefix = if m.journal {
+                level.journal_prefix()
+            } else {
+                ""
+            };
+            let text = format!("{prefix}{line}\n");
+            let _ = std::io::Write::write_all(&mut m.sink, text.as_bytes())
+                .and_then(|()| std::io::Write::flush(&mut m.sink));
+        }
         if let Some(dir) = inner.dir.clone() {
             // the log must never stop the app: a failure only loses the file copy
             let _ = append(&dir, &line, inner.limit);

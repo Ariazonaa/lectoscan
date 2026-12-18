@@ -1,0 +1,61 @@
+# Onyxscan as a service without a window (Raspberry Pi, NAS, home server): the scanner's Scan
+# button scans with the profile chosen on its panel and every scan is saved right away.
+#
+# Install (as root; see "Headless" in the guide for the whole setup):
+#   useradd --system --home-dir /var/lib/onyxscan --shell /usr/sbin/nologin onyxscan
+#   install -m 755 onyxscan-service /usr/local/bin/
+#   install -m 644 onyxscan.service /etc/systemd/system/
+#   systemctl daemon-reload
+#   install -d -o onyxscan -g onyxscan -m 700 /var/lib/onyxscan
+# Then, as the service user, take the settings and pair:
+#   sudo -u onyxscan onyxscan-service --config /var/lib/onyxscan import backup.json --folder /srv/scans
+#   sudo -u onyxscan onyxscan-service --config /var/lib/onyxscan pair
+#   systemctl enable --now onyxscan
+# Log: journalctl -u onyxscan -f
+
+[Unit]
+Description=Onyxscan scanner service (ScanSnap iX1600, without a window)
+Documentation=https://ariazonaa.github.io/onyxscan/guide.html#headless
+Wants=network-online.target
+# a scan folder on a network share should be mounted before the first scan
+After=network-online.target remote-fs.target
+
+[Service]
+Type=exec
+User=onyxscan
+Group=onyxscan
+# settings.json, identity.json, secrets.json (mode 600), the log and the scanner's address; the
+# service writes here
+StateDirectory=onyxscan
+StateDirectoryMode=0700
+ExecStart=/usr/local/bin/onyxscan-service --config /var/lib/onyxscan run
+# A lost connection or a sleeping scanner is handled inside; a restart is only for a crash.
+Restart=on-failure
+RestartSec=10
+# exit code 2: the configuration is wrong; restarting would not help (see the journal)
+RestartPreventExitStatus=2
+# a stop lets a running scan finish and save first
+TimeoutStopSec=120
+# Paperless-ngx tokens and PDF passwords can also come from here instead of secrets.json:
+#EnvironmentFile=/etc/onyxscan/env
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+# the scanner and Paperless-ngx over IPv4/IPv6; netlink to find this machine's network adapter
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

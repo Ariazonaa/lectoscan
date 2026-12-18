@@ -49,6 +49,7 @@
         <li><a href="#profiles">Profiles</a></li>
         <li><a href="#paperless">Paperless-ngx</a></li>
         <li><a href="#updates">Updates</a></li>
+        <li><a href="#headless">Without a PC: Raspberry Pi, NAS, Docker</a></li>
       </ol>
     </nav>
 
@@ -168,6 +169,84 @@
       when you click. Updates are signed; Onyxscan refuses one whose signature does not match. Your settings
       stay, and before each update Onyxscan copies them to a <code>backups</code> folder, so you can go back
       to an older version from the releases page at any time.</p>
+
+    <h2 id="headless">7. Without a PC: Raspberry Pi, NAS, Docker</h2>
+    <p><code>onyxscan-service</code> is Onyxscan without a window, for a machine that is always on (a
+      Raspberry Pi, a NAS, a home server; Linux on x86_64 or ARM64). Press Scan on the scanner and the
+      pages are prepared as in the app and saved right away with the profile chosen on the panel: into
+      the profile's folder (a mounted network share works) or to Paperless-ngx. There is no small window
+      and nothing to confirm. The service connects again on its own after a dropped connection or while
+      the scanner sleeps, and a scan that cannot be saved where its profile says goes into the folder
+      <code>unsaved</code> next to the settings, so it is never lost.</p>
+    <ol>
+      <li><strong>Settings:</strong> in the desktop app, <em>Back up</em> in the settings writes a file
+        with your profiles. Copy it over and take it:
+        <pre><code>onyxscan-service --config /var/lib/onyxscan import backup.json --folder /srv/scans</code></pre>
+        <code>--folder</code> puts every profile's scans into a folder of this machine (the desktop's
+        folders are paths of another computer); edit <code>settings.json</code> afterwards for different
+        folders. Without the desktop app, write <code>settings.json</code> yourself:
+        <code>{"folder": "/srv/scans", "language": "de"}</code> gives the four standard profiles.</li>
+      <li><strong>Secrets:</strong> a profile that sends to Paperless-ngx needs its API token, one that
+        saves PDFs with a password needs the password. They never go into <code>settings.json</code>:
+        write them into <code>secrets.json</code> next to it and make it readable for its owner only
+        (<code>chmod 600 secrets.json</code>; the service refuses the file otherwise), or set
+        <code>ONYXSCAN_PAPERLESS_TOKEN</code> and <code>ONYXSCAN_PDF_PASSWORD</code> in the environment.
+        A profile's own entry wins over the environment, which wins over the value for all profiles:
+        <pre><code>{
+  "paperless_token": "token for every profile that sends to Paperless-ngx",
+  "pdf_password": "password for every profile with a PDF password",
+  "profiles": { "Invoices": { "paperless_token": "only this profile's token" } }
+}</code></pre>
+        The service keeps them in memory only and never writes them into its log.</li>
+      <li><strong>Pair:</strong> <code>onyxscan-service --config /var/lib/onyxscan pair</code>, then choose
+        <strong>Onyxscan</strong> on the touch panel and run <code>pair</code> once more to put your profiles
+        on the panel. To keep the desktop app's place on the panel instead, import with
+        <code>--with-identity</code>; then use only one of the two with the scanner.</li>
+      <li><strong>Check:</strong> <code>onyxscan-service --config /var/lib/onyxscan check</code> lists the
+        profiles and says what is missing, without talking to the scanner.</li>
+    </ol>
+    <h3 id="headless-systemd">As a systemd service</h3>
+    <p>Get <code>onyxscan-service</code> for your machine from the
+      <a href="https://github.com/Ariazonaa/onyxscan/releases">releases page</a> and the unit file
+      <a href="https://github.com/Ariazonaa/onyxscan/blob/main/packaging/linux/onyxscan.service"><code>packaging/linux/onyxscan.service</code></a>.
+      It runs the service as its own user <code>onyxscan</code> with <code>/var/lib/onyxscan</code> as its
+      folder:</p>
+    <pre><code>sudo useradd --system --home-dir /var/lib/onyxscan --shell /usr/sbin/nologin onyxscan
+sudo install -m 755 onyxscan-service /usr/local/bin/
+sudo install -m 644 onyxscan.service /etc/systemd/system/
+sudo install -d -o onyxscan -g onyxscan -m 700 /var/lib/onyxscan
+sudo -u onyxscan onyxscan-service --config /var/lib/onyxscan import backup.json --folder /srv/scans
+sudo -u onyxscan onyxscan-service --config /var/lib/onyxscan pair
+sudo systemctl daemon-reload
+sudo systemctl enable --now onyxscan
+journalctl -u onyxscan -f</code></pre>
+    <p>The user <code>onyxscan</code> must be allowed to write into the scan folders. For text recognition
+      install Tesseract (<code>sudo apt install tesseract-ocr tesseract-ocr-deu tesseract-ocr-eng</code>).
+      If the configuration is wrong, the service stops with exit code 2 and the journal says what to fix;
+      systemd does not restart it then.</p>
+    <h3 id="headless-docker">In Docker</h3>
+    <p>Build the image from the source code
+      (<a href="https://github.com/Ariazonaa/onyxscan/blob/main/packaging/docker/Dockerfile"><code>packaging/docker/Dockerfile</code></a>;
+      it holds Tesseract for German and English and runs as a non-root user with uid 10001):</p>
+    <pre><code>docker build -f packaging/docker/Dockerfile -t onyxscan-service .</code></pre>
+    <p>The container needs the host's network: the scanner is found by a UDP broadcast, and Onyxscan tells
+      the scanner this machine's address, which in a bridge network would be the container's own. Give the
+      service time to finish a running scan when it stops. With Docker Compose:</p>
+    <pre><code>services:
+  onyxscan:
+    image: onyxscan-service
+    network_mode: host
+    restart: unless-stopped
+    stop_grace_period: 2m
+    volumes:
+      - /srv/onyxscan:/config   # settings.json, secrets.json, identity.json, log
+      - /srv/scans:/scans       # the profiles' folder: "folder": "/scans"
+    # environment:
+    #   ONYXSCAN_IP: 192.0.2.41   # only if the search does not find the scanner</code></pre>
+    <p>Both folders must belong to uid 10001 (<code>sudo chown -R 10001:10001 /srv/onyxscan /srv/scans</code>).
+      Set up and pair with the same image:
+      <code>docker compose run --rm onyxscan import /config/backup.json --folder /scans</code>, then
+      <code>docker compose run --rm onyxscan pair</code>.</p>
   </div>
 </main>
 

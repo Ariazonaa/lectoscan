@@ -1,0 +1,10 @@
+# What a container build (packaging/docker/Dockerfile) never needs, and private captures
+target/
+target-*/
+captures/
+dist/
+_site/
+apps/onyxscan/node_modules/
+*.pcapng
+*.etl
+.git
