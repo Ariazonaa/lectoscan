@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/onyxscan-proto", "crates/onyxscan-net", "crates/onyxscan-doc", "crates/onyxscan-app", "apps/onyxscan/src-tauri", "tools/onyxscan-cli", "tools/onyxscan-service"]
+members = ["crates/onyxscan-proto", "crates/onyxscan-net", "crates/onyxscan-doc", "crates/onyxscan-app", "crates/onyxscan-escl", "apps/onyxscan/src-tauri", "tools/onyxscan-cli", "tools/onyxscan-service"]
 
 [workspace.package]
 version = "0.1.1"

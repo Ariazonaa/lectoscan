@@ -5,6 +5,8 @@
 //! - `ONYXSCAN_FAKE_BUTTON=<s>`: every this many seconds two sheets are loaded and the Scan
 //!   button is pressed.
 //! - `ONYXSCAN_FAKE_DROP=<n>`: the n-th of those scans loses the connection after its first sheet.
+//! - `ONYXSCAN_FAKE_PAPER=<n>`: after every scan the feeder is loaded with n sheets again (for
+//!   scanning from AirScan clients; 0 leaves it empty).
 //!
 //! The fake makes Onyxscan the user selected on the panel, so the profiles are written there.
 
@@ -45,6 +47,9 @@ pub async fn start(config: &Path) -> Option<Endpoint> {
     }
     if let Ok(id) = onyxscan_net::Identity::load(config.join("identity.json")) {
         h.set_selected(&id.host_id_hex());
+    }
+    if let Some(n) = number("ONYXSCAN_FAKE_PAPER") {
+        h.refill(&[u32::try_from(n).unwrap_or(u32::MAX)]);
     }
     let every = number("ONYXSCAN_FAKE_BUTTON").filter(|s| *s > 0);
     let drop_on = number("ONYXSCAN_FAKE_DROP");

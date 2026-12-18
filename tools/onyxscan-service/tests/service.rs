@@ -450,3 +450,82 @@ async fn the_program_saves_a_button_scan_and_stops_on_sigterm() {
     assert!(!out.contains("1122334455667788"), "{out}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A GET or POST to the eSCL server, as an AirScan client sends it: (status, Location, body).
+async fn escl(port: u16, method: &str, path: &str, body: &str) -> (u16, String, Vec<u8>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    s.write_all(req.as_bytes()).await.unwrap();
+    let mut raw = Vec::new();
+    s.read_to_end(&mut raw).await.unwrap();
+    let split = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let head = String::from_utf8_lossy(&raw[..split]).into_owned();
+    let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+    let location = head
+        .split("\r\n")
+        .find_map(|l| l.strip_prefix("location: "))
+        .unwrap_or_default()
+        .to_owned();
+    (status, location, raw[split + 4..].to_vec())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_airscan_job_and_the_button_take_turns() {
+    let rig = start(config("escl")).await;
+    let cfg = onyxscan_escl::Config {
+        bind: Some("127.0.0.1".parse().unwrap()),
+        port: Some(0),
+        announce: false,
+        ..onyxscan_escl::Config::default()
+    };
+    let server = onyxscan_escl::start(rig.core.clone(), &rig.dir, &cfg)
+        .await
+        .unwrap();
+    let port = server.port;
+    rig.h.pages(3);
+    rig.h.feed_delay(Duration::from_millis(300));
+    let settings = "<scan:ScanSettings xmlns:scan=\"http://schemas.hp.com/imaging/escl/2011/05/03\" \
+                    xmlns:pwg=\"http://www.pwg.org/schemas/2010/12/sm\">\
+                    <pwg:InputSource>Feeder</pwg:InputSource>\
+                    <scan:DocumentFormatExt>image/jpeg</scan:DocumentFormatExt>\
+                    </scan:ScanSettings>";
+    let (status, location, _) = escl(port, "POST", "/eSCL/ScanJobs", settings).await;
+    assert_eq!(status, 201, "{}", rig.log());
+    let job = location
+        .strip_prefix(&format!("http://127.0.0.1:{port}"))
+        .unwrap()
+        .to_owned();
+    // the button is pressed while the AirScan job scans: no second scan fights for the scanner
+    rig.h.button_after(Duration::ZERO);
+    let mut pages = 0;
+    loop {
+        let (status, _, body) = escl(port, "GET", &format!("{job}/NextDocument"), "").await;
+        if status != 200 {
+            assert_eq!(status, 404);
+            break;
+        }
+        assert!(body.starts_with(&[0xFF, 0xD8]));
+        pages += 1;
+    }
+    assert_eq!(pages, 3, "every sheet goes to the AirScan client");
+    assert!(files(&rig.dir.join("out"), "pdf").is_empty());
+    // afterwards the button scans and saves as always
+    rig.h.feed_delay(Duration::ZERO);
+    rig.h.pages(1);
+    rig.h.button_after(Duration::ZERO);
+    let pdfs = wait_for_pdfs(&rig.dir.join("out"), 1).await;
+    assert_eq!(pdfs.len(), 1, "{}", rig.log());
+    server.stop().await;
+    let (core, dir) = rig.stop().await;
+    assert_eq!(core.held_pages(), 0);
+    let log = core.log().lines().join("\n");
+    assert!(log.contains("eSCL: scan job started"), "{log}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
