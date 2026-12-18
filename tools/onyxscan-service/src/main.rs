@@ -214,7 +214,9 @@ async fn run(cli: &Cli, dir: &Path) -> u8 {
         }
     };
     let store = config::new_store();
-    let core = Arc::new(build_core(dir, scanner(cli, dir).await, store.clone()));
+    let ep = scanner(cli, dir).await;
+    let fixed = ep.is_some();
+    let core = Arc::new(build_core(dir, ep, store.clone()));
     // the same redacted lines as logs/onyxscan.log, for the journal or `docker logs`
     let journal = std::env::var_os("JOURNAL_STREAM").is_some();
     core.log().mirror(Box::new(std::io::stdout()), journal);
@@ -238,7 +240,7 @@ async fn run(cli: &Cli, dir: &Path) -> u8 {
         env!("CARGO_PKG_VERSION"),
         s.profiles.len(),
         on(s.panel_profiles),
-        if cli.ip.is_some() {
+        if fixed {
             "at a fixed address"
         } else {
             "searched on the network"
