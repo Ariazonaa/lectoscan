@@ -61,8 +61,8 @@ fn sheet(text: bool) -> Vec<u8> {
 }
 
 /// A core talking to a fake scanner whose pages are tagged: fronts with print, blank backs. Three
-/// profiles at 150 dpi without cropping, turning or text recognition (they would re-encode the
-/// pages and lose the tags): PDF both sides, JPEG both sides, PDF front side only.
+/// profiles at 150 dpi without cropping, cleaning, turning or text recognition (they would
+/// re-encode the pages and lose the tags): PDF both sides, JPEG both sides, PDF front side only.
 struct Rig {
     core: Arc<Core>,
     h: FakeHandle,
@@ -102,6 +102,7 @@ impl Rig {
                     drop_blank: true,
                     auto_rotate: false,
                     crop: false,
+                    clean_background: Some(false),
                     ..Profile::default()
                 })
                 .unwrap();

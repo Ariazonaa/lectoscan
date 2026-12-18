@@ -1019,6 +1019,7 @@ impl Core {
             dpi: settings.dpi,
             crop: s.crop,
             gray: settings.needs_gray_conversion(),
+            clean: s.active().is_none_or(Profile::cleans_background),
             orient: s.auto_rotate,
             // any profile may save these pages (the main window can switch)
             doc_text: uses_doc_parts(&s.name_pattern)
@@ -2157,6 +2158,8 @@ struct Prep {
     crop: bool,
     /// Convert to grey (the scanner always sends colour).
     gray: bool,
+    /// Whiten the paper, remove shine-through and shading.
+    clean: bool,
     /// Find the turn that makes the page readable.
     orient: bool,
     /// A file name pattern takes text from the document: the first page is read even when
@@ -2201,10 +2204,11 @@ struct Prepared {
     text_read: Option<Duration>,
 }
 
-/// Cuts a page to its paper, checks whether it is blank, converts it to grey and finds the turn
-/// that makes it readable. A page that cannot be read stays as it is: no turn, not blank. The
-/// `first` page of a scan also gives what the document says about itself: from the reading for
-/// its turn, read again (reduced in size) only when that gave no text and a pattern needs it.
+/// Cuts a page to its paper, checks whether it is blank, cleans its background, converts it to
+/// grey and finds the turn that makes it readable. A page that cannot be read stays as it is: no
+/// turn, not blank. The `first` page of a scan also gives what the document says about itself:
+/// from the reading for its turn, read again (reduced in size) only when that gave no text and a
+/// pattern needs it.
 fn prepare(mut p: Page, opt: Prep, first: bool) -> Prepared {
     let done = onyxscan_doc::page::prepare(
         &p.jpeg,
@@ -2212,6 +2216,7 @@ fn prepare(mut p: Page, opt: Prep, first: bool) -> Prepared {
             dpi: opt.dpi,
             crop: opt.crop,
             gray: opt.gray,
+            clean: opt.clean,
         },
     );
     let blank = match done {

@@ -671,6 +671,14 @@ function panelIcons() {
 }
 const DEFAULT_PANEL_ICON = 7;
 const MAX_PANEL_ICON = 30;
+const PHOTO_PANEL_ICON = 12;
+
+/** Whether a profile cleans the background: as chosen, else (as `Profile::cleans_background`)
+ * on for documents, off for JPEG files and the photo icon. */
+function cleansBackground(p) {
+  if (typeof p.clean_background === 'boolean') return p.clean_background;
+  return p.format !== 'jpeg' && p.panel_icon !== PHOTO_PANEL_ICON;
+}
 
 function openEditor(p) {
   if (!Number.isInteger(p.panel_icon)) p.panel_icon = DEFAULT_PANEL_ICON;
@@ -695,6 +703,7 @@ function openEditor(p) {
   $('peName').value = p.name;
   $('pePattern').value = p.name_pattern;
   $('peCrop').checked = p.crop;
+  $('peClean').checked = cleansBackground(p);
   $('peRotate').checked = p.auto_rotate;
   $('peBlank').checked = p.drop_blank;
   $('peOcr').checked = p.ocr;
@@ -808,6 +817,7 @@ async function saveEditor() {
     name: $('peName').value.trim(),
     name_pattern: $('pePattern').value.trim() || DEFAULT_PATTERN,
     crop: $('peCrop').checked,
+    clean_background: $('peClean').checked,
     auto_rotate: $('peRotate').checked,
     drop_blank: $('peBlank').checked,
     ocr: $('peOcr').checked,

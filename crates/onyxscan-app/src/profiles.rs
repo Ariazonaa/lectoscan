@@ -74,6 +74,10 @@ pub struct Profile {
     pub auto_rotate: bool,
     /// Cut each page to the paper and straighten it.
     pub crop: bool,
+    /// Whiten the paper and remove shine-through from the back (see `onyxscan_doc::clean`).
+    /// `None` until chosen in the profile editor: then on for documents, off for JPEG and the
+    /// photo icon (see [`Profile::cleans_background`]).
+    pub clean_background: Option<bool>,
     /// The profile's ID on the scanner's touch panel (32 hex digits), given once and kept when
     /// the profile is renamed or moved (see [`crate::panel::assign_ids`]); empty until then.
     pub panel_id: String,
@@ -119,6 +123,7 @@ impl Default for Profile {
             drop_blank: s.drop_blank,
             auto_rotate: s.auto_rotate,
             crop: s.crop,
+            clean_background: None,
             panel_id: String::new(),
             panel_icon: DEFAULT_PANEL_ICON,
         }
@@ -155,9 +160,17 @@ impl Profile {
             drop_blank: s.drop_blank,
             auto_rotate: s.auto_rotate,
             crop: s.crop,
+            clean_background: None,
             panel_id: String::new(),
             panel_icon: DEFAULT_PANEL_ICON,
         }
+    }
+
+    /// Whether pages are cleaned (see `clean_background`): as chosen, else on for documents
+    /// and off for photos (JPEG files or the photo icon), which should keep their paper tone.
+    pub fn cleans_background(&self) -> bool {
+        self.clean_background
+            .unwrap_or(self.format == Format::Pdf && self.panel_icon != PHOTO_PANEL_ICON)
     }
 }
 
@@ -284,6 +297,39 @@ mod tests {
         );
         assert!(p.crop);
         assert_eq!(p.panel_icon, 7, "no icon yet: the document icon");
+    }
+
+    #[test]
+    fn documents_are_cleaned_and_photos_not_unless_chosen() {
+        let list = defaults_from(&Settings::default(), NAMES);
+        let cleaned: Vec<bool> = list.iter().map(Profile::cleans_background).collect();
+        assert_eq!(
+            cleaned,
+            [true, true, false, true],
+            "document, grey, photo, one-sided"
+        );
+        let jpeg = Profile {
+            format: Format::Jpeg,
+            ..Profile::default()
+        };
+        assert!(!jpeg.cleans_background());
+        // a choice made in the editor wins
+        let photo_cleaned = Profile {
+            clean_background: Some(true),
+            ..list[2].clone()
+        };
+        assert!(photo_cleaned.cleans_background());
+        let letter_raw = Profile {
+            clean_background: Some(false),
+            ..list[0].clone()
+        };
+        assert!(!letter_raw.cleans_background());
+        // profiles of an older version have no choice yet; a broken value is no choice either
+        let p: Profile = serde_json::from_str(r#"{"id":"p1","name":"Brief"}"#).unwrap();
+        assert_eq!(p.clean_background, None);
+        assert!(p.cleans_background());
+        let p: Profile = serde_json::from_str(r#"{"id":"p1","clean_background":false}"#).unwrap();
+        assert_eq!(p.clean_background, Some(false));
     }
 
     #[test]

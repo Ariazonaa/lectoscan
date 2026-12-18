@@ -1,8 +1,9 @@
-//! Getting a scanned page ready: cut to the paper, tell whether it is blank, turn it grey.
+//! Getting a scanned page ready: cut to the paper, tell whether it is blank, clean its
+//! background, turn it grey.
 //!
 //! The iX1600 always sends colour (asking it for grey still gave colour), so grey pages are made
 //! here: the colour JPEG becomes an 8-bit greyscale JPEG with one component. The page is decoded
-//! once and encoded at most once, also when it is cut and turned grey.
+//! once and encoded at most once, also when it is cut, cleaned and turned grey.
 
 use image::{GrayImage, RgbImage};
 
@@ -32,6 +33,8 @@ pub struct Options {
     pub crop: bool,
     /// Make it greyscale.
     pub gray: bool,
+    /// Whiten the paper and take away shine-through and shading (see [`crate::clean`]).
+    pub clean: bool,
 }
 
 /// A prepared page.
@@ -102,7 +105,8 @@ pub fn gray_jpeg(jpeg: &[u8]) -> Result<Vec<u8>, PageError> {
     encode_gray(&decode(jpeg)?)
 }
 
-/// Cuts (with `crop`), checks for a blank page and converts (with `gray`).
+/// Cuts (with `crop`), checks for a blank page, cleans the background (with `clean`; blank
+/// pages are judged on the page as scanned) and converts (with `gray`).
 pub fn prepare(jpeg: &[u8], opt: Options) -> Result<Prepared, PageError> {
     let mut img = decode(jpeg)?;
     let mut changed = false;
@@ -113,6 +117,9 @@ pub fn prepare(jpeg: &[u8], opt: Options) -> Result<Prepared, PageError> {
         changed = true;
     }
     let blank = is_blank_page(&img, opt);
+    if opt.clean && crate::clean::clean(&mut img, opt.dpi) {
+        changed = true;
+    }
     let jpeg = if opt.gray {
         Some(encode_gray(&img)?)
     } else if changed {
@@ -268,6 +275,7 @@ mod tests {
             dpi: 150,
             crop: false,
             gray: false,
+            clean: false,
         };
         let p = prepare(&c, opt).unwrap();
         assert_eq!(
@@ -280,6 +288,31 @@ mod tests {
     }
 
     #[test]
+    fn a_cleaned_colour_page_is_encoded_again_with_white_paper() {
+        // cream paper with a line of print: the scanner's JPEG cannot stay
+        let img = RgbImage::from_fn(600, 400, |x, y| {
+            if (100..112).contains(&y) && (50..550).contains(&x) && x % 9 < 3 {
+                Rgb([30, 30, 40])
+            } else {
+                Rgb([240, 232, 210])
+            }
+        });
+        let opt = Options {
+            dpi: 150,
+            crop: false,
+            gray: false,
+            clean: true,
+        };
+        let p = prepare(&jpeg(&img), opt).unwrap();
+        let out = p.jpeg.expect("a new JPEG");
+        assert_eq!(jpeg_components(&out), Some(3));
+        let back = decode(&out).unwrap();
+        assert!(back.get_pixel(300, 300).0.iter().all(|&v| v >= 250));
+        assert!(back.get_pixel(55, 105).0[0] < 80);
+        assert!(!p.blank);
+    }
+
+    #[test]
     fn prepare_flags_a_blank_page() {
         let white = jpeg(&RgbImage::from_pixel(600, 800, Rgb([247, 247, 245])));
         let p = prepare(
@@ -288,6 +321,7 @@ mod tests {
                 dpi: 150,
                 crop: true,
                 gray: true,
+                clean: false,
             },
         )
         .unwrap();
@@ -318,6 +352,7 @@ mod tests {
                 dpi: 150,
                 crop: true,
                 gray: true,
+                clean: false,
             },
         )
         .unwrap();

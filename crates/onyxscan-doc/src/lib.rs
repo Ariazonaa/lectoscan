@@ -1,6 +1,7 @@
 //! Documents from scanned pages.
 
 pub mod blank;
+pub mod clean;
 pub mod crop;
 pub mod fields;
 pub mod ocr;

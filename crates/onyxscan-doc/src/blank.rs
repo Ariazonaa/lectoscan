@@ -649,7 +649,7 @@ fn odd(v: f32) -> usize {
 }
 
 /// Largest value within a `k` × `k` window (shrunk at the borders).
-fn max_filter(src: &[f32], w: usize, h: usize, k: usize) -> Vec<f32> {
+pub(crate) fn max_filter(src: &[f32], w: usize, h: usize, k: usize) -> Vec<f32> {
     let r = k / 2;
     let mut tmp = vec![0.0f32; w * h];
     for y in 0..h {
@@ -670,7 +670,7 @@ fn max_filter(src: &[f32], w: usize, h: usize, k: usize) -> Vec<f32> {
 }
 
 /// Mean within a `k` × `k` window (shrunk at the borders).
-fn box_mean(src: &[f32], w: usize, h: usize, k: usize) -> Vec<f32> {
+pub(crate) fn box_mean(src: &[f32], w: usize, h: usize, k: usize) -> Vec<f32> {
     let r = k / 2;
     let mut tmp = vec![0.0f32; w * h];
     let mut prefix = vec![0.0f64; w.max(h) + 1];

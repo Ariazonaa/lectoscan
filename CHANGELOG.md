@@ -10,6 +10,10 @@ release notes, which the app also shows in its update note.
   `{sender}` (such as "Musterwerke GmbH"), `{type}` (Rechnung, Kontoauszug, Bescheid …) and
   `{subject}` (the subject line). In German `{dokdatum}`, `{absender}`, `{typ}`, `{betreff}`. What
   is not found drops out of the name cleanly; your existing patterns stay as they are.
+- **White background, no shine-through**: grey or cream paper becomes white, fold shading and the
+  print of the back shining through disappear, while print, pencil notes, photos and coloured logos
+  stay as they are. Text recognition reads better, and pages get smaller (a letter about 35-45 %).
+  On by default for document profiles, off for photos and JPEG; a switch in each profile.
 - README and website: a short demo animation, from the Scan button on the scanner to a searchable
   PDF.
 

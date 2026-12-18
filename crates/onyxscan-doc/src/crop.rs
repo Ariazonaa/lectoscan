@@ -2524,6 +2524,7 @@ mod tests {
                     dpi: 300,
                     crop,
                     gray: false,
+                    clean: false,
                 };
                 let plain = crate::page::prepare(&sticky_note(0.8, rgb, false).1, opt).unwrap();
                 assert!(plain.blank, "{rgb:?} crop {crop}: {plain:?}");
@@ -2588,6 +2589,7 @@ mod tests {
                 dpi: 150,
                 crop: true,
                 gray: false,
+                clean: false,
             };
             let page = crate::page::prepare(&j, opt).unwrap();
             assert_eq!(page.blank, !print, "{print}: {page:?}");
