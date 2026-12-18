@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod automation;
 #[cfg(feature = "fake")]
 mod dev;
 mod main_window;
@@ -32,6 +33,7 @@ use onyxscan_app::i18n::{self as texts, t, tf};
 use onyxscan_app::profiles::{Destination, Format, Profile};
 use onyxscan_app::scansnap_home;
 use onyxscan_app::settings::{AfterButton, Language, Settings};
+use onyxscan_automation::{Event as AutoEvent, Source};
 use onyxscan_net::Trigger;
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
@@ -440,6 +442,13 @@ fn show_scan_start(app: &AppHandle, after: AfterButton) {
     show_quick(app);
 }
 
+/// Tells scripts and Home Assistant (see [`automation`]), when that runs.
+fn tell(app: &AppHandle, e: AutoEvent) {
+    if let Some(st) = app.try_state::<automation::AutoState>() {
+        st.hub.emit(e);
+    }
+}
+
 /// The panel's Scan button was pressed: scan, then do what the settings say.
 async fn on_button(app: &AppHandle) {
     let core = app.state::<AppState>().core.clone();
@@ -447,10 +456,41 @@ async fn on_button(app: &AppHandle) {
     show_scan_start(app, core.settings().after_button);
     let before = core.settings().profile;
     let handle = app.clone();
+    let named = core.clone();
     let result = core
-        .scan_with(Trigger::Button, move |p| set_progress(&handle, p))
+        .scan_with(Trigger::Button, move |p| {
+            set_progress(&handle, p);
+            tell(
+                &handle,
+                match p {
+                    // the profile chosen on the panel is the active one by now
+                    ScanProgress::Scanning => AutoEvent::ScanStarted {
+                        profile: named
+                            .settings()
+                            .active()
+                            .map(|p| p.name.clone())
+                            .unwrap_or_default(),
+                        source: Source::Button,
+                    },
+                    ScanProgress::Preparing { done, total } => AutoEvent::Page { done, total },
+                },
+            );
+        })
         .await;
     set_scanning(app, false);
+    let scan_profile = core.bound_profile(&result.profile).0.name;
+    if let Some(e) = result.error.clone() {
+        tell(
+            app,
+            AutoEvent::ScanFailed {
+                profile: scan_profile.clone(),
+                source: Source::Button,
+                message: e,
+            },
+        );
+    }
+    let pages = result.pages.len();
+    let mut documents = 0;
     let s = core.settings();
     if s.profile != before {
         // the scan took the profile chosen on the scanner's panel: the profile bar follows
@@ -476,6 +516,9 @@ async fn on_button(app: &AppHandle) {
                 set_saving(app, true);
                 let saved_to = core.save_parts_as(&order, None, &profile).await;
                 set_saving(app, false);
+                if let Ok(done) = &saved_to {
+                    documents = done.parts.len();
+                }
                 match saved_to {
                     Ok(done) if done.error.is_none() => {
                         let ids: Vec<u64> = result.pages.iter().map(|p| p.id).collect();
@@ -530,6 +573,15 @@ async fn on_button(app: &AppHandle) {
             show_quick(app);
         }
     }
+    tell(
+        app,
+        AutoEvent::ScanFinished {
+            profile: scan_profile,
+            source: Source::Button,
+            pages,
+            documents,
+        },
+    );
 }
 
 /// Keeps the connection up and watches the Scan button.
@@ -1388,6 +1440,10 @@ fn recent_remove(st: State<'_, AppState>, id: u64) -> Result<(), String> {
 
 /// The list of recently saved documents changed: the tray menu follows, the windows reload it.
 fn recent_changed(app: &AppHandle) {
+    // scripts and Home Assistant hear of every document saved
+    if let Some(st) = app.try_state::<automation::AutoState>() {
+        st.hub.history_changed();
+    }
     refresh_tray_recent(app);
     let _ = app.emit("history-changed", ());
 }
@@ -1688,6 +1744,7 @@ fn dev_tray_texts(app: AppHandle) -> Result<Vec<String>, String> {
 
 async fn quit(app: AppHandle) {
     let core = app.state::<AppState>().core.clone();
+    automation::stop(&app).await;
     core.shutdown().await;
     app.exit(0);
 }
@@ -1915,8 +1972,18 @@ fn main() {
                 diag::os_description()
             ));
             tray(app)?;
+            app.manage(automation::AutoState::new(core.clone(), app.handle()));
             let handle = app.handle().clone();
             core.on_history_change(move || recent_changed(&handle));
+            tauri::async_runtime::spawn(automation::follow_scans(app.handle().clone()));
+            let a = core.settings().automation;
+            if a.api || a.mqtt {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    // a token made now is not shown: the settings card offers a new one
+                    let _ = automation::apply(&handle).await;
+                });
+            }
             // The installer removes the autostart entry when it replaces an older version (also
             // on updates); the setting says what the user wants, so put the entry back.
             if core.settings().autostart {
@@ -2038,7 +2105,10 @@ fn main() {
             update_known,
             update_check,
             update_install,
-            update_seen
+            update_seen,
+            automation::automation_get,
+            automation::automation_set,
+            automation::automation_new_token
         ])
         .build(tauri::generate_context!())
         .map(|app| {

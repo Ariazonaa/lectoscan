@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 
 use onyxscan_app::core::{AppDirs, Core};
 use onyxscan_app::secrets::MemoryStore;
+use onyxscan_automation::Hub;
 use onyxscan_net::fake::{FakeHandle, FakeScanner};
-use onyxscan_service::service::{self, Options};
+use onyxscan_service::service::{self, Fallback, Options};
 use serde_json::json;
 use tokio::sync::watch;
 
@@ -68,9 +69,8 @@ async fn wait_for_pdfs(dir: &Path, n: usize) -> Vec<PathBuf> {
     }
 }
 
-fn quick(fallback: PathBuf) -> Options {
+fn quick() -> Options {
     Options {
-        fallback,
         retry: Duration::from_millis(100),
         poll: Duration::from_millis(50),
     }
@@ -78,6 +78,7 @@ fn quick(fallback: PathBuf) -> Options {
 
 struct Rig {
     core: Arc<Core>,
+    hub: Arc<Hub>,
     h: FakeHandle,
     stop: watch::Sender<bool>,
     task: tokio::task::JoinHandle<()>,
@@ -92,13 +93,21 @@ async fn start(dir: PathBuf) -> Rig {
             .with_secret_store(Arc::new(MemoryStore::default())),
     );
     let (stop, rx) = watch::channel(false);
-    let opts = quick(dir.join("unsaved"));
+    let opts = quick();
+    let hub = Hub::new(
+        core.clone(),
+        Arc::new(Fallback {
+            folder: dir.join("unsaved"),
+        }),
+    );
+    hub.follow_history();
     let task = {
-        let core = core.clone();
-        tokio::spawn(async move { service::run(&core, rx, &opts).await })
+        let hub = hub.clone();
+        tokio::spawn(async move { service::run(&hub, rx, &opts).await })
     };
     Rig {
         core,
+        hub,
         h,
         stop,
         task,
@@ -255,7 +264,15 @@ fn service() -> Command {
         .env_remove("ONYXSCAN_CONFIG")
         .env_remove("ONYXSCAN_PAPERLESS_TOKEN")
         .env_remove("ONYXSCAN_PDF_PASSWORD")
-        .env_remove("ONYXSCAN_FAKE");
+        .env_remove("ONYXSCAN_FAKE")
+        .env_remove("ONYXSCAN_API")
+        .env_remove("ONYXSCAN_API_PORT")
+        .env_remove("ONYXSCAN_API_BIND")
+        .env_remove("ONYXSCAN_API_TOKEN")
+        .env_remove("ONYXSCAN_MQTT")
+        .env_remove("ONYXSCAN_MQTT_USER")
+        .env_remove("ONYXSCAN_MQTT_PASSWORD")
+        .env_remove("ONYXSCAN_MQTT_CA");
     c
 }
 
@@ -528,4 +545,156 @@ async fn an_airscan_job_and_the_button_take_turns() {
     let log = core.log().lines().join("\n");
     assert!(log.contains("eSCL: scan job started"), "{log}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---- scripts: the API and the command line ---------------------------------------------------
+
+/// Writes the secrets file with `token` as the API token, readable by its owner only.
+fn write_token(dir: &Path, token: &str) {
+    let path = dir.join("secrets.json");
+    std::fs::write(&path, json!({ "api_token": token }).to_string()).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+}
+
+/// Runs the program with `args` off the async threads (the API answers on them).
+async fn cli(dir: &Path, port: u16, args: &[&str]) -> (Option<i32>, String, String) {
+    let dir = dir.to_path_buf();
+    let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+    tokio::task::spawn_blocking(move || {
+        output(
+            service()
+                .arg("--config")
+                .arg(&dir)
+                .arg("--api-port")
+                .arg(port.to_string())
+                .args(&args),
+        )
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn scan_and_status_on_the_command_line_ask_the_running_service() {
+    let rig = start(config("cli")).await;
+    let token = onyxscan_automation::new_token().unwrap();
+    write_token(&rig.dir, &token);
+    let api = onyxscan_automation::api::start(
+        rig.hub.clone(),
+        &onyxscan_automation::api::Config {
+            bind: "127.0.0.1".parse().unwrap(),
+            port: 0,
+            token: token.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    let port = api.addr.port();
+    // the loop has connected
+    let until = Instant::now() + Duration::from_secs(30);
+    while rig.hub.status().connection != "connected" && Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let (code, out, err) = cli(&rig.dir, port, &["status"]).await;
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert!(out.contains("Scanner: ready"), "{out}");
+    assert!(out.contains("Active profile: Document"), "{out}");
+    assert!(out.contains("Last saved: nothing yet"), "{out}");
+
+    rig.h.pages(2);
+    let (code, out, err) = cli(&rig.dir, port, &["scan", "--profile", "Gray"]).await;
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert!(out.contains("Scanned with \"Gray\": 4 pages"), "{out}");
+    let pdfs = files(&rig.dir.join("out"), "pdf");
+    assert_eq!(pdfs.len(), 1, "{out}");
+    assert!(out.contains(&pdfs[0].display().to_string()), "{out}");
+
+    let (code, out, err) = cli(&rig.dir, port, &["status", "--json"]).await;
+    assert_eq!(code, Some(0), "{out}{err}");
+    let v: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(v["last_scan"]["profile"], "Gray");
+    assert_eq!(v["last_scan"]["pages"], 4);
+
+    // an empty feeder: exit code 1 and the reason
+    rig.h.pages(0);
+    let (code, out, err) = cli(&rig.dir, port, &["scan"]).await;
+    assert_eq!(code, Some(1), "{out}{err}");
+    assert!(err.contains("Problem:"), "{err}");
+    let (code, _, err) = cli(&rig.dir, port, &["scan", "--profile", "Nope"]).await;
+    assert_eq!(code, Some(1), "{err}");
+
+    // a wrong token: exit code 2; the token never shows
+    write_token(&rig.dir, &onyxscan_automation::new_token().unwrap());
+    let (code, out, err) = cli(&rig.dir, port, &["status"]).await;
+    assert_eq!(code, Some(2), "{out}{err}");
+    assert!(err.contains("refused the API token"), "{err}");
+    assert!(!out.contains(&token) && !err.contains(&token));
+
+    // no service listening: exit code 1
+    api.stop().await;
+    let (code, _, err) = cli(&rig.dir, port, &["status"]).await;
+    assert_eq!(code, Some(1), "{err}");
+    assert!(err.contains("does not answer"), "{err}");
+    // no token at all: exit code 2
+    std::fs::remove_file(rig.dir.join("secrets.json")).unwrap();
+    let (code, _, err) = cli(&rig.dir, port, &["status"]).await;
+    assert_eq!(code, Some(2), "{err}");
+    assert!(err.contains("no API token"), "{err}");
+    let (core, dir) = rig.stop().await;
+    assert_eq!(core.held_pages(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn check_tells_the_api_and_mqtt_and_refuses_a_bad_broker_address() {
+    let dir = config("check-auto");
+    let (code, out, err) = output(
+        service()
+            .arg("--config")
+            .arg(&dir)
+            .arg("check")
+            .env("ONYXSCAN_API", "on")
+            .env("ONYXSCAN_MQTT", "mqtts://broker.example:8884")
+            .env("ONYXSCAN_MQTT_USER", "onyx"),
+    );
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert!(
+        out.contains("API: on, 127.0.0.1:8765, a token is made at the first start"),
+        "{out}"
+    );
+    assert!(
+        out.contains(
+            "MQTT: mqtts://broker.example:8884 as \"onyx\", Home Assistant discovery under \"homeassistant\""
+        ),
+        "{out}"
+    );
+    assert!(!dir.join("secrets.json").exists(), "check writes nothing");
+    let (code, out, err) = output(
+        service()
+            .arg("--config")
+            .arg(&dir)
+            .arg("check")
+            .env("ONYXSCAN_MQTT", "http://broker.example"),
+    );
+    assert_eq!(code, Some(2), "{out}{err}");
+    assert!(err.contains("unknown scheme"), "{err}");
+    assert!(out.contains("API: off"), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn airscan_and_home_assistant_see_the_same_installation() {
+    let dir = temp("uuid");
+    let a = onyxscan_escl::installation_uuid(&dir).unwrap();
+    assert_eq!(onyxscan_automation::installation_uuid(&dir).unwrap(), a);
+    let dir2 = temp("uuid2");
+    let b = onyxscan_automation::installation_uuid(&dir2).unwrap();
+    assert_eq!(onyxscan_escl::installation_uuid(&dir2).unwrap(), b);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir2);
 }

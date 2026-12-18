@@ -121,6 +121,17 @@ First update: smarter file names, cleaner pages, smaller files, and Paperless-ng
   password, so anyone on the local network can scan; connections from outside it and requests from
   web pages are refused, and `--escl off` switches it off. Port 8080 (or a free one), address and
   name can be set.
+- **Scripts and Home Assistant**: a new "Automation" card in the settings (off by default) and
+  `ONYXSCAN_API` / `ONYXSCAN_MQTT` for `onyxscan-service`. The local API on `127.0.0.1:8765`, with a
+  token shown once (*New token* replaces it), tells the status, the profiles and the recently saved
+  documents, scans and saves with a profile as the Scan button would (`POST /api/v1/scan`), and
+  streams events: scan started, pages ready, saved, failed. Requests from web pages are refused.
+  `onyxscan-service scan --profile Documents` and `onyxscan-service status` use it from a shell
+  script or a cron job. MQTT with Home Assistant discovery (TLS with `mqtts://`) shows Onyxscan as a
+  device with scanning, paper in the feeder, connected, the last saved document, an event per saved
+  or failed scan and a button per profile ("Scannen: Dokumente") that scans with it; `offline` when
+  Onyxscan stops or goes away. Only names, page counts, times and profiles go out, never a
+  document's text, and topics carry the installation's id, not the scanner's serial number.
 
 ## 0.1.0 – 2026-12-17
 

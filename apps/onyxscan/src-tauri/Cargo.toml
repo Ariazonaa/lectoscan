@@ -16,6 +16,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 onyxscan-app = { path = "../../../crates/onyxscan-app" }
+onyxscan-automation = { path = "../../../crates/onyxscan-automation" }
 onyxscan-net = { path = "../../../crates/onyxscan-net" }
 onyxscan-proto = { path = "../../../crates/onyxscan-proto" }
 tauri = { version = "2", features = ["tray-icon"] }

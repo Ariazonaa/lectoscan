@@ -14,9 +14,11 @@ use onyxscan_app::i18n;
 use onyxscan_app::profiles::{Destination, Format, Profile};
 use onyxscan_app::secrets::MemoryStore;
 use onyxscan_app::settings::Settings;
+use onyxscan_automation::{DEFAULT_API_PORT, Hub, api, mqtt};
 use onyxscan_net::Endpoint;
+use onyxscan_service::client;
 use onyxscan_service::config::{self, EnvSecrets, Report};
-use onyxscan_service::service::{self, Options};
+use onyxscan_service::service::{self, Fallback, Options};
 use tokio::sync::watch;
 
 #[cfg(feature = "fake")]
@@ -57,6 +59,36 @@ struct Cli {
     /// Let AirScan clients from outside the local network in (refused by default)
     #[arg(long, env = "ONYXSCAN_ESCL_ANY_SOURCE", global = true)]
     escl_any_source: bool,
+    /// The local API for scripts and `onyxscan-service scan` / `status` (bearer token; the token
+    /// is made at the first start and kept in the secrets file)
+    #[arg(long, env = "ONYXSCAN_API", value_enum, default_value_t = Switch::Off, global = true)]
+    api: Switch,
+    /// The API's port
+    #[arg(long, env = "ONYXSCAN_API_PORT", default_value_t = DEFAULT_API_PORT, global = true)]
+    api_port: u16,
+    /// The API's address: 127.0.0.1 is this machine only; another address lets scripts on
+    /// other machines in (with the token)
+    #[arg(
+        long,
+        env = "ONYXSCAN_API_BIND",
+        default_value = "127.0.0.1",
+        global = true
+    )]
+    api_bind: IpAddr,
+    /// Publish to this MQTT broker with Home Assistant discovery: mqtt://host:1883, or
+    /// mqtts://host:8883 with TLS (default: no MQTT)
+    #[arg(long, env = "ONYXSCAN_MQTT", global = true)]
+    mqtt: Option<String>,
+    /// The user name at the MQTT broker (the password: ONYXSCAN_MQTT_PASSWORD or
+    /// "mqtt_password" in the secrets file)
+    #[arg(long, env = "ONYXSCAN_MQTT_USER", global = true)]
+    mqtt_user: Option<String>,
+    /// A certificate authority (PEM file) for mqtts://, besides the system's
+    #[arg(long, env = "ONYXSCAN_MQTT_CA", global = true)]
+    mqtt_ca: Option<PathBuf>,
+    /// Home Assistant's discovery prefix
+    #[arg(long, env = "ONYXSCAN_MQTT_DISCOVERY_PREFIX", default_value = mqtt::DEFAULT_DISCOVERY_PREFIX, global = true)]
+    mqtt_discovery_prefix: String,
     #[arg(long, default_value_t = 53219, hide = true, global = true)]
     control_port: u16,
     #[arg(long, default_value_t = 53218, hide = true, global = true)]
@@ -95,6 +127,22 @@ enum Command {
     },
     /// Check the configuration and list the profiles (does not talk to the scanner)
     Check,
+    /// Scan with a profile through the running service (its API must be on), as if the Scan
+    /// button were pressed with that profile; prints the files saved
+    Scan {
+        /// The profile's name or id (default: the active profile)
+        #[arg(long)]
+        profile: Option<String>,
+        /// Print the answer as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show the scanner's state from the running service (its API must be on)
+    Status {
+        /// Print the answer as JSON
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 /// Exit code: the configuration is incomplete or wrong (systemd does not restart on it).
@@ -286,6 +334,86 @@ async fn start_escl(cli: &Cli, dir: &Path, core: &Arc<Core>) -> Option<onyxscan_
     }
 }
 
+/// The secrets file the service reads and writes: the one given, else `secrets.json` in `dir`.
+fn secrets_path(cli: &Cli, dir: &Path) -> PathBuf {
+    cli.secrets
+        .clone()
+        .unwrap_or_else(|| dir.join(config::SECRETS))
+}
+
+/// The API token: given in the environment or the secrets file, else made now and stored in the
+/// secrets file.
+fn api_token(cli: &Cli, dir: &Path, file: &config::SecretsFile) -> Result<String, String> {
+    if let Some(t) = config::api_token(file)? {
+        return Ok(t);
+    }
+    let token = onyxscan_automation::new_token()?;
+    let path = secrets_path(cli, dir);
+    config::store_api_token(&path, &token)?;
+    eprintln!(
+        "A new API token is stored as \"api_token\" in {}; scripts send it as \
+         \"Authorization: Bearer <token>\".",
+        path.display()
+    );
+    Ok(token)
+}
+
+/// The MQTT setup, when a broker is given.
+fn mqtt_config(
+    cli: &Cli,
+    dir: &Path,
+    file: &config::SecretsFile,
+) -> Result<Option<mqtt::Config>, String> {
+    let Some(url) = cli.mqtt.as_deref().filter(|u| !u.trim().is_empty()) else {
+        return Ok(None);
+    };
+    mqtt::parse_url(url).map_err(|e| format!("MQTT broker: {e}"))?;
+    if let Some(ca) = &cli.mqtt_ca
+        && !ca.is_file()
+    {
+        return Err(format!(
+            "MQTT: the certificate file {} is not there",
+            ca.display()
+        ));
+    }
+    Ok(Some(mqtt::Config {
+        url: url.to_owned(),
+        user: cli.mqtt_user.clone().filter(|u| !u.is_empty()),
+        password: config::mqtt_password(file),
+        ca: cli.mqtt_ca.clone(),
+        discovery_prefix: cli.mqtt_discovery_prefix.clone(),
+        uuid: onyxscan_automation::installation_uuid(dir)?,
+    }))
+}
+
+/// Starts the API when it is on. A failure is only logged: the Scan button works without it.
+async fn start_api(cli: &Cli, hub: &Arc<Hub>, token: Option<String>) -> Option<api::Running> {
+    let token = token?;
+    let cfg = api::Config {
+        bind: cli.api_bind,
+        port: cli.api_port,
+        token,
+    };
+    match api::start(hub.clone(), &cfg).await {
+        Ok(r) => {
+            hub.core().log().info(format!(
+                "API: scripts reach Onyxscan at port {}{}",
+                r.addr.port(),
+                if cli.api_bind.is_loopback() {
+                    " of this machine only"
+                } else {
+                    ", also from other machines (with the token)"
+                }
+            ));
+            Some(r)
+        }
+        Err(e) => {
+            hub.core().log().error(format!("API: not started: {e}"));
+            None
+        }
+    }
+}
+
 async fn run(cli: &Cli, dir: &Path) -> u8 {
     if let Err(e) = config::check_settings_file(dir).and_then(|()| config::check_identity(dir)) {
         eprintln!("Error: {e}");
@@ -318,6 +446,24 @@ async fn run(cli: &Cli, dir: &Path) -> u8 {
         eprintln!("The service does not start until the errors above are fixed.");
         return CONFIG_ERROR;
     }
+    let token = if cli.api == Switch::On {
+        match api_token(cli, dir, &file) {
+            Ok(t) => Some(t),
+            Err(e) => {
+                eprintln!("Error: {e}");
+                return CONFIG_ERROR;
+            }
+        }
+    } else {
+        None
+    };
+    let mqtt_cfg = match mqtt_config(cli, dir, &file) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("Error: {e}");
+            return CONFIG_ERROR;
+        }
+    };
     let s = core.settings();
     let on = |b: bool| if b { "on" } else { "off" };
     core.log().info(format!(
@@ -346,18 +492,42 @@ async fn run(cli: &Cli, dir: &Path) -> u8 {
             return FAILED;
         }
     };
+    let hub = Hub::new(
+        core.clone(),
+        Arc::new(Fallback {
+            folder: config::fallback_folder(dir),
+        }),
+    );
+    hub.follow_history();
     let escl = start_escl(cli, dir, &core).await;
+    let api = start_api(cli, &hub, token).await;
+    let mqtt = match mqtt_cfg.map(|c| mqtt::start(hub.clone(), &c)).transpose() {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("Error: MQTT: {e}");
+            return CONFIG_ERROR;
+        }
+    };
     let (tx, rx) = watch::channel(false);
-    let opts = Options::new(config::fallback_folder(dir));
+    let opts = Options::default();
     let mut svc = {
-        let core = core.clone();
-        tokio::spawn(async move { service::run(&core, rx, &opts).await })
+        let hub = hub.clone();
+        tokio::spawn(async move { service::run(&hub, rx, &opts).await })
+    };
+    let stop_servers = async |escl: Option<onyxscan_escl::Running>, api: Option<api::Running>| {
+        if let Some(e) = escl {
+            e.stop().await;
+        }
+        if let Some(a) = api {
+            a.stop().await;
+        }
     };
     tokio::select! {
         r = &mut svc => {
             core.log().error(format!("service: the loop ended by itself: {r:?}"));
-            if let Some(e) = escl {
-                e.stop().await;
+            stop_servers(escl, api).await;
+            if let Some(m) = mqtt {
+                m.stop().await;
             }
             return FAILED;
         }
@@ -365,11 +535,9 @@ async fn run(cli: &Cli, dir: &Path) -> u8 {
     }
     core.log()
         .info("service: stop signal; a running scan is finished and saved first");
-    if let Some(e) = escl {
-        e.stop().await;
-    }
+    stop_servers(escl, api).await;
     let _ = tx.send(true);
-    tokio::select! {
+    let code = tokio::select! {
         r = &mut svc => match r {
             Ok(()) => {
                 core.log().info("service: stopped");
@@ -384,7 +552,12 @@ async fn run(cli: &Cli, dir: &Path) -> u8 {
             core.log().warn("service: second stop signal, ending at once");
             FAILED
         }
+    };
+    // last: Home Assistant hears of the last scan, then "offline"
+    if let Some(m) = mqtt {
+        m.stop().await;
     }
+    code
 }
 
 /// Awaits `fut` to the end: a stop signal must not cut a write to the scanner's user list short,
@@ -562,6 +735,38 @@ fn check(cli: &Cli, dir: &Path) -> u8 {
         config::fallback_folder(dir).display()
     );
     println!("AirScan (eSCL): {}", describe_escl(cli));
+    if cli.api == Switch::On {
+        let token = match config::api_token(&file) {
+            Ok(Some(_)) => "token set",
+            Ok(None) => "a token is made at the first start",
+            Err(e) => {
+                report.errors.push(e);
+                "token unusable"
+            }
+        };
+        println!(
+            "API: on, {}, {token}",
+            std::net::SocketAddr::new(cli.api_bind, cli.api_port)
+        );
+    } else {
+        println!("API: off");
+    }
+    match mqtt_config(cli, dir, &file) {
+        Ok(Some(c)) => println!(
+            "MQTT: {}{}, Home Assistant discovery under \"{}\"",
+            c.url,
+            c.user
+                .as_deref()
+                .map(|u| format!(" as \"{u}\""))
+                .unwrap_or_default(),
+            c.discovery_prefix
+        ),
+        Ok(None) => println!("MQTT: off"),
+        Err(e) => {
+            println!("MQTT: not usable");
+            report.errors.push(e);
+        }
+    }
     print_report(&report);
     if report.errors.is_empty() {
         println!("OK");
@@ -569,6 +774,87 @@ fn check(cli: &Cli, dir: &Path) -> u8 {
     } else {
         CONFIG_ERROR
     }
+}
+
+/// The token for `scan` and `status`: as the service reads it.
+fn client_token(cli: &Cli, dir: &Path) -> Result<String, String> {
+    let file = read_secrets(cli, dir)?;
+    config::api_token(&file)?.ok_or_else(|| {
+        format!(
+            "no API token: start the service with ONYXSCAN_API=on once (it stores one in {}), \
+             or set {}",
+            secrets_path(cli, dir).display(),
+            config::ENV_API_TOKEN
+        )
+    })
+}
+
+/// `scan` and `status`: ask the running service.
+async fn ask(cli: &Cli, dir: &Path, scan: Option<Option<&str>>, json: bool) -> u8 {
+    let token = match client_token(cli, dir) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("Error: {e}");
+            return CONFIG_ERROR;
+        }
+    };
+    let addr = client::api_addr(cli.api_bind, cli.api_port);
+    let r = match scan {
+        Some(profile) => {
+            let body = serde_json::json!({ "profile": profile.unwrap_or("") }).to_string();
+            client::request(
+                addr,
+                &token,
+                "POST",
+                "/api/v1/scan",
+                Some(&body),
+                client::SCAN_WAIT,
+            )
+            .await
+        }
+        None => {
+            client::request(
+                addr,
+                &token,
+                "GET",
+                "/api/v1/status",
+                None,
+                client::STATUS_WAIT,
+            )
+            .await
+        }
+    };
+    let r = match r {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("Error: {e}");
+            return FAILED;
+        }
+    };
+    if r.status == 401 {
+        eprintln!("Error: the service refused the API token; is it the one in its secrets file?");
+        return CONFIG_ERROR;
+    }
+    if json {
+        println!("{}", r.body);
+    } else if r.status == 200 {
+        println!(
+            "{}",
+            if scan.is_some() {
+                client::describe_scan(&r.body)
+            } else {
+                client::describe_status(&r.body)
+            }
+        );
+    } else if r.body["documents"].is_array() {
+        eprintln!("{}", client::describe_scan(&r.body));
+    } else {
+        eprintln!(
+            "Error: {}",
+            r.body["error"].as_str().unwrap_or("the service refused")
+        );
+    }
+    if r.status == 200 { 0 } else { FAILED }
 }
 
 #[tokio::main]
@@ -584,6 +870,10 @@ async fn main() -> ExitCode {
             folder,
         }) => import(&dir, file, *with_identity, folder.as_deref()),
         Some(Command::Check) => check(&cli, &dir),
+        Some(Command::Scan { profile, json }) => {
+            ask(&cli, &dir, Some(profile.as_deref()), *json).await
+        }
+        Some(Command::Status { json }) => ask(&cli, &dir, None, *json).await,
     };
     ExitCode::from(code)
 }

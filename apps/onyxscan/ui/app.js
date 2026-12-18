@@ -1231,9 +1231,107 @@ async function openSettings() {
   ui.view = 'settings';
   $('ip').value = await invoke('scanner_ip');
   $('testText').textContent = '';
+  ui.autoToken = '';
   renderSettings();
   render();
   await loadOcr();
+  await loadAuto();
+}
+
+// ---------- scripts and Home Assistant (local API, MQTT) ----------
+
+async function loadAuto() {
+  try {
+    ui.auto = await invoke('automation_get');
+  } catch (e) {
+    ui.auto = null;
+  }
+  fillAuto();
+  renderAuto();
+}
+
+// the fields from the settings (not while the user types in them)
+function fillAuto() {
+  const a = (ui.settings && ui.settings.automation) || {};
+  $('autoApi').checked = !!a.api;
+  $('autoPort').value = a.api_port || 8765;
+  $('autoMqtt').checked = !!a.mqtt;
+  $('autoUrl').value = a.mqtt_url || '';
+  $('autoUser').value = a.mqtt_user || '';
+  $('autoPass').value = '';
+}
+
+function renderAuto() {
+  const v = ui.auto;
+  const api = $('autoApi').checked;
+  const mqtt = $('autoMqtt').checked;
+  $('autoPort').disabled = !api;
+  $('autoToken').hidden = !api || !v || !v.has_token;
+  for (const id of ['autoUrl', 'autoUser', 'autoPass']) $(id).disabled = !mqtt;
+  $('autoPass').placeholder = v && v.has_password ? T('settings.auto.unchanged') : '';
+  let apiText = '';
+  if (v && v.api) apiText = T('settings.auto.api_running', { addr: v.api });
+  else if (v && v.api_error) apiText = v.api_error;
+  $('autoApiState').textContent = apiText;
+  $('autoApiState').classList.toggle('err', !!(v && v.api_error && !v.api));
+  $('autoTokenBox').hidden = !ui.autoToken;
+  $('autoTokenText').textContent = ui.autoToken || '';
+  let mqttText = '';
+  if (v && v.mqtt === 'connected') mqttText = T('settings.auto.mqtt_connected');
+  else if (v && v.mqtt === 'connecting') mqttText = T('settings.auto.mqtt_connecting');
+  else if (v && v.mqtt === 'failed') mqttText = T('settings.auto.mqtt_failed', { error: v.mqtt_error || '' });
+  $('autoMqttState').textContent = mqttText;
+}
+
+async function saveAuto() {
+  const automation = {
+    api: $('autoApi').checked,
+    api_port: Number($('autoPort').value) || 0,
+    mqtt: $('autoMqtt').checked,
+    mqtt_url: $('autoUrl').value.trim(),
+    mqtt_user: $('autoUser').value.trim(),
+  };
+  // empty password field: keep the stored one
+  const pass = $('autoPass').value;
+  $('autoError').hidden = true;
+  $('autoSave').disabled = true;
+  try {
+    ui.auto = await invoke('automation_set', { automation, mqttPassword: pass ? pass : null });
+    if (ui.auto.token) ui.autoToken = ui.auto.token;
+    ui.settings = await invoke('settings_get');
+    fillAuto();
+    note(T('settings.saved'));
+    // the broker answers a moment later
+    if (automation.mqtt) setTimeout(refreshAuto, 2500);
+  } catch (e) {
+    $('autoError').textContent = errText(e);
+    $('autoError').hidden = false;
+  } finally {
+    $('autoSave').disabled = false;
+  }
+  renderAuto();
+}
+
+async function refreshAuto() {
+  if (ui.view !== 'settings') return;
+  try {
+    ui.auto = await invoke('automation_get');
+  } catch (e) {
+    return;
+  }
+  renderAuto();
+}
+
+async function newToken() {
+  $('autoError').hidden = true;
+  try {
+    ui.auto = await invoke('automation_new_token');
+    ui.autoToken = ui.auto.token || '';
+  } catch (e) {
+    $('autoError').textContent = errText(e);
+    $('autoError').hidden = false;
+  }
+  renderAuto();
 }
 
 // asks for the installed and missing languages anew (they change with the choice)
@@ -1787,6 +1885,10 @@ function wire() {
   };
   $('updateNow').onclick = updateCheckNow;
   $('updateCheck').onchange = () => saveSettings({ update_check: $('updateCheck').checked });
+  $('autoApi').onchange = renderAuto;
+  $('autoMqtt').onchange = renderAuto;
+  $('autoSave').onclick = saveAuto;
+  $('autoToken').onclick = newToken;
   $('retry').onclick = async () => {
     ui.conn = { ...ui.conn, state: 'searching', text: T('status.searching') };
     render();

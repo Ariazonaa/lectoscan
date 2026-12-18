@@ -50,6 +50,7 @@
         <li><a href="#paperless">Paperless-ngx</a></li>
         <li><a href="#updates">Updates</a></li>
         <li><a href="#headless">Without a PC: Raspberry Pi, NAS, Docker</a></li>
+        <li><a href="#automation">Scripts and Home Assistant</a></li>
       </ol>
     </nav>
 
@@ -280,6 +281,82 @@ journalctl -u onyxscan -f</code></pre>
       (<code>network_mode: host</code>, as above). With a firewall on the machine, allow TCP 8080 and
       UDP 5353 from the local network. Avahi on the same machine can keep running. <code>check</code>
       shows how AirScan is set; the service's log says the port it took.</p>
+
+    <h2 id="automation">8. Scripts and Home Assistant</h2>
+    <p>Onyxscan can tell scripts and Home Assistant what the scanner is doing, scan with a profile when
+      asked, and say when a scan is saved. Both parts are off until you switch them on. Nothing ever
+      leaves Onyxscan but names, page counts, times and the profile: never a document's text or a file's
+      content.</p>
+    <h3 id="automation-api">The local API</h3>
+    <p>In the desktop app: <em>Settings &gt; Automation &gt; Interface for scripts</em>, then
+      <em>Apply</em>. The app shows the token once; copy it. It listens on <code>127.0.0.1</code> (this PC
+      only), port 8765 unless you change it. In the service: <code>ONYXSCAN_API=on</code> (or
+      <code>--api on</code>); at the first start it writes a token as <code>api_token</code> into
+      <code>secrets.json</code> (or set <code>ONYXSCAN_API_TOKEN</code> yourself). Every request carries
+      the token; a request from a web page (it has an <code>Origin</code> header) is refused, so web sites
+      in your browser cannot reach it.</p>
+    <pre><code>TOKEN=...   # from the settings, or "api_token" in secrets.json
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8765/api/v1/status
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8765/api/v1/profiles
+curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json"      -d '{"profile": "Documents"}' http://127.0.0.1:8765/api/v1/scan
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8765/api/v1/recent
+curl -N -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8765/api/v1/events</code></pre>
+    <ul>
+      <li><code>GET /api/v1/status</code>: <code>connected</code>, <code>scanning</code>, <code>paper</code>
+        (in the feeder; <code>null</code> until the first look), the active <code>profile</code> and
+        <code>last_scan</code> (name, pages, time, profile, files).</li>
+      <li><code>POST /api/v1/scan</code> with <code>{"profile": "name or id"}</code> (empty: the active
+        profile) scans and saves as the Scan button does with that profile, and answers when the documents
+        are saved: <code>200</code> with the files and Paperless-ngx tasks, <code>503</code> when the scan
+        brought nothing (no paper, scanner asleep; <code>error</code> says why), <code>409</code> while
+        another scan runs, <code>404</code> for an unknown profile. The active profile stays as it is.</li>
+      <li><code>GET /api/v1/events</code> is a stream of server-sent events: <code>scan_started</code>,
+        <code>page</code> (pages ready), <code>saved</code> (one per document, also for scans from the
+        button and the window), <code>scan_failed</code> and <code>scan_finished</code>.</li>
+      <li>Wrong or missing token: <code>401</code>. To use the API from another machine, the service takes
+        <code>ONYXSCAN_API_BIND=0.0.0.0</code>; the token then crosses the network unencrypted, so only do
+        that in a network you trust.</li>
+    </ul>
+    <p>The service's own command line uses the same API, for a cron job or a shell script on the same
+      machine (it reads the token from <code>secrets.json</code>):</p>
+    <pre><code>onyxscan-service --config /var/lib/onyxscan status
+onyxscan-service --config /var/lib/onyxscan scan --profile Documents   # exit code 0 when saved
+onyxscan-service --config /var/lib/onyxscan scan --profile Documents --json</code></pre>
+    <h3 id="automation-mqtt">Home Assistant over MQTT</h3>
+    <p>Onyxscan connects to your MQTT broker (for example the Mosquitto add-on) and Home Assistant finds it
+      by itself through MQTT discovery, as a device <strong>Onyxscan</strong> with: <em>Scanning</em>,
+      <em>Paper in the feeder</em> and <em>Connected</em>, the sensor <em>Last saved</em> (the name, with
+      pages, time and profile as attributes), the event entity <em>Scan</em>
+      (<code>scan_saved</code>, <code>scan_failed</code>) and a button per profile
+      (<em>Scan: Documents</em>) that scans and saves with it. In the desktop app: <em>Settings &gt;
+      Automation &gt; Home Assistant (MQTT)</em> with the broker (<code>mqtt://homeassistant.local:1883</code>,
+      or <code>mqtts://...:8883</code> with TLS), user and password. In the service:</p>
+    <pre><code>ONYXSCAN_MQTT=mqtt://192.0.2.10:1883
+ONYXSCAN_MQTT_USER=onyxscan
+ONYXSCAN_MQTT_PASSWORD=...           # or "mqtt_password" in secrets.json
+#ONYXSCAN_MQTT_CA=/config/ca.pem      # your own certificate authority for mqtts://
+#ONYXSCAN_MQTT_DISCOVERY_PREFIX=homeassistant</code></pre>
+    <p>The topics are <code>onyxscan/&lt;id&gt;/...</code>, where <code>&lt;id&gt;</code> is the start of
+      this installation's UUID (the same one AirScan uses), never the scanner's serial number. When
+      Onyxscan stops it says <code>offline</code>; when it goes away without a word, the broker says it.
+      Anyone who may publish to your broker can press the scan buttons, as in Home Assistant itself.</p>
+    <p>A notification when a scan is saved, as a Home Assistant automation (pick the event entity in the
+      editor, or in YAML):</p>
+    <pre><code>alias: Scan saved
+triggers:
+  - trigger: state
+    entity_id: event.onyxscan_scan
+conditions:
+  - condition: template
+    value_template: "{{ trigger.to_state.attributes.event_type == 'scan_saved' }}"
+actions:
+  - action: notify.notify
+    data:
+      title: Scan saved
+      message: >-
+        {{ trigger.to_state.attributes.name }}
+        ({{ trigger.to_state.attributes.pages }} pages,
+        {{ trigger.to_state.attributes.profile }})</code></pre>
   </div>
 </main>
 

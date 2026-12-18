@@ -99,6 +99,41 @@ pub struct Settings {
     /// (`de-DE`) or Tesseract codes (`deu`). Empty: automatic (see
     /// [`onyxscan_doc::ocr::set_languages`]).
     pub ocr_languages: Vec<String>,
+    /// Scripts and Home Assistant: the local API and MQTT (desktop app; the service takes its
+    /// own switches).
+    pub automation: Automation,
+}
+
+/// The port the local API listens on unless another is set.
+pub const DEFAULT_API_PORT: u16 = 8765;
+
+/// Scripts and Home Assistant (crate `onyxscan-automation`). Both are off until switched on; the
+/// API token and the MQTT password are kept in the credential store, never here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Automation {
+    /// The local HTTP API on 127.0.0.1 (this computer only), with a token.
+    pub api: bool,
+    /// Its port.
+    pub api_port: u16,
+    /// Publish to an MQTT broker, with Home Assistant discovery.
+    pub mqtt: bool,
+    /// The broker: `mqtt://host:1883`, or `mqtts://host:8883` with TLS.
+    pub mqtt_url: String,
+    /// The user name at the broker; empty: none.
+    pub mqtt_user: String,
+}
+
+impl Default for Automation {
+    fn default() -> Self {
+        Automation {
+            api: false,
+            api_port: DEFAULT_API_PORT,
+            mqtt: false,
+            mqtt_url: String::new(),
+            mqtt_user: String::new(),
+        }
+    }
 }
 
 impl Default for Settings {
@@ -132,6 +167,7 @@ impl Default for Settings {
             profile: String::new(),
             panel_profiles: true,
             ocr_languages: Vec::new(),
+            automation: Automation::default(),
         }
     }
 }

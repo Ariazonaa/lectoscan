@@ -3,5 +3,6 @@
 //! profile's folder or sent to Paperless-ngx, with the same core as the desktop app
 //! ([`onyxscan_app::core::Core`]).
 
+pub mod client;
 pub mod config;
 pub mod service;
