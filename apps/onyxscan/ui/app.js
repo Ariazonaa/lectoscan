@@ -1378,7 +1378,11 @@ function renderUpdate() {
     $('updateLater').textContent = T('update.later');
   }
   $('updateVersion').textContent = u.current ? T('update.installed', { version: u.current }) : '';
-  $('updateState').textContent = ui.updateMsg;
+  // the settings card offers the install too, not only the bar in the main view
+  const installable = !!u.version && !updated;
+  $('updateInstallSettings').hidden = !installable;
+  $('updateInstallSettings').disabled = ui.updateBusy;
+  $('updateState').textContent = installable && ui.updateBusy ? updateBusyText(u) : ui.updateMsg;
 }
 
 async function updateCheckNow() {
@@ -2572,6 +2576,7 @@ function wire() {
   $('bannerClose').onclick = () => { ui.banner = ''; render(); };
   $('updateNotesBtn').onclick = () => { ui.updateNotes = !ui.updateNotes; render(); };
   $('updateInstall').onclick = updateInstall;
+  $('updateInstallSettings').onclick = updateInstall;
   $('updateLater').onclick = () => {
     if (ui.update.updated_from) {
       ui.update.updated_from = null;

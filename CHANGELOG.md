@@ -73,6 +73,8 @@ First update: smarter file names, cleaner pages, smaller files, and Paperless-ng
   and can be taken off the list. The tray menu offers the last five, the small window after saving
   a link to the list. The list (`history.json` in the app folder) holds no page images; the
   diagnostics only say how many entries it has.
+- **Install updates from the settings**: the Updates card shows "Install and restart" next to "Version x is
+  available", not only the bar in the main window.
 - **Profile editor tidied up**: Save and Cancel (with any error above them) stay in view at the
   bottom while the long editor scrolls; PDF protection moved to the left column, so both columns
   are about as long; reading receipts and business cards got a row of its own; "Print separator
