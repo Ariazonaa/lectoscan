@@ -47,6 +47,9 @@ pub struct Entry {
     /// The files on this PC: one PDF, or one JPEG per page; empty when the PDF went to
     /// Paperless-ngx only.
     pub files: Vec<PathBuf>,
+    /// The copies written into the profile's other folders (see
+    /// [`crate::profiles::Profile::targets`]); renaming and moving change only `files`.
+    pub copies: Vec<PathBuf>,
     /// Where the profile sends it (JPEGs: always the folder).
     pub destination: Destination,
     /// The task Paperless-ngx consumes it with, when it took it.

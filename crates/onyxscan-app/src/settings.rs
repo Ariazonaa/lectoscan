@@ -79,6 +79,9 @@ pub struct Settings {
     pub ocr: bool,
     /// Folders saved into lately, newest first (offered next to the name).
     pub recent_folders: Vec<PathBuf>,
+    /// Further folders offered when a profile asks where to save after the scan (see
+    /// [`Profile::ask_targets`]), besides the profile's own targets.
+    pub favorite_folders: Vec<PathBuf>,
     /// Leave blank pages (empty back sides) out of the PDF.
     pub drop_blank: bool,
     /// Look for a new version at start and once a day (installing always waits for a click).
@@ -160,6 +163,7 @@ impl Default for Settings {
             auto_rotate: true,
             ocr: true,
             recent_folders: Vec::new(),
+            favorite_folders: Vec::new(),
             drop_blank: true,
             update_check: true,
             language: Language::Auto,
@@ -274,6 +278,10 @@ impl Settings {
         let mut s: Settings = read_values(&file);
         if let Some(list) = profiles {
             s.profiles = list;
+        }
+        // targets of a version without them, or a main folder an older version changed
+        for p in &mut s.profiles {
+            p.fix_targets();
         }
         if s.active().is_some() {
             s.sync_active();
@@ -391,6 +399,8 @@ impl Settings {
             p.drop_blank = s.drop_blank;
             p.auto_rotate = s.auto_rotate;
             p.crop = s.crop;
+            // the folder of the scan values is the main folder; the other targets stay
+            p.fix_targets();
             if p.automatic {
                 p.fix_automatic();
                 fixed = Some((p.dpi, p.color.is_colour(), p.duplex, p.crop, p.auto_rotate));
@@ -929,6 +939,89 @@ mod tests {
         s.profiles.pop();
         assert!(!s.ensure_automatic("Automatisch"));
         assert!(s.profiles.iter().all(|p| !p.automatic));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn targets_come_from_older_settings_and_older_versions_keep_the_main_folder() {
+        use crate::profiles::{Destination, SaveTarget};
+        let d = dir("targets");
+        // a version without targets: the folder and where the PDFs go
+        std::fs::write(
+            d.join("settings.json"),
+            r#"{"folder": "/post", "profile": "p1", "profiles": [
+                {"id": "p1", "name": "Briefe", "folder": "/post", "destination": "both",
+                 "paperless_url": "https://paperless.example"},
+                {"id": "p2", "name": "Fotos", "folder": "/bilder"}
+            ]}"#,
+        )
+        .unwrap();
+        let mut s = Settings::load(&d);
+        assert_eq!(
+            s.profiles[0].targets,
+            vec![SaveTarget::folder("/post"), SaveTarget::Paperless]
+        );
+        assert_eq!(s.profiles[1].targets, vec![SaveTarget::folder("/bilder")]);
+        // two folders: the first is the main one, and what an older version reads
+        s.profiles[0].set_targets(vec![
+            SaveTarget::folder("/nas/post"),
+            SaveTarget::folder("/lokal/post"),
+            SaveTarget::Paperless,
+        ]);
+        s.select("p1");
+        assert_eq!(s.folder, PathBuf::from("/nas/post"));
+        s.save(&d).unwrap();
+        let v: Value =
+            serde_json::from_str(&std::fs::read_to_string(d.join("settings.json")).unwrap())
+                .unwrap();
+        assert_eq!(v["folder"], "/nas/post");
+        assert_eq!(v["profiles"][0]["folder"], "/nas/post");
+        assert_eq!(v["profiles"][0]["destination"], "both");
+        assert_eq!(v["profiles"][0]["targets"][1]["path"], "/lokal/post");
+        assert_eq!(Settings::load(&d), s, "a round trip changes nothing");
+        // an older version changed the folder (in the profile and the scan values): it becomes
+        // the main folder, the second folder and Paperless-ngx stay
+        let mut older = v.clone();
+        older["folder"] = "/neu".into();
+        older["profiles"][0]["folder"] = "/neu".into();
+        std::fs::write(d.join("settings.json"), older.to_string()).unwrap();
+        let back = Settings::load(&d);
+        let p = back.active().unwrap();
+        assert_eq!(
+            p.targets,
+            vec![
+                SaveTarget::folder("/neu"),
+                SaveTarget::folder("/lokal/post"),
+                SaveTarget::Paperless
+            ]
+        );
+        assert_eq!(p.destination, Destination::Both);
+        // the folder changed beside the document: the main folder, the others stay
+        let mut s = back.clone();
+        s.folder = PathBuf::from("/woanders");
+        s.sync_active();
+        assert_eq!(
+            s.active().unwrap().target_folders(),
+            [Path::new("/woanders"), Path::new("/lokal/post")]
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn extra_folders_and_the_choice_made_last_are_kept() {
+        use crate::profiles::SaveTarget;
+        let d = dir("favorites");
+        let mut s = Settings::default();
+        s.ensure_profiles(NAMES);
+        s.favorite_folders = vec![PathBuf::from("/archiv"), PathBuf::from("/steuer")];
+        s.profiles[0].ask_targets = true;
+        s.profiles[0].last_targets = vec![SaveTarget::folder("/steuer"), SaveTarget::Paperless];
+        s.save(&d).unwrap();
+        let back = Settings::load(&d);
+        assert_eq!(back, s);
+        assert!(back.profiles[0].ask_targets && !back.profiles[1].ask_targets);
+        // a version without them: nothing asked, no extra folders
+        assert!(Settings::default().favorite_folders.is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
 

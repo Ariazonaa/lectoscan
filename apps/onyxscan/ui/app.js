@@ -58,6 +58,10 @@ const ui = {
   recentFocus: false, // the edit box was just opened: focus it
   autoDocs: { key: '', docs: [] }, // the automatic profile's documents (see auto_docs)
   choices: {},        // profile chosen by hand per document of the automatic profile, by first page
+  offer: { key: '', id: '', list: [] }, // targets to tick when the active profile asks where to save
+  picked: new Map(),  // …the user's ticks, by target
+  extraTargets: [],   // …folders chosen with "Choose folder …"
+  ticked: [],         // …the targets ticked now
   marked: new Set(),  // pages chosen besides the selected one (Ctrl+click), for joining
   editing: false,     // a page edit asks the app (join, add, move)
   editError: '',      // why the last page edit failed
@@ -85,6 +89,9 @@ function activeProfile() {
 }
 const isJpeg = () => { const p = activeProfile(); return !!p && p.format === 'jpeg'; };
 const isAutomatic = () => { const p = activeProfile(); return !!p && !!p.automatic; };
+// the active profile asks where to save after the scan (not the automatic one: each of its
+// documents goes where its own profile says)
+const asksTargets = () => { const p = activeProfile(); return !!p && !!p.ask_targets && !p.automatic; };
 
 // A profile's colour mode in words.
 function colorName(mode) {
@@ -101,12 +108,53 @@ function profileInfo(p) {
   if (!p.duplex) parts.push(T('profiles.info_front'));
   if (p.format === 'jpeg') parts.push(T('profiles.info_jpeg'));
   else if (p.pdf_protection === 'password') parts.push(T('profiles.info_password'));
-  if (sendsToPaperless(p)) parts.push(p.destination === 'both' ? T('profiles.info_both') : T('profiles.info_paperless'));
+  const folders = targetFolders(p).length;
+  // several folders: how many, and Paperless-ngx with them
+  if (folders > 1) {
+    parts.push(sendsToPaperless(p) ? T('profiles.info_folders_paperless', { n: folders }) : T('profiles.info_folders', { n: folders }));
+  } else if (sendsToPaperless(p)) {
+    parts.push(p.destination === 'both' ? T('profiles.info_both') : T('profiles.info_paperless'));
+  }
+  if (p.ask_targets) parts.push(T('profiles.info_ask'));
   return parts.join(' \u00b7 ');
 }
 // PDFs only: JPEGs always go into the folder
 function sendsToPaperless(p) {
-  return !!p && p.format !== 'jpeg' && (p.destination === 'paperless' || p.destination === 'both');
+  if (!p || p.format === 'jpeg') return false;
+  if (Array.isArray(p.targets) && p.targets.length) return p.targets.some((t) => t.kind === 'paperless');
+  return p.destination === 'paperless' || p.destination === 'both';
+}
+
+// ---------- targets: where a profile saves ----------
+
+// A profile's targets; a profile of an older version knows only its folder and destination.
+function targetsOf(p) {
+  if (Array.isArray(p.targets) && p.targets.length) return p.targets;
+  const folder = { kind: 'folder', path: p.folder || '' };
+  if (p.destination === 'paperless') return [{ kind: 'paperless' }];
+  if (p.destination === 'both') return [folder, { kind: 'paperless' }];
+  return [folder];
+}
+function targetFolders(p) { return targetsOf(p).filter((t) => t.kind === 'folder').map((t) => t.path); }
+// where a profile saves, as `targets_text` in Rust says it: folders by name, Paperless-ngx
+function targetsText(p) {
+  let list = targetsOf(p);
+  if (p.format === 'jpeg') {
+    list = list.filter((t) => t.kind === 'folder');
+    if (!list.length) list = [{ kind: 'folder', path: p.folder || '' }];
+  }
+  return list.map((t) => (t.kind === 'paperless' ? T('targets.paperless') : shortFolder(t.path))).join(', ');
+}
+// The mirror older versions read, from the targets (as `Profile::fix_targets` in Rust): the main
+// folder (kept without one, for PDFs Paperless-ngx did not take) and folder, Paperless or both.
+function withMirror(p) {
+  const folders = p.targets.filter((t) => t.kind === 'folder');
+  const paperless = p.targets.some((t) => t.kind === 'paperless');
+  return {
+    ...p,
+    folder: folders.length ? folders[0].path : p.folder,
+    destination: !paperless ? 'folder' : folders.length ? 'both' : 'paperless',
+  };
 }
 function errText(e) { return typeof e === 'string' ? e : (e && e.message) || String(e); }
 
@@ -277,8 +325,16 @@ function renderAutoDocs(box, docs, profiles, chosen, choose) {
       sel.append(o);
     }
     sel.value = chosen(d) || d.profile;
-    sel.onchange = () => choose(d, sel.value);
-    row.append(text, sel);
+    // where the chosen profile saves
+    const to = document.createElement('span');
+    to.className = 'to';
+    const shown = () => {
+      const p = profiles.find(([id]) => id === sel.value);
+      to.textContent = T('quick.target', { targets: p ? p[2] : d.targets });
+    };
+    shown();
+    sel.onchange = () => { choose(d, sel.value); shown(); };
+    row.append(text, sel, to);
     box.append(row);
   });
   box.hidden = !docs.length;
@@ -403,11 +459,14 @@ function render() {
   if (ui.saved) {
     const r = ui.saved;
     const several = r.documents > 1;
-    $('savedTitle').textContent = r.failed ? T('saved.not_sent_title') : r.sent ? T('saved.paperless_title')
+    const copies = r.copies || [];
+    $('savedTitle').textContent = r.missed ? T('saved.partly_title') : r.failed ? T('saved.not_sent_title')
+      : r.sent ? T('saved.paperless_title')
       : several ? T('saved.documents', { n: r.documents }) : T('saved.title');
-    // a split scan: every file, one per line
-    $('savedPath').textContent = several ? (r.paths || []).join('\n') : r.path || '';
-    $('savedPath').classList.toggle('lines-pre', several);
+    // a split scan: every file, one per line; then the copies in the other folders
+    $('savedPath').textContent = (several ? (r.paths || []).join('\n') : r.path || '')
+      + (copies.length ? '\n' + T('saved.also') + '\n' + copies.join('\n') : '');
+    $('savedPath').classList.toggle('lines-pre', several || copies.length > 0);
     $('savedPath').hidden = !r.path;
     $('savedNote').textContent = r.note || '';
     $('savedNote').hidden = !r.note;
@@ -416,8 +475,13 @@ function render() {
     $('openDir').hidden = !r.path;
   }
   const dest = activeProfile();
-  $('destHint').hidden = !sendsToPaperless(dest);
-  $('destHint').textContent = sendsToPaperless(dest) ? (dest.destination === 'both' ? T('file.to_both') : T('file.to_paperless')) : '';
+  const hints = [];
+  if (sendsToPaperless(dest)) hints.push(dest.destination === 'both' ? T('file.to_both') : T('file.to_paperless'));
+  // the profile's other folders get a copy
+  const copies = dest ? targetFolders(dest).slice(1) : [];
+  if (copies.length) hints.push(T('file.copies', { folders: copies.map(shortFolder).join(', ') }));
+  $('destHint').hidden = !hints.length;
+  $('destHint').textContent = hints.join('\n');
   $('msgEmpty').hidden = !(!offline && !scanning && !has && !ui.saved);
   renderUpdate();
   $('banner').hidden = !ui.banner;
@@ -462,7 +526,13 @@ function render() {
   // the automatic profile: each document goes where its own profile says, named by its pattern
   const auto = isAutomatic();
   for (const id of ['name', 'folder', 'ocrMain', 'mainCrop']) $(id).closest('label').hidden = auto;
-  const profiles = ((ui.settings && ui.settings.profiles) || []).filter((q) => !q.automatic).map((q) => [q.id, q.name]);
+  // a profile that asks where to save: its targets to tick instead of the folder
+  const asks = asksTargets();
+  if (asks) $('folder').closest('label').hidden = true;
+  $('targetBox').hidden = !asks;
+  refreshOffer();
+  if (asks) drawTargets();
+  const profiles = ((ui.settings && ui.settings.profiles) || []).filter((q) => !q.automatic).map((q) => [q.id, q.name, targetsText(q)]);
   if (auto && has && document.activeElement?.closest('#autoDocs') == null) {
     renderAutoDocs($('autoDocs'), ui.autoDocs.docs, profiles, (d) => ui.choices[d.pages[0]],
       (d, id) => { ui.choices[d.pages[0]] = id; });
@@ -523,6 +593,36 @@ function renderFolders() {
   sel.title = targetFolder();
 }
 
+// ---------- targets to tick, when the profile asks where to save ----------
+
+// Asks for the targets to tick with the active profile, when they may have changed (another
+// profile, its targets, the choice made last, the extra folders). The ticks stay while the
+// profile does.
+function refreshOffer() {
+  const p = activeProfile();
+  const s = ui.settings;
+  const key = JSON.stringify([p && p.id, p && p.ask_targets, p && p.targets, p && p.last_targets, p && p.format,
+    p && p.paperless_url, s && s.favorite_folders, I18N.lang]);
+  if (key === ui.offer.key) return;
+  const id = (p && p.id) || '';
+  if (id !== ui.offer.id) { ui.picked = new Map(); ui.extraTargets = []; }
+  ui.offer = { key, id, list: [] };
+  if (!asksTargets()) return;
+  invoke('target_choices').then((list) => {
+    if (ui.offer.key !== key) return;
+    ui.offer.list = list;
+    render();
+  }, () => {});
+}
+
+// Draws the checkboxes; a tick changed by keyboard keeps its focus.
+function drawTargets() {
+  const el = document.activeElement;
+  const focused = el && el.closest('#targetList') ? el.id : '';
+  ui.ticked = renderTargetList($('targetList'), ui.offer.list, ui.picked, ui.extraTargets, render);
+  if (focused && $(focused)) $(focused).focus();
+}
+
 // ---------- page editing ----------
 
 function remember() {
@@ -572,6 +672,12 @@ async function save() {
   const kept = ui.pages.filter((p) => !gone.has(p.id));
   // the automatic profile names each document by its own profile's pattern
   if (!kept.length || (!name && !isAutomatic()) || ui.saving) return;
+  const asks = asksTargets();
+  if (asks && !ui.ticked.length) {
+    $('saveError').textContent = T('targets.none');
+    $('saveError').hidden = false;
+    return;
+  }
   ui.saving = true;
   $('saveError').hidden = true;
   render();
@@ -583,6 +689,7 @@ async function save() {
       name,
       folder: targetFolder(),
       choices: Object.entries(ui.choices).map(([first, id]) => [Number(first), id]),
+      targets: asks ? ui.ticked : null,
     });
     if (r.error) {
       // a split scan: the documents before the failed one are saved, the rest stays here
@@ -596,8 +703,11 @@ async function save() {
     const saved = r.saved;
     await invoke('discard', { ids: ui.pages.map((p) => p.id).concat(ui.dropped) });
     ui.pages = []; ui.dropped = []; ui.undo = []; ui.banner = ''; ui.choices = {};
+    // the choice is remembered: the next document starts from it
+    ui.picked = new Map(); ui.extraTargets = [];
     ui.saved = saved;
-    ui.savedFolder = targetFolder();
+    // the folder of the file saved (the first one ticked, or the main folder when it failed)
+    ui.savedFolder = saved.path ? saved.path.replace(/[\\/][^\\/]*$/, '') : targetFolder();
     ui.folder = '';
     ui.settings = await invoke('settings_get');
     await refreshName(true);
@@ -1422,6 +1532,7 @@ function renderSettings() {
   $('panelProfiles').checked = s.panel_profiles !== false;
   $('profilesHint').textContent = s.panel_profiles !== false ? T('profiles.hint') : T('profiles.hint_off');
   renderProfileList();
+  renderFavorites();
   renderOcr();
   if (document.activeElement !== $('language')) $('language').value = s.language || 'auto';
   const box = $('modes');
@@ -1478,6 +1589,38 @@ function renderProfileList() {
     button('\u2193', 'arrow', T('profiles.down'), () => profileCall('profile_move', { id: p.id, up: false }), i === list.length - 1);
     button(T('profiles.edit'), '', '', () => openEditor({ ...p }));
     button(T('profiles.delete'), '', '', () => profileCall('profile_delete', { id: p.id }), list.length < 2);
+    box.append(row);
+  });
+}
+
+// The further folders to tick when a profile asks where to save, each with remove.
+function renderFavorites() {
+  const box = $('favList');
+  const list = ui.settings.favorite_folders || [];
+  box.replaceChildren();
+  if (!list.length) {
+    const none = document.createElement('div');
+    none.className = 'hint';
+    none.textContent = T('settings.folders.none');
+    box.append(none);
+  }
+  list.forEach((f, i) => {
+    const row = document.createElement('div');
+    row.className = 'prow';
+    row.setAttribute('role', 'listitem');
+    row.innerHTML = '<span class="pname"><strong></strong><small></small></span>';
+    row.querySelector('strong').textContent = shortFolder(f);
+    row.querySelector('small').textContent = f;
+    row.querySelector('small').title = f;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'pill ghost';
+    b.textContent = T('profiles.target_remove');
+    b.onclick = async () => {
+      await saveSettings({ favorite_folders: list.filter((_, j) => j !== i) });
+      $('favAdd').focus();
+    };
+    row.append(b);
     box.append(row);
   });
 }
@@ -1610,6 +1753,9 @@ function openEditor(p) {
   ui.editHasPw = false;
   // the same for Paperless's token
   if (!['folder', 'paperless', 'both'].includes(p.destination)) p.destination = 'folder';
+  // the targets are edited on a copy of their own
+  p.targets = targetsOf(p).map((t) => ({ ...t }));
+  $('peAsk').checked = !!p.ask_targets;
   $('pePlUrl').value = p.paperless_url || '';
   $('pePlToken').value = '';
   $('pePlCorr').value = p.paperless_correspondent || '';
@@ -1654,9 +1800,8 @@ function segment(box, options, value, pick) {
 function renderEditor() {
   const p = ui.edit;
   if (!p) return;
-  $('peFolder').textContent = p.folder;
-  $('peFolder').title = p.folder;
   const jpeg = p.format === 'jpeg';
+  renderEditorTargets(p, jpeg);
   $('peExample').textContent = T('settings.files.pattern_example', { name: example($('pePattern').value, jpeg ? 'jpg' : 'pdf') });
   $('peHint').textContent = patternHint();
   $('peDocHint').textContent = docPatternHint();
@@ -1688,11 +1833,8 @@ function renderEditor() {
   const unchanged = ui.editHasPw ? T('profiles.password_unchanged') : '';
   $('pePw').placeholder = unchanged;
   $('pePw2').placeholder = unchanged;
-  // the folder, Paperless or both (PDF only)
-  segment($('peDest'), [['folder', T('profiles.dest_folder')], ['paperless', T('profiles.dest_paperless')], ['both', T('profiles.dest_both')]],
-    p.destination, (v) => { p.destination = v; });
-  const sends = !jpeg && p.destination !== 'folder';
-  $('peDestBox').hidden = jpeg;
+  // Paperless-ngx among the targets (PDF only): its address, token and names
+  const sends = sendsToPaperless(p);
   $('peConsumeHint').hidden = sends;
   $('pePaperless').hidden = !sends;
   $('pePlToken').placeholder = ui.editHasToken ? T('profiles.password_unchanged') : '';
@@ -1720,14 +1862,79 @@ function renderEditor() {
   // decide everything else
   const auto = !!p.automatic;
   $('peAutoHint').hidden = !auto;
-  const own = [$('peFolder').closest('.field'), $('pePattern').closest('label'), $('peDpi').closest('.field'),
+  const own = [$('peTargetsBox'), $('pePattern').closest('label'), $('peDpi').closest('.field'),
     $('peColor').closest('.field'), $('peSides').closest('.field'), $('peFormat').closest('.field'), $('peSizeBox'), $('peMrcRow'),
     $('peUseBox'), $('peCrop').closest('label'), $('peClean').closest('label'), $('peRotate').closest('label'),
     $('peOcrRow'), $('peReceipt').closest('.pechecks')];
   for (const el of own) el.hidden = auto;
   if (auto) {
-    for (const id of ['peProtectBox', 'pePwBox', 'peDestBox', 'pePaperless', 'peOcrHint', 'peExtractHint']) $(id).hidden = true;
+    for (const id of ['peProtectBox', 'pePwBox', 'pePaperless', 'peOcrHint', 'peExtractHint']) $(id).hidden = true;
   }
+}
+
+// The profile's targets in the editor: folders (the first is the main one) and Paperless-ngx,
+// each with up, down and remove. A focused button keeps the focus on its row after a move.
+function renderEditorTargets(p, jpeg) {
+  const box = $('peTargets');
+  const el = document.activeElement;
+  const focused = el && el.closest('#peTargets') ? el.id : '';
+  box.replaceChildren();
+  const list = p.targets;
+  const main = list.findIndex((t) => t.kind === 'folder');
+  list.forEach((t, i) => {
+    const row = document.createElement('div');
+    row.className = 'prow';
+    row.setAttribute('role', 'listitem');
+    const info = document.createElement('span');
+    info.className = 'pname';
+    const name = document.createElement('strong');
+    name.textContent = t.kind === 'paperless' ? T('targets.paperless') : shortFolder(t.path);
+    if (i === main) {
+      const tag = document.createElement('span');
+      tag.className = 'tag';
+      tag.textContent = T('profiles.target_main');
+      name.append(tag);
+    }
+    info.append(name);
+    if (t.kind === 'folder') {
+      const small = document.createElement('small');
+      small.textContent = t.path;
+      small.title = t.path;
+      info.append(small);
+    }
+    row.append(info);
+    const button = (key, text, cls, label, onclick, disabled) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.id = `peT${i}${key}`;
+      b.className = 'pill ghost' + (cls ? ' ' + cls : '');
+      b.textContent = text;
+      if (label) { b.setAttribute('aria-label', label); b.title = label; }
+      b.disabled = !!disabled;
+      b.onclick = onclick;
+      row.append(b);
+    };
+    const move = (to) => {
+      const [x] = list.splice(i, 1);
+      list.splice(to, 0, x);
+      renderEditor();
+      // the moved row keeps the focus: on the same arrow, or the other one at the edge
+      const b = $(`peT${to}${to < i ? 'u' : 'd'}`);
+      const other = $(`peT${to}${to < i ? 'd' : 'u'}`);
+      (b && !b.disabled ? b : other).focus();
+    };
+    button('u', '↑', 'arrow', T('profiles.up'), () => move(i - 1), i === 0);
+    button('d', '↓', 'arrow', T('profiles.down'), () => move(i + 1), i === list.length - 1);
+    button('r', T('profiles.target_remove'), '', '', () => {
+      list.splice(i, 1);
+      renderEditor();
+      $('peAddFolder').focus();
+    });
+    box.append(row);
+  });
+  if (focused && $(focused)) $(focused).focus();
+  // JPEG files always go into a folder
+  $('peAddPaperless').hidden = jpeg || list.some((t) => t.kind === 'paperless');
 }
 
 // "Test connection": GET /api/ with the token typed now, or the stored one
@@ -1796,6 +2003,12 @@ async function saveEditor() {
     }
     password = pw || null;
   }
+  if (!p.automatic && !p.targets.length) {
+    $('peError').textContent = T('profiles.targets_none');
+    $('peError').hidden = false;
+    $('peAddFolder').focus();
+    return;
+  }
   let token = null;
   const tags = $('pePlTags').value.split(',').map((t) => t.trim()).filter(Boolean);
   if (sendsToPaperless(p)) {
@@ -1809,8 +2022,10 @@ async function saveEditor() {
       return;
     }
   }
+  // the targets with the mirror an older version reads (folder, destination)
   const profile = {
-    ...p,
+    ...withMirror(p.targets.length ? p : { ...p, targets: targetsOf(p) }),
+    ask_targets: $('peAsk').checked,
     panel_icon: icon,
     name: $('peName').value.trim(),
     name_pattern: $('pePattern').value.trim() || DEFAULT_PATTERN,
@@ -2480,6 +2695,13 @@ function recentRow(e) {
   };
   line(T('recent.meta', { time: savedAt(e.time), profile: e.profile_name, pages: plural(e.pages) }));
   if (e.folder) line(e.folder);
+  // copies in the profile's other folders: each folder once
+  const copies = [];
+  for (const f of e.copies || []) {
+    const dir = f.replace(/[\\/][^\\/]*$/, '');
+    if (!copies.some((c) => sameFolder(c, dir))) copies.push(dir);
+  }
+  if (copies.length) line(T('recent.copies', { folders: copies.join(', ') }));
   if (e.paperless_task) line(T('recent.sent', { task: e.paperless_task }));
   else if (e.destination !== 'folder') line(T('recent.not_sent'));
   row.append(info);
@@ -2732,11 +2954,38 @@ function wire() {
     const a = activeProfile() || {};
     // a copy of the automatic profile is an ordinary one
     openEditor({ ...a, id: '', panel_icon: DEFAULT_PANEL_ICON, name: T('profiles.copy_name', { name: a.name || '' }).trim(),
-      automatic: false, use_for: a.automatic ? 'none' : a.use_for });
+      automatic: false, use_for: a.automatic ? 'none' : a.use_for, last_targets: [] });
   };
-  $('peFolderBtn').onclick = async () => {
+  $('peAddFolder').onclick = async () => {
     const f = await invoke('pick_folder');
-    if (f && ui.edit) { ui.edit.folder = f; renderEditor(); }
+    const p = ui.edit;
+    if (!f || !p) return;
+    const t = { kind: 'folder', path: f };
+    if (!p.targets.some((x) => sameTarget(x, t))) p.targets.push(t);
+    renderEditor();
+  };
+  $('peAddPaperless').onclick = () => {
+    const p = ui.edit;
+    if (!p || p.targets.some((t) => t.kind === 'paperless')) return;
+    p.targets.push({ kind: 'paperless' });
+    renderEditor();
+    $('pePlUrl').focus();
+  };
+  $('peAsk').onchange = () => { if (ui.edit) ui.edit.ask_targets = $('peAsk').checked; };
+  // further folders to tick after the scan
+  $('favAdd').onclick = async () => {
+    const f = await invoke('pick_folder');
+    const list = (ui.settings && ui.settings.favorite_folders) || [];
+    if (!f || list.some((x) => sameFolder(x, f))) return;
+    await saveSettings({ favorite_folders: [...list, f] });
+  };
+  // a folder chosen for this document only, among the targets to tick
+  $('targetAdd').onclick = async () => {
+    const f = await invoke('pick_folder');
+    if (!f) return;
+    if (!ui.extraTargets.some((x) => sameFolder(x, f))) ui.extraTargets.push(f);
+    ui.picked.set(JSON.stringify({ kind: 'folder', path: f }), true);
+    render();
   };
   $('pePattern').oninput = renderEditor;
   $('peSave').onclick = saveEditor;

@@ -43,6 +43,12 @@
       <input class="input" type="text" id="name" spellcheck="false">
     </label>
     <div class="muted" style="font-size:14px" id="target"></div>
+    <!-- the profile asks where to save: its targets and the extra folders to tick -->
+    <div class="field" id="targetBox" hidden>
+      <span id="targetLabel" style="font-weight:600;font-size:14px;color:var(--text)" data-i18n="targets.title"></span>
+      <div class="targets" id="targetList" role="group" aria-labelledby="targetLabel"></div>
+      <button type="button" class="link start" id="targetAdd" style="min-height:36px;text-decoration:underline" data-i18n="targets.choose"></button>
+    </div>
     <div class="hint" style="font-size:14px" id="note" hidden></div>
     <div class="err" id="error" hidden></div>
     <div class="end">
@@ -67,6 +73,7 @@
   </div>
 </div>
 <script src="i18n.js"></script>
+<script src="targets.js"></script>
 <script src="quick.js"></script>
 </body>
 </html>

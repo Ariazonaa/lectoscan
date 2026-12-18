@@ -609,12 +609,31 @@ fn describe(p: &Profile) -> String {
         Format::Pdf => "PDF",
         Format::Jpeg => "JPEG",
     };
-    let to = match (p.sends_to_paperless(), p.destination) {
-        (true, Destination::Paperless) => "Paperless-ngx".to_owned(),
-        (true, _) => format!("{} and Paperless-ngx", p.folder.display()),
-        (false, _) => p.folder.display().to_string(),
+    let mut to: Vec<String> = Vec::new();
+    if !(p.sends_to_paperless() && p.destination == Destination::Paperless) {
+        to.push(p.folder.display().to_string());
+    }
+    // the profile's other folders
+    to.extend(
+        p.target_folders()
+            .into_iter()
+            .filter(|f| *f != p.folder)
+            .map(|f| f.display().to_string()),
+    );
+    if p.sends_to_paperless() {
+        to.push("Paperless-ngx".to_owned());
+    }
+    let asks = if p.ask_targets && !p.automatic {
+        " (asks where to save in the desktop app; here without asking)"
+    } else {
+        ""
     };
-    format!("{}: {} dpi, {format}, to {to}", p.name, p.dpi)
+    format!(
+        "{}: {} dpi, {format}, to {}{asks}",
+        p.name,
+        p.dpi,
+        to.join(" and ")
+    )
 }
 
 fn import(dir: &Path, file: &Path, with_identity: bool, folder: Option<&Path>) -> u8 {
@@ -664,11 +683,16 @@ fn import(dir: &Path, file: &Path, with_identity: bool, folder: Option<&Path>) -
     if let Some(f) = folder {
         s.folder = f.to_path_buf();
         for p in &mut s.profiles {
+            // one folder instead of the desktop's folders; Paperless-ngx stays
+            p.targets.retain(|t| t.path().is_none());
+            p.last_targets.clear();
             p.folder = f.to_path_buf();
+            p.fix_targets();
         }
     }
-    // the desktop's recently used folders mean nothing here
+    // the desktop's recently used and further folders mean nothing here
     s.recent_folders.clear();
+    s.favorite_folders.clear();
     if let Err(e) = core.set_settings(s) {
         eprintln!("Error: {e}");
         return CONFIG_ERROR;

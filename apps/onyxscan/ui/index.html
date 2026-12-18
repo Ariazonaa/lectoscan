@@ -108,8 +108,14 @@
         <label class="field">
           <span data-i18n="file.folder"></span>
           <select class="input" id="folder"></select>
-          <span class="hint" id="destHint" hidden></span>
+          <span class="hint lines" id="destHint" hidden></span>
         </label>
+        <!-- the profile asks where to save: its targets and the extra folders to tick -->
+        <div class="field" id="targetBox" hidden>
+          <span id="targetLabel" data-i18n="targets.title"></span>
+          <div class="targets" id="targetList" role="group" aria-labelledby="targetLabel"></div>
+          <button type="button" class="pill ghost start" id="targetAdd" data-i18n="targets.choose"></button>
+        </div>
         <div class="switches">
           <label class="swrow"><span data-i18n="file.ocr"></span><input class="sw" type="checkbox" id="ocrMain"></label>
           <label class="swrow"><span data-i18n="file.drop_blank"></span><input class="sw" type="checkbox" id="dropBlank"></label>
@@ -172,6 +178,16 @@
         </div>
         <label class="check" style="margin-top:14px"><input type="checkbox" id="panelProfiles"><span data-i18n="profiles.on_panel"></span></label>
         <div class="hint" data-i18n="profiles.on_panel_hint"></div>
+      </section>
+
+      <!-- further folders to tick when a profile asks where to save after the scan -->
+      <section class="card">
+        <h2 id="favTitle" data-i18n="settings.folders.title"></h2>
+        <div class="hint" data-i18n="settings.folders.hint"></div>
+        <div class="plist" id="favList" role="list" aria-labelledby="favTitle"></div>
+        <div class="line" style="margin-top:14px">
+          <button type="button" class="outline" id="favAdd" data-i18n="settings.folders.add"></button>
+        </div>
       </section>
 
       <!-- text recognition: automatic languages or a choice of the installed ones -->
@@ -312,10 +328,6 @@
           <span data-i18n="file.name"></span>
           <input class="input" type="text" id="peName" spellcheck="false">
         </label>
-        <div class="field">
-          <span data-i18n="file.folder"></span>
-          <div class="folder"><span id="peFolder"></span><button type="button" class="pill ghost" id="peFolderBtn" data-i18n="settings.files.change"></button></div>
-        </div>
         <label class="field">
           <span data-i18n="settings.files.pattern"></span>
           <input class="input" type="text" id="pePattern" spellcheck="false">
@@ -384,11 +396,19 @@
         </div>
       </div>
     </div>
-    <!-- PDF only: the folder, Paperless-ngx or both (the token goes to the system's credential store) -->
-    <div class="field" id="peDestBox">
-      <span data-i18n="profiles.destination"></span>
-      <div class="seg" id="peDest"></div>
+    <!-- where the files go: folders (the first is the main one) and Paperless-ngx (PDF only; its
+         token goes to the system's credential store) -->
+    <div class="field" id="peTargetsBox">
+      <span id="peTargetsLabel" data-i18n="profiles.targets"></span>
+      <div class="plist tlist" id="peTargets" role="list" aria-labelledby="peTargetsLabel"></div>
+      <div class="line">
+        <button type="button" class="outline" id="peAddFolder" data-i18n="profiles.target_add_folder"></button>
+        <button type="button" class="outline" id="peAddPaperless" data-i18n="profiles.target_add_paperless"></button>
+      </div>
+      <span class="hint" data-i18n="profiles.targets_hint"></span>
       <span class="hint" id="peConsumeHint" data-i18n="profiles.consume_hint"></span>
+      <label class="check"><input type="checkbox" id="peAsk"><span data-i18n="profiles.ask_targets"></span></label>
+      <span class="hint" data-i18n="profiles.ask_targets_hint"></span>
     </div>
     <div class="pe" id="pePaperless" hidden>
       <div class="pecol">
@@ -513,6 +533,7 @@
   </div>
 </div>
 <script src="i18n.js"></script>
+<script src="targets.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -41,7 +41,8 @@ pub struct Document {
     /// The name of the profile it was saved with.
     pub profile: String,
     pub destination: Destination,
-    /// Its files on this computer (none for a PDF sent to Paperless-ngx only).
+    /// Its files on this computer (none for a PDF sent to Paperless-ngx only), the copies in the
+    /// profile's other folders after the main folder's.
     pub files: Vec<String>,
     /// The task Paperless-ngx consumes it with.
     pub paperless_task: Option<String>,
@@ -59,7 +60,13 @@ impl From<&Entry> for Document {
             time: crate::iso_time(e.time),
             profile: e.profile_name.clone(),
             destination: e.destination,
-            files: e.files.iter().map(|f| f.display().to_string()).collect(),
+            // the copies in the profile's other folders too
+            files: e
+                .files
+                .iter()
+                .chain(&e.copies)
+                .map(|f| f.display().to_string())
+                .collect(),
             paperless_task: e.paperless_task.clone(),
         }
     }

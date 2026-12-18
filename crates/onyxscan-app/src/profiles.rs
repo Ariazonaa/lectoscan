@@ -5,7 +5,7 @@
 //! (document, grey, photo, front side only). [`defaults_from`] turns such settings into a first
 //! list of profiles with the same choices, so nothing changes for someone updating.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use onyxscan_doc::kind::Kind;
@@ -101,6 +101,64 @@ pub enum Destination {
     Paperless,
     /// To Paperless-ngx and a copy into the folder.
     Both,
+}
+
+/// One place a profile saves to (see [`Profile::targets`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SaveTarget {
+    /// A folder (on this PC or a network drive).
+    Folder { path: PathBuf },
+    /// Paperless-ngx with the profile's address, token and names (PDFs only; JPEGs go into the
+    /// folder).
+    Paperless,
+}
+
+impl SaveTarget {
+    /// A folder target.
+    pub fn folder(path: impl Into<PathBuf>) -> SaveTarget {
+        SaveTarget::Folder { path: path.into() }
+    }
+
+    /// The folder, for a folder target.
+    pub fn path(&self) -> Option<&Path> {
+        match self {
+            SaveTarget::Folder { path } => Some(path),
+            SaveTarget::Paperless => None,
+        }
+    }
+}
+
+/// Whether two folders are written alike (Windows: in any case, with either separator, with or
+/// without a separator at the end).
+pub fn same_folder(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| {
+        let s = p.to_string_lossy().replace('\\', "/");
+        let s = s.trim_end_matches('/').to_owned();
+        if cfg!(windows) { s.to_lowercase() } else { s }
+    };
+    norm(a) == norm(b)
+}
+
+/// `list` without empty folders, without a folder written twice and with Paperless-ngx at most
+/// once; the order stays.
+pub fn clean_targets(list: Vec<SaveTarget>) -> Vec<SaveTarget> {
+    let mut out: Vec<SaveTarget> = Vec::new();
+    for t in list {
+        let twice = match &t {
+            SaveTarget::Folder { path } => {
+                path.as_os_str().is_empty()
+                    || out
+                        .iter()
+                        .any(|o| o.path().is_some_and(|q| same_folder(q, path)))
+            }
+            SaveTarget::Paperless => out.contains(&SaveTarget::Paperless),
+        };
+        if !twice {
+            out.push(t);
+        }
+    }
+    out
 }
 
 /// How large the PDFs may get, from smallest to highest quality (ScanSnap Home's compression
@@ -201,7 +259,9 @@ pub struct Profile {
     pub id: String,
     /// Name shown on the button.
     pub name: String,
-    /// Folder the files go to.
+    /// The main folder: the first folder of `targets` (a mirror of it for older versions, see
+    /// [`Profile::fix_targets`]). Without a folder among the targets the PDFs go into it only
+    /// when sending to Paperless-ngx fails, and JPEGs always.
     pub folder: PathBuf,
     /// File name pattern with `{datum}`, `{zeit}`, `{nr}` and the document's `{docdate}`,
     /// `{sender}`, `{type}`, `{subject}`, `{amount}`, `{shop}` (see
@@ -235,8 +295,20 @@ pub struct Profile {
     /// `ProfileIcon` (see [`PANEL_ICONS`]), 1 to 30 (each shows a picture on the iX1600; higher
     /// numbers were not tried).
     pub panel_icon: u16,
-    /// Where the PDFs go: the folder, Paperless-ngx or both.
+    /// Where the PDFs go: the folder, Paperless-ngx or both. A mirror of `targets` for older
+    /// versions (see [`Profile::fix_targets`]).
     pub destination: Destination,
+    /// Where the files go, in order: any number of folders and Paperless-ngx at most once. Every
+    /// target gets the same file name; the first folder is the main one (its file name pattern
+    /// counts `{nr}`, receipts and business cards are read next to its file). Empty in
+    /// profiles of a version without it: [`Profile::fix_targets`] makes it from `folder` and
+    /// `destination`, which stay as its mirror so that an older version keeps the main folder.
+    pub targets: Vec<SaveTarget>,
+    /// Ask after the scan where to save (small and main window: the targets to tick). Saving
+    /// right away (the Scan button setting) and the service use `targets` without asking.
+    pub ask_targets: bool,
+    /// The targets ticked when asked last (empty: none yet, the profile's own are ticked).
+    pub last_targets: Vec<SaveTarget>,
     /// Paperless-ngx's address (`https://` unless the user typed `http://`); its API token is
     /// kept in the system's credential store (see [`crate::secrets`]), never here.
     pub paperless_url: String,
@@ -320,6 +392,9 @@ impl Default for Profile {
             panel_id: String::new(),
             panel_icon: DEFAULT_PANEL_ICON,
             destination: Destination::Folder,
+            targets: Vec::new(),
+            ask_targets: false,
+            last_targets: Vec::new(),
             paperless_url: String::new(),
             paperless_correspondent: String::new(),
             paperless_document_type: String::new(),
@@ -349,7 +424,7 @@ pub fn new_id() -> String {
 impl Profile {
     /// A profile with the scan and save choices of `s` (the settings before profiles existed).
     pub fn from_settings(s: &Settings, name: &str) -> Profile {
-        Profile {
+        let mut p = Profile {
             id: new_id(),
             name: name.to_owned(),
             folder: s.folder.clone(),
@@ -371,7 +446,9 @@ impl Profile {
             panel_id: String::new(),
             panel_icon: DEFAULT_PANEL_ICON,
             ..Profile::default()
-        }
+        };
+        p.fix_targets();
+        p
     }
 
     /// How its pages go into the PDF.
@@ -414,6 +491,77 @@ impl Profile {
         self.format == Format::Pdf && self.destination != Destination::Folder
     }
 
+    /// The folders among the targets, the main one first.
+    pub fn target_folders(&self) -> Vec<&Path> {
+        self.targets.iter().filter_map(SaveTarget::path).collect()
+    }
+
+    /// Makes `targets` and its mirror (`folder`, `destination`) agree. Empty targets (a profile
+    /// of an older version) are made from the mirror: the folder, Paperless-ngx or both. When the
+    /// mirror says something else than the targets, it was changed by an older version or by a
+    /// caller that knows only the mirror, and it wins: `folder` becomes the main folder (the
+    /// other folders stay), `destination` adds or removes Paperless-ngx (and "Paperless only"
+    /// the folders). Folders written twice and empty ones go. Changes nothing when they agree.
+    pub fn fix_targets(&mut self) {
+        let folder = || SaveTarget::folder(self.folder.clone());
+        let mut list = if self.targets.is_empty() {
+            match self.destination {
+                Destination::Folder => vec![folder()],
+                Destination::Paperless => vec![SaveTarget::Paperless],
+                Destination::Both => vec![folder(), SaveTarget::Paperless],
+            }
+        } else {
+            clean_targets(self.targets.clone())
+        };
+        if self.destination == Destination::Paperless {
+            list.retain(|t| t.path().is_none());
+        } else {
+            match list.iter_mut().find(|t| t.path().is_some()) {
+                Some(SaveTarget::Folder { path }) => {
+                    if *path != self.folder {
+                        path.clone_from(&self.folder);
+                    }
+                }
+                _ => list.insert(0, folder()),
+            }
+        }
+        if self.destination == Destination::Folder {
+            list.retain(|t| *t != SaveTarget::Paperless);
+        } else if !list.contains(&SaveTarget::Paperless) {
+            list.push(SaveTarget::Paperless);
+        }
+        self.targets = clean_targets(list);
+        self.last_targets = clean_targets(std::mem::take(&mut self.last_targets));
+        self.mirror_targets();
+    }
+
+    /// Sets the targets (cleaned, see [`clean_targets`]); the mirror follows them. An empty list
+    /// keeps the targets the mirror gives.
+    pub fn set_targets(&mut self, list: Vec<SaveTarget>) {
+        self.targets = clean_targets(list);
+        if self.targets.is_empty() {
+            self.fix_targets();
+        } else {
+            self.mirror_targets();
+        }
+    }
+
+    /// `folder` and `destination` from the targets: the main folder (kept when there is none,
+    /// as the place PDFs go when sending fails), and whether there are folders, Paperless-ngx
+    /// or both.
+    fn mirror_targets(&mut self) {
+        if let Some(first) = self.targets.iter().find_map(SaveTarget::path) {
+            self.folder = first.to_path_buf();
+        }
+        let folders = self.targets.iter().any(|t| t.path().is_some());
+        let paperless = self.targets.contains(&SaveTarget::Paperless);
+        self.destination = match (folders, paperless) {
+            (_, false) => Destination::Folder,
+            (false, true) => Destination::Paperless,
+            (true, true) => Destination::Both,
+        };
+    }
+
     /// The automatic profile named `name` (see the field `automatic`), with a new id: separator
     /// sheets end a document.
     pub fn new_automatic(name: &str) -> Profile {
@@ -426,6 +574,7 @@ impl Profile {
             ..Profile::default()
         };
         p.fix_automatic();
+        p.fix_targets();
         p
     }
 
@@ -754,6 +903,109 @@ mod tests {
             serde_json::to_value(Nothing).unwrap(),
             serde_json::json!("none")
         );
+    }
+
+    #[test]
+    fn older_profiles_get_their_targets_from_folder_and_destination() {
+        let folder = SaveTarget::folder("/scans");
+        for (dest, want) in [
+            (Destination::Folder, vec![folder.clone()]),
+            (Destination::Paperless, vec![SaveTarget::Paperless]),
+            (
+                Destination::Both,
+                vec![folder.clone(), SaveTarget::Paperless],
+            ),
+        ] {
+            let mut p: Profile = serde_json::from_value(serde_json::json!({
+                "id": "p1", "folder": "/scans", "destination": dest,
+            }))
+            .unwrap();
+            assert!(p.targets.is_empty(), "nothing stored yet");
+            p.fix_targets();
+            assert_eq!(p.targets, want, "{dest:?}");
+            assert_eq!(
+                (p.folder.as_path(), p.destination),
+                (Path::new("/scans"), dest),
+                "the mirror stays"
+            );
+            let again = p.clone();
+            p.fix_targets();
+            assert_eq!(p, again, "once agreed, nothing changes");
+        }
+    }
+
+    #[test]
+    fn the_mirror_follows_the_targets_and_wins_when_changed_alone() {
+        let mut p = Profile::default();
+        p.set_targets(vec![
+            SaveTarget::folder("/nas/post"),
+            SaveTarget::Paperless,
+            SaveTarget::folder("/home/scans"),
+            SaveTarget::folder("/nas/post/"),
+            SaveTarget::Paperless,
+            SaveTarget::folder(""),
+        ]);
+        assert_eq!(
+            p.targets,
+            vec![
+                SaveTarget::folder("/nas/post"),
+                SaveTarget::Paperless,
+                SaveTarget::folder("/home/scans")
+            ],
+            "twice and empty ones go"
+        );
+        assert_eq!(p.folder, PathBuf::from("/nas/post"), "the main folder");
+        assert_eq!(p.destination, Destination::Both);
+        assert_eq!(
+            p.target_folders(),
+            [Path::new("/nas/post"), Path::new("/home/scans")]
+        );
+        // an older version changed the folder: the main folder follows, the others stay
+        let mut older = p.clone();
+        older.folder = PathBuf::from("/elsewhere");
+        older.fix_targets();
+        assert_eq!(
+            older.target_folders(),
+            [Path::new("/elsewhere"), Path::new("/home/scans")]
+        );
+        assert!(older.targets.contains(&SaveTarget::Paperless));
+        // …switched to the folder only: no Paperless-ngx
+        let mut older = p.clone();
+        older.destination = Destination::Folder;
+        older.fix_targets();
+        assert!(!older.targets.contains(&SaveTarget::Paperless));
+        assert_eq!(older.target_folders().len(), 2);
+        // …to Paperless-ngx only: no folders, the main folder stays the place for failures
+        let mut older = p.clone();
+        older.destination = Destination::Paperless;
+        older.fix_targets();
+        assert_eq!(older.targets, vec![SaveTarget::Paperless]);
+        assert_eq!(older.folder, PathBuf::from("/nas/post"));
+        // Paperless-ngx only, then a folder again
+        let mut q = older.clone();
+        q.destination = Destination::Both;
+        q.fix_targets();
+        assert_eq!(
+            q.targets,
+            vec![SaveTarget::folder("/nas/post"), SaveTarget::Paperless]
+        );
+        // an empty list takes what the mirror says
+        let mut q = p.clone();
+        q.set_targets(Vec::new());
+        assert_eq!(
+            q.targets,
+            vec![SaveTarget::folder("/nas/post"), SaveTarget::Paperless]
+        );
+        // stored as an older version can read it
+        let v = serde_json::to_value(&p).unwrap();
+        assert_eq!(v["folder"], "/nas/post");
+        assert_eq!(v["destination"], "both");
+        assert_eq!(
+            v["targets"][0],
+            serde_json::json!({"kind": "folder", "path": "/nas/post"})
+        );
+        assert_eq!(v["targets"][1], serde_json::json!({"kind": "paperless"}));
+        assert_eq!(v["ask_targets"], false);
     }
 
     fn named(name: &str, use_for: UseFor) -> Profile {

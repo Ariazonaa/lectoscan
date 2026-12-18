@@ -163,6 +163,8 @@ select.input option { background: #000; color: var(--text); }
 .q .autodoc { flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; }
 .q .autodoc span { flex: 1 1 auto; min-width: 0; }
 .q .autodoc .input { flex: 0 0 52%; width: auto; min-height: 38px; font-size: 14px; border-radius: 12px; }
+.q .autodoc { flex-wrap: wrap; row-gap: 2px; }
+.q .autodoc .to { flex: 1 0 100%; }
 .switches { display: flex; flex-direction: column; }
 .swrow { min-height: 52px; display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; }
 .sw { appearance: none; flex: none; width: 44px; height: 26px; margin: 0; border-radius: 13px; background: var(--field); position: relative; cursor: pointer; transition: background .15s ease; }
@@ -203,6 +205,14 @@ select.input option { background: #000; color: var(--text); }
 .prow .tag { margin-left: 8px; font-size: 12px; font-weight: 500; color: #c7d7ff; }
 .prow .pill { min-height: 40px; padding: 0 14px; }
 .prow .arrow { min-width: 40px; padding: 0; font-size: 16px; }
+/* several targets: the checkboxes before saving, and a profile's list in the editor */
+.targets { display: flex; flex-direction: column; gap: 2px; max-height: 226px; overflow-y: auto; }
+.targets .check { min-height: 40px; }
+.targets .check > span { min-width: 0; display: flex; flex-direction: column; }
+.targets .check small { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q .targets { max-height: 150px; }
+.plist.tlist { margin-top: 0; }
+.tlist .prow { min-height: 48px; }
 .dialog.wide { width: min(940px, 100%); }
 .pe { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 14px 28px; }
 .pecol { display: flex; flex-direction: column; gap: 14px; min-width: 0; }

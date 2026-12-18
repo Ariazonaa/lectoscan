@@ -328,20 +328,27 @@ pub fn check_profiles(s: &Settings, store: &dyn SecretStore) -> Report {
                 p.dpi
             ));
         }
-        if !p.folder.is_absolute() {
-            r.errors.push(format!(
-                "{name}: the folder \"{}\" is no full path on this system; set \"folder\" in \
-                 {SETTINGS}, or import again with --folder",
-                p.folder.display()
-            ));
-        } else if !p.folder.is_dir()
-            && !(p.sends_to_paperless() && p.destination == Destination::Paperless)
-        {
-            r.warnings.push(format!(
-                "{name}: the folder {} does not exist yet; it is made at the first scan (a network \
-                 share has to be mounted by then)",
-                p.folder.display()
-            ));
+        // the main folder (for PDFs sent to Paperless-ngx only: where they go when sending
+        // fails), then the profile's other folders
+        let mut folders: Vec<&Path> = vec![p.folder.as_path()];
+        folders.extend(p.target_folders().into_iter().filter(|f| *f != p.folder));
+        for (i, folder) in folders.into_iter().enumerate() {
+            if !folder.is_absolute() {
+                r.errors.push(format!(
+                    "{name}: the folder \"{}\" is no full path on this system; set \"{}\" in \
+                     {SETTINGS}, or import again with --folder",
+                    folder.display(),
+                    if i == 0 { "folder" } else { "targets" }
+                ));
+            } else if !folder.is_dir()
+                && !(i == 0 && p.sends_to_paperless() && p.destination == Destination::Paperless)
+            {
+                r.warnings.push(format!(
+                    "{name}: the folder {} does not exist yet; it is made at the first scan (a \
+                     network share has to be mounted by then)",
+                    folder.display()
+                ));
+            }
         }
         if p.sends_to_paperless() {
             if p.pdf_protection == PdfProtection::Password {

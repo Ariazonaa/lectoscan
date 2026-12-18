@@ -10,6 +10,14 @@ let ocrOn = true;
 let saveText = '';
 // the scan's profile is the automatic one: each document is saved with its own profile
 let automatic = false;
+// the profile asks where to save: the targets offered (see the app's `target_choices`), the
+// user's ticks by target, folders chosen for this scan only, and the targets ticked now
+let ask = false;
+let offer = [];
+let offerKey = '';
+let picked = new Map();
+let extra = [];
+let ticked = [];
 
 function plural(n) { return n === 1 ? T('pages.one') : T('pages.many', { n }); }
 
@@ -37,9 +45,13 @@ function showDone(saved, note) {
   $('open').hidden = true;
   $('done').hidden = false;
   $('head').textContent = 'Onyxscan';
-  $('doneTitle').textContent = saved.failed ? T('saved.not_sent_title') : saved.sent ? T('saved.paperless_title')
+  const copies = saved.copies || [];
+  $('doneTitle').textContent = saved.missed ? T('saved.partly_title') : saved.failed ? T('saved.not_sent_title')
+    : saved.sent ? T('saved.paperless_title')
     : several ? T('saved.documents', { n: saved.documents }) : T('saved.title');
-  $('doneText').textContent = several ? (saved.paths || []).join('\n') : savedPath;
+  // then the copies in the profile's other folders
+  $('doneText').textContent = (several ? (saved.paths || []).join('\n') : savedPath)
+    + (copies.length ? '\n' + T('saved.also') + '\n' + copies.join('\n') : '');
   $('doneText').hidden = !savedPath;
   $('openPdf').textContent = savedFolder ? T('saved.open_folder') : T('common.open');
   $('donePaperless').textContent = saved.note || '';
@@ -107,10 +119,15 @@ async function load() {
   $('name').value = q.name;
   $('name').closest('label').hidden = automatic;
   showDocs(q);
-  $('target').textContent = automatic ? T('quick.target_auto')
-    : q.destination === 'paperless' ? T('quick.target_paperless')
-    : q.destination === 'both' ? T('quick.target_both', { folder: q.folder })
-    : T('quick.target', { folder: q.folder });
+  $('target').textContent = automatic ? T('quick.target_auto') : T('quick.target', { targets: q.targets });
+  // asked where to save: the targets to tick instead of the profile's own
+  ask = !!q.ask;
+  const key = JSON.stringify([q.profile, q.offer]);
+  if (key !== offerKey) { offerKey = key; picked = new Map(); extra = []; }
+  offer = q.offer || [];
+  $('target').hidden = ask;
+  $('targetBox').hidden = !ask;
+  if (ask) drawTargets();
   $('error').hidden = !q.result.error;
   $('error').textContent = q.result.error || '';
   $('save').disabled = !pages.length;
@@ -140,22 +157,43 @@ function showDocs(q) {
       sel.append(o);
     }
     sel.value = d.profile;
-    sel.onchange = () => invoke('quick_choose', { first: d.pages[0], profile: sel.value }).catch(() => {});
-    row.append(text, sel);
+    // where the chosen profile saves
+    const to = document.createElement('span');
+    to.className = 'to';
+    to.textContent = T('quick.target', { targets: d.targets });
+    sel.onchange = () => {
+      const p = (q.profiles || []).find(([id]) => id === sel.value);
+      if (p) to.textContent = T('quick.target', { targets: p[2] });
+      invoke('quick_choose', { first: d.pages[0], profile: sel.value }).catch(() => {});
+    };
+    row.append(text, sel, to);
     box.append(row);
   });
   box.hidden = !docs.length;
+}
+
+// Draws the targets to tick; a tick changed by keyboard keeps its focus.
+function drawTargets() {
+  const el = document.activeElement;
+  const focused = el && el.closest('#targetList') ? el.id : '';
+  ticked = renderTargetList($('targetList'), offer, picked, extra, drawTargets);
+  if (focused && $(focused)) $(focused).focus();
 }
 
 async function save() {
   const name = $('name').value.trim();
   // the automatic profile names each document by its own profile's pattern
   if ((!name && !automatic) || $('save').disabled) return;
+  if (ask && !ticked.length) {
+    $('error').textContent = T('targets.none');
+    $('error').hidden = false;
+    return;
+  }
   for (const b of ['save', 'review', 'drop']) $(b).disabled = true;
   // reading the text takes a moment per page: say so, but not for quick saves
   const slow = setTimeout(() => { $('save').textContent = ocrOn ? T('file.reading_text') : T('file.saving'); }, 300);
   try {
-    const r = await invoke('quick_save', { name });
+    const r = await invoke('quick_save', { name, targets: ask ? ticked : null });
     showDone(r.saved, r.note);
   } catch (e) {
     // a split scan may have saved some documents: show what is left
@@ -175,6 +213,13 @@ $('review').onclick = () => invoke('quick_review');
 $('drop').onclick = () => invoke('quick_discard');
 $('close').onclick = () => invoke('quick_close');
 $('allRecent').onclick = () => invoke('quick_recent');
+$('targetAdd').onclick = async () => {
+  const f = await invoke('pick_folder');
+  if (!f) return;
+  if (!extra.some((x) => sameTarget({ kind: 'folder', path: x }, { kind: 'folder', path: f }))) extra.push(f);
+  picked.set(JSON.stringify({ kind: 'folder', path: f }), true);
+  drawTargets();
+};
 $('openPdf').onclick = () => {
   if (savedFolder) invoke('open_folder', { path: savedFolder });
   else invoke('open_file', { path: savedPath });

@@ -13,7 +13,7 @@ use onyxscan_app::core::{AppDirs, Core, Saved};
 use onyxscan_app::diag::Environment;
 use onyxscan_app::i18n::{Lang, set_language};
 use onyxscan_app::paperless::{self, Server};
-use onyxscan_app::profiles::{Destination, Format, PdfProtection, Profile};
+use onyxscan_app::profiles::{Destination, Format, PdfProtection, Profile, SaveTarget};
 use onyxscan_app::secrets::{Kind, MemoryStore, SecretStore};
 use onyxscan_net::Trigger;
 use onyxscan_net::fake::{FakeHandle, FakeScanner};
@@ -311,6 +311,8 @@ async fn a_pdf_goes_to_paperless_with_title_token_and_the_known_names() {
             paperless_missing: vec!["Brief".into()],
             paperless_error: None,
             extract_notes: Vec::new(),
+            copies: Vec::new(),
+            target_errors: Vec::new(),
         }
     );
     assert!(
@@ -376,6 +378,98 @@ async fn both_keeps_a_copy_in_the_folder() {
     assert_eq!(saved.path, Some(r.dir.join("out").join("Kopie.pdf")));
     assert_eq!(saved.paperless_task.as_deref(), Some(TASK));
     assert!(saved.paperless_error.is_none());
+    let _ = std::fs::remove_dir_all(&r.dir);
+}
+
+/// Makes the active profile save into the folders `folders` (below the test folder) and send to
+/// Paperless-ngx at `url`.
+fn to_folders_and_paperless(r: &Rig, url: &str, folders: &[&str]) {
+    let mut p = to_paperless(r, url, Destination::Both);
+    let mut targets: Vec<SaveTarget> = folders
+        .iter()
+        .map(|f| SaveTarget::folder(r.dir.join(f)))
+        .collect();
+    targets.push(SaveTarget::Paperless);
+    p.set_targets(targets);
+    r.core.save_profile(p).unwrap();
+}
+
+#[tokio::test]
+async fn two_folders_and_paperless_get_the_same_pdf() {
+    let mock = Mock::start(paperless_like);
+    let r = setup("two-folders").await;
+    to_folders_and_paperless(&r, &mock.url, &["nas", "lokal"]);
+    let order = scan(&r).await;
+    let saved = r.core.save_pdf(&order, Some("Strom")).await.unwrap();
+    let nas = r.dir.join("nas").join("Strom.pdf");
+    let lokal = r.dir.join("lokal").join("Strom.pdf");
+    assert_eq!(saved.path, Some(nas.clone()));
+    assert_eq!(saved.copies, vec![lokal.clone()]);
+    assert_eq!(saved.paperless_task.as_deref(), Some(TASK));
+    assert!(saved.target_errors.is_empty() && saved.paperless_error.is_none());
+    // the same bytes in both folders and in the upload
+    let pdf = std::fs::read(&nas).unwrap();
+    assert_eq!(std::fs::read(&lokal).unwrap(), pdf);
+    let reqs = mock.requests();
+    let uploads: Vec<&Request> = reqs.iter().filter(|q| q.method == "POST").collect();
+    assert_eq!(uploads.len(), 1, "sent once");
+    assert!(contains(&uploads[0].body, &pdf));
+    // listed once, with both files
+    let recent = r.core.recent();
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0].entry.files, vec![nas]);
+    assert_eq!(recent[0].entry.copies, vec![lokal]);
+    assert_eq!(recent[0].entry.destination, Destination::Both);
+    assert_eq!(recent[0].entry.paperless_task.as_deref(), Some(TASK));
+    assert_no_secrets(&r, &mock.url);
+    let _ = std::fs::remove_dir_all(&r.dir);
+}
+
+#[tokio::test]
+async fn a_folder_that_is_gone_does_not_stop_paperless_or_the_other_folder() {
+    let mock = Mock::start(paperless_like);
+    let r = setup("folder-gone").await;
+    to_folders_and_paperless(&r, &mock.url, &["nas", "lokal"]);
+    // the NAS is gone: a file is in the way of its folder
+    std::fs::write(r.dir.join("nas"), b"x").unwrap();
+    let order = scan(&r).await;
+    let saved = r.core.save_pdf(&order, Some("Strom")).await.unwrap();
+    assert_eq!(saved.path, Some(r.dir.join("lokal").join("Strom.pdf")));
+    assert_eq!(saved.paperless_task.as_deref(), Some(TASK));
+    assert_eq!(saved.target_errors.len(), 1);
+    let note = saved.note().unwrap();
+    assert!(note.contains("Nicht überall gespeichert"), "{note}");
+    assert!(
+        note.contains(&r.dir.join("nas").display().to_string()),
+        "{note}"
+    );
+    assert!(note.contains(TASK), "{note}");
+    // every folder gone: Paperless-ngx alone took it
+    std::fs::write(r.dir.join("lokal-x"), b"x").unwrap();
+    to_folders_and_paperless(&r, &mock.url, &["nas", "lokal-x"]);
+    let saved = r.core.save_pdf(&order, Some("Strom 2")).await.unwrap();
+    assert_eq!(saved.path, None);
+    assert_eq!(saved.paperless_task.as_deref(), Some(TASK));
+    assert_eq!(saved.target_errors.len(), 2);
+    let _ = std::fs::remove_dir_all(&r.dir);
+}
+
+#[tokio::test]
+async fn nothing_taking_the_pdf_keeps_the_pages() {
+    let r = setup("nothing-took-it").await;
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    to_folders_and_paperless(&r, &format!("http://127.0.0.1:{port}"), &["nas"]);
+    std::fs::write(r.dir.join("nas"), b"x").unwrap();
+    let order = scan(&r).await;
+    let e = r.core.save_pdf(&order, Some("Weg")).await.unwrap_err();
+    assert!(e.contains("Nicht an Paperless gesendet"), "{e}");
+    assert!(e.contains(&r.dir.join("nas").display().to_string()), "{e}");
+    assert_eq!(r.core.held_pages(), 2);
+    assert!(r.core.recent().is_empty());
     let _ = std::fs::remove_dir_all(&r.dir);
 }
 
