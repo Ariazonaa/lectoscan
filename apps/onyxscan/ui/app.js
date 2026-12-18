@@ -734,6 +734,7 @@ function renderSettings() {
   $('panelProfiles').checked = s.panel_profiles !== false;
   $('profilesHint').textContent = s.panel_profiles !== false ? T('profiles.hint') : T('profiles.hint_off');
   renderProfileList();
+  renderOcr();
   if (document.activeElement !== $('language')) $('language').value = s.language || 'auto';
   const box = $('modes');
   box.replaceChildren();
@@ -874,6 +875,7 @@ function openEditor(p) {
   $('peRotate').checked = p.auto_rotate;
   $('peBlank').checked = p.drop_blank;
   $('peOcr').checked = p.ocr;
+  $('peMeta').checked = p.pdf_metadata !== false;
   if (!['off', 'separator', 'sheet', 'pages'].includes(p.split)) p.split = 'off';
   $('peSplit').replaceChildren(...[['off', T('profiles.split_off')], ['separator', T('profiles.split_separator')],
     ['sheet', T('profiles.split_sheet')], ['pages', T('profiles.split_pages')]].map(([v, text]) => {
@@ -1003,6 +1005,8 @@ function renderEditor() {
   $('peOcr').disabled = jpeg;
   $('peOcrRow').classList.toggle('off', jpeg);
   $('peOcrHint').hidden = !jpeg;
+  $('peMeta').disabled = jpeg;
+  $('peMetaRow').classList.toggle('off', jpeg);
   // JPEG files are one per page anyway: no splitting
   $('peSplitBox').hidden = jpeg;
   $('peSplitPages').hidden = p.split !== 'pages';
@@ -1114,6 +1118,7 @@ async function saveEditor() {
     auto_rotate: $('peRotate').checked,
     drop_blank: $('peBlank').checked,
     ocr: $('peOcr').checked,
+    pdf_metadata: $('peMeta').checked,
     split: p.split,
     split_pages: splitPages,
     receipt_csv: $('peReceipt').checked,
@@ -1228,25 +1233,116 @@ async function openSettings() {
   $('testText').textContent = '';
   renderSettings();
   render();
-  try {
-    ui.ocrMissing = await invoke('ocr_missing');
-  } catch (e) {
-    ui.ocrMissing = [];
-  }
-  renderOcrHint();
+  await loadOcr();
 }
 
-// Windows has no text recognition for one of the user's languages: say how to add it, with the
-// commands Microsoft documents for OCR language packs (Windows PowerShell as administrator).
-function renderOcrHint() {
-  const missing = ui.ocrMissing || [];
+// asks for the installed and missing languages anew (they change with the choice)
+async function loadOcr() {
+  try {
+    ui.ocr = await invoke('ocr_languages');
+  } catch (e) {
+    ui.ocr = null;
+  }
+  renderOcr();
+}
+
+async function setOcr(list) {
+  await saveSettings({ ocr_languages: list });
+  await loadOcr();
+}
+
+// The text recognition's languages: automatic, or the chosen ones (the first is the main
+// language). Says how to add languages and which wanted ones are missing.
+function renderOcr() {
+  const s = ui.settings;
+  if (!s) return;
+  const o = ui.ocr || { system: '', installed: [], missing: [] };
+  const chosen = s.ocr_languages || [];
+  const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+  const pick = chosen.length > 0;
+  $('ocrAuto').checked = !pick;
+  $('ocrPick').checked = pick;
+  $('ocrPick').disabled = !pick && !o.installed.length;
+  const auto = { windows: T('settings.ocr.auto_windows'), tesseract: T('settings.ocr.auto_tesseract') }[o.system];
+  $('ocrAutoHint').textContent = auto || '';
+  $('ocrAutoHint').hidden = !auto;
+  // the installed languages, and chosen ones that are no longer installed (to untick them)
+  const rows = o.installed.map((l) => ({ tag: l.tag, name: l.name }));
+  for (const tag of chosen) {
+    if (rows.some((r) => same(r.tag, tag))) continue;
+    const m = o.missing.find((x) => same(x.tag, tag));
+    rows.push({ tag, name: m ? m.name : tag });
+  }
+  const box = $('ocrList');
+  box.replaceChildren();
+  box.hidden = !pick;
+  $('ocrPickHint').hidden = !pick;
+  for (const r of rows) {
+    const l = document.createElement('label');
+    l.className = 'check';
+    l.innerHTML = '<input type="checkbox"><span></span>';
+    const input = l.querySelector('input');
+    const at = chosen.findIndex((t) => same(t, r.tag));
+    input.checked = at >= 0;
+    const span = l.querySelector('span');
+    span.textContent = r.name;
+    if (at === 0 && chosen.length > 1) {
+      const tag = document.createElement('span');
+      tag.className = 'tag';
+      tag.textContent = T('settings.ocr.main');
+      span.append(tag);
+    }
+    input.onchange = () => setOcr(input.checked ? [...chosen, r.tag] : chosen.filter((t) => !same(t, r.tag)));
+    box.append(l);
+  }
+  // wanted languages without text recognition: how to add them
+  const missing = o.missing || [];
   $('ocrLang').hidden = !missing.length;
-  if (!missing.length) return;
-  $('ocrLangText').textContent = T('settings.ocr_lang.missing', { languages: missing.map((l) => l.name).join(', ') });
-  $('ocrLangCmd').textContent = missing
-    .map((l) => l.tag.replace(/[^A-Za-z0-9-]/g, ''))
-    .map((tag) => `Get-WindowsCapability -Online | Where-Object { $_.Name -Like 'Language.OCR*${tag}*' } | Add-WindowsCapability -Online`)
-    .join('\n');
+  if (missing.length) {
+    const names = missing.map((l) => l.name).join(', ');
+    if (o.system === 'windows') {
+      // the commands Microsoft documents for OCR language packs (PowerShell as administrator)
+      $('ocrLangText').textContent = T('settings.ocr_lang.missing', { languages: names });
+      $('ocrLangCmd').textContent = missing
+        .map((l) => l.tag.replace(/[^A-Za-z0-9-]/g, ''))
+        .map((tag) => `Get-WindowsCapability -Online | Where-Object { $_.Name -Like 'Language.OCR*${tag}*' } | Add-WindowsCapability -Online`)
+        .join('\n');
+    } else {
+      $('ocrLangText').textContent = T('settings.ocr_lang.missing_tesseract', { languages: names });
+      $('ocrLangCmd').textContent = aptInstall(missing.map((l) => l.tag));
+    }
+  }
+  // how to add more languages
+  const add = {
+    windows: [T('settings.ocr.add_windows'), ''],
+    tesseract: [T('settings.ocr.add_tesseract'), 'sudo apt install tesseract-ocr-fra'],
+    missing: [T('settings.ocr.no_tesseract'), 'sudo apt install tesseract-ocr tesseract-ocr-deu tesseract-ocr-eng'],
+  }[o.system];
+  $('ocrAdd').hidden = !add;
+  if (add) {
+    $('ocrAddText').textContent = add[0];
+    $('ocrAddCmd').textContent = add[1];
+    $('ocrAddCmd').hidden = !add[1];
+  }
+}
+
+// The Debian/Ubuntu packages of Tesseract languages (`chi_sim` is `tesseract-ocr-chi-sim`).
+function aptInstall(tags) {
+  const packages = tags
+    .filter((t) => /^[A-Za-z0-9_]+$/.test(t))
+    .map((t) => 'tesseract-ocr-' + t.toLowerCase().replace(/_/g, '-'));
+  return packages.length ? 'sudo apt install ' + packages.join(' ') : '';
+}
+
+// Choosing languages starts with the one of the window's language, if installed.
+function pickOcr() {
+  const o = ui.ocr || { installed: [] };
+  const lang = (document.documentElement.lang || 'de').slice(0, 2).toLowerCase();
+  const three = { de: 'deu', en: 'eng' }[lang];
+  const first = o.installed.find((l) => l.tag.toLowerCase().startsWith(lang + '-') || l.tag === three || l.tag.toLowerCase() === lang)
+    || o.installed[0];
+  if (first) setOcr([first.tag]);
+  else renderOcr();
 }
 
 // ---------- setup ----------
@@ -1770,6 +1866,8 @@ function wire() {
   $('autostart').onchange = () => saveSettings({ autostart: $('autostart').checked });
   $('panelProfiles').onchange = () => saveSettings({ panel_profiles: $('panelProfiles').checked });
   $('ocrMain').onchange = () => saveSettings({ ocr: $('ocrMain').checked });
+  $('ocrAuto').onchange = () => setOcr([]);
+  $('ocrPick').onchange = pickOcr;
   $('language').onchange = () => {
     // the window reloads in the new language: come back to the settings
     sessionStorage.setItem('onyxscan.view', 'settings');

@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use onyxscan_doc::fields::{DocType, Fields};
 use onyxscan_doc::kind::{Kind as DocKind, Look};
+use onyxscan_doc::ocr::OcrSystem;
 use onyxscan_doc::tone::Tone;
 use onyxscan_doc::{PdfDate, PdfMeta, PdfPage, Protection, TextLine, write_pdf_with};
 use onyxscan_net::{
@@ -103,9 +104,9 @@ pub struct MissingOcrLanguage {
     pub name: String,
 }
 
-/// The user's languages the system cannot read text in (Windows: no OCR language pack
-/// installed); empty when nothing is missing and on other systems. Takes a moment: call it off
-/// the async threads.
+/// The languages wanted for text recognition that the system cannot read (the chosen ones, or
+/// automatically the user's languages; Windows: no OCR language pack installed); empty when
+/// nothing is missing. Takes a moment: call it off the async threads.
 pub fn missing_ocr_languages() -> Vec<MissingOcrLanguage> {
     onyxscan_doc::ocr::missing_languages()
         .into_iter()
@@ -114,6 +115,47 @@ pub fn missing_ocr_languages() -> Vec<MissingOcrLanguage> {
             name: l.name,
         })
         .collect()
+}
+
+/// A language the system's text recognition can read, for the settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OcrLanguageView {
+    /// Windows language tag (`de-DE`) or Tesseract code (`deu`), as stored in the settings.
+    pub tag: String,
+    /// Its name (Windows: in the system's display language; Tesseract: the code).
+    pub name: String,
+}
+
+/// The text recognition's languages for the settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OcrLanguages {
+    /// What reads the text: `windows`, `tesseract`, or `missing` (no Tesseract installed).
+    pub system: &'static str,
+    /// The installed languages.
+    pub installed: Vec<OcrLanguageView>,
+    /// The wanted languages that are not installed (see [`missing_ocr_languages`]).
+    pub missing: Vec<MissingOcrLanguage>,
+}
+
+/// The installed text recognition languages and the missing ones (asked anew: a language may
+/// have been installed meanwhile). Takes a moment: call it off the async threads.
+pub fn ocr_languages() -> OcrLanguages {
+    let (system, list) = onyxscan_doc::ocr::installed_languages();
+    OcrLanguages {
+        system: match system {
+            OcrSystem::Windows => "windows",
+            OcrSystem::Tesseract => "tesseract",
+            OcrSystem::Missing => "missing",
+        },
+        installed: list
+            .into_iter()
+            .map(|l| OcrLanguageView {
+                tag: l.tag,
+                name: l.name,
+            })
+            .collect(),
+        missing: missing_ocr_languages(),
+    }
 }
 
 /// A scanned page as the window sees it; the image is fetched with [`Core::page_jpeg`].
@@ -221,6 +263,8 @@ struct StoredPage {
     /// The page as scanned and how it was prepared (automatic profile only): saved with
     /// another profile's processing, it is prepared again from this.
     raw: Option<Raw>,
+    /// When it was scanned (the PDF's creation time).
+    scanned: time::OffsetDateTime,
 }
 
 /// A page as the scanner sent it, kept so it can be prepared again another way.
@@ -468,6 +512,8 @@ struct Target {
     /// How the pages are prepared, when a page scanned for the automatic profile is saved with
     /// this profile (see [`prep_of`]); `None`: as they are.
     prep: Option<onyxscan_doc::page::Options>,
+    /// Write what the document says about itself into the PDF's metadata.
+    metadata: bool,
 }
 
 impl Target {
@@ -510,6 +556,7 @@ impl Target {
             split_pages: p.pages_per_part(),
             receipt_csv: p.receipt_csv,
             card_vcard: p.card_vcard,
+            metadata: p.pdf_metadata,
             prep: None,
         }
     }
@@ -600,6 +647,7 @@ impl Core {
             // the panel IDs are given once and kept from now on
             let _ = settings.save(&dirs.base);
         }
+        onyxscan_doc::ocr::set_languages(&settings.ocr_languages);
         let log = Arc::new(Log::new(dirs.base.join("logs")));
         log.protect_path(&dirs.base);
         protect_folders(&log, &settings);
@@ -748,6 +796,7 @@ impl Core {
         protect_folders(&self.log, &s);
         s.save(&self.dirs.base)
             .map_err(|e| tf("error.settings_not_saved", &[("error", &e.to_string())]))?;
+        onyxscan_doc::ocr::set_languages(&s.ocr_languages);
         *self.settings.lock().unwrap_or_else(|p| p.into_inner()) = s.clone();
         self.forget_secrets(&old, &s);
         if let Some(ident) = &ident
@@ -1559,6 +1608,7 @@ impl Core {
 
     fn store(&self, pages: Vec<StoredScan>, dpi: u16) -> Vec<PageInfo> {
         let scan = self.scans.fetch_add(1, Ordering::SeqCst) + 1;
+        let scanned = now_local();
         // the scan's documents numbered across scans: its document 0 continues the last one
         let mut parts = self.parts.lock().unwrap_or_else(|p| p.into_inner());
         let (mut current, mut last) = *parts;
@@ -1612,6 +1662,7 @@ impl Core {
                         part_name,
                         kind,
                         raw,
+                        scanned,
                     },
                 );
                 info
@@ -2221,7 +2272,7 @@ impl Core {
                 let ocr = target.ocr;
                 let extracts = target.extracts();
                 let log = self.log.clone();
-                let meta = pdf_meta(&name, &pages);
+                let meta = pdf_meta(&name, &pages, &doc, target);
                 let (bytes, texts) = tokio::task::spawn_blocking(move || {
                     // without its password a protected PDF is not written at all (never
                     // unprotected); asking the store may block, hence off the async threads
@@ -3136,6 +3187,13 @@ fn check_settings(s: &Settings) -> Result<(), String> {
         // the automatic profile saves with the others
         return Err(t("profiles.last_normal"));
     }
+    if let Some(bad) = s
+        .ocr_languages
+        .iter()
+        .find(|l| !onyxscan_doc::ocr::valid_language_tag(l))
+    {
+        return Err(tf("error.ocr_language", &[("language", bad)]));
+    }
     Ok(())
 }
 
@@ -3265,24 +3323,63 @@ fn stored_password(store: &dyn SecretStore, id: &str, name: &str) -> Result<Stri
     }
 }
 
-/// Title, time and programs for a PDF named `name` (without extension) of `pages`.
-fn pdf_meta(name: &str, pages: &[(StoredPage, u16)]) -> PdfMeta {
-    let t = now_local();
+/// `t` for the PDF's metadata.
+fn pdf_date(t: time::OffsetDateTime) -> PdfDate {
+    PdfDate {
+        year: u16::try_from(t.year()).unwrap_or(0),
+        month: t.month().into(),
+        day: t.day(),
+        hour: t.hour(),
+        minute: t.minute(),
+        second: t.second(),
+        offset_minutes: t.offset().whole_minutes(),
+    }
+}
+
+/// The metadata of a PDF named `name` (without extension) of `pages`, saved with `target`:
+/// created when the first of them was scanned, written now, by Onyxscan. With the profile's
+/// metadata on, also what the document says about itself (`doc`): the title `{type} {sender}`
+/// when both are known (else the file name), the sender as author, the subject line as subject,
+/// and as keywords the kind, the profile's name and the document's date (else the scan date).
+fn pdf_meta(name: &str, pages: &[(StoredPage, u16)], doc: &DocParts, target: &Target) -> PdfMeta {
+    let now = now_local();
+    let scanned = pages.iter().map(|(p, _)| p.scanned).min().unwrap_or(now);
     let version = env!("CARGO_PKG_VERSION");
     let dpi = pages.first().map_or(0, |(p, _)| p.dpi);
-    PdfMeta {
+    let plain = PdfMeta {
         title: name.to_owned(),
-        created: PdfDate {
-            year: u16::try_from(t.year()).unwrap_or(0),
-            month: t.month().into(),
-            day: t.day(),
-            hour: t.hour(),
-            minute: t.minute(),
-            second: t.second(),
-            offset_minutes: t.offset().whole_minutes(),
-        },
+        created: pdf_date(scanned),
+        modified: Some(pdf_date(now)),
         creator: format!("Onyxscan {version} (ScanSnap iX1600, {dpi} dpi)"),
         producer: format!("Onyxscan {version}"),
+        ..PdfMeta::default()
+    };
+    if !target.metadata {
+        return plain;
+    }
+    let title = match (&doc.doc_type, &doc.sender) {
+        (Some(kind), Some(sender)) => format!("{kind} {sender}"),
+        _ => name.to_owned(),
+    };
+    let (y, m, d) = doc
+        .date
+        .unwrap_or((scanned.year(), scanned.month().into(), scanned.day()));
+    let keywords = [
+        doc.doc_type.clone(),
+        Some(target.profile_name.clone()),
+        Some(format!("{y:04}-{m:02}-{d:02}")),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|k| !k.trim().is_empty())
+    .collect();
+    PdfMeta {
+        title,
+        author: doc.sender.clone().unwrap_or_default(),
+        subject: doc.subject.clone().unwrap_or_default(),
+        keywords,
+        doc_date: doc.date,
+        ..plain
     }
 }
 

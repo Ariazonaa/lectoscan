@@ -3,7 +3,8 @@
 //!
 //! Without a password: PDF/A-2u files in colour, grey and black and white (CCITT Group 4), with
 //! and without text layer, turned pages, a stack whose pages were each judged colour, grey or
-//! black and white, a title with umlauts, and text in several scripts (`unicode.pdf`: ł ő Ж Ω €).
+//! black and white, a title with umlauts, text in several scripts (`unicode.pdf`: ł ő Ж Ω €), and
+//! a letter with all its metadata (`metadata.pdf`: author, subject, keywords, document date).
 //! With a password: the same pages encrypted, as `locked-*.pdf`.
 
 use std::path::Path;
@@ -212,12 +213,33 @@ fn main() {
         },
         ..PdfMeta::default()
     };
-    for (name, title, pages) in &samples {
+    // what a letter says about itself: title, author, subject, keywords, its own date
+    let full = PdfMeta {
+        author: "Beispiel & Söhne GmbH".into(),
+        subject: "Ihre Bestellung 4711 vom 28.11.2026".into(),
+        keywords: vec!["Rechnung".into(), "Büro".into(), "2026-12-01".into()],
+        modified: Some(PdfDate {
+            minute: 41,
+            ..meta("").created
+        }),
+        doc_date: Some((2026, 12, 1)),
+        ..meta("Rechnung Beispiel & Söhne GmbH")
+    };
+    let with_meta = [("metadata", full, vec![page(&colour, 0, &text)])];
+    let all = samples
+        .iter()
+        .map(|(name, title, pages)| (*name, meta(title), pages))
+        .chain(
+            with_meta
+                .iter()
+                .map(|(name, m, pages)| (*name, m.clone(), pages)),
+        );
+    for (name, meta, pages) in all {
         let (file, protection) = match password {
             None => (format!("{name}.pdf"), Protection::Archive),
             Some(pw) => (format!("locked-{name}.pdf"), Protection::Password(pw)),
         };
-        let pdf = write_pdf_with(pages, &meta(title), protection).expect("pdf");
+        let pdf = write_pdf_with(pages, &meta, protection).expect("pdf");
         std::fs::write(dir.join(&file), pdf).expect("write");
         println!("{file}");
     }

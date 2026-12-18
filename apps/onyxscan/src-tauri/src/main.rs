@@ -22,9 +22,9 @@ use std::time::Duration;
 
 use onyxscan_app::backup::{BackupInfo, ImportOutcome};
 use onyxscan_app::core::{
-    AppDirs, AutoDoc, Connection, Core, ImportView, MissingOcrLanguage, PairOutcome, SavedParts,
-    ScanProgress, ScanResult, connection_message, missing_ocr_languages, progress_message,
-    save_order,
+    AppDirs, AutoDoc, Connection, Core, ImportView, OcrLanguages, PairOutcome, SavedParts,
+    ScanProgress, ScanResult, connection_message, ocr_languages as core_ocr_languages,
+    progress_message, save_order,
 };
 use onyxscan_app::diag::{self, Environment, Log};
 use onyxscan_app::history;
@@ -784,17 +784,23 @@ fn import_apply(
     st.core.apply_import(profiles, replace)
 }
 
-/// The user's languages Windows cannot read text in (no OCR language pack): the settings say
-/// how to add them.
+/// The text recognition's installed languages, and the wanted ones it cannot read (Windows: no
+/// OCR language pack): the settings offer the installed ones and say how to add the others.
 #[tauri::command]
-async fn ocr_missing() -> Vec<MissingOcrLanguage> {
-    #[cfg(feature = "fake")]
-    if let Some(list) = dev::ocr_missing() {
-        return list;
-    }
-    tauri::async_runtime::spawn_blocking(missing_ocr_languages)
+async fn ocr_languages() -> OcrLanguages {
+    let list = tauri::async_runtime::spawn_blocking(core_ocr_languages)
         .await
-        .unwrap_or_default()
+        .unwrap_or_else(|_| OcrLanguages {
+            system: "missing",
+            installed: Vec::new(),
+            missing: Vec::new(),
+        });
+    #[cfg(feature = "fake")]
+    let list = match dev::ocr_missing() {
+        Some(missing) => OcrLanguages { missing, ..list },
+        None => list,
+    };
+    list
 }
 
 /// The window texts in the active language.
@@ -2025,7 +2031,7 @@ fn main() {
             dev_fake,
             dev_eval_done,
             dev_tray_texts,
-            ocr_missing,
+            ocr_languages,
             main_restore,
             main_ready,
             main_stash,

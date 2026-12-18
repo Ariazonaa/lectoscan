@@ -2,10 +2,121 @@
 //!
 //! Used for the PDF's invisible text layer ([`read_text`]), for the file name from the first page
 //! ([`crate::fields`]) and for finding which way up a page is ([`crate::orient`]). Windows uses
-//! its built-in OCR (the user's profile languages). Other systems use the `tesseract` program if it is installed; without it there is
-//! no text recognition and callers carry on without text.
+//! its built-in OCR, other systems the `tesseract` program if it is installed; without it there
+//! is no text recognition and callers carry on without text. The languages are automatic
+//! (Windows: the user's profile languages; Tesseract: German and English) or chosen in the
+//! settings (see [`set_languages`]).
+
+use std::sync::RwLock;
 
 use image::{GrayImage, imageops};
+
+/// The languages chosen in the settings (see [`set_languages`]); empty: automatic.
+static LANGUAGES: RwLock<Vec<String>> = RwLock::new(Vec::new());
+
+/// Reads text in `langs` from now on, the first one the main language: Windows language tags
+/// (`de-DE`) or Tesseract codes (`deu`), as [`installed_languages`] lists them. Empty:
+/// automatic (Windows: the user's profile languages; Tesseract: German and English if
+/// installed, else the first installed language). Languages that are not installed are
+/// skipped; when none is left, the choice is automatic.
+pub fn set_languages(langs: &[String]) {
+    let mut now = LANGUAGES.write().unwrap_or_else(|p| p.into_inner());
+    if now.as_slice() != langs {
+        *now = langs.to_vec();
+        drop(now);
+        // a language just chosen may have been installed since the last look
+        backend::forget();
+    }
+}
+
+/// The languages chosen with [`set_languages`]; empty: automatic.
+pub fn languages() -> Vec<String> {
+    LANGUAGES.read().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
+/// A language the system's text recognition can read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OcrLanguage {
+    /// Windows language tag (`de-DE`) or Tesseract code (`deu`), as [`set_languages`] takes it.
+    pub tag: String,
+    /// Its name in the system's display language (Tesseract: the code).
+    pub name: String,
+}
+
+/// What reads the text on this system.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OcrSystem {
+    /// Windows' built-in OCR.
+    Windows,
+    /// The `tesseract` program.
+    Tesseract,
+    /// Nothing: Tesseract is not installed.
+    Missing,
+}
+
+/// What reads the text here, and the languages it can read (asked anew each time: a language
+/// may have been installed meanwhile).
+pub fn installed_languages() -> (OcrSystem, Vec<OcrLanguage>) {
+    backend::installed()
+}
+
+/// The chosen languages (`chosen`) that are in `installed`, in the chosen order, each as the
+/// installed one spells it: the same tag (case does not matter), else the same language in
+/// another region (`de-AT` for a chosen `de-DE`). Each installed language at most once.
+fn chosen_installed(chosen: &[String], installed: &[String]) -> Vec<String> {
+    let primary = |tag: &str| tag.split('-').next().unwrap_or(tag).to_ascii_lowercase();
+    let mut out: Vec<String> = Vec::new();
+    for c in chosen {
+        let hit = installed
+            .iter()
+            .find(|i| i.eq_ignore_ascii_case(c))
+            .or_else(|| installed.iter().find(|i| primary(i) == primary(c)));
+        if let Some(i) = hit
+            && !out.contains(i)
+        {
+            out.push(i.clone());
+        }
+    }
+    out
+}
+
+/// Whether `tag` can be a language setting: 1 to 32 letters, digits, `-`, `_` or `/`
+/// (`de-DE`, `chi_sim`, `script/Latin`), not starting with `-`.
+pub fn valid_language_tag(tag: &str) -> bool {
+    (1..=32).contains(&tag.len())
+        && !tag.starts_with('-')
+        && tag
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '/'))
+}
+
+/// How a reading came out: the characters in words that look like words (two or more letters
+/// or digits, punctuation only at their ends), and all characters. A recogniser for the wrong
+/// language or script reads fewer such words.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn score(lines: &[TextLine]) -> (usize, usize) {
+    let mut good = 0;
+    let mut all = 0;
+    for w in lines.iter().flat_map(|l| &l.words) {
+        let n = w.text.chars().count();
+        all += n;
+        let core = w.text.trim_matches(|c: char| !c.is_alphanumeric());
+        let plain = core
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '.' | ',' | '/'));
+        if core.chars().count() >= 2 && plain {
+            good += n;
+        }
+    }
+    (good, all)
+}
+
+/// A reading good enough that no other language is tried: nine of ten characters in plain
+/// words, or no text at all (a blank page reads blank in every language).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn good_enough((good, all): (usize, usize)) -> bool {
+    all == 0 || good * 10 >= all * 9
+}
 
 /// Why a page could not be read.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -127,10 +238,23 @@ pub struct MissingLanguage {
     pub name: String,
 }
 
-/// The user's languages (on Windows: the profile languages, which its OCR reads in) for which
-/// no text recognition is installed; empty when all are there, and on other systems.
+/// The languages wanted for which no text recognition is installed: the chosen ones (see
+/// [`set_languages`]), or automatically the user's languages (on Windows: the profile
+/// languages, which its OCR reads in; other systems: none). Empty when all are there.
 pub fn missing_languages() -> Vec<MissingLanguage> {
-    backend::missing_languages()
+    let chosen = languages();
+    if chosen.is_empty() {
+        return backend::missing_languages();
+    }
+    let installed: Vec<String> = installed_languages().1.into_iter().map(|l| l.tag).collect();
+    chosen
+        .iter()
+        .filter(|c| chosen_installed(std::slice::from_ref(*c), &installed).is_empty())
+        .map(|c| MissingLanguage {
+            tag: c.clone(),
+            name: backend::display_name(c),
+        })
+        .collect()
 }
 
 /// The tags in `wanted` that none of `installed` covers; a recogniser counts for every region of
@@ -158,7 +282,7 @@ pub(crate) mod backend {
     use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
     use windows::core::HSTRING;
 
-    use super::{MissingLanguage, OcrError, TextLine, TextWord};
+    use super::{MissingLanguage, OcrError, OcrLanguage, OcrSystem, TextLine, TextWord};
 
     /// The profile languages without an installed OCR recogniser.
     pub fn missing_languages() -> Vec<MissingLanguage> {
@@ -167,24 +291,57 @@ pub(crate) mod backend {
             return Vec::new();
         };
         let wanted: Vec<String> = wanted.into_iter().map(|t| t.to_string()).collect();
-        let installed: Vec<String> = OcrEngine::AvailableRecognizerLanguages()
+        super::not_covered(&wanted, &installed_tags())
+            .into_iter()
+            .map(|tag| MissingLanguage {
+                tag: tag.to_owned(),
+                name: display_name(tag),
+            })
+            .collect()
+    }
+
+    /// The name of the language `tag` in the system's display language (the tag if unknown).
+    pub fn display_name(tag: &str) -> String {
+        init_com();
+        Language::CreateLanguage(&HSTRING::from(tag))
+            .and_then(|l| l.DisplayName())
+            .map_or_else(|_| tag.to_owned(), |n| n.to_string())
+    }
+
+    /// The tags of the installed OCR languages.
+    fn installed_tags() -> Vec<String> {
+        init_com();
+        OcrEngine::AvailableRecognizerLanguages()
             .map(|list| {
                 list.into_iter()
                     .filter_map(|l| l.LanguageTag().ok())
                     .map(|t| t.to_string())
                     .collect()
             })
-            .unwrap_or_default();
-        super::not_covered(&wanted, &installed)
-            .into_iter()
-            .map(|tag| MissingLanguage {
-                tag: tag.to_owned(),
-                name: Language::CreateLanguage(&HSTRING::from(tag))
-                    .and_then(|l| l.DisplayName())
-                    .map_or_else(|_| tag.to_owned(), |n| n.to_string()),
-            })
-            .collect()
+            .unwrap_or_default()
     }
+
+    /// The installed OCR languages with their names.
+    pub fn installed() -> (OcrSystem, Vec<OcrLanguage>) {
+        init_com();
+        let list = OcrEngine::AvailableRecognizerLanguages()
+            .map(|list| {
+                list.into_iter()
+                    .filter_map(|l| {
+                        let tag = l.LanguageTag().ok()?.to_string();
+                        let name = l
+                            .DisplayName()
+                            .map_or_else(|_| tag.clone(), |n| n.to_string());
+                        Some(OcrLanguage { tag, name })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        (OcrSystem::Windows, list)
+    }
+
+    /// Nothing is kept between readings on Windows.
+    pub fn forget() {}
 
     /// WinRT needs COM on this thread; a second call on the same thread is harmless.
     fn init_com() {
@@ -203,7 +360,8 @@ pub(crate) mod backend {
         views: &[GrayImage],
         _dpi: u16,
     ) -> Result<Option<Vec<Vec<TextLine>>>, OcrError> {
-        let Some(engine) = engine() else {
+        // the main language only: four readings per page are enough work
+        let Some(engine) = engines().into_iter().next() else {
             return Ok(None);
         };
         let mut out = Vec::with_capacity(views.len());
@@ -229,23 +387,45 @@ pub(crate) mod backend {
         Ok(Some(out))
     }
 
-    /// The lines in `img` with their word boxes; `None` if no OCR language is installed.
+    /// The lines in `img` with their word boxes; `None` if no OCR language is installed. With
+    /// several chosen languages the main one reads first; only when its reading is not clearly
+    /// good (see [`super::good_enough`]) do the others read too, and the best reading wins.
     pub fn lines(img: &GrayImage, _dpi: u16) -> Result<Option<Vec<TextLine>>, OcrError> {
-        let Some(engine) = engine() else {
+        let engines = engines();
+        if engines.is_empty() {
             return Ok(None);
-        };
+        }
         // Larger images are refused; scale down and the boxes back up.
         let max = OcrEngine::MaxImageDimension().unwrap_or(4096);
         let long = img.width().max(img.height());
-        let (result, scale) = if long > max {
-            let small = super::shrink(img.clone(), max);
+        let smaller;
+        let (img, scale) = if long > max {
+            smaller = super::shrink(img.clone(), max);
             (
-                recognize(&engine, &small)?,
-                long as f32 / small.width().max(small.height()) as f32,
+                &smaller,
+                long as f32 / smaller.width().max(smaller.height()) as f32,
             )
         } else {
-            (recognize(&engine, img)?, 1.0)
+            (img, 1.0)
         };
+        let mut best: Option<(usize, Vec<TextLine>)> = None;
+        for engine in &engines {
+            let read = read_lines(&recognize(engine, img)?, scale)?;
+            let score = super::score(&read);
+            let done = engines.len() == 1 || super::good_enough(score);
+            if best.as_ref().is_none_or(|(good, _)| score.0 > *good) {
+                best = Some((score.0, read));
+            }
+            if done {
+                break;
+            }
+        }
+        Ok(best.map(|(_, lines)| lines))
+    }
+
+    /// The lines of an OCR result with their word boxes scaled by `scale`; empty words and
+    /// implausible boxes left out.
+    fn read_lines(result: &OcrResult, scale: f32) -> Result<Vec<TextLine>, OcrError> {
         let mut out = Vec::new();
         for line in result.Lines().map_err(err)? {
             let mut words = Vec::new();
@@ -267,17 +447,35 @@ pub(crate) mod backend {
                 out.push(TextLine { words });
             }
         }
-        Ok(Some(out))
+        Ok(out)
     }
 
     fn err(e: windows::core::Error) -> OcrError {
         OcrError::Ocr(e.message().to_string())
     }
 
-    /// An engine for the user's profile languages; `None` if no OCR language is installed.
-    fn engine() -> Option<OcrEngine> {
+    /// One engine per chosen language that is installed, the main language first; without a
+    /// choice (or none of it installed) one for the user's profile languages. Empty if no OCR
+    /// language is installed.
+    fn engines() -> Vec<OcrEngine> {
         init_com();
-        OcrEngine::TryCreateFromUserProfileLanguages().ok()
+        let chosen = super::languages();
+        if !chosen.is_empty() {
+            let list: Vec<OcrEngine> = super::chosen_installed(&chosen, &installed_tags())
+                .iter()
+                .filter_map(|tag| {
+                    let lang = Language::CreateLanguage(&HSTRING::from(tag.as_str())).ok()?;
+                    OcrEngine::TryCreateFromLanguage(&lang).ok()
+                })
+                .collect();
+            if !list.is_empty() {
+                return list;
+            }
+        }
+        OcrEngine::TryCreateFromUserProfileLanguages()
+            .ok()
+            .into_iter()
+            .collect()
     }
 
     fn recognize(engine: &OcrEngine, img: &GrayImage) -> Result<OcrResult, OcrError> {
@@ -309,12 +507,12 @@ pub(crate) mod backend {
 
     use std::io::{Read, Write};
     use std::process::{Child, Command, ExitStatus, Stdio};
-    use std::sync::OnceLock;
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
     use image::GrayImage;
 
-    use super::{MissingLanguage, OcrError, TextLine, TextWord};
+    use super::{MissingLanguage, OcrError, OcrLanguage, OcrSystem, TextLine, TextWord};
 
     /// Tesseract's languages are not checked against the user's: always empty.
     pub fn missing_languages() -> Vec<MissingLanguage> {
@@ -341,60 +539,116 @@ pub(crate) mod backend {
     const MIN_TEXT_CONF: f32 = 30.0;
 
     /// What the installed Tesseract can do.
+    #[derive(Debug)]
     struct Tesseract {
-        /// Languages for reading words (`deu+eng`), `None` if none is installed.
-        langs: Option<String>,
+        /// Languages for reading words, as `--list-langs` gives them (without `osd`).
+        installed: Vec<String>,
         /// Orientation data (`osd`) is installed.
         osd: bool,
     }
 
-    /// The installed Tesseract, asked once per run; `None` if it is not installed.
-    fn tesseract() -> Option<&'static Tesseract> {
-        static TESSERACT: OnceLock<Option<Tesseract>> = OnceLock::new();
-        TESSERACT
-            .get_or_init(|| {
-                let out = command()
-                    .arg("--list-langs")
-                    .stdin(Stdio::null())
-                    .output()
-                    .ok()?;
-                if !out.status.success() {
-                    return None;
-                }
-                // The list follows a heading line; old versions wrote it to stderr.
-                let text = format!(
-                    "{}\n{}",
-                    String::from_utf8_lossy(&out.stdout),
-                    String::from_utf8_lossy(&out.stderr)
-                );
-                Some(from_list(&text))
-            })
-            .as_ref()
+    impl Tesseract {
+        /// The languages for `-l`: the `chosen` ones that are installed, joined by `+` in the
+        /// chosen order; without such a choice German and English if installed, otherwise the
+        /// first installed language (no script model). `None` if no language is installed.
+        fn langs(&self, chosen: &[String]) -> Option<String> {
+            let picked = super::chosen_installed(chosen, &self.installed);
+            if !picked.is_empty() {
+                return Some(picked.join("+"));
+            }
+            let wanted: Vec<&str> = ["deu", "eng"]
+                .into_iter()
+                .filter(|l| self.installed.iter().any(|i| i == l))
+                .collect();
+            if wanted.is_empty() {
+                self.installed.iter().find(|l| !l.contains('/')).cloned()
+            } else {
+                Some(wanted.join("+"))
+            }
+        }
     }
 
-    /// German and English if installed, otherwise the first installed language.
-    fn from_list(list: &str) -> Tesseract {
-        let installed: Vec<&str> = list
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty() && !l.contains(char::is_whitespace))
-            .collect();
-        let wanted: Vec<&str> = ["deu", "eng"]
-            .into_iter()
-            .filter(|l| installed.contains(l))
-            .collect();
-        let langs = if wanted.is_empty() {
-            installed
-                .iter()
-                .find(|l| **l != "osd" && !l.contains('/'))
-                .map(|l| l.to_string())
-        } else {
-            Some(wanted.join("+"))
-        };
-        Tesseract {
-            langs,
-            osd: installed.contains(&"osd"),
+    /// The installed Tesseract as last asked; `Some(None)`: not installed. Asked again after
+    /// [`forget`].
+    static TESSERACT: Mutex<Option<Option<Arc<Tesseract>>>> = Mutex::new(None);
+
+    /// The installed Tesseract, asked once (until [`forget`]); `None` if it is not installed.
+    fn tesseract() -> Option<Arc<Tesseract>> {
+        TESSERACT
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get_or_insert_with(|| probe().map(Arc::new))
+            .clone()
+    }
+
+    /// Asks Tesseract again next time (a language may have been installed).
+    pub fn forget() {
+        *TESSERACT.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    }
+
+    /// Runs `tesseract --list-langs`; `None` if it is not installed.
+    fn probe() -> Option<Tesseract> {
+        let out = command()
+            .arg("--list-langs")
+            .stdin(Stdio::null())
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
         }
+        // The list follows a heading line; old versions wrote it to stderr.
+        let text = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        Some(from_list(&text))
+    }
+
+    /// The installed languages from `--list-langs` output (the heading line has spaces, the
+    /// codes have none).
+    fn from_list(list: &str) -> Tesseract {
+        let mut installed: Vec<String> = Vec::new();
+        let mut osd = false;
+        for l in list.lines().map(str::trim) {
+            if l.is_empty() || l.contains(char::is_whitespace) {
+                continue;
+            }
+            if l == "osd" {
+                osd = true;
+            } else if !installed.iter().any(|i| i == l) {
+                installed.push(l.to_owned());
+            }
+        }
+        Tesseract { installed, osd }
+    }
+
+    /// Tesseract and its installed languages (asked anew), named by their codes.
+    pub fn installed() -> (OcrSystem, Vec<OcrLanguage>) {
+        forget();
+        match tesseract() {
+            None => (OcrSystem::Missing, Vec::new()),
+            Some(t) => (
+                OcrSystem::Tesseract,
+                t.installed
+                    .iter()
+                    .map(|c| OcrLanguage {
+                        tag: c.clone(),
+                        name: c.clone(),
+                    })
+                    .collect(),
+            ),
+        }
+    }
+
+    /// Tesseract's languages are named by their codes.
+    pub fn display_name(tag: &str) -> String {
+        tag.to_owned()
+    }
+
+    /// The languages to read in now; `None` if Tesseract or a language for it is missing.
+    fn langs() -> Option<String> {
+        tesseract().and_then(|t| t.langs(&super::languages()))
     }
 
     /// The `tesseract` command. One thread per run: with OpenMP's default Tesseract is several
@@ -528,9 +782,10 @@ pub(crate) mod backend {
     /// The lines in each view with their words and boxes, read side by side (one Tesseract per
     /// processor core); `None` if Tesseract or a language for it is not installed.
     pub fn words_in(views: &[GrayImage], dpi: u16) -> Result<Option<Vec<Vec<TextLine>>>, OcrError> {
-        let Some(langs) = tesseract().and_then(|t| t.langs.as_deref()) else {
+        let Some(langs) = langs() else {
             return Ok(None);
         };
+        let langs = langs.as_str();
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
         let mut out = Vec::with_capacity(views.len());
         for batch in views.chunks(cores) {
@@ -565,10 +820,10 @@ pub(crate) mod backend {
     /// The lines in `img` with their word boxes (automatic layout: columns and blocks are kept
     /// apart); `None` if Tesseract or a language for it is not installed.
     pub fn lines(img: &GrayImage, dpi: u16) -> Result<Option<Vec<TextLine>>, OcrError> {
-        let Some(langs) = tesseract().and_then(|t| t.langs.as_deref()) else {
+        let Some(langs) = langs() else {
             return Ok(None);
         };
-        let out = run(img, dpi, &["-l", langs, "--psm", "3", "tsv"])?
+        let out = run(img, dpi, &["-l", &langs, "--psm", "3", "tsv"])?
             .ok_or_else(|| OcrError::Ocr("Tesseract stopped".into()))?;
         Ok(Some(text_lines(&out)))
     }
@@ -631,16 +886,47 @@ pub(crate) mod backend {
             let list = "List of available languages in \"/usr/share/tessdata/\" (4):\n\
                         deu\neng\nfra\nosd\n";
             let t = from_list(list);
-            assert_eq!(t.langs.as_deref(), Some("deu+eng"));
+            assert_eq!(t.installed, ["deu", "eng", "fra"], "osd is no language");
+            assert_eq!(t.langs(&[]).as_deref(), Some("deu+eng"));
             assert!(t.osd);
             let t = from_list("List of available languages (2):\nfra\nosd\n");
-            assert_eq!(t.langs.as_deref(), Some("fra"));
+            assert_eq!(t.langs(&[]).as_deref(), Some("fra"));
             let t = from_list("List of available languages (1):\nosd\n");
-            assert_eq!(t.langs, None);
+            assert_eq!(t.langs(&[]), None);
             assert!(t.osd);
             let t = from_list("List of available languages (1):\neng\n");
-            assert_eq!(t.langs.as_deref(), Some("eng"));
+            assert_eq!(t.langs(&[]).as_deref(), Some("eng"));
             assert!(!t.osd);
+            // a script model is listed, but not taken on its own
+            let t = from_list("List of available languages (1):\nscript/Latin\n");
+            assert_eq!(t.installed, ["script/Latin"]);
+            assert_eq!(t.langs(&[]), None);
+        }
+
+        #[test]
+        fn chosen_languages_are_read_in_the_chosen_order() {
+            // old versions wrote the list to stderr: both streams are read, codes only once
+            let t = from_list(
+                "List of available languages in \"/usr/share/tesseract-ocr/5/tessdata/\" (6):\n\
+                 chi_sim\ndeu\neng\nfra\nosd\nscript/Latin\n\n\
+                 List of available languages (1):\nfra\n",
+            );
+            assert_eq!(
+                t.installed,
+                ["chi_sim", "deu", "eng", "fra", "script/Latin"]
+            );
+            let chosen = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+            assert_eq!(
+                t.langs(&chosen(&["fra", "deu"])).as_deref(),
+                Some("fra+deu")
+            );
+            assert_eq!(
+                t.langs(&chosen(&["chi_sim", "script/Latin"])).as_deref(),
+                Some("chi_sim+script/Latin")
+            );
+            // a language no longer installed is skipped; none left: automatic
+            assert_eq!(t.langs(&chosen(&["ita", "fra"])).as_deref(), Some("fra"));
+            assert_eq!(t.langs(&chosen(&["ita"])).as_deref(), Some("deu+eng"));
         }
 
         #[test]
@@ -768,6 +1054,87 @@ mod tests {
         );
         assert_eq!(not_covered(&wanted, &[]), ["de-DE", "en-US", "fr-CH"]);
         assert!(not_covered(&[], &tags(&["de-DE"])).is_empty());
+    }
+
+    #[test]
+    fn chosen_languages_match_installed_windows_tags() {
+        let tags = |t: &[&str]| t.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let installed = tags(&["de-DE", "en-US", "fr-FR", "zh-Hans-CN"]);
+        assert_eq!(
+            chosen_installed(&tags(&["en-us", "de-DE"]), &installed),
+            ["en-US", "de-DE"],
+            "chosen order, spelled as installed"
+        );
+        assert_eq!(
+            chosen_installed(&tags(&["de-AT", "en-GB", "it-IT"]), &installed),
+            ["de-DE", "en-US"],
+            "another region of the language reads it; Italian is not installed"
+        );
+        assert_eq!(
+            chosen_installed(&tags(&["de-DE", "de-CH"]), &installed),
+            ["de-DE"],
+            "each recogniser once"
+        );
+        assert_eq!(
+            chosen_installed(&tags(&["zh-Hans-CN"]), &installed),
+            ["zh-Hans-CN"]
+        );
+        assert!(chosen_installed(&[], &installed).is_empty());
+    }
+
+    #[test]
+    fn language_settings_are_plain_tags() {
+        for ok in ["de-DE", "deu", "chi_sim", "script/Latin", "zh-Hans-CN"] {
+            assert!(valid_language_tag(ok), "{ok}");
+        }
+        for bad in ["", "-l", "de DE", "deu+eng", "a\"b", &"x".repeat(33)] {
+            assert!(!valid_language_tag(bad), "{bad}");
+        }
+    }
+
+    fn line(words: &[&str]) -> TextLine {
+        TextLine {
+            words: words
+                .iter()
+                .map(|w| TextWord {
+                    text: (*w).to_owned(),
+                    left: 0.0,
+                    top: 0.0,
+                    width: 10.0,
+                    height: 10.0,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_clean_reading_scores_better_than_garbage() {
+        let clean = [line(&["Sehr", "geehrte", "Damen,"]), line(&["12,50", "€"])];
+        let (good, all) = score(&clean);
+        assert_eq!(all, 23);
+        assert_eq!(good, 22, "only the lone euro sign is no word");
+        assert!(good_enough((good, all)));
+        // a recogniser of the wrong script: splinters and symbols
+        let garbage = [line(&["l|", "~", "/)a", "Seh-"])];
+        let g = score(&garbage);
+        assert!(g.0 < good);
+        assert!(!good_enough(g), "{g:?}");
+        assert!(good_enough((0, 0)), "a blank page is not read again");
+    }
+
+    #[test]
+    fn the_language_choice_is_kept_and_listed() {
+        // whatever this machine has installed: every language has a tag and a name
+        let (system, list) = installed_languages();
+        for l in &list {
+            assert!(valid_language_tag(&l.tag), "{l:?}");
+            assert!(!l.name.is_empty(), "{l:?}");
+        }
+        if cfg!(windows) {
+            assert_eq!(system, OcrSystem::Windows);
+        } else {
+            assert_ne!(system, OcrSystem::Windows);
+        }
     }
 
     #[test]

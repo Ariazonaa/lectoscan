@@ -236,6 +236,10 @@ pub struct Profile {
     /// with the profile for its kind (see [`choose`]). Its own folder, name pattern and
     /// processing are not used; its splitting tells where one document ends.
     pub automatic: bool,
+    /// Write what the document says about itself into the PDF's metadata: title from its kind
+    /// and sender, author, subject, keywords and its date. Off: only the file name as title,
+    /// the times and the program.
+    pub pdf_metadata: bool,
 }
 
 /// The panel icon of a profile that has none chosen: the document icon.
@@ -294,6 +298,7 @@ impl Default for Profile {
             card_vcard: false,
             use_for: None,
             automatic: false,
+            pdf_metadata: true,
         }
     }
 }

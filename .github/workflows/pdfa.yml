@@ -2,7 +2,8 @@
 # without text layer, turned pages, a stack decided page by page, text in several scripts) must
 # pass veraPDF as PDF/A-2u, their text must come back from Poppler and MuPDF, and the same pages
 # with a password must open in qpdf with the password only and keep their text and their CCITT
-# images. Any violation fails the job.
+# images; the metadata must read back with exiftool and stay encrypted with a password. Any
+# violation fails the job.
 name: PDF check
 
 on:
@@ -43,7 +44,7 @@ jobs:
       - name: Password files (qpdf, pdftotext)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends qpdf poppler-utils mupdf-tools
+          sudo apt-get install -y -qq --no-install-recommends qpdf poppler-utils mupdf-tools             libimage-exiftool-perl
           for f in locked/*.pdf; do
             qpdf --check --password="Probe 4711" "$f"
             if qpdf --check "$f" 2>/dev/null; then echo "::error::$f opens without password"; exit 1; fi
@@ -66,6 +67,17 @@ jobs:
               test "$got" = "$want" || { echo "::error::mutool $f page $p: $got"; exit 1; }
             done
           done
+          # the metadata reads back (document information and XMP), and nothing of it is in
+          # clear in the file with a password
+          exiftool -s -Title -Author -Subject -Keywords -XMP:All samples/metadata.pdf
+          test "$(exiftool -s3 -PDF:Author samples/metadata.pdf)" = "Beispiel & Söhne GmbH"
+          test "$(exiftool -s3 -XMP:Creator samples/metadata.pdf)" = "Beispiel & Söhne GmbH"
+          test "$(exiftool -s3 -PDF:Subject samples/metadata.pdf)" = "Ihre Bestellung 4711 vom 28.11.2026"
+          test "$(exiftool -s3 -PDF:Keywords samples/metadata.pdf)" = "Rechnung, Büro, 2026-12-01"
+          test "$(exiftool -s3 -XMP:Docdate samples/metadata.pdf)" = "2026-12-01"
+          if grep -a -q -e Beispiel -e Bestellung -e 2026-12-01 -e xmpmeta locked/locked-metadata.pdf; then
+            echo "::error::metadata in clear in locked-metadata.pdf"; exit 1
+          fi
           # black and white pages are CCITT Group 4, also after decrypting
           pdfimages -list locked/locked-bw-open.pdf | grep -q " ccitt "
           test "$(pdfimages -list samples/auto-mixed.pdf | grep -c ' ccitt ')" -eq 1
