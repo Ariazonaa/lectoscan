@@ -10,6 +10,7 @@
   "common.searching": "Searching …",
 
   "status.connected": "Connected",
+  "status.connected_model": "Connected to {model}",
   "status.ready": "ready",
   "status.scanning": "scanning",
   "status.preparing": "preparing pages ({done} of {total})",
@@ -407,6 +408,7 @@
   "settings.device.wifi_off": "Wi-Fi, not connected right now",
   "settings.device.pages": "Pages scanned in total",
   "settings.device.unknown": "not known yet",
+  "settings.device.untested": "Newly supported and not tested on a real device yet. A report on how it works helps a lot.",
   "settings.device.roller": "Roller set: {n} of {max} sheets (change at {max})",
   "settings.device.roller_hint": "Counted since the scanner was new; resetting after a change follows in a later version.",
   "roller.soon": "Roller set due soon: {n} of {max} sheets scanned.",

@@ -1,4 +1,8 @@
-//! Data part of the C2 status reply.
+//! Data part of the C2 status reply, and the Scan button notice some models send by UDP.
+
+use std::net::Ipv4Addr;
+
+use crate::frame::MAGIC;
 
 /// Status data (bytes after the 40-byte reply header), byte 0 first.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,9 +38,72 @@ impl Status {
     }
 }
 
+/// Length of the Scan button notice.
+pub const BUTTON_NOTICE_LEN: usize = 48;
+
+/// A press of the Scan button, as the iX1500 reports it: a 48-byte UDP datagram to the host port
+/// of the registration, sent three times 0.5 s apart with the same counter (scansnack
+/// `docs/protocol-ix1500.md`, "Scan button on the touch panel"; `button.py`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ButtonNotice {
+    /// Event counter (byte 16): one more per press, repeats carry the same value.
+    pub counter: u8,
+    /// The scanner's address (bytes 20..24).
+    pub scanner_ip: Ipv4Addr,
+}
+
+/// Parses a Scan button notice: at least 48 bytes, `ssNR` at 4, u32 1 at 8 (scansnack
+/// `button.py` `parse_notification`); `None` for anything else.
+pub fn parse_button_notice(b: &[u8]) -> Option<ButtonNotice> {
+    if b.len() < BUTTON_NOTICE_LEN || b[4..8] != MAGIC || b[8..12] != [0, 0, 0, 1] {
+        return None;
+    }
+    Some(ButtonNotice {
+        counter: b[16],
+        scanner_ip: Ipv4Addr::new(b[20], b[21], b[22], b[23]),
+    })
+}
+
+/// Builds a Scan button notice (for the test scanner): u32 length 0x30, `ssNR`, u32 1, u32 0,
+/// counter at 16, scanner IP at 20, MAC at 24.
+pub fn button_notice(counter: u8, scanner_ip: Ipv4Addr, mac: [u8; 6]) -> [u8; BUTTON_NOTICE_LEN] {
+    let mut b = [0u8; BUTTON_NOTICE_LEN];
+    b[0..4].copy_from_slice(&(BUTTON_NOTICE_LEN as u32).to_be_bytes());
+    b[4..8].copy_from_slice(&MAGIC);
+    b[8..12].copy_from_slice(&1u32.to_be_bytes());
+    b[16] = counter;
+    b[20..24].copy_from_slice(&scanner_ip.octets());
+    b[24..30].copy_from_slice(&mac);
+    b
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn button_notice_round_trip() {
+        let ip = Ipv4Addr::new(192, 0, 2, 50);
+        let b = button_notice(7, ip, [2, 0, 0, 0, 0, 9]);
+        assert_eq!(
+            &b[0..12],
+            &[0, 0, 0, 0x30, b's', b's', b'N', b'R', 0, 0, 0, 1]
+        );
+        assert_eq!(
+            parse_button_notice(&b),
+            Some(ButtonNotice {
+                counter: 7,
+                scanner_ip: ip
+            })
+        );
+        assert_eq!(parse_button_notice(&b[..47]), None);
+        let mut other = b;
+        other[11] = 2;
+        assert_eq!(parse_button_notice(&other), None, "not a button notice");
+        let mut vens = b;
+        vens[4..8].copy_from_slice(b"VENS");
+        assert_eq!(parse_button_notice(&vens), None);
+    }
 
     fn idle() -> Vec<u8> {
         let mut v = vec![0u8; 0x30];

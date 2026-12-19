@@ -211,6 +211,9 @@ length. Whether D4 byte 4 really follows that layout is not known: Onyxscan send
   dropped, `D6` releases the job. The app says that two sheets were pulled in at once, that the
   pages so far are kept and to put the sheets back. After any scanner error the app logs one C2
   poll: "double feed bit", "error code".
+- **iX1500:** the sense handling is the same; its D4 stays as scansnack's template builds it
+  (byte 4 `0xD0`, detection on) whatever the profile says, as scansnack names that byte only for
+  the iX500.
 - **Off:** D4 byte 4 = `0`, all other bytes unchanged. Not tried on the iX1600: if the scanner
   refuses this D4, the scan fails at once with the sense in the log.
 - **To try on the device:** two sheets stuck together with a little glue stick along the leading

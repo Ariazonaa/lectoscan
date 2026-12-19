@@ -5,6 +5,14 @@ release notes, which the app also shows in its update note.
 
 ## 0.1.2
 
+- **ScanSnap iX1500 support (new, untested on a real device)**: Onyxscan now also connects to the
+  iX1500, built from the bytes and sequences that scansnack documented for it: its own way of
+  connecting and pairing, no `F1`, the longer VPD read, its scan area and mode blocks, the Scan
+  button that arrives as a network notice, and pages that come upside down and are turned upright.
+  The model is named in the status ("Connected to ScanSnap iX1500"), on the Scanner card (with a
+  note that it is untested) and in the diagnostics; other models found by the search still say
+  "not supported yet". The iX1600 talks exactly as before (a test compares every byte). If you own
+  an iX1500, please tell us how it went: there is a new "Scanner report" issue form.
 - **Scanner details**: the Scanner card in the settings shows the model, the firmware, the Wi-Fi
   connection and the pages scanned in total, read from the scanner when Onyxscan connects and after
   each scan. A bar shows how far the roller set is along (change at 200,000 sheets), counted for now

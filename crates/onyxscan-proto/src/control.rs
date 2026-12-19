@@ -4,6 +4,8 @@ use std::net::Ipv4Addr;
 
 use serde_json::Value;
 
+use crate::model::JsonLength;
+
 /// Registration command.
 pub const CMD_REGISTER: u32 = 0x11;
 /// Hello command; sent with extra field `[0, 0, 0, 1]`.
@@ -105,18 +107,51 @@ pub fn json_reply(reply: &[u8]) -> Option<&[u8]> {
     Some(&reply[36..end])
 }
 
-/// Builds the body of a JSON call (the caller wraps it with `CMD_JSON`).
+/// Builds the body of a JSON call (the caller wraps it with `CMD_JSON`), as ScanSnap Home sends it
+/// to the iX1600.
 pub fn json_call(sub: u16, json: Option<&str>) -> Vec<u8> {
+    json_call_with(sub, json, JsonLength::PlusHeader)
+}
+
+/// Builds the body of a JSON call with the given meaning of the little-endian length field.
+/// The big-endian field at 0 is always JSON length + 16 (16 without JSON).
+pub fn json_call_with(sub: u16, json: Option<&str>, len: JsonLength) -> Vec<u8> {
     let json = json.map(str::as_bytes).unwrap_or_default();
-    // Both length fields are JSON length + 16 (also 16 without JSON), as ScanSnap Home sends them.
     let n = u32::try_from(json.len() + 16).expect("json too large");
+    let le = match len {
+        // iX1600: JSON length + 16 here too (also 16 without JSON)
+        JsonLength::PlusHeader => n,
+        // iX1500: the JSON length itself (scansnack's pairing capture)
+        JsonLength::Exact => n - 16,
+    };
     let mut b = Vec::with_capacity(16 + json.len());
     b.extend_from_slice(&n.to_be_bytes());
     b.extend_from_slice(&sub.to_be_bytes());
     b.extend_from_slice(&[0; 10]);
-    b.extend_from_slice(&n.to_le_bytes());
+    b.extend_from_slice(&le.to_le_bytes());
     b.extend_from_slice(json);
     b
+}
+
+/// The device name in a `0x13` reply (64 bytes from offset 16, NUL-terminated), e.g.
+/// `iX1500-TEST000000` (scansnack `control.py` `device_name`); `None` when it is empty or the
+/// reply too short. Any device can answer: bytes that are not printable ASCII become `?`.
+pub fn device_name(reply: &[u8]) -> Option<String> {
+    let field = reply.get(16..)?;
+    let field = &field[..field.len().min(64)];
+    let end = field.iter().position(|&c| c == 0).unwrap_or(field.len());
+    let name: String = field[..end]
+        .iter()
+        .map(|&c| {
+            if c.is_ascii_graphic() || c == b' ' {
+                char::from(c)
+            } else {
+                '?'
+            }
+        })
+        .collect();
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 fn s(v: &str) -> String {
@@ -244,6 +279,39 @@ mod tests {
         want.extend([0u8; 10]);
         want.extend([0x10, 0, 0, 0]);
         assert_eq!(json_call(0x0100, None), want);
+    }
+
+    #[test]
+    fn exact_length_calls_as_scansnap_home_sends_them_to_the_ix1500() {
+        // scansnack tests/fixtures/captures/01_pairing.json: 0x0100 without JSON
+        assert_eq!(
+            json_call_with(0x0100, None, JsonLength::Exact),
+            [
+                0, 0, 0, 0x10, 0x01, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+            ]
+        );
+        // 0x0210 in that capture: BE 177, LE 161 for 161 bytes of JSON
+        let json = "x".repeat(161);
+        let b = json_call_with(0x0210, Some(&json), JsonLength::Exact);
+        assert_eq!(b[0..4], 177u32.to_be_bytes());
+        assert_eq!(b[16..20], 161u32.to_le_bytes());
+        assert_eq!(
+            json_call_with(0x0610, Some("{}"), JsonLength::PlusHeader),
+            json_call(0x0610, Some("{}"))
+        );
+    }
+
+    #[test]
+    fn device_name_from_the_0x13_reply() {
+        let mut r = vec![0u8; 112];
+        r[0..4].copy_from_slice(&112u32.to_be_bytes());
+        r[4..8].copy_from_slice(b"ssNR");
+        r[16..33].copy_from_slice(b"iX1500-TEST000000");
+        assert_eq!(device_name(&r).as_deref(), Some("iX1500-TEST000000"));
+        assert_eq!(device_name(&[0u8; 112]), None, "all zero: no name");
+        assert_eq!(device_name(&r[..16]), None);
+        r[16] = 0x1b;
+        assert_eq!(device_name(&r).as_deref(), Some("?X1500-TEST000000"));
     }
 
     #[test]

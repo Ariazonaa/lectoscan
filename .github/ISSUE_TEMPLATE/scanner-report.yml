@@ -1,0 +1,55 @@
+name: Scanner report / Scanner-Rückmeldung
+description: Tell how Onyxscan works with your scanner, for example the new iX1500 support
+labels: [scanner-report]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying Onyxscan on your scanner! English or German.
+        **Please do not post your serial number, IP or MAC addresses or real scans.** The diagnostics file (below) has them replaced already.
+        Danke fürs Ausprobieren! Bitte keine Seriennummer, IP- oder MAC-Adressen und keine echten Scans posten.
+  - type: dropdown
+    id: model
+    attributes:
+      label: Scanner model / Modell
+      options: [ScanSnap iX1500, ScanSnap iX1600, other / anderes]
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware
+      description: Onyxscan shows it in Settings > Scanner (Einstellungen > Scanner).
+      placeholder: e.g. 0M00
+  - type: input
+    id: versions
+    attributes:
+      label: Onyxscan version and system / Version und System
+      placeholder: e.g. Onyxscan 0.1.2 on Windows 11
+    validations:
+      required: true
+  - type: checkboxes
+    id: worked
+    attributes:
+      label: What worked? / Was hat geklappt?
+      options:
+        - label: The search found the scanner / Die Suche hat den Scanner gefunden
+        - label: Pairing; "Onyxscan" appeared as a user on the touch panel / Koppeln; „Onyxscan“ erschien als Benutzer auf dem Panel
+        - label: Scan started from the PC / Scan vom PC aus
+        - label: Scan started with the Scan button on the panel / Scan mit der Scan-Taste am Panel
+        - label: Both sides arrived / Beide Seiten kamen an
+        - label: The pages were the right way up (not upside down) / Die Seiten standen richtig herum (nicht auf dem Kopf)
+        - label: Gray, 150 dpi and 600 dpi worked / Grau, 150 dpi und 600 dpi gingen
+        - label: Onyxscan's profiles showed on the panel / Die Onyxscan-Profile erschienen auf dem Panel
+  - type: textarea
+    id: failed
+    attributes:
+      label: What did not work? / Was hat nicht geklappt?
+      description: What you did and what happened, e.g. the message Onyxscan showed or what the panel said
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics / Diagnose
+      description: |
+        In Onyxscan open Settings > Report a problem > Save diagnostics (Einstellungen > Fehler melden > Diagnose speichern) right after trying, then drag the file into this field. Addresses, IDs, names and folders in it are already replaced.
+      placeholder: Drag onyxscan-diagnostics-....txt / onyxscan-diagnose-....txt here

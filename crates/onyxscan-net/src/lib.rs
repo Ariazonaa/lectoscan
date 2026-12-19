@@ -16,7 +16,7 @@ pub use find::{Found, MAX_REPLIES, discover, find_scanners, merge};
 pub use identity::{HOST_PORT, Identity};
 pub use onyxscan_proto::scsi::{Counters, Inquiry};
 pub use onyxscan_proto::users::{PanelProfile, SelectedProfile, panel_prof_id};
-pub use onyxscan_proto::{ScanMode, ScanSettings};
+pub use onyxscan_proto::{Model, ScanMode, ScanSettings};
 pub use pair::{
     PairReport, pair, pair_with_profiles, read_users, selected_profile, write_profiles,
 };

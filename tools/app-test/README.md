@@ -5,6 +5,9 @@ Build with the built-in test scanner: `cargo build -p onyxscan-desktop --feature
 Environment for `onyxscan-app.exe`:
 
 - `ONYXSCAN_FAKE=1` – talk to the in-process test scanner instead of the iX1600
+- `ONYXSCAN_FAKE_MODEL=ix1500` – the test scanner plays an iX1500 (Scan button as a UDP notice;
+  the app turns an iX1500's pages by 180°, so `ONYXSCAN_FAKE_IMAGES` pages show upside down; see
+  `onyxscan_net::fake::FakeModel`)
 - `ONYXSCAN_FAKE_IMAGES=<folder>` – JPEGs delivered as pages (`cargo run -p onyxscan-cli
   --example test-pages -- simple <folder>` makes six numbered ones, `scans` eight made-up scans)
 - `ONYXSCAN_FAKE_REFILL=1,2,3,4,5` – the feeder holds the first count of sheets and, after every

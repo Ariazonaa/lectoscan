@@ -110,6 +110,25 @@ host-started scans did; Onyxscan solved this (C2 byte 14).
   (**code**, user reports). Onyxscan's user-list code must tolerate both.
 - Code changes: make `F1` optional, accept 0x90 VPD, per-model E9/D4 heights, listen for the UDP button
   datagram in `watch.rs` in addition to C2.
+- **Built (2026-12-19), untested on a real device:** `onyxscan_proto::model::IX1500` holds every
+  difference with its place in scansnack (`docs/protocol-ix1500.md` and `src/scansnap/adapters/ix1500/`
+  at commit `cf3464f`): connect sequence (scan channel A with INQUIRY, VPD 0x90, `E7`, `C2`;
+  `0x13`, `0x0100`, `0x0210`, `0x11`; then channel B with `C2` only; keep-alive flag `0x1000` with its
+  own port), JSON calls with the exact JSON length (as in scansnack's pairing capture), pairing
+  `0x30`/`0x12`/`0x11` flag 5/`0x0210`/`0x0100`/`0x0110`/`0x0210` and the finish `0x30`/`0x12`/`0x11`,
+  `0x0100` + `0x0610` before every scan (button scans too; 3/80/33 otherwise), scan `D5`, `D8`, `E9`,
+  `D4`, `03`, `E0`…, READ length 0x20000 (0x300000 for gray/150), one image info per sheet, scansnack's
+  `D4` template with colour or gray, pages turned by 180°, the Scan button as a UDP notice to the
+  host port (listener in the session, repeats of one press counted once). Not used on the iX1500:
+  `0x0410`, `0x0200` (the profile chosen on the panel), `D9` (page counters). The model is chosen from
+  the discovery reply, else the model seen last, else the `0x13` device name. The fake scanner has an
+  iX1500 mode (`FakeModel::Ix1500`) that checks the exact length, refuses `F1` and a `D5` without
+  `0x0610`, and sends the button notice.
+- **What a tester with an iX1500 should try**: search and pair (does "Onyxscan" appear on the panel,
+  does the panel leave "Processing"?), a scan from the PC, a scan with the panel's Scan button (does
+  the panel stop waiting?), both sides, whether the pages come upright, gray and 150/600 dpi, several
+  profiles on the panel, and a second scan right after the first. The diagnostics file tells the
+  model and whether the button notice port was free (ScanSnap Home must be quit: it holds the port).
 
 ### iX2500: medium
 

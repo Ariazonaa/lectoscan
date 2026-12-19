@@ -17,7 +17,7 @@ use onyxscan_doc::ocr::OcrSystem;
 use onyxscan_doc::tone::Tone;
 use onyxscan_doc::{PdfDate, PdfMeta, PdfPage, Protection, TextLine, write_pdf_with};
 use onyxscan_net::{
-    Counters, Endpoint, Error, Identity, Inquiry, Page, PanelProfile, ScanSettings, Session,
+    Counters, Endpoint, Error, Identity, Inquiry, Model, Page, PanelProfile, ScanSettings, Session,
     Trigger,
 };
 use onyxscan_proto::scsi::Side;
@@ -439,6 +439,8 @@ pub struct Core {
     log: Arc<Log>,
     /// Model and firmware of the scanner, once a session told them.
     device: Mutex<Option<Inquiry>>,
+    /// The model profile of the scanner (what differs on the wire), once a session opened.
+    model: Mutex<Option<&'static Model>>,
     /// The scanner's page counters as last read (when a session opened, after each scan).
     counters: Mutex<Option<Counters>>,
     /// The connection state seen last, to log changes only.
@@ -913,6 +915,7 @@ impl Core {
             scansnap_file: None,
             log,
             device: Mutex::new(None),
+            model: Mutex::new(None),
             counters: Mutex::new(None),
             last_conn: Mutex::new(None),
             panel: Mutex::new(PanelState::default()),
@@ -1532,16 +1535,17 @@ impl Core {
             let Some(new_ip) = self.search().await.into_iter().find(|f| *f != ip) else {
                 return Connection::NotFound;
             };
-            return match Session::open(self.endpoint(new_ip), id.clone()).await {
+            return match self.open_session(self.endpoint(new_ip), &id).await {
                 Ok(s) => self.opened(slot, s, new_ip, &id).await,
                 Err(e) => connection_of(&e),
             };
         }
-        let opened = match Session::open(self.endpoint(ip), id.clone()).await {
+        let opened = match self.open_session(self.endpoint(ip), &id).await {
             Err(Error::Unreachable(_) | Error::Timeout(_)) if from_memory => {
                 // The remembered address may be stale: search once.
                 match self.search().await.into_iter().find(|f| *f != ip) {
-                    Some(new_ip) => Session::open(self.endpoint(new_ip), id.clone())
+                    Some(new_ip) => self
+                        .open_session(self.endpoint(new_ip), &id)
                         .await
                         .map(|s| (s, new_ip)),
                     None => return Connection::NotFound,
@@ -1553,6 +1557,12 @@ impl Core {
             Ok((s, ip)) => self.opened(slot, s, ip, &id).await,
             Err(e) => connection_of(&e),
         }
+    }
+
+    /// Opens a session, naming the model seen last: a scanner that just ended a session does not
+    /// answer discovery for a while.
+    async fn open_session(&self, ep: Endpoint, id: &Identity) -> Result<Session, Error> {
+        Session::open_as(ep, id.clone(), self.model()).await
     }
 
     /// Keeps a freshly opened session and its address, checks the panel profile.
@@ -1575,6 +1585,21 @@ impl Core {
         } else {
             self.log.info("session opened (the scanner named no model)");
         }
+        let model = s.model();
+        if !model.tested {
+            self.log.info(format!(
+                "{} support is new and not tested on a real device yet",
+                model.name
+            ));
+        }
+        if model.button == onyxscan_proto::model::ButtonSignal::Udp {
+            self.log.info(if s.listens_for_button() {
+                "scan button: listening for the scanner's notices (UDP)"
+            } else {
+                "scan button: the notice port is taken (ScanSnap Home?); only the status tells"
+            });
+        }
+        *self.model.lock().unwrap_or_else(|p| p.into_inner()) = Some(model);
         self.read_counters(&mut s).await;
         *slot = Some(s);
         let list = read_list(self.endpoint(ip), id).await;
@@ -1590,6 +1615,9 @@ impl Core {
     /// Reads the page counters and keeps them; logs the total when it changed. A failed read is
     /// logged and changes nothing else (the values read before stay).
     async fn read_counters(&self, s: &mut Session) {
+        if !s.model().counters {
+            return; // not known how this model tells them
+        }
         match s.read_counters().await {
             Ok(c) => {
                 let before = self
@@ -1602,6 +1630,19 @@ impl Core {
                 }
             }
             Err(e) => self.log.warn(format!("counters not read: {e}")),
+        }
+    }
+
+    /// The model profile of the scanner, once a session opened (also after it closed).
+    pub fn model(&self) -> Option<&'static Model> {
+        *self.model.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// The connection state in the active language; "connected" names the model once known.
+    pub fn connection_text(&self, c: &Connection) -> String {
+        match (c, self.model()) {
+            (Connection::Connected, Some(m)) => tf("status.connected_model", &[("model", m.name)]),
+            _ => connection_message(c),
         }
     }
 
@@ -1695,7 +1736,7 @@ impl Core {
                     Instant::now(),
                     feeder::paper_settle(&settings),
                 );
-                Ok(if st.button_requested() {
+                Ok(if st.button_requested() || s.take_button_press() {
                     Poll::Button
                 } else if start && settings.profiles.iter().any(|p| p.scan_on_paper) {
                     Poll::Paper
@@ -1879,6 +1920,7 @@ impl Core {
         let doc_text = uses_doc_parts(&s.name_pattern)
             || s.profiles.iter().any(|p| uses_doc_parts(&p.name_pattern));
         let prep = Prep {
+            upside_down: session.model().upside_down,
             dpi: settings.dpi,
             // the automatic profile tells business cards and receipts by the paper's size
             crop: s.crop || automatic,
@@ -3381,6 +3423,14 @@ impl Core {
         if !s.panel_profiles {
             return;
         }
+        if self.model().is_some_and(|m| !m.panel_choice) {
+            // the scanner cannot tell the profile chosen there (iX1500)
+            self.log.info(format!(
+                "panel: the scanner does not name the profile chosen there; scanning with the active profile ({})",
+                profile_place(&s)
+            ));
+            return;
+        }
         let (Ok(id), Some(ip)) = (Identity::load(self.dirs.identity()), self.scanner_ip()) else {
             return;
         };
@@ -3694,6 +3744,22 @@ impl Core {
                 match &device {
                     Some(d) => format!("{} {}, firmware {}", d.vendor, d.product, d.revision),
                     None => "not known (no connection since the start)".to_owned(),
+                },
+            ),
+            (
+                "Scanner model",
+                match self.model() {
+                    Some(m) => format!(
+                        "{} ({}, {})",
+                        m.name,
+                        m.dialect.name(),
+                        if m.tested {
+                            "tested on a real device"
+                        } else {
+                            "support new, not tested on a real device yet"
+                        }
+                    ),
+                    None => "not known yet".to_owned(),
                 },
             ),
             (
@@ -4306,6 +4372,8 @@ fn read_texts(pages: &[(StoredPage, u16)], log: &Log) -> Vec<Vec<TextLine>> {
 /// What [`prepare`] does with each page.
 #[derive(Debug, Clone, Copy)]
 struct Prep {
+    /// The scanner delivers its pages upside down (iX1500): turned first, before anything else.
+    upside_down: bool,
     dpi: u16,
     /// Cut to the paper and straighten.
     crop: bool,
@@ -4422,6 +4490,11 @@ struct Prepared {
 /// pattern needs it.
 fn prepare(mut p: Page, opt: Prep, first: bool) -> Prepared {
     let first = first || opt.every_text;
+    if opt.upside_down
+        && let Ok(upright) = onyxscan_doc::page::turned_jpeg(&p.jpeg, 180)
+    {
+        p.jpeg = upright;
+    }
     let raw = Some(p.jpeg.clone());
     let done = onyxscan_doc::page::prepare(&p.jpeg, opt.page_options());
     let (blank, tone, ccitt, size) = match done {

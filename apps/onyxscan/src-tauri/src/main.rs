@@ -29,7 +29,7 @@ use onyxscan_app::after_save::{self, AfterSave, Launch, Os, Runner as _};
 use onyxscan_app::backup::{BackupInfo, ImportOutcome};
 use onyxscan_app::core::{
     AppDirs, AutoDoc, Connection, Core, ImportView, OcrLanguages, PairOutcome, Poll,
-    ROLLER_SET_SHEETS, SavedParts, ScanProgress, ScanResult, TargetChoice, connection_message,
+    ROLLER_SET_SHEETS, SavedParts, ScanProgress, ScanResult, TargetChoice,
     ocr_languages as core_ocr_languages, progress_message, roller_due_soon, save_order,
     targets_text,
 };
@@ -87,8 +87,12 @@ struct StateView {
 /// serial number or address.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 struct DeviceView {
-    /// The model as the scanner names it (`ScanSnap iX1600`); empty when it named none.
+    /// The model (`ScanSnap iX1600`): Onyxscan's name for a known one, else as the scanner names
+    /// it; empty when it named none.
     model: String,
+    /// The model's support has not been tried on a real device yet (iX1500): the card asks for
+    /// a report.
+    untested: bool,
     /// The firmware version; empty when not known.
     firmware: String,
     /// Pages scanned since the scanner was new; `None` until read.
@@ -102,13 +106,18 @@ struct DeviceView {
 fn device_view(core: &Core) -> Option<DeviceView> {
     let device = core.device();
     let counters = core.counters();
-    if device.is_none() && counters.is_none() {
+    let known = core.model();
+    if device.is_none() && counters.is_none() && known.is_none() {
         return None;
     }
-    let (model, firmware) = device.map_or_else(Default::default, |d| (d.product, d.revision));
+    let (mut model, firmware) = device.map_or_else(Default::default, |d| (d.product, d.revision));
+    if let Some(m) = known {
+        model = m.name.to_owned();
+    }
     let pages_total = counters.map(|c| c.total);
     Some(DeviceView {
         model,
+        untested: known.is_some_and(|m| !m.tested),
         firmware,
         pages_total,
         roller_sheets: ROLLER_SET_SHEETS,
@@ -371,7 +380,7 @@ fn publish(app: &AppHandle, c: &Connection, scanning: bool) {
         text: if scanning {
             t("status.scanning")
         } else {
-            connection_message(c)
+            st.core.connection_text(c)
         },
         conn: Some(c.clone()),
         scanning,
@@ -1495,7 +1504,7 @@ fn apply_language(app: &AppHandle, choice: Language) {
         t("status.scanning")
     } else {
         match &v.conn {
-            Some(c) => connection_message(c),
+            Some(c) => st.core.connection_text(c),
             None => t("status.searching"),
         }
     };

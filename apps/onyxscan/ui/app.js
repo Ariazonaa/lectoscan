@@ -1530,6 +1530,7 @@ function renderDevice() {
   const unknown = T('settings.device.unknown');
   $('devModel').textContent = (d && d.model) || unknown;
   $('devFirmware').textContent = (d && d.firmware) || unknown;
+  $('devUntested').hidden = !(d && d.untested);
   const on = ui.conn.state === 'connected' || ui.conn.state === 'profile_missing';
   $('devConn').textContent = on ? T('settings.device.wifi') : T('settings.device.wifi_off');
   const total = d && typeof d.pages_total === 'number' ? d.pages_total : null;
