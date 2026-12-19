@@ -6,6 +6,9 @@ const $ = (id) => document.getElementById(id);
 
 let savedPath = '';
 let savedFolder = '';
+// the buttons after saving (see after.js), drawn once per save
+let after = null;
+let afterKey = '';
 let ocrOn = true;
 let saveText = '';
 // the scan's profile is the automatic one: each document is saved with its own profile
@@ -61,6 +64,23 @@ function showDone(saved, note) {
   $('doneNote').textContent = note || '';
   $('openPdf').hidden = !savedPath;
   $('close').focus();
+  showAfter(saved);
+}
+
+// Hand the saved files on; asks about printing at once when the profile prints after saving.
+function showAfter(saved) {
+  const files = saved.files || [];
+  const key = JSON.stringify(files);
+  if (key === afterKey) return;
+  afterKey = key;
+  if (!files.length) {
+    // sent to Paperless-ngx only: no file on this PC
+    $('doneAfter').hidden = true;
+    after = null;
+    return;
+  }
+  after = drawAfter($('doneAfter'), saved.pages, (action) => invoke('after_run', { action, files, profile: saved.profile }),
+    { askPrint: !!saved.print });
 }
 
 async function load() {
@@ -229,6 +249,8 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('done
 
 loadTexts().then(() => {
   listen('quick-update', load);
+  // an action after saving that ran by itself failed (e.g. no mail program)
+  listen('after-failed', (e) => { if (after && !$('done').hidden) after.fail(e.payload); });
   // while waiting: the progress of the scan (the pages themselves come with quick-update)
   listen('scanner-state', (e) => {
     if (!$('wait').hidden && (e.payload.scanning || e.payload.saving)) showWait(e.payload);

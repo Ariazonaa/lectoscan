@@ -23,6 +23,7 @@ use onyxscan_net::{
 use onyxscan_proto::scsi::Side;
 use serde::Serialize;
 
+use crate::after_save::AfterSave;
 use crate::backup::{self, BackupFile, BackupInfo, IdentityPlan, ImportOutcome, ScannerEntry};
 use crate::diag::{self, Environment, Log, folder_name};
 use crate::extract;
@@ -551,6 +552,14 @@ pub struct Saved {
     /// The folders that could not be written, each with why, in the user's language; the
     /// other targets took the document.
     pub target_errors: Vec<String>,
+    /// Every file written into the main folder (the PDF, or each JPEG page); none for a PDF
+    /// sent to Paperless-ngx only. What is done after saving works on these.
+    pub files: Vec<PathBuf>,
+    /// How many pages the document has.
+    pub pages: usize,
+    /// The id of the profile it was saved with (for the automatic profile: the document's
+    /// own), whose action after saving applies (see [`crate::after_save`]).
+    pub profile: String,
 }
 
 impl Saved {
@@ -1088,6 +1097,9 @@ impl Core {
         // the editor sends the targets with their mirror; a caller that changed only the mirror
         // (`folder`, `destination`) changes the targets with it
         p.fix_targets();
+        if p.after_save == AfterSave::OpenWith && !p.automatic {
+            crate::after_save::check_program(&p.open_with)?;
+        }
         let known = !p.id.is_empty() && self.settings().profiles.iter().any(|q| q.id == p.id);
         if !known {
             // the id the password is kept under must be the one the profile is stored with
@@ -2635,7 +2647,14 @@ impl Core {
             }
         );
         match self.write_files(order, name, folder, &target).await {
-            Ok(Written { saved, files, name }) => {
+            Ok(Written {
+                mut saved,
+                files,
+                name,
+            }) => {
+                saved.files.clone_from(&files);
+                saved.pages = order.len();
+                saved.profile.clone_from(&target.profile);
                 self.remember_saved(&saved, files, name, order.len(), &target);
                 if let Some(task) = &saved.paperless_task {
                     // the task id is redacted like every id; it still tells two uploads apart

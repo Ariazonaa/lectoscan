@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use onyxscan_doc::kind::Kind;
 use serde::{Deserialize, Serialize};
 
+use crate::after_save::AfterSave;
 use crate::settings::Settings;
 
 /// Colour of the saved pages. The scanner always sends colour; grey and black and white are
@@ -344,6 +345,11 @@ pub struct Profile {
     /// High compression: colour and grey pages that are mostly print go into the PDF as a sharp
     /// text mask over a small background (see `onyxscan_doc::mrc`). PDF only.
     pub high_compression: bool,
+    /// What happens with each document once it is saved (see [`crate::after_save`]).
+    pub after_save: AfterSave,
+    /// The program [`AfterSave::OpenWith`] opens the documents with: a full path to an
+    /// executable file; empty: none chosen yet.
+    pub open_with: PathBuf,
 }
 
 /// The panel icon of a profile that has none chosen: the document icon.
@@ -408,6 +414,8 @@ impl Default for Profile {
             pdf_metadata: true,
             file_size: FileSize::Normal,
             high_compression: false,
+            after_save: AfterSave::Nothing,
+            open_with: PathBuf::new(),
         }
     }
 }

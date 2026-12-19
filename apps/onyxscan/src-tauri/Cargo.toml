@@ -35,8 +35,8 @@ zbus = "5"
 [target.'cfg(windows)'.dependencies]
 # autostart for the current user only (the plugin may pick the machine-wide Run key)
 auto-launch = "0.6"
-# message box when the WebView2 runtime is missing
-windows = { version = "0.62", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# message box when the WebView2 runtime is missing; the toast after saving
+windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [features]
 # Built-in test scanner for trying the app without hardware: ONYXSCAN_FAKE=1
