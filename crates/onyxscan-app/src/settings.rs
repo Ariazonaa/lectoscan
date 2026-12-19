@@ -115,6 +115,13 @@ pub struct Settings {
     /// Onyxscan window is in view: "Saved: <name> in <folder>", a click opens it. Never with
     /// the document's text.
     pub notify_saved: bool,
+    /// A keyboard shortcut starts a scan with the active profile from anywhere, also with the
+    /// window hidden (desktop app); the pages go where the Scan button setting says. Off until
+    /// switched on.
+    pub scan_hotkey: bool,
+    /// That shortcut, written as [`crate::hotkey::normalize`] writes it (`Ctrl+Alt+S`); kept
+    /// while the shortcut is off.
+    pub scan_hotkey_keys: String,
 }
 
 /// The port the local API listens on unless another is set.
@@ -185,6 +192,8 @@ impl Default for Settings {
             continue_timeout_secs: crate::feeder::DEFAULT_CONTINUE_SECS,
             paper_settle_secs: crate::feeder::DEFAULT_SETTLE_SECS,
             notify_saved: true,
+            scan_hotkey: false,
+            scan_hotkey_keys: crate::hotkey::DEFAULT.into(),
         }
     }
 }
@@ -449,6 +458,9 @@ mod tests {
         assert!(s.update_check);
         assert_eq!(s.language, Language::Auto);
         assert!(s.panel_profiles);
+        // the scan shortcut is off, with Ctrl+Alt+S ready
+        assert!(!s.scan_hotkey);
+        assert_eq!(s.scan_hotkey_keys, "Ctrl+Alt+S");
     }
 
     fn dir(tag: &str) -> PathBuf {

@@ -13,6 +13,31 @@ pub fn net_error(e: &Error) -> String {
     net_error_in(language(), e)
 }
 
+/// The message for an error that stopped a scan after some pages had arrived, in the active
+/// language: as [`net_error`], but a double feed says that the pages so far are kept.
+pub fn net_error_after_pages(e: &Error) -> String {
+    net_error_after_pages_in(language(), e)
+}
+
+/// [`net_error_after_pages`] in `lang`.
+pub fn net_error_after_pages_in(lang: Lang, e: &Error) -> String {
+    match e {
+        Error::Scanner(sense) if sense.is_double_feed() => text_f(
+            lang,
+            "net.sense",
+            &[
+                ("text", &text(lang, "net.double_feed_kept")),
+                ("code", &sense_code(sense)),
+            ],
+        ),
+        _ => net_error_in(lang, e),
+    }
+}
+
+fn sense_code(sense: &onyxscan_proto::scsi::Sense) -> String {
+    format!("{}/{:02x}/{:02x}", sense.key, sense.asc, sense.ascq)
+}
+
 /// The message for a scanner error in `lang`.
 pub fn net_error_in(lang: Lang, e: &Error) -> String {
     let t = |key: &str| text(lang, key);
@@ -24,6 +49,9 @@ pub fn net_error_in(lang: Lang, e: &Error) -> String {
         Error::NotSelected => t("net.not_selected"),
         Error::Rejected(detail) => tf("net.rejected", &[("detail", detail)]),
         Error::FeederEmpty => t("net.feeder_empty"),
+        Error::Partial { pages, cause } if !pages.is_empty() && is_double_feed(cause) => {
+            net_error_after_pages_in(lang, cause)
+        }
         Error::Partial { pages, cause } => tf(
             "net.partial",
             &[
@@ -34,13 +62,17 @@ pub fn net_error_in(lang: Lang, e: &Error) -> String {
         Error::Scanner(sense) => {
             let what = if sense.is_paper_jam() {
                 t("net.paper_jam")
+            } else if sense.is_double_feed() {
+                t("net.double_feed")
             } else if sense.is_feeder_empty() {
                 t("net.feeder_empty")
             } else {
                 t("net.scanner_error")
             };
-            let code = format!("{}/{:02x}/{:02x}", sense.key, sense.asc, sense.ascq);
-            tf("net.sense", &[("text", &what), ("code", &code)])
+            tf(
+                "net.sense",
+                &[("text", &what), ("code", &sense_code(sense))],
+            )
         }
         Error::Protocol(detail) => tf("net.protocol", &[("detail", detail)]),
         Error::ListRejected(code) => tf("net.list_rejected", &[("code", &format!("{code:08x}"))]),
@@ -49,6 +81,10 @@ pub fn net_error_in(lang: Lang, e: &Error) -> String {
         Error::Backup(detail) => tf("net.backup", &[("detail", detail)]),
         Error::Identity(detail) => tf("net.identity", &[("detail", detail)]),
     }
+}
+
+fn is_double_feed(e: &Error) -> bool {
+    matches!(e, Error::Scanner(sense) if sense.is_double_feed())
 }
 
 fn step_text(lang: Lang, step: Step) -> String {

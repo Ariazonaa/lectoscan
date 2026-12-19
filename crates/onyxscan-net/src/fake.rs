@@ -24,6 +24,10 @@ const FEEDER_EMPTY_SENSE: [u8; 18] = [
 const JAM_SENSE: [u8; 18] = [
     0xf0, 0, 0x03, 0, 0, 0, 0, 0x0a, 0, 0, 0, 0, 0x80, 0x01, 0, 0, 0, 0,
 ];
+/// Double feed: key 3, ASC 0x80, ASCQ 0x07 (see `Sense::is_double_feed`).
+const DOUBLE_FEED_SENSE: [u8; 18] = [
+    0xf0, 0, 0x03, 0, 0, 0, 0, 0x0a, 0, 0, 0, 0, 0x80, 0x07, 0, 0, 0, 0,
+];
 const EOM_SENSE: [u8; 18] = [
     0xf0, 0, 0x60, 0, 0, 0, 0, 0x0a, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
@@ -48,6 +52,14 @@ struct State {
     images: Vec<Vec<u8>>,
     image_size: (u32, u32),
     jam_sheet: Option<u32>,
+    /// This sheet (counted like `sheets_fed`) is pulled in together with the next one: reading
+    /// its front fails with a double feed when the D4 block asks for detection (see
+    /// [`FakeHandle::double_feed_after`]).
+    double_sheet: Option<u32>,
+    /// Set while a detected double feed is not released yet: the C2 status shows it.
+    double_feed: bool,
+    /// The last D4 block received.
+    mode_block: Option<Vec<u8>>,
     sheets_fed: u32,
     /// Every side carries a comment naming its sheet and side (see [`FakeHandle::tag_pages`]).
     tag_pages: bool,
@@ -222,6 +234,9 @@ impl FakeScanner {
             images: Vec::new(),
             image_size: (2608, 832),
             jam_sheet: None,
+            double_sheet: None,
+            double_feed: false,
+            mode_block: None,
             sheets_fed: 0,
             tag_pages: false,
             drop_sheet: None,
@@ -370,6 +385,20 @@ impl FakeHandle {
     pub fn jam_after(&self, k: u32) {
         let mut g = lock(&self.state);
         g.jam_sheet = Some(g.sheets_fed + k.max(1));
+    }
+    /// The `k`-th sheet fed from now on (1 = the next one) is pulled in together with the sheet
+    /// after it, once. With double feed detection on in the D4 block (byte 4 not 0) reading its
+    /// front fails with sense 3/80/07, the C2 status shows the double feed (byte 6 bit 0) until
+    /// the job is released, and both sheets have left the feeder (as when they were taken out of
+    /// the scanner). With detection off the two go through as one sheet, unnoticed: the second
+    /// one is missing from the scan.
+    pub fn double_feed_after(&self, k: u32) {
+        let mut g = lock(&self.state);
+        g.double_sheet = Some(g.sheets_fed + k.max(1));
+    }
+    /// The last D4 block the fake received, if any.
+    pub fn mode_block(&self) -> Option<Vec<u8>> {
+        lock(&self.state).mode_block.clone()
     }
     /// Every delivered side carries a JPEG comment `onyxscan-fake sheet <n> <front|back>` right
     /// after its start marker, `n` counting the sheets fed since the fake started: every page is
@@ -728,6 +757,9 @@ async fn scan_conn(mut s: TcpStream, st: Shared) {
         let word = |o: usize| u32::from_be_bytes([f[o], f[o + 1], f[o + 2], f[o + 3]]) as usize;
         let (cdb_len, in_len) = (word(32).min(16), word(36));
         let cdb = f[48..(48 + cdb_len).min(f.len())].to_vec();
+        if cdb.first() == Some(&0xD4) {
+            lock(&st).mode_block = f.get(64..).map(<[u8]>::to_vec);
+        }
         let (answer, hang_up, delay) = {
             let mut g = lock(&st);
             let answer = scsi(&mut g, &cdb, in_len);
@@ -773,6 +805,9 @@ fn scsi(st: &mut State, cdb: &[u8], in_len: usize) -> Option<(u32, Vec<u8>)> {
             if st.pages == 0 {
                 d[3] = 0x80;
             }
+            if st.double_feed {
+                d[6] |= 0x01;
+            }
             if st.button_at.is_some_and(|t| Instant::now() >= t) {
                 if !st.pulse_only {
                     d[14] = 0x20;
@@ -792,6 +827,10 @@ fn scsi(st: &mut State, cdb: &[u8], in_len: usize) -> Option<(u32, Vec<u8>)> {
         0xE0 if st.pages > 0 => {
             st.pages -= 1;
             st.sheets_fed += 1;
+            if st.double_sheet == Some(st.sheets_fed) && st.pages > 0 {
+                // the sheet behind it comes along
+                st.pages -= 1;
+            }
             for c in &mut st.counters {
                 *c = c.saturating_add(1);
             }
@@ -821,6 +860,19 @@ fn scsi(st: &mut State, cdb: &[u8], in_len: usize) -> Option<(u32, Vec<u8>)> {
                 st.drop_sheet = None;
                 st.hang_up = true;
                 return None;
+            }
+            if side == 0 && chunk == 0 && st.double_sheet == Some(st.sheets_fed) {
+                st.double_sheet = None;
+                let detect = st
+                    .mode_block
+                    .as_ref()
+                    .is_none_or(|b| b.get(4).is_some_and(|&v| v != 0));
+                if detect {
+                    st.double_feed = true;
+                    st.pending_sense = Some(DOUBLE_FEED_SENSE.to_vec());
+                    // CHECK CONDITION without image data
+                    return Some((2, vec![]));
+                }
             }
             let tag = (st.tag_pages && chunk == 0).then(|| page_tag(st.sheets_fed, side));
             // Expected: the other unfinished side after each chunk, and the side's next chunk.
@@ -898,6 +950,7 @@ fn scsi(st: &mut State, cdb: &[u8], in_len: usize) -> Option<(u32, Vec<u8>)> {
         },
         0xD5 => (0, vec![0; 8]),
         0xD6 => {
+            st.double_feed = false;
             st.button_at = None;
             st.pulse_done = false;
             (0, vec![])

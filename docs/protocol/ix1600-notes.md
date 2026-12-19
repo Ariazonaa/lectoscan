@@ -186,6 +186,40 @@ Learnt from a capture of ScanSnap Home saving a profile and from failed attempts
   scanner answers again at once. A crumpled sheet and two stacked sheets were fed without error
   (the scanner separated the two); no double-feed sense could be provoked.
 
+## Double feed (2026-12-19, from sources; not seen on the iX1600 yet)
+
+The live test above could not provoke one (the scanner separated two stacked sheets). What
+Onyxscan does, and where each value comes from:
+
+| What | Value | Source |
+|---|---|---|
+| Switch | D4 byte 4: `0xD0` ultrasonic detection, `0` off | scansnack `docs/protocol-ix500.md` (MIT), "Scan parameters", from ScanSnap Home's iX500 code |
+| Default | `0xD0` | ScanSnap Home's iX1600 D4 above (its default is "Multifeed detection: ultrasonic") |
+| Sense | 3/80/07 "double feed" | SANE `fujitsu` backend, `sense_handler` (medium error, ASC 0x80, ASCQ 0x07); panelbeater `docs/PROTOCOL.md` for the iX1500 |
+| Status | C2 byte 6 bit 0 "double feed", byte 7 error code | SANE `fujitsu-scsi.h`, get hardware status (`get_GHS_double_feed`, `get_GHS_error_code`); bytes 3 and 4 of that layout match what we saw (feeder, button) |
+
+For comparison, SANE switches detection with MODE SELECT page `0x38` (byte 2: bit 7 enable, bit 6
+continue, bit 5 skew, bit 4 thickness = ultrasonic, bit 3 length, bits 0..1 length difference);
+read with that layout, `0xD0` would be enable, continue and thickness. The iX1300 write-up
+(ix1300-wifi, see `docs/scanners-scansnap-wifi.md`) has `0x88` there, which would read enable and
+length. Whether D4 byte 4 really follows that layout is not known: Onyxscan sends only `0xD0` or
+`0`.
+
+- **On (profile option "Detect double feeds", the default):** D4 exactly as ScanSnap Home sends
+  it. A refused `E0` or a refused `READ` (status 2, with or without data) is followed by REQUEST
+  SENSE; 3/80/07 ends the scan like a jam: the complete sheets before stay, the sheet being read is
+  dropped, `D6` releases the job. The app says that two sheets were pulled in at once, that the
+  pages so far are kept and to put the sheets back. After any scanner error the app logs one C2
+  poll: "double feed bit", "error code".
+- **Off:** D4 byte 4 = `0`, all other bytes unchanged. Not tried on the iX1600: if the scanner
+  refuses this D4, the scan fails at once with the sense in the log.
+- **To try on the device:** two sheets stuck together with a little glue stick along the leading
+  edge (the edge that goes in first), fed as the second sheet of a three-sheet stack. Expected with
+  detection on: the first sheet's pages, the message, in the log `scan stopped after 2 pages:
+  double feed: two sheets were pulled in at once (sense 3/80/07)` and `scanner status after sense
+  3/80/07: double feed bit …, error code …`. With detection off the glued pair should go through
+  as one sheet. Another sense than 3/80/07 or no error at all goes into this table.
+
 ## Several Onyxscan profiles on the panel (2026-12-13, verified on the device)
 
 From a ScanSnap Home capture (read with `onyxscan capture analyse`) and built into the protocol

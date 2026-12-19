@@ -341,6 +341,91 @@ async fn jam_on_first_sheet_is_a_plain_error() {
 }
 
 #[tokio::test]
+async fn double_feed_keeps_the_sheets_before_it() {
+    let (_ep, h, mut s) = open().await;
+    h.pages(4);
+    h.double_feed_after(3);
+    let e = s.scan(MODE, Trigger::Pc).await.unwrap_err();
+    match e {
+        Error::Partial { pages, cause } => {
+            // sheets 1 and 2, both sides; nothing of the sheets pulled in together
+            assert_eq!(
+                pages.iter().map(|p| p.sheet).collect::<Vec<_>>(),
+                vec![1, 1, 2, 2]
+            );
+            assert!(
+                matches!(*cause, Error::Scanner(ref sn) if sn.is_double_feed()),
+                "{cause:?}"
+            );
+            assert!(cause.to_string().contains("3/80/07"), "{cause}");
+        }
+        other => panic!("expected Partial, got {other:?}"),
+    }
+    // asked for the reason, then the job is released
+    let cdbs = h.cdbs();
+    assert_eq!(cdbs.last(), Some(&cdb::release()));
+    assert_eq!(cdbs[cdbs.len() - 2], cdb::request_sense());
+    // the status showed the double feed until the release, not after it
+    assert!(!s.status().await.unwrap().double_feed());
+}
+
+#[tokio::test]
+async fn double_feed_on_the_first_sheet_is_a_plain_error() {
+    let (_ep, h, mut s) = open().await;
+    h.pages(2);
+    h.double_feed_after(1);
+    let e = s.scan(MODE, Trigger::Pc).await.unwrap_err();
+    assert!(
+        matches!(e, Error::Scanner(ref sn) if sn.is_double_feed()),
+        "{e:?}"
+    );
+    assert_eq!(h.cdbs().last(), Some(&cdb::release()));
+}
+
+#[tokio::test]
+async fn double_feed_when_feeding_is_reported_too() {
+    // the scanner may refuse the feed itself rather than the read
+    let (_ep, h, mut s) = open().await;
+    h.pages(1);
+    h.fail_on(
+        &[0xE0],
+        [
+            0xf0, 0, 0x03, 0, 0, 0, 0, 0x0a, 0, 0, 0, 0, 0x80, 0x07, 0, 0, 0, 0,
+        ],
+    );
+    let e = s.scan(MODE, Trigger::Pc).await.unwrap_err();
+    assert!(
+        matches!(e, Error::Scanner(ref sn) if sn.is_double_feed()),
+        "{e:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_mode_block_switches_double_feed_detection() {
+    let (_ep, h, mut s) = open().await;
+    h.pages(2);
+    s.scan(MODE, Trigger::Pc).await.unwrap();
+    let on = h.mode_block().unwrap();
+    assert_eq!(on, ScanMode::Color300Duplex.mode_block().to_vec());
+    assert_eq!(on[4], 0xD0);
+
+    // off: the sheets pulled in together go through as one, unnoticed
+    h.pages(3);
+    h.double_feed_after(1);
+    let off = onyxscan_proto::ScanSettings {
+        double_feed: false,
+        ..onyxscan_proto::ScanSettings::DEFAULT
+    };
+    let pages = s.scan(off, Trigger::Pc).await.unwrap();
+    assert_eq!(h.mode_block().unwrap()[4], 0);
+    assert_eq!(
+        pages.len(),
+        4,
+        "two sheets read, the third went with the first"
+    );
+}
+
+#[tokio::test]
 async fn simplex_keeps_only_front_sides() {
     let (_ep, h, mut s) = open().await;
     h.pages(2);
@@ -408,6 +493,15 @@ async fn more_chunks_on_the_back_than_on_the_front() {
         .map(|c| (c[10], c[11]))
         .collect();
     assert_eq!(reads, vec![(0, 0), (1, 0), (1, 1), (1, 2)]);
+}
+
+#[test]
+fn double_feed_has_a_plain_message() {
+    let mut d = JAM;
+    d[13] = 0x07;
+    let m = Error::Scanner(onyxscan_proto::scsi::parse_sense(&d).unwrap()).to_string();
+    assert!(m.contains("double feed"), "{m}");
+    assert!(m.contains("3/80/07"), "{m}");
 }
 
 #[test]

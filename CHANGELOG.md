@@ -60,6 +60,19 @@ release notes, which the app also shows in its update note.
   says. On by default; *Show a notification after saving* in the Scan button settings switches
   it off. With *Save right away*, a small window closed during the scan now stays closed when
   the notification told.
+- **Double feeds**: when the scanner pulls in two sheets at once and stops, Onyxscan says so
+  ("Two sheets were pulled in at once: the pages so far are kept. Put the sheets back and
+  continue scanning") instead of a bare error code, and keeps the pages up to there, as after a
+  paper jam. New profile option *Detect double feeds* (on, as in ScanSnap Home); switch it off for
+  paper the scanner takes for two sheets, such as envelopes. A refused read now reports the
+  scanner's reason instead of a protocol error. Command line: `--no-double-feed`, and `onyxscan
+  status` shows the scanner's double feed flag.
+- **Scan shortcut**: a keyboard shortcut (say Ctrl+Alt+S, any you choose) starts a scan with the
+  active profile, also with the window hidden; the pages go where the Scan button setting says.
+  Off until switched on in the settings (*Startup and backup*); a shortcut another program holds
+  already is named there.
+- **Grey PDFs**: a document whose pages are all grey or black and white carries a grey colour
+  profile (sGrey) instead of sRGB, still PDF/A-2u; documents with colour stay sRGB.
 
 ## 0.1.1 – 2026-12-18
 

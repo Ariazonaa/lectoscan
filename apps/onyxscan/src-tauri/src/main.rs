@@ -8,6 +8,7 @@ mod automation;
 mod continuous;
 #[cfg(feature = "fake")]
 mod dev;
+mod hotkey;
 mod main_window;
 mod notify;
 mod page_edit;
@@ -615,6 +616,8 @@ enum How {
     Paper,
     /// "Scan more" in the small window: the profile of the document collected there.
     More(String),
+    /// The "Scan" keyboard shortcut (see [`hotkey`]): from the PC with the active profile.
+    Hotkey,
 }
 
 /// The panel's Scan button was pressed, paper was put into the feeder or "Scan more" was
@@ -625,6 +628,7 @@ async fn on_scan(app: &AppHandle, how: How) {
     let source = match how {
         How::Paper => Source::Paper,
         How::Button | How::More(_) => Source::Button,
+        How::Hotkey => Source::App,
     };
     set_scanning(app, true);
     show_scan_start(app, core.settings().after_button);
@@ -633,7 +637,7 @@ async fn on_scan(app: &AppHandle, how: How) {
     let named = core.clone();
     let fixed = match &how {
         How::More(id) => Some(id.clone()),
-        How::Button | How::Paper => None,
+        How::Button | How::Paper | How::Hotkey => None,
     };
     let progress = move |p| {
         set_progress(&handle, p);
@@ -660,6 +664,7 @@ async fn on_scan(app: &AppHandle, how: How) {
     let result = match how {
         How::Button => core.scan_with(Trigger::Button, progress).await,
         How::Paper => core.scan_paper(progress).await,
+        How::Hotkey => core.scan_with(Trigger::Pc, progress).await,
         How::More(id) => match core.scan_profile(&id, progress).await {
             Some(r) => r,
             None => ScanResult {
@@ -1025,6 +1030,48 @@ async fn collect_timer(app: AppHandle) {
     }
 }
 
+/// The "Scan" keyboard shortcut was pressed: scans with the active profile, the pages go where
+/// the Scan button setting says (also with the window hidden). A press while a scan runs starts
+/// nothing.
+fn on_hotkey(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let keys = app.state::<hotkey::HotkeyState>();
+        let core = app.state::<AppState>().core.clone();
+        if !keys.start() {
+            return;
+        }
+        if core.is_scanning() {
+            core.log()
+                .info("scan shortcut pressed while a scan runs: nothing started");
+        } else {
+            core.log().info("scan shortcut pressed");
+            on_scan(&app, How::Hotkey).await;
+        }
+        keys.done();
+    });
+}
+
+/// Registers the scan shortcut the settings ask for (see [`hotkey::apply`]).
+fn apply_hotkey(app: &AppHandle) -> hotkey::HotkeyView {
+    let core = app.state::<AppState>().core.clone();
+    hotkey::apply(app, &core.settings(), core.log())
+}
+
+/// What the settings show about the scan shortcut.
+#[tauri::command]
+fn hotkey_status(st: State<'_, hotkey::HotkeyState>) -> hotkey::HotkeyView {
+    st.view()
+}
+
+/// While the shortcut's field is being typed in (`pause`), the shortcut is not registered, so
+/// pressing it there records it instead of starting a scan; afterwards it is registered again.
+#[tauri::command]
+fn hotkey_pause(app: AppHandle, pause: bool) -> hotkey::HotkeyView {
+    app.state::<hotkey::HotkeyState>().pause(pause);
+    apply_hotkey(&app)
+}
+
 /// Paper was put into the feeder: scans with the active profile when it scans as soon as paper
 /// is in, unless the windows hold pages it must not be mixed with (see
 /// [`continuous::paper_blocked`]).
@@ -1284,6 +1331,8 @@ fn settings_set(app: AppHandle, st: State<'_, AppState>, settings: Settings) -> 
     let language = settings.language;
     st.core.set_settings(settings)?;
     apply_language(&app, language);
+    // a conflict shows next to the shortcut in the settings, it does not undo the saving
+    apply_hotkey(&app);
     set_autostart(&app, want)
 }
 
@@ -1681,6 +1730,7 @@ async fn backup_import(
     if done.settings_replaced {
         let s = st.core.settings();
         apply_language(&app, s.language);
+        apply_hotkey(&app);
         set_autostart(&app, s.autostart)?;
     }
     if done.scanner_set {
@@ -2647,6 +2697,8 @@ fn main() {
             show_main(app);
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(hotkey::plugin(on_hotkey))
+        .manage(hotkey::HotkeyState::default())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(UpdateState::after_update(core.take_update_marker()))
         .plugin(
@@ -2692,6 +2744,11 @@ fn main() {
                 diag::os_description()
             ));
             tray(app)?;
+            // registered from the event loop, which the shortcut plugin dispatches to
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                apply_hotkey(&handle);
+            });
             app.manage(automation::AutoState::new(core.clone(), app.handle()));
             let handle = app.handle().clone();
             core.on_history_change(move || recent_changed(&handle));
@@ -2770,6 +2827,8 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            hotkey_status,
+            hotkey_pause,
             status,
             has_identity,
             scan,

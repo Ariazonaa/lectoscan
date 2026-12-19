@@ -14,8 +14,10 @@
 //! the text maps that view back onto the unturned page, so the viewer turns image and text alike.
 //!
 //! Without a password the file is PDF/A-2u (ISO 19005-2, level U: level B, and every character
-//! maps to Unicode): a file ID in the trailer, an sRGB output intent for the device colour spaces
-//! of the JPEGs, the font embedded with a ToUnicode map, and XMP metadata matching the document
+//! maps to Unicode): a file ID in the trailer, an output intent for the device colour spaces of
+//! the images (sRGB, or a grey profile with the sRGB tone curve when every page is grey or black
+//! and white, see [`output_intent`]), the font embedded with a ToUnicode map, and XMP metadata
+//! matching the document
 //! information dictionary. PDF/A forbids encryption, so a file with a password (see
 //! [`Protection`]) is a plain PDF 1.7 with AES-256 instead.
 
@@ -32,6 +34,34 @@ use crate::pdf_crypt::{Crypt, Random, hex};
 /// Compact-ICC-Profiles by saucecontrol (CC0 1.0, public domain;
 /// <https://github.com/saucecontrol/Compact-ICC-Profiles>; see `THIRD_PARTY_NOTICES.md`).
 const SRGB_ICC: &[u8] = include_bytes!("../assets/sRGB-v2-micro.icc");
+
+/// The output intent's profile for a document of grey and black and white pages only: sGrey (the
+/// sRGB tone curve and white point, for one channel) in 336 bytes, `sGrey-v2-micro.icc` from the
+/// same Compact-ICC-Profiles (CC0 1.0; see `THIRD_PARTY_NOTICES.md`). The grey pages are made
+/// from the scanner's sRGB JPEGs, so their values follow the sRGB curve.
+const SGREY_ICC: &[u8] = include_bytes!("../assets/sGrey-v2-micro.icc");
+
+/// Whether a page draws only grey: a grey JPEG, black and white (CCITT), or layers that are all
+/// grey (the mask is black and white anyway).
+fn page_is_grey(p: &PdfPage) -> bool {
+    match (p.mrc, p.ccitt) {
+        (Some(m), _) => m.background.grey && m.foreground.grey,
+        (None, Some(_)) => true,
+        (None, None) => color_space(p.jpeg) == "/DeviceGray",
+    }
+}
+
+/// The PDF/A output intent for `pages`: its condition (identifier and info), its profile and the
+/// profile's number of channels. Grey when every page is grey or black and white, sRGB as soon as
+/// one page has colour (PDF/A allows `DeviceRGB` only with an RGB output intent, `DeviceGray`
+/// with any).
+fn output_intent(pages: &[PdfPage]) -> (&'static str, &'static [u8], u8) {
+    if pages.iter().all(page_is_grey) {
+        ("sGrey (sRGB tone curve)", SGREY_ICC, 1)
+    } else {
+        ("sRGB IEC61966-2.1", SRGB_ICC, 3)
+    }
+}
 
 /// One page: a JPEG from the scanner with its size, resolution and the rotation chosen by the user.
 #[derive(Debug, Clone, Copy)]
@@ -377,11 +407,18 @@ pub fn write_pdf_with(
             extra_no + 1
         )
     } else {
+        // sRGB is in the ICC's registry of conditions; the grey profile is not, so it names none
+        let (condition, _, channels) = output_intent(pages);
+        let registry = if channels == 3 {
+            " /RegistryName (http://www.color.org)"
+        } else {
+            ""
+        };
         format!(
             "<< /Type /Catalog /Pages 2 0 R /Metadata {extra_no} 0 R \
              /OutputIntents [<< /Type /OutputIntent /S /GTS_PDFA1 \
-             /OutputConditionIdentifier (sRGB IEC61966-2.1) /Info (sRGB IEC61966-2.1) \
-             /RegistryName (http://www.color.org) /DestOutputProfile {} 0 R >>] >>",
+             /OutputConditionIdentifier ({condition}) /Info ({condition}){registry} \
+             /DestOutputProfile {} 0 R >>] >>",
             extra_no + 1
         )
     };
@@ -502,7 +539,8 @@ pub fn write_pdf_with(
             // XMP and profile are not encrypted here anyway (there is no password)
             let xmp = xmp(&clean, meta, true);
             w.stream("/Type /Metadata /Subtype /XML ", xmp.as_bytes());
-            w.stream("/N 3 ", SRGB_ICC);
+            let (_, profile, channels) = output_intent(pages);
+            w.stream(&format!("/N {channels} "), profile);
         }
     }
     let xref = w.out.len();
@@ -1421,6 +1459,104 @@ xref
         // stub data without a frame header stays RGB
         let t = text(&write_pdf(&[page(&fake_jpeg(1), 0)]).unwrap());
         assert!(t.contains("/ColorSpace /DeviceRGB"));
+    }
+
+    /// A real colour JPEG and its grey version.
+    fn colour_and_grey() -> (Vec<u8>, Vec<u8>) {
+        let img = image::RgbImage::from_pixel(16, 8, image::Rgb([200, 20, 20]));
+        let mut colour = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut colour, 90)
+            .encode_image(&img)
+            .unwrap();
+        let grey = crate::page::gray_jpeg(&colour).unwrap();
+        (colour, grey)
+    }
+
+    /// The output intent of `pdf`: the catalog's text and the profile stream (dictionary, data).
+    fn intent(pdf: &[u8]) -> (String, String, Vec<u8>) {
+        let objs = objects(pdf);
+        let catalog = objs[0].0.clone();
+        let (dict, data) = objs[reference(&catalog, "/DestOutputProfile") - 1].clone();
+        (catalog, dict, data.unwrap())
+    }
+
+    #[test]
+    fn a_grey_document_gets_a_grey_output_intent() {
+        let (_, grey) = colour_and_grey();
+        let b = bilevel_page();
+        let fax = crate::tone::ccitt_g4(&b);
+        let bw = PdfPage {
+            ccitt: Some(&fax),
+            width: b.width,
+            height: b.height,
+            ..page(&grey, 0)
+        };
+        // grey pages, black and white pages, and both together
+        for pages in [vec![page(&grey, 0)], vec![bw], vec![page(&grey, 90), bw]] {
+            let (catalog, dict, data) = intent(&write_pdf(&pages).unwrap());
+            assert!(
+                catalog.contains("/OutputConditionIdentifier (sGrey (sRGB tone curve))"),
+                "{catalog}"
+            );
+            assert!(!catalog.contains("/RegistryName"), "{catalog}");
+            assert!(dict.starts_with("<< /N 1 /Length 336 >>"), "{dict}");
+            assert_eq!(data, SGREY_ICC);
+        }
+        assert_eq!(&SGREY_ICC[36..40], b"acsp", "an ICC profile");
+        assert_eq!(&SGREY_ICC[16..20], b"GRAY", "for grey");
+        assert_eq!(&SGREY_ICC[12..16], b"mntr", "a display profile, as sRGB");
+    }
+
+    #[test]
+    fn one_colour_page_keeps_the_document_srgb() {
+        let (colour, grey) = colour_and_grey();
+        for pages in [
+            vec![page(&grey, 0), page(&colour, 0)],
+            vec![page(&colour, 0), page(&grey, 0)],
+            // stub data that is not clearly grey counts as colour
+            vec![page(&grey, 0), page(&fake_jpeg(1), 0)],
+        ] {
+            let (catalog, dict, data) = intent(&write_pdf(&pages).unwrap());
+            assert!(
+                catalog.contains(
+                    "/OutputConditionIdentifier (sRGB IEC61966-2.1) /Info (sRGB IEC61966-2.1) \
+                     /RegistryName (http://www.color.org)"
+                ),
+                "{catalog}"
+            );
+            assert!(dict.starts_with("<< /N 3 /Length 456 >>"), "{dict}");
+            assert_eq!(data, SRGB_ICC);
+        }
+    }
+
+    #[test]
+    fn layers_are_grey_only_when_both_are() {
+        fn layered<'a>(a: &'a [u8], m: &'a Mrc) -> PdfPage<'a> {
+            PdfPage {
+                mrc: Some(m),
+                width: 301,
+                height: 157,
+                ..page(a, 0)
+            }
+        }
+        let a = fake_jpeg(1);
+        let mut m = layers();
+        // a colour foreground
+        assert!(!page_is_grey(&layered(&a, &m)));
+        m.foreground.grey = true;
+        assert!(page_is_grey(&layered(&a, &m)));
+        let (catalog, _, data) = intent(&write_pdf(&[layered(&a, &m)]).unwrap());
+        assert!(catalog.contains("(sGrey (sRGB tone curve))"), "{catalog}");
+        assert_eq!(data, SGREY_ICC);
+        m.background.grey = false;
+        assert!(!page_is_grey(&layered(&a, &m)));
+    }
+
+    #[test]
+    fn a_password_file_has_no_output_intent_also_when_grey() {
+        let (_, grey) = colour_and_grey();
+        let pdf = write_pdf_with(&[page(&grey, 0)], &meta(), Protection::Password("x")).unwrap();
+        assert!(!text(&pdf).contains("/OutputIntents"));
     }
 
     /// The objects of `pdf` by number (index 0 is object 1), found through the cross-reference

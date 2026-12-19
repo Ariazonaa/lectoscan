@@ -41,7 +41,8 @@ Driving the window:
 
 - On the PC: `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333`, then
   `node cdp.mjs 9333 steps.json` (click, eval, wait, screenshot; `dev_fake` steers the test scanner:
-  `pages`, `button`, `jam`, `slow` (each sheet is fed only after `n` ms), `drop` (the connection
+  `pages`, `button`, `jam`, `double` (the `n`-th next sheet is pulled in together with the one
+  behind it: a double feed while the profile detects them), `slow` (each sheet is fed only after `n` ms), `drop` (the connection
   drops while the `n`-th next sheet is read), `select`, `deselect`, `busy`, `free`, `noprofile`,
   `panel` (`text`: the `panel_id` of the profile chosen on the panel, which the next Scan button
   press uses), `counters` (the page counters read at the next connect or scan are all `n`, e.g.
@@ -68,7 +69,9 @@ Without the app: `mock/after-save.mjs` loads the windows' pages in headless Chro
 made-up app interface (`mock/settings.json`, synthetic) and checks the buttons after saving
 (show in folder, open with, e-mail, print with its question), the profile editor's choice and
 the notification switch; nothing is opened, mailed or printed. It runs in the Playwright
-container (see the comment at its top), so no window opens on the PC.
+container (see the comment at its top), so no window opens on the PC. `mock/shortcut-double-feed.mjs` checks
+the same way the settings' scan shortcut (recording a press, a refused or taken shortcut) and the
+profile editor's *Detect double feeds* switch.
 
 README screenshots (`docs/screenshots`), all from `screenshots/`:
 

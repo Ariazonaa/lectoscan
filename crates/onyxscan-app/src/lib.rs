@@ -9,6 +9,7 @@ pub mod extract;
 pub mod feeder;
 pub mod files;
 pub mod history;
+pub mod hotkey;
 pub mod i18n;
 pub mod messages;
 pub mod panel;

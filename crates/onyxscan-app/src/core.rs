@@ -1016,6 +1016,9 @@ impl Core {
             }
         }
         s.sync_active();
+        if let Some(keys) = crate::hotkey::normalize(&s.scan_hotkey_keys) {
+            s.scan_hotkey_keys = keys;
+        }
         self.store_settings(s).map(|_| ())
     }
 
@@ -1830,8 +1833,10 @@ impl Core {
             self.follow_panel().await;
         }
         let s = values.unwrap_or_else(|| self.settings());
+        // the scanner's double feed detection: the profile's choice, on without a profile
+        let double_feed = s.active().is_none_or(|p| p.double_feed);
         self.log.info(format!(
-            "scan started ({}): {}, {} dpi, {}, {}",
+            "scan started ({}): {}, {} dpi, {}, {}{}",
             match start {
                 Start::Button => "panel button",
                 Start::Pc => "from the PC",
@@ -1841,6 +1846,11 @@ impl Core {
             s.dpi,
             s.color_mode().log_name(),
             if s.duplex { "both sides" } else { "front only" },
+            if double_feed {
+                ""
+            } else {
+                ", double feed detection off"
+            },
         ));
         // the automatic profile scans colour at 300 dpi on both sides, whatever the switches say
         let automatic = s.active().is_some_and(|p| p.automatic);
@@ -1850,12 +1860,14 @@ impl Core {
                 color: true,
                 dpi: AUTOMATIC_DPI,
                 duplex: true,
+                double_feed,
             }
         } else {
             ScanSettings {
                 color: s.color,
                 dpi: s.dpi,
                 duplex: s.duplex,
+                double_feed,
             }
         };
         progress(ScanProgress::Scanning);
@@ -1912,12 +1924,29 @@ impl Core {
         // paper seen from now on was put in afresh, unless the scan left some in the feeder
         self.paper_watch()
             .scan_ended(matches!(outcome, Ok(()) | Err(Error::FeederEmpty)));
+        // what the scanner's status says after it refused (the double feed bit is read as for the
+        // older Fujitsu scanners; it is logged to learn whether the iX1600 sets it)
+        if let Err(Error::Scanner(sense)) = &outcome
+            && let Some(session) = slot.as_mut()
+        {
+            match session.status().await {
+                Ok(st) => self.log.info(format!(
+                    "scanner status after sense {}/{:02x}/{:02x}: double feed bit {}, error code {:02x}",
+                    sense.key,
+                    sense.asc,
+                    sense.ascq,
+                    u8::from(st.double_feed()),
+                    st.error_code()
+                )),
+                Err(e) => self.log.warn(format!("scanner status after the error: {e}")),
+            }
+        }
         let error = match outcome {
             Ok(()) => None,
             Err(cause) if arrived > 0 => {
                 self.log
                     .warn(format!("scan stopped after {arrived} pages: {cause}"));
-                Some(net_error(&cause))
+                Some(crate::messages::net_error_after_pages(&cause))
             }
             Err(e) => {
                 if matches!(e, Error::FeederEmpty) {
@@ -3834,6 +3863,9 @@ fn check_settings(s: &Settings) -> Result<(), String> {
         .find(|l| !onyxscan_doc::ocr::valid_language_tag(l))
     {
         return Err(tf("error.ocr_language", &[("language", bad)]));
+    }
+    if crate::hotkey::normalize(&s.scan_hotkey_keys).is_none() {
+        return Err(tf("error.hotkey", &[("keys", &s.scan_hotkey_keys)]));
     }
     Ok(())
 }

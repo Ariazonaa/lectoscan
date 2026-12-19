@@ -60,7 +60,7 @@ present in a smaller form, **no** = missing, **n/a** = does not apply (other mod
 | Merge both sides | Merges the front and back of a document folded in half into one image (A3 in two passes) | L-Sub `CheckFrontBackMerging`, `TextForceConcatenated*` (merge at top/bottom/left/right edge if automatic merging fails) | no |
 | Carrier sheet | Scan A3/B4/11×17 folded in the carrier sheet and save as one spread, or fragile documents as two images; size auto/A3/B4/11×17 | L-Sub `CarrierSheet*`, L-Dir `Option\SSCarrierSheetOption`, `A4ToA3.dll` | no |
 | Long page scanning | Documents longer than the scan area (iX1600: up to 3000 mm, 863 mm in some modes, Normal/Better quality only, hold [Scan]) | L-Sub `TextScanningLongPaper`, L-Main `CloudMsgLongPaperError`; W-Spec | no |
-| Multifeed detection | None / Check length / Check overlapping (ultrasonic); scanner reports "Document overlapping was detected" | L-Sub `TextMultifeedDetection*`, L-Main `CloudMsgMultiFeed`; W-Spec | no (open in TODO) |
+| Multifeed detection | None / Check length / Check overlapping (ultrasonic); scanner reports "Document overlapping was detected" | L-Sub `TextMultifeedDetection*`, L-Main `CloudMsgMultiFeed`; W-Spec | partly: ultrasonic on/off per profile (D4 byte 4) and the message; length check not yet; not seen on the iX1600 yet |
 | Paper protection | Do not start / stop if a document is fed skewed (ADF only) | L-Sub `CheckPaperProtectionIx1300`, `TextPaperProtection*`, L-XML `PaperProtection` | no |
 | Glossy paper notice | Notify when glossy paper is detected | L-Sub `CheckGlossyPaperDetection`, L-XML `CheckGlossyPaper` | no |
 | Reduce vertical streaks | Hides streaks caused by dirt on the glass; toast suggests cleaning | L-Sub `CheckReduceStraightLine`, L-Main `ToastNotificationExistVerticalStreaks` | no |
@@ -280,8 +280,9 @@ Onyxscan only knows the scan path and the user/profile list. These need captures
   them over Wi-Fi (Preferences > Scanner). Probably control calls (`0x41` sub-codes not yet seen) or
   SCSI commands on the scan channel. Capture: open Preferences > Scanner > Details, Check consumable
   status, Power settings (change and change back).
-- **Multifeed detection:** likely a byte in the D4 block (see TODO); capture one scan each with
-  "None", "Check length" and "Check overlapping".
+- **Multifeed detection:** D4 byte 4 per the iX500 write-up (`0xD0` ultrasonic, `0` off; see
+  `docs/protocol/ix1600-notes.md`, "Double feed"); capture one scan each with "None", "Check
+  length" and "Check overlapping" to confirm it on the iX1600 and find the length check.
 - **Paper size, long page, manual feed, paper protection, glossy notice, vertical streaks:** compare
   D4/E9 blocks of scans with each option changed.
 - **B&W and gray from the scanner:** clearing D4 byte 14 was not enough; capture a gray and a B&W

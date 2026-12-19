@@ -167,6 +167,60 @@ async fn jam_on_second_sheet_keeps_the_first() {
 }
 
 #[tokio::test]
+async fn double_feed_keeps_the_pages_before_and_says_so() {
+    let (core, h, dir) = setup("double", true).await;
+    core.connect().await;
+    h.pages(3);
+    h.double_feed_after(2);
+    let r = core.scan(Trigger::Pc).await;
+    assert_eq!(r.pages.len(), 2, "the first sheet, both sides");
+    let e = r.error.unwrap();
+    assert!(
+        e.contains("Zwei Blätter") && e.contains("bleiben erhalten"),
+        "{e}"
+    );
+    assert!(e.contains("3/80/07"), "{e}");
+    // detection was asked for (the profile's default)
+    assert_eq!(h.mode_block().unwrap()[4], 0xD0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_profile_can_switch_double_feed_detection_off() {
+    let (core, h, dir) = setup("double-off", true).await;
+    core.connect().await;
+    let mut s = core.settings();
+    for p in &mut s.profiles {
+        p.double_feed = false;
+    }
+    core.set_settings(s).unwrap();
+    h.pages(3);
+    h.double_feed_after(1);
+    let r = core.scan(Trigger::Pc).await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    assert_eq!(h.mode_block().unwrap()[4], 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn the_scan_shortcut_is_stored_in_one_spelling_and_checked() {
+    let (core, _h, dir) = setup("hotkey", false).await;
+    let mut s = core.settings();
+    s.scan_hotkey = true;
+    s.scan_hotkey_keys = "alt+strg+p".into();
+    core.set_settings(s).unwrap();
+    assert_eq!(core.settings().scan_hotkey_keys, "Ctrl+Alt+P");
+    assert!(core.settings().scan_hotkey);
+    // plain typing never starts a scan: refused with a message, nothing changed
+    let mut s = core.settings();
+    s.scan_hotkey_keys = "Shift+S".into();
+    let e = core.set_settings(s).unwrap_err();
+    assert!(e.contains("Shift+S"), "{e}");
+    assert_eq!(core.settings().scan_hotkey_keys, "Ctrl+Alt+P");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn a_scan_reports_its_progress_and_keeps_the_page_order() {
     let (core, h, dir) = setup("progress", true).await;
     core.connect().await;

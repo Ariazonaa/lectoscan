@@ -41,6 +41,13 @@ jobs:
           # the exit code alone is not trusted: every file must be listed as passing
           test "$(grep -c '^PASS ' verapdf.txt)" -eq "$(ls samples/*.pdf | wc -l)"
           if grep -v '^PASS ' verapdf.txt; then exit 1; fi
+          # documents of grey and black and white pages only carry the grey profile, the others sRGB
+          for f in grey grey-text bw bw-text grey-bw mrc-grey; do
+            grep -a -q '/OutputConditionIdentifier (sGrey' "samples/$f.pdf" || { echo "::error::$f.pdf: no grey output intent"; exit 1; }
+          done
+          for f in colour colour-text rotated-mixed unicode auto-mixed mrc metadata; do
+            grep -a -q '/OutputConditionIdentifier (sRGB' "samples/$f.pdf" || { echo "::error::$f.pdf: no sRGB output intent"; exit 1; }
+          done
       - name: Password files (qpdf, pdftotext)
         run: |
           sudo apt-get update -qq

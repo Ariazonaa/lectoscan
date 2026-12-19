@@ -248,6 +248,13 @@
       <section class="card">
         <h2 data-i18n="settings.start.title"></h2>
         <label class="check"><input type="checkbox" id="autostart"><span data-i18n="settings.start.autostart"></span></label>
+        <!-- the "Scan" shortcut, also with the window hidden; off by default -->
+        <label class="check" style="margin-top:14px"><input type="checkbox" id="hotkeyOn"><span data-i18n="settings.hotkey.on"></span></label>
+        <div class="line">
+          <label class="field"><span data-i18n="settings.hotkey.keys"></span><input class="input" type="text" id="hotkeyKeys" readonly spellcheck="false" autocomplete="off" style="width:200px"></label>
+          <span class="muted" id="hotkeyState" role="status"></span>
+        </div>
+        <div class="hint" data-i18n="settings.hotkey.hint"></div>
         <div class="line" style="margin-top:14px">
           <button type="button" class="outline" id="backupSave" data-i18n="settings.start.backup"></button>
           <button type="button" class="outline" id="backupLoad" data-i18n="restore.title"></button>
@@ -516,6 +523,11 @@
       <label class="check"><input type="checkbox" id="pePaper"><span data-i18n="profiles.scan_on_paper"></span></label>
     </div>
     <div class="hint" data-i18n="profiles.feeder_hint"></div>
+    <!-- the scanner stops when it pulls in two sheets at once (on by default, as in ScanSnap Home) -->
+    <div class="pechecks">
+      <label class="check"><input type="checkbox" id="peDouble"><span data-i18n="profiles.double_feed"></span></label>
+    </div>
+    <div class="hint" data-i18n="profiles.double_feed_hint"></div>
     <!-- stays at the bottom while the long editor scrolls: the error and the buttons in view -->
     <div class="pefoot">
       <div class="err" id="peError" hidden></div>

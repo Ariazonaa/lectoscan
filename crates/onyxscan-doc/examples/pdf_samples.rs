@@ -6,7 +6,9 @@
 //! black and white, a title with umlauts, text in several scripts (`unicode.pdf`: ł ő Ж Ω €), and
 //! a letter with all its metadata (`metadata.pdf`: author, subject, keywords, document date),
 //! and pages with high compression (`mrc.pdf`: background, foreground and CCITT mask as soft
-//! mask, in colour and grey, with text layer and turned).
+//! mask, in colour and grey, with text layer and turned). The documents of grey and black and
+//! white pages only (`grey*`, `bw*`, `mrc-grey.pdf`) carry the grey output intent, the others
+//! sRGB.
 //! With a password: the same pages encrypted, as `locked-*.pdf`.
 
 use std::path::Path;
@@ -221,6 +223,25 @@ fn main() {
                 prepared(&auto[1], 0, &text),
                 prepared(&auto[2], 180, &text),
             ],
+        ),
+        // grey and black and white only: the grey output intent (sGrey)
+        (
+            "grey-bw",
+            "Grau und Schwarzweiß",
+            vec![
+                page(&grey, 0, &text),
+                prepared(&bw, 90, &sideways),
+                prepared(&auto[2], 0, none),
+                prepared(&auto[0], 180, &text),
+            ],
+        ),
+        (
+            "mrc-grey",
+            "Hohe Kompression, grau",
+            vec![PdfPage {
+                mrc: Some(&grey_layers),
+                ..prepared(&grey_page, 0, &text)
+            }],
         ),
         (
             "mrc",

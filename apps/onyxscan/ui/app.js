@@ -1576,11 +1576,77 @@ async function updateInstall() {
   }
 }
 
+// ---------- the "Scan" shortcut ----------
+
+// The shortcut as the settings store it (`Ctrl+Alt+S`) from a key press in its field; null for a
+// modifier alone or a key a shortcut cannot take (the app checks the rest, see
+// crates/onyxscan-app/src/hotkey.rs).
+function shortcutFrom(e) {
+  const c = e.code || '';
+  let key = null;
+  if (/^Key[A-Z]$/.test(c)) key = c.slice(3);
+  else if (/^Digit[0-9]$/.test(c)) key = c.slice(5);
+  else if (/^(F([1-9]|1[0-9]|2[0-4])|Numpad[0-9]|Space|Insert|Delete|Home|End|PageUp|PageDown|Arrow(Up|Down|Left|Right)|Pause)$/.test(c)) key = c;
+  if (!key) return null;
+  const mods = [];
+  if (e.ctrlKey) mods.push('Ctrl');
+  if (e.altKey) mods.push('Alt');
+  if (e.shiftKey) mods.push('Shift');
+  if (e.metaKey) mods.push('Win');
+  return [...mods, key].join('+');
+}
+
+// The stored shortcut with the key names of the window's language (Strg, Umschalt).
+function hotkeyText(keys) {
+  const names = { Ctrl: T('settings.hotkey.ctrl'), Shift: T('settings.hotkey.shift') };
+  return (keys || '').split('+').map((k) => names[k] || k).join('+');
+}
+
+function renderHotkeyState(v) {
+  const keys = hotkeyText(v && v.keys);
+  let text = '';
+  if (v && v.state === 'active') text = T('settings.hotkey.active', { keys });
+  else if (v && v.state === 'taken') text = T('settings.hotkey.taken', { keys });
+  else if (v && v.state === 'failed') text = T('settings.hotkey.failed', { error: v.error || '' });
+  $('hotkeyState').textContent = text;
+  $('hotkeyState').classList.toggle('err', !!v && (v.state === 'taken' || v.state === 'failed'));
+}
+
+async function renderHotkey() {
+  const s = ui.settings;
+  $('hotkeyOn').checked = !!s.scan_hotkey;
+  $('hotkeyKeys').value = hotkeyText(s.scan_hotkey_keys || 'Ctrl+Alt+S');
+  try {
+    renderHotkeyState(await invoke('hotkey_status'));
+  } catch (e) {
+    renderHotkeyState(null);
+  }
+}
+
+function initHotkey() {
+  const field = $('hotkeyKeys');
+  $('hotkeyOn').onchange = () => saveSettings({ scan_hotkey: $('hotkeyOn').checked });
+  // while the field has the focus the shortcut is let go, so pressing it records it here
+  field.addEventListener('focus', () => { invoke('hotkey_pause', { pause: true }).then(renderHotkeyState, () => {}); });
+  field.addEventListener('blur', () => { invoke('hotkey_pause', { pause: false }).then(renderHotkeyState, () => {}); });
+  field.addEventListener('keydown', (e) => {
+    // Tab still moves on
+    if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const keys = shortcutFrom(e);
+    if (!keys) return; // a modifier alone: the key follows
+    field.value = hotkeyText(keys);
+    saveSettings({ scan_hotkey_keys: keys });
+  });
+}
+
 function renderSettings() {
   const s = ui.settings;
   if (!s) return;
   $('updateCheck').checked = s.update_check;
   $('autostart').checked = s.autostart;
+  renderHotkey();
   $('notifySaved').checked = s.notify_saved !== false;
   $('panelProfiles').checked = s.panel_profiles !== false;
   $('profilesHint').textContent = s.panel_profiles !== false ? T('profiles.hint') : T('profiles.hint_off');
@@ -1791,6 +1857,8 @@ function openEditor(p) {
   $('peClean').checked = cleansBackground(p);
   $('peHoles').checked = removesHoles(p);
   $('peSharpen').checked = !!p.sharpen_text;
+  // on unless switched off (profiles of older versions have no such field)
+  $('peDouble').checked = p.double_feed !== false;
   $('peRotate').checked = p.auto_rotate;
   $('peBlank').checked = p.drop_blank;
   $('peOcr').checked = p.ocr;
@@ -2156,6 +2224,7 @@ async function saveEditor() {
     clean_background: $('peClean').checked,
     remove_holes: $('peHoles').checked,
     sharpen_text: $('peSharpen').checked,
+    double_feed: $('peDouble').checked,
     auto_rotate: $('peRotate').checked,
     drop_blank: $('peBlank').checked,
     ocr: $('peOcr').checked,
@@ -3046,6 +3115,7 @@ function wire() {
   $('toSettings').onclick = openSettings;
   $('back').onclick = () => { ui.view = 'main'; render(); };
   $('autostart').onchange = () => saveSettings({ autostart: $('autostart').checked });
+  initHotkey();
   $('notifySaved').onchange = () => saveSettings({ notify_saved: $('notifySaved').checked });
   $('panelProfiles').onchange = () => saveSettings({ panel_profiles: $('panelProfiles').checked });
   $('ocrMain').onchange = () => saveSettings({ ocr: $('ocrMain').checked });

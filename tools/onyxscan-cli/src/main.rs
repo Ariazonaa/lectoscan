@@ -63,6 +63,9 @@ struct ScanArgs {
     /// Keep the front sides only
     #[arg(long, alias = "einseitig")]
     front_only: bool,
+    /// Switch the scanner's double feed detection (ultrasonic) off for this scan
+    #[arg(long)]
+    no_double_feed: bool,
 }
 
 impl ScanArgs {
@@ -71,6 +74,7 @@ impl ScanArgs {
             color: !self.gray,
             dpi: self.dpi,
             duplex: !self.front_only,
+            double_feed: !self.no_double_feed,
         }
     }
 }
@@ -369,9 +373,13 @@ async fn run(s: &mut Session, cli: &Cli) -> Result<(), Failure> {
                 Err(Error::Partial { pages, cause }) => {
                     let n = save(&cli.out, &to_gray(settings, pages))?;
                     println!("{n} pages saved before the scan stopped.");
+                    status_after_error(s, &cause).await;
                     return Err(Failure::Net(*cause));
                 }
-                Err(e) => return Err(e.into()),
+                Err(e) => {
+                    status_after_error(s, &e).await;
+                    return Err(e.into());
+                }
             }
         }
         Command::Listen(args) => {
@@ -387,9 +395,13 @@ async fn run(s: &mut Session, cli: &Cli) -> Result<(), Failure> {
                     Err(Error::Partial { pages, cause }) => {
                         total += save(&cli.out, &to_gray(settings, pages))?;
                         eprintln!("Error: {cause}");
+                        status_after_error(s, &cause).await;
                     }
                     // e.g. a jam on the first sheet: report it and keep waiting, like a partial batch
-                    Err(e @ Error::Scanner(_)) => eprintln!("Error: {e}"),
+                    Err(e @ Error::Scanner(_)) => {
+                        eprintln!("Error: {e}");
+                        status_after_error(s, &e).await;
+                    }
                     Err(e) => return Err(e.into()),
                 }
                 println!("{total} pages in all. Waiting for the Scan button ...");
@@ -425,9 +437,28 @@ async fn run(s: &mut Session, cli: &Cli) -> Result<(), Failure> {
             let yn = |b: bool| if b { "yes" } else { "no" };
             println!("Paper in the feeder: {}", yn(st.paper_loaded()));
             println!("Button press requested: {}", yn(st.button_requested()));
+            println!("Double feed reported: {}", yn(st.double_feed()));
+            println!("Error code: {:02x}", st.error_code());
         }
     }
     Ok(())
+}
+
+/// After the scanner refused a scan: what its status says about a double feed, for the report
+/// (the status bits are read as the SANE backend does for the older Fujitsu scanners and were
+/// not seen on the iX1600 yet).
+async fn status_after_error(s: &mut Session, e: &Error) {
+    if !matches!(e, Error::Scanner(_)) {
+        return;
+    }
+    match s.status().await {
+        Ok(st) => eprintln!(
+            "Status after the error: double feed reported {}, error code {:02x}",
+            if st.double_feed() { "yes" } else { "no" },
+            st.error_code()
+        ),
+        Err(e) => eprintln!("Status after the error not read: {e}"),
+    }
 }
 
 /// Loads the identity, or creates and saves a new one if the file does not exist.

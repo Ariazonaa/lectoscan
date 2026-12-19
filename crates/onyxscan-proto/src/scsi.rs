@@ -75,11 +75,21 @@ impl Sense {
         self.key == 3 && self.asc == 0x80 && self.ascq == 0x01
     }
 
+    /// Double feed (two sheets pulled in at once): key 3, ASC 0x80, ASCQ 0x07. The code the
+    /// SANE `fujitsu` backend's sense handler names "double feed" for the Fujitsu/PFU scanners
+    /// and panelbeater lists for the iX1500; not seen on the iX1600 yet (see
+    /// `docs/protocol/ix1600-notes.md`, "Double feed").
+    pub fn is_double_feed(&self) -> bool {
+        self.key == 3 && self.asc == 0x80 && self.ascq == 0x07
+    }
+
     /// Plain English text for the sense codes seen on the iX1600, `None` for unknown ones (the
     /// app shows its own translated texts).
     pub fn description(&self) -> Option<&'static str> {
         if self.is_paper_jam() {
             Some("paper jam: take the sheet out, then scan again")
+        } else if self.is_double_feed() {
+            Some("double feed: two sheets were pulled in at once")
         } else if self.is_feeder_empty() {
             Some("no paper in the feeder")
         } else {
@@ -375,6 +385,22 @@ mod tests {
         assert_eq!(s.key, 0);
         assert_eq!(s.info, 0x002e_5744);
         assert!(!s.is_feeder_empty());
+    }
+
+    #[test]
+    fn sense_double_feed() {
+        let s = parse_sense(&hex("f00003000000000a00000000800700000000")).unwrap();
+        assert!(s.is_double_feed());
+        assert!(!s.is_paper_jam() && !s.is_feeder_empty() && !s.eom);
+        assert_eq!(
+            s.description(),
+            Some("double feed: two sheets were pulled in at once")
+        );
+        let jam = parse_sense(&hex("f00003000000000a00000000800100000000")).unwrap();
+        assert!(!jam.is_double_feed());
+        // the same ASC/ASCQ with another sense key is not a double feed
+        let other = parse_sense(&hex("f00004000000000a00000000800700000000")).unwrap();
+        assert!(!other.is_double_feed());
     }
 
     #[test]

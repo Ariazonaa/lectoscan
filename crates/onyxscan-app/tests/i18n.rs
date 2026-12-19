@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use onyxscan_app::i18n::{
     self, Lang, fill, from_locale, language, set_language, strings, table, text, text_f, text_in,
 };
-use onyxscan_app::messages::net_error_in;
+use onyxscan_app::messages::{net_error_after_pages_in, net_error_in};
 use onyxscan_net::{Error, Step};
 use onyxscan_proto::scsi::parse_sense;
 use onyxscan_proto::users::ListError;
@@ -327,11 +327,47 @@ fn scanner_errors_read_as_before_in_german_and_plainly_in_english() {
         en(&Error::Scanner(jam)),
         "Paper jam: take the sheet out, then scan again (sense 3/80/01)"
     );
-    raw[13] = 0x07;
+    raw[13] = 0x04;
     let other = parse_sense(&raw).unwrap();
     assert_eq!(
         de(&Error::Scanner(other)),
-        "Scanner meldet Fehler (Sense 3/80/07)"
+        "Scanner meldet Fehler (Sense 3/80/04)"
+    );
+    // a double feed: sense key 3, ASC 0x80, ASCQ 0x07
+    raw[13] = 0x07;
+    let double = parse_sense(&raw).unwrap();
+    assert_eq!(
+        de(&Error::Scanner(double)),
+        "Zwei Blätter auf einmal eingezogen: die Blätter wieder einlegen und erneut scannen (Sense 3/80/07)"
+    );
+    assert_eq!(
+        en(&Error::Scanner(double)),
+        "Two sheets were pulled in at once: put the sheets back and scan again (sense 3/80/07)"
+    );
+    // after some pages: they are kept, and the message says so
+    assert_eq!(
+        net_error_after_pages_in(Lang::En, &Error::Scanner(double)),
+        "Two sheets were pulled in at once: the pages so far are kept. Put the sheets back and continue scanning (sense 3/80/07)"
+    );
+    assert_eq!(
+        net_error_after_pages_in(Lang::De, &Error::Scanner(jam)),
+        de(&Error::Scanner(jam)),
+        "other errors read as before"
+    );
+    // a scan that stopped with a double feed after one complete sheet
+    let page = onyxscan_net::Page {
+        side: onyxscan_proto::Side::Front,
+        sheet: 1,
+        jpeg: Vec::new(),
+        width: 1,
+        height: 1,
+    };
+    assert_eq!(
+        de(&Error::Partial {
+            pages: vec![page],
+            cause: Box::new(Error::Scanner(double)),
+        }),
+        "Zwei Blätter auf einmal eingezogen: die Seiten bis dahin bleiben erhalten. Die Blätter wieder einlegen und weiterscannen (Sense 3/80/07)"
     );
     let partial = Error::Partial {
         pages: Vec::new(),

@@ -295,6 +295,10 @@ pub struct Profile {
     pub remove_holes: Option<bool>,
     /// Sharper, a little darker print (see `onyxscan_doc::tone::sharpen_text`); off unless chosen.
     pub sharpen_text: bool,
+    /// The scanner stops when it pulls in two sheets at once (ultrasonic double feed detection,
+    /// see `onyxscan_proto::mode::D4_DOUBLE_FEED`); the pages before stay. On unless switched
+    /// off, as in ScanSnap Home.
+    pub double_feed: bool,
     /// The profile's ID on the scanner's touch panel (32 hex digits), given once and kept when
     /// the profile is renamed or moved (see [`crate::panel::assign_ids`]); empty until then.
     pub panel_id: String,
@@ -410,6 +414,7 @@ impl Default for Profile {
             clean_background: None,
             remove_holes: None,
             sharpen_text: false,
+            double_feed: true,
             panel_id: String::new(),
             panel_icon: DEFAULT_PANEL_ICON,
             destination: Destination::Folder,
@@ -884,6 +889,18 @@ mod tests {
             serde_json::from_str(r#"{"id":"p1","remove_holes":false,"sharpen_text":true}"#)
                 .unwrap();
         assert_eq!((p.remove_holes, p.sharpen_text), (Some(false), true));
+    }
+
+    #[test]
+    fn double_feeds_are_detected_unless_switched_off() {
+        let list = defaults_from(&Settings::default(), NAMES);
+        assert!(list.iter().all(|p| p.double_feed));
+        assert!(Profile::default().double_feed);
+        // profiles of an older version know no such switch: detection stays on, as before
+        let p: Profile = serde_json::from_str(r#"{"id":"p1","name":"Brief"}"#).unwrap();
+        assert!(p.double_feed);
+        let p: Profile = serde_json::from_str(r#"{"id":"p1","double_feed":false}"#).unwrap();
+        assert!(!p.double_feed);
     }
 
     #[test]

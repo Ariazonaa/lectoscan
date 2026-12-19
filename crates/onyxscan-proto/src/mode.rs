@@ -35,6 +35,15 @@ impl ScanMode {
     }
 }
 
+/// D4 byte that switches the scanner's double feed (multifeed) detection: `0xD0` ultrasonic, `0`
+/// off. Source: the scansnack iX500 write-up (MIT, `docs/protocol-ix500.md`, "Scan parameters",
+/// taken from ScanSnap Home's iX500 code); the iX1600's D4 from ScanSnap Home, whose default is
+/// "Multifeed detection: ultrasonic", has `0xD0` there too. Switching it off was not tried on the
+/// iX1600 yet.
+pub const D4_DOUBLE_FEED: usize = 4;
+/// The value of [`D4_DOUBLE_FEED`] for ultrasonic double feed detection.
+pub const D4_DOUBLE_FEED_ULTRASONIC: u8 = 0xD0;
+
 /// Color, resolution and sides of a scan.
 ///
 /// The resolution goes to E9 bytes 0..4 and D4 bytes 34..38; 150, 200, 300 and 600 dpi were tested
@@ -49,6 +58,9 @@ pub struct ScanSettings {
     pub dpi: u16,
     /// Keep the back side.
     pub duplex: bool,
+    /// Let the scanner detect double feeds (ultrasonic): D4 byte 4 `0xD0` (as ScanSnap Home
+    /// sends it) or `0` (see [`D4_DOUBLE_FEED`]).
+    pub double_feed: bool,
 }
 
 impl ScanSettings {
@@ -57,6 +69,7 @@ impl ScanSettings {
         color: true,
         dpi: 300,
         duplex: true,
+        double_feed: true,
     };
 
     /// Whether the scanner side of these settings was seen working on the iX1600.
@@ -82,6 +95,9 @@ impl ScanSettings {
         let mut b = ScanMode::Color300Duplex.mode_block();
         let d = self.dpi.to_be_bytes();
         b[34..38].copy_from_slice(&[d[0], d[1], d[0], d[1]]);
+        if !self.double_feed {
+            b[D4_DOUBLE_FEED] = 0;
+        }
         b
     }
 }
@@ -182,6 +198,25 @@ mod tests {
         };
         assert_eq!(s.window_block()[..4], [0x02, 0x58, 0x02, 0x58]);
         assert_eq!(s.mode_block()[34..38], [0x02, 0x58, 0x02, 0x58]);
+    }
+
+    #[test]
+    fn double_feed_detection_is_d4_byte_4() {
+        // on: byte-identical to ScanSnap Home's block (ultrasonic)
+        let on = ScanSettings::DEFAULT;
+        assert!(on.double_feed);
+        assert_eq!(on.mode_block()[D4_DOUBLE_FEED], D4_DOUBLE_FEED_ULTRASONIC);
+        let off = ScanSettings {
+            double_feed: false,
+            ..ScanSettings::DEFAULT
+        };
+        let (a, b) = (on.mode_block(), off.mode_block());
+        assert_eq!(b[D4_DOUBLE_FEED], 0);
+        // nothing else changes, also not in the E9 block
+        for i in (0..80).filter(|&i| i != D4_DOUBLE_FEED) {
+            assert_eq!(a[i], b[i], "byte {i}");
+        }
+        assert_eq!(off.window_block(), on.window_block());
     }
 
     #[test]

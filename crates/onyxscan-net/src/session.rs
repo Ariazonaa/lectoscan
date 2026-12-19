@@ -444,6 +444,14 @@ impl Session {
                     .ch()?
                     .cmd(&cdb::read(sides[i], chunk[i]), CHUNK, &[], FEED_T)
                     .await?;
+                if r.status != 0 && r.data.len() < 2 {
+                    // a READ refused without image data (a double feed, a jam): the sense says
+                    // why, not the missing chunk header
+                    let sense = self.sense().await?;
+                    if !sense.eom {
+                        return Err(Error::Scanner(sense));
+                    }
+                }
                 let want = [u8::from(i == 1), chunk[i]];
                 if r.data.get(..2) != Some(&want[..]) {
                     return Err(Error::Protocol(format!(

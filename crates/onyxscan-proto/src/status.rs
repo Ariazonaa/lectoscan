@@ -19,6 +19,19 @@ impl Status {
     pub fn job_byte(&self) -> u8 {
         self.0.get(14).copied().unwrap_or(0)
     }
+
+    /// Double feed flag: byte 6 bit 0, in the layout of the Fujitsu "get hardware status" reply
+    /// as the SANE `fujitsu` backend reads it (`get_GHS_double_feed`). That layout matches what
+    /// was seen on the iX1600 for the feeder (byte 3 bit 7) and the button (byte 4 bit 0); the
+    /// bit itself was not seen set yet. False if data is too short.
+    pub fn double_feed(&self) -> bool {
+        self.0.get(6).is_some_and(|b| b & 0x01 != 0)
+    }
+
+    /// Error code (byte 7, same layout); 0 if data is too short.
+    pub fn error_code(&self) -> u8 {
+        self.0.get(7).copied().unwrap_or(0)
+    }
 }
 
 #[cfg(test)]
@@ -60,6 +73,23 @@ mod tests {
         let mut v = idle();
         v[3] = 0x00;
         assert!(Status(v).paper_loaded());
+    }
+
+    #[test]
+    fn double_feed_bit_and_error_code() {
+        let mut v = idle();
+        assert!(!Status(v.clone()).double_feed());
+        v[6] = 0x01;
+        v[7] = 0x2a;
+        let s = Status(v);
+        assert!(s.double_feed());
+        assert_eq!(s.error_code(), 0x2a);
+        // other bits of byte 6 are not the double feed
+        let mut w = idle();
+        w[6] = 0xfe;
+        assert!(!Status(w).double_feed());
+        assert!(!Status(vec![0xff; 6]).double_feed());
+        assert_eq!(Status(vec![0xff; 7]).error_code(), 0);
     }
 
     #[test]
