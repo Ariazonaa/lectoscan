@@ -210,6 +210,8 @@ impl Core {
                 made_with: opt,
                 frame: Some(frame),
             }),
+            // the hints were about the automatic cut
+            review: p.review.without_marks(),
             ..p
         };
         Ok(self.hold(page, done.blank))
@@ -288,6 +290,7 @@ impl Core {
             width: made.width,
             height: made.height,
             raw: Some(made.raw),
+            review: a.review.without_marks(),
             ..a
         };
         Ok(self.hold(page, made.blank))
@@ -410,6 +413,7 @@ impl Core {
                     kind: None,
                     raw: Some(m.raw),
                     scanned,
+                    review: Default::default(),
                 };
                 self.hold(page, m.blank)
             })

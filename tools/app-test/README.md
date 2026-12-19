@@ -69,6 +69,10 @@ made-up app interface (`mock/settings.json`, synthetic) and checks the buttons a
 (show in folder, open with, e-mail, print with its question), the profile editor's choice and
 the notification switch; nothing is opened, mailed or printed. It runs in the Playwright
 container (see the comment at its top), so no window opens on the PC.
+`mock/review.mjs` does the same for checking a scan before saving: the fields read from the
+document (correcting one by keyboard, *Reset*, *Read again* in another language with its
+progress, saving right after typing), the hints on the thumbnails with *Check marked pages*, and
+the folded fields and the hint line of the small window.
 
 README screenshots (`docs/screenshots`), all from `screenshots/`:
 

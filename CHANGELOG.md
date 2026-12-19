@@ -5,6 +5,19 @@ release notes, which the app also shows in its update note.
 
 ## 0.1.2
 
+- **Check what was read before saving**: the main and the small window show what Onyxscan read
+  from the document (date, sender, kind, subject, amount, shop; a business card's name, company,
+  e-mail and phone) as small fields under the file name: only those the profile's name pattern,
+  its PDF metadata, its receipts list or its contacts use. A corrected field changes the
+  suggested name, the PDF's metadata, the receipts list's line and the contact; *Reset* brings
+  back what was read. *Read again* reads the pages anew with their turns as shown (after turning
+  or cutting one), optionally in another installed text recognition language, which then also
+  goes for the saved document's text layer.
+- **Hints on the pages**: thumbnails get a small mark with the reason in the tooltip, never a
+  popup: a blank page that stays in, very dark or very light, maybe still askew, turned by its
+  text, hardly any text on a document profile, or much longer than the other sheets (maybe two
+  sheets at once; judged by the length only). *Check marked pages* in the main window shows just
+  those; the small window says how many there are.
 - **Scanner details**: the Scanner card in the settings shows the model, the firmware, the Wi-Fi
   connection and the pages scanned in total, read from the scanner when Onyxscan connects and after
   each scan. A bar shows how far the roller set is along (change at 200,000 sheets), counted for now

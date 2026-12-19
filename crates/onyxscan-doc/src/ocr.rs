@@ -29,9 +29,39 @@ pub fn set_languages(langs: &[String]) {
     }
 }
 
-/// The languages chosen with [`set_languages`]; empty: automatic.
+thread_local! {
+    /// Languages for the readings on this thread only (see [`with_languages`]).
+    static THREAD_LANGUAGES: std::cell::RefCell<Option<Vec<String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The languages chosen with [`set_languages`], or those [`with_languages`] set for this
+/// thread; empty: automatic.
 pub fn languages() -> Vec<String> {
+    if let Some(langs) = THREAD_LANGUAGES.with(|l| l.borrow().clone()) {
+        return langs;
+    }
     LANGUAGES.read().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
+/// Runs `f` with the readings on this thread in `langs` (as [`set_languages`] takes them) in
+/// place of the languages chosen in the settings: one document read in another language. `None`
+/// or an empty list changes nothing. Threads started inside `f` read as the settings say.
+pub fn with_languages<R>(langs: Option<&[String]>, f: impl FnOnce() -> R) -> R {
+    let Some(langs) = langs.filter(|l| !l.is_empty()) else {
+        return f();
+    };
+    /// Puts the thread's languages back also when `f` panics.
+    struct Restore(Option<Vec<String>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let before = self.0.take();
+            THREAD_LANGUAGES.with(|l| *l.borrow_mut() = before);
+        }
+    }
+    let before = THREAD_LANGUAGES.with(|l| l.borrow_mut().replace(langs.to_vec()));
+    let _restore = Restore(before);
+    f()
 }
 
 /// A language the system's text recognition can read.
@@ -1160,5 +1190,27 @@ mod tests {
         assert!(implausible("Wort", 30.0, 100.0));
         assert!(implausible("Wort", 0.0, 30.0));
         assert!(implausible("Wort", f32::NAN, 30.0));
+    }
+
+    #[test]
+    fn one_thread_can_read_in_other_languages_for_a_while() {
+        // a tag no other test chooses: the settings' languages may change meanwhile
+        let other = vec!["xx-TEST".to_owned()];
+        let inside = with_languages(Some(&other), || {
+            // another thread keeps the settings' languages
+            let elsewhere = std::thread::spawn(languages).join().unwrap();
+            (languages(), elsewhere)
+        });
+        assert_eq!(inside.0, other);
+        assert_ne!(inside.1, other);
+        assert_ne!(languages(), other, "back afterwards");
+        assert_ne!(
+            with_languages(Some(&[]), languages),
+            other,
+            "empty: no change"
+        );
+        // also after a panic inside
+        let _ = std::panic::catch_unwind(|| with_languages(Some(&other), || panic!("test")));
+        assert_ne!(languages(), other);
     }
 }
