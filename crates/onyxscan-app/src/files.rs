@@ -65,6 +65,27 @@ pub fn uses_doc_parts(pattern: &str) -> bool {
     DOC_TAGS.iter().any(|(tag, _)| pattern.contains(tag))
 }
 
+/// The document's parts `pattern` takes, by their keys (`date`, `sender`, `type`, `subject`,
+/// `amount`, `shop`), each once, in that order.
+pub fn doc_parts_used(pattern: &str) -> Vec<&'static str> {
+    [
+        (DocTag::Date, "date"),
+        (DocTag::Sender, "sender"),
+        (DocTag::Type, "type"),
+        (DocTag::Subject, "subject"),
+        (DocTag::Amount, "amount"),
+        (DocTag::Shop, "shop"),
+    ]
+    .into_iter()
+    .filter(|(kind, _)| {
+        DOC_TAGS
+            .iter()
+            .any(|(tag, k)| k == kind && pattern.contains(tag))
+    })
+    .map(|(_, key)| key)
+    .collect()
+}
+
 /// `text` without `word` at its start (any case, whole word only) and the separators after it.
 fn without_leading_word<'a>(text: &'a str, word: &str) -> &'a str {
     let t = text.trim_start();
@@ -659,6 +680,11 @@ mod tests {
         assert_eq!(named("{datum} Scan {nr}", &doc), "2026-12-13 Scan 1");
         assert!(uses_doc_parts("{datum} {absender}"));
         assert!(!uses_doc_parts("{datum} Scan {nr}"));
+        assert_eq!(
+            doc_parts_used("{betreff} {absender} {sender} {dokdatum}"),
+            vec!["date", "sender", "subject"]
+        );
+        assert!(doc_parts_used("{datum} Scan {nr}").is_empty());
     }
 
     #[test]

@@ -142,7 +142,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .prof.on { background: var(--line); color: #ffffff; }
 
 .card { padding: 24px; border: 1px solid var(--line); border-radius: 24px; background: var(--card); }
-.file { flex: 0 0 340px; width: 340px; min-width: 0; display: flex; flex-direction: column; gap: 22px; }
+.file { flex: 0 0 340px; width: 340px; min-width: 0; display: flex; flex-direction: column; gap: 22px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--field) transparent; }
 .field { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .field > span:first-child { color: var(--muted); }
 .input { width: 100%; min-height: 48px; padding: 0 14px; border: 1px solid var(--field); border-radius: 14px; background: #000000; color: var(--text); font-size: 16px; }
@@ -304,3 +304,31 @@ select.input option { background: #000; color: var(--text); }
 .rrow .afterrow { justify-content: flex-start; gap: 4px; margin-left: -14px; }
 .rrow .afterask { justify-content: flex-start; }
 .rrow .after > .err { text-align: left; }
+
+/* what was read from the document, to correct before saving (fields.js) */
+.review { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--line2); border-radius: 18px; background: #000000; }
+.review .rhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 13px; }
+.review .rreset { min-height: 32px; text-decoration: underline; text-underline-offset: 3px; }
+.review .rgrid { display: grid; grid-template-columns: 1fr 1fr; grid-auto-flow: row dense; gap: 8px 10px; }
+.review .rfield { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 13px; color: var(--muted); }
+.review .rfield.wide { grid-column: 1 / -1; }
+.review .rfield .input { min-height: 36px; padding: 0 10px; border-radius: 10px; font-size: 14px; }
+/* corrected by hand: the accent along the field */
+.review .rfield.edited .input { border-color: var(--accent); }
+.review .rfield.edited > span::after { content: ' •'; color: var(--accent); }
+.review .ragain { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.review .ragain select.input { flex: 1; min-width: 0; min-height: 36px; padding: 0 10px; border-radius: 10px; font-size: 14px; }
+.review .ragain .pill { min-height: 36px; padding: 0 14px; border: 1px solid var(--field); }
+.review .rstate { flex-basis: 100%; font-size: 13px; }
+.review .rstate:empty { display: none; }
+.review .rerr { font-size: 13px; }
+
+/* with the fields the card may scroll: the save button stays in sight */
+.file .push { position: sticky; bottom: -24px; margin-bottom: -24px; padding: 14px 0 24px; background: var(--card); }
+
+/* a page with a hint: a small badge, the reasons in its tooltip */
+.thumb .paper { position: relative; }
+.thumb .flag { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border-radius: 50%; background: var(--accent); color: #ffffff; font-size: 12px; font-weight: 700; line-height: 18px; text-align: center; box-shadow: 0 0 0 2px #000000; pointer-events: none; }
+.stripbar { display: flex; justify-content: center; flex: none; margin-bottom: -10px; }
+.stripbar .pill { min-height: 36px; padding: 0 16px; }
+.stripbar .pill[aria-pressed="true"] { background: var(--line); color: #ffffff; }

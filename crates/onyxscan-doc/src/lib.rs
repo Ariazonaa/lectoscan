@@ -18,6 +18,7 @@ pub mod pdf;
 mod pdf_crypt;
 pub mod pdf_pages;
 pub mod qr;
+pub mod quality;
 pub mod receipt;
 mod textrows;
 pub mod tone;

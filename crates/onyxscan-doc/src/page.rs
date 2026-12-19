@@ -73,6 +73,12 @@ pub struct Prepared {
     /// A black and white page as CCITT Group 4 data (see [`crate::tone::ccitt_g4`]), the same
     /// size as the JPEG; `None` for colour and grey pages.
     pub ccitt: Option<Vec<u8>>,
+    /// How light the prepared page is (see [`crate::quality`]).
+    pub brightness: crate::quality::Brightness,
+    /// Its text lines may still stand askew: measured, but not clear enough to turn the page by
+    /// them (see [`crate::quality::askew`]). Only looked at where pages are straightened by
+    /// their text lines.
+    pub askew: bool,
 }
 
 /// Decodes a JPEG (colour or grey) to RGB.
@@ -199,18 +205,21 @@ fn finish(
     if opt.clean && crate::clean::clean(&mut img, opt.dpi) {
         changed = true;
     }
-    if opt.crop
-        && opt.straighten_text
-        && !blank
-        && let Some(level) = crate::deskew::straighten(&img, opt.dpi, cut_by_edges)
-    {
-        img = level;
-        changed = true;
+    let mut askew = false;
+    if opt.crop && opt.straighten_text && !blank {
+        let skew = crate::deskew::find_skew(&img, opt.dpi);
+        let turns = skew.as_ref().is_some_and(|s| s.turns(cut_by_edges));
+        if let (true, Some(s)) = (turns, &skew) {
+            img = crate::deskew::level(&img, s);
+            changed = true;
+        }
+        askew = crate::quality::askew(skew.as_ref(), turns);
     }
     if opt.sharpen && !blank && crate::tone::sharpen_text(&mut img, opt.dpi) {
         changed = true;
     }
     let tone = opt.mode.tone(&img, opt.dpi);
+    let brightness = crate::quality::brightness(&img);
     let mut ccitt = None;
     let jpeg = if tone != Tone::Color {
         let gray = to_gray(&img);
@@ -236,6 +245,8 @@ fn finish(
         blank,
         tone,
         ccitt,
+        brightness,
+        askew,
     })
 }
 

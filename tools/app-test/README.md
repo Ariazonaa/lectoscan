@@ -72,9 +72,13 @@ Without the app: `mock/after-save.mjs` loads the windows' pages in headless Chro
 made-up app interface (`mock/settings.json`, synthetic) and checks the buttons after saving
 (show in folder, open with, e-mail, print with its question), the profile editor's choice and
 the notification switch; nothing is opened, mailed or printed. It runs in the Playwright
-container (see the comment at its top), so no window opens on the PC. `mock/shortcut-double-feed.mjs` checks
-the same way the settings' scan shortcut (recording a press, a refused or taken shortcut) and the
-profile editor's *Detect double feeds* switch.
+container (see the comment at its top), so no window opens on the PC.
+`mock/review.mjs` does the same for checking a scan before saving: the fields read from the
+document (correcting one by keyboard, *Reset*, *Read again* in another language with its
+progress, saving right after typing), the hints on the thumbnails with *Check marked pages*, and
+the folded fields and the hint line of the small window.
+`mock/shortcut-double-feed.mjs` checks the settings' scan shortcut (recording a press, a refused
+or taken shortcut) and the profile editor's *Detect double feeds* switch the same way.
 
 README screenshots (`docs/screenshots`), all from `screenshots/`:
 

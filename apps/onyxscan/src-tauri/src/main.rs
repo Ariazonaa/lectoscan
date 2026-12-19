@@ -12,6 +12,7 @@ mod hotkey;
 mod main_window;
 mod notify;
 mod page_edit;
+mod review;
 #[cfg(target_os = "linux")]
 mod tray_host;
 mod updater;
@@ -2909,6 +2910,11 @@ fn main() {
             page_edit::page_move,
             page_edit::pick_page_files,
             page_edit::pages_add,
+            review::review_get,
+            review::review_set,
+            review::review_reset,
+            review::review_read_again,
+            review::page_marks,
             automation::automation_get,
             automation::automation_set,
             automation::automation_new_token
