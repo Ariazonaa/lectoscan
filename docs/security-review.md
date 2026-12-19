@@ -273,6 +273,15 @@ one process per target, `-rss_limit_mb=2048`, debug assertions on (overflow chec
 
 About 4.7 CPU hours in all (December 2026, nightly 1.102). No target exceeded 700 MB.
 
+Added in version 0.1.2, run the same way (11 minutes each, one process per target, inputs up to
+4 KB):
+
+| Target | Time | Runs | Crashes |
+|---|---|---|---|
+| `mqtt_packet` | 11 min | 3.6 million | none; peak memory 625 MB (a packet's length is checked before its 1 MiB buffer is taken) |
+| `escl_settings` | 11 min | 15.7 million | none |
+| `api_request` | 11 min | 24.8 million | none |
+
 ### Residual risks
 
 - **No authentication in the protocol.** Any device on the network can answer a search or take over

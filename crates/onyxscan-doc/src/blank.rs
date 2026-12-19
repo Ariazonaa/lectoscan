@@ -69,8 +69,9 @@ const SMOOTH_MM: f32 = 5.2;
 /// A page is blank when its ink covers less than this.
 pub const MAX_INK_MM2: f32 = 5.0;
 /// Punch holes: marks whose centre is at most this far from an edge of the image (holes sit
-/// 12 mm from the paper's edge, a few mm more where the scan was not cut)…
-const HOLE_EDGE_MM: f32 = 20.0;
+/// 12 mm from the paper's edge, a few mm more where the scan was not cut; the same distance
+/// [`crate::holes`] fills holes within)…
+const HOLE_EDGE_MM: f32 = crate::holes::EDGE_MM;
 /// …that are this long (a hole is 5–6 mm wide; its shadow, torn fibres and a flap measured
 /// 4.4–10.3 mm; a letter of 12 pt print is about 3 mm tall)…
 const HOLE_LONG_MM: std::ops::RangeInclusive<f32> = 4.0..=12.0;

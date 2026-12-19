@@ -257,6 +257,8 @@ impl Core {
                 straighten_text: false,
                 mode,
                 clean: false,
+                holes: false,
+                sharpen: false,
                 quality: Default::default(),
             },
             |r| r.made_with,
@@ -265,6 +267,8 @@ impl Core {
             dpi: a.dpi,
             mode,
             clean: false,
+            holes: false,
+            sharpen: false,
             ..base
         };
         let made = made_from(joined, opt, None)?;
@@ -322,6 +326,8 @@ impl Core {
             straighten_text: false,
             mode: s.color_mode().doc_mode(),
             clean: s.active().is_none_or(Profile::cleans_background),
+            holes: s.active().is_none_or(Profile::removes_holes),
+            sharpen: s.active().is_some_and(|p| p.sharpen_text),
             quality: s
                 .active()
                 .map_or_else(Default::default, |p| p.file_size.quality()),

@@ -232,6 +232,126 @@ pub fn judge(img: &RgbImage, dpi: u16) -> Tone {
     Tone::BlackWhite
 }
 
+/// "Sharper text": the edges of print are sharpened by an unsharp mask of this radius (sigma, mm;
+/// under two pixels at 300 dpi, about the width of a stroke of 8 pt text)…
+const SHARP_SIGMA_MM: f32 = 0.15;
+/// …this strong (the difference to the blurred page is added this many times)…
+const SHARP_AMOUNT: f32 = 0.8;
+/// …where it is at least this large (0..255): the paper's noise is not sharpened.
+const SHARP_THRESHOLD: f32 = 2.0;
+/// Then ink gets darker by a slight curve: luminance `l` below [`CURVE_TOP`] loses up to this
+/// share of `l * (CURVE_TOP - l) / CURVE_TOP` (grey 115 becomes about 101, black and paper stay).
+const CURVE: f32 = 0.25;
+/// Paper (luminance from this on) keeps its tone.
+const CURVE_TOP: f32 = 230.0;
+/// Pictures are looked for in squares this size (mm)…
+const PICTURE_CELL_MM: f32 = 3.0;
+/// …that are less than this share light (above [`MID_HIGH`]): print of any colour, also soft or
+/// grey, leaves far more of a square paper.
+const PICTURE_LIGHT: f32 = 0.3;
+
+/// Makes the print on a text page sharper and a little darker (the profile's "Sharper text"):
+/// an unsharp mask on the luminance and a slight curve that darkens ink and keeps the paper.
+/// Pictures stay as they are: squares of [`PICTURE_CELL_MM`] with little paper
+/// ([`PICTURE_LIGHT`]), and those next to them, are left out. Gives whether anything changed.
+pub fn sharpen_text(img: &mut RgbImage, dpi: u16) -> bool {
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    if w < 3 || h < 3 {
+        return false;
+    }
+    let px_mm = f32::from(dpi.max(1)) / 25.4;
+    let lum: Vec<f32> = img
+        .as_raw()
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|p| luma([f32::from(p[0]), f32::from(p[1]), f32::from(p[2])]))
+        .collect();
+
+    // pictures: squares with little paper, and their neighbours (print, also grey or soft,
+    // leaves most of a square paper; a photo or a dark area does not)
+    let cell = ((PICTURE_CELL_MM * px_mm).round() as usize).max(1);
+    let (cw, ch) = (w.div_ceil(cell), h.div_ceil(cell));
+    let mut counts = vec![(0u32, 0u32); cw * ch];
+    for (i, &l) in lum.iter().enumerate() {
+        let c = &mut counts[(i / w / cell) * cw + (i % w) / cell];
+        c.0 += u32::from(l > f32::from(MID_HIGH));
+        c.1 += 1;
+    }
+    let grey: Vec<bool> = counts
+        .iter()
+        .map(|&(light, n)| (light as f32) < PICTURE_LIGHT * n as f32)
+        .collect();
+    let picture: Vec<bool> = (0..cw * ch)
+        .map(|i| {
+            let (cx, cy) = (i % cw, i / cw);
+            (cy.saturating_sub(1)..=(cy + 1).min(ch - 1))
+                .any(|y| (cx.saturating_sub(1)..=(cx + 1).min(cw - 1)).any(|x| grey[y * cw + x]))
+        })
+        .collect();
+    if picture.iter().all(|&p| p) {
+        return false;
+    }
+
+    // the luminance blurred (Gaussian, rows then columns)
+    let sigma = (SHARP_SIGMA_MM * px_mm).max(0.5);
+    let r = (3.0 * sigma).ceil() as usize;
+    let kernel: Vec<f32> = {
+        let k: Vec<f32> = (0..=2 * r)
+            .map(|i| (-((i as f32 - r as f32).powi(2)) / (2.0 * sigma * sigma)).exp())
+            .collect();
+        let sum: f32 = k.iter().sum();
+        k.iter().map(|v| v / sum).collect()
+    };
+    let blur_line = |src: &[f32], step: usize, len: usize, out: &mut [f32]| {
+        for i in 0..len {
+            let mut v = 0.0;
+            for (j, k) in kernel.iter().enumerate() {
+                let at = (i + j).saturating_sub(r).min(len - 1);
+                v += k * src[at * step];
+            }
+            out[i * step] = v;
+        }
+    };
+    let mut rows = vec![0.0f32; w * h];
+    for y in 0..h {
+        blur_line(
+            &lum[y * w..(y + 1) * w],
+            1,
+            w,
+            &mut rows[y * w..(y + 1) * w],
+        );
+    }
+    let mut blur = vec![0.0f32; w * h];
+    for x in 0..w {
+        blur_line(&rows[x..], w, h, &mut blur[x..]);
+    }
+
+    let mut changed = false;
+    for (i, p) in img.as_mut().as_chunks_mut::<3>().0.iter_mut().enumerate() {
+        if picture[(i / w / cell) * cw + (i % w) / cell] {
+            continue;
+        }
+        let l = lum[i];
+        let d = l - blur[i];
+        let s = if d.abs() < SHARP_THRESHOLD {
+            l
+        } else {
+            (l + SHARP_AMOUNT * d).clamp(0.0, 255.0)
+        };
+        let out = s - CURVE * s * (CURVE_TOP - s).max(0.0) / CURVE_TOP;
+        let delta = out - l;
+        if delta.abs() < 0.5 {
+            continue;
+        }
+        for v in p.iter_mut() {
+            *v = (f32::from(*v) + delta).round().clamp(0.0, 255.0) as u8;
+        }
+        changed = true;
+    }
+    changed
+}
+
 /// Mean colour of each `block` × `block` square, row by row (smaller at the right and bottom).
 fn block_means(img: &RgbImage, block: usize) -> Vec<[f32; 3]> {
     let (w, h) = (img.width() as usize, img.height() as usize);

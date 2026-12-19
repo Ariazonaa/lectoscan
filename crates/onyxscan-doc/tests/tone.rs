@@ -97,6 +97,8 @@ fn prepared(jpeg: &[u8], mode: Mode) -> Prepared {
             quality: Default::default(),
             mode,
             clean: true,
+            holes: false,
+            sharpen: false,
         },
     )
     .unwrap()

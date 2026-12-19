@@ -259,6 +259,8 @@ fn options(straighten_text: bool) -> Options {
         quality: Default::default(),
         mode: Mode::Color,
         clean: false,
+        holes: false,
+        sharpen: false,
     }
 }
 

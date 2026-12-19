@@ -8,6 +8,7 @@ pub mod deskew;
 pub mod edit;
 pub mod fields;
 mod glyphless;
+pub mod holes;
 pub mod kind;
 pub mod mrc;
 pub mod ocr;

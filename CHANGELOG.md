@@ -26,6 +26,15 @@ release notes, which the app also shows in its update note.
   *Choose folder …*; Onyxscan remembers your last choice per profile. *Save right away* and the
   headless service use the profile's targets without asking. Existing profiles keep saving
   exactly where they did, and an older Onyxscan still finds the main folder.
+- **Punch holes removed**: holes of a filed letter (two or four 80 mm apart, three at 108 mm, also
+  torn ones with their flap) near an edge are filled with the paper around them. Only round holes
+  in such a row count, so dots, bullets and letters near the edge stay; photos are left alone. New
+  profile option *Remove punch holes*, on for document profiles, off for photos.
+- **Sharper text**: new profile option that makes print a little sharper and darker (off unless
+  you choose it); pictures on the page stay as they are. On made-up soft scans the text
+  recognition read up to 4 more of 86 words, never fewer.
+- **Fuzzing**: new fuzz targets for MQTT packets from the broker, the eSCL scan settings a client
+  posts and the local API's token and scan request (no crashes in 11 minutes each).
 
 ## 0.1.1 – 2026-12-18
 

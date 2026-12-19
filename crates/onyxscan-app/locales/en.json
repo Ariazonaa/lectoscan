@@ -380,6 +380,8 @@
   "settings.files.pattern_hint": "{date}, {time} and {nr} are filled in.",
   "settings.files.crop": "Crop to the paper and straighten",
   "settings.files.clean": "Whiten the background (remove shine-through from the back)",
+  "settings.files.holes": "Remove punch holes (fill them with the paper around)",
+  "settings.files.sharpen": "Sharper, slightly darker text",
   "settings.files.rotate": "Turn pages the right way up automatically (reads the text)",
   "settings.files.drop_blank": "Leave out blank pages (such as empty back sides)",
   "settings.files.ocr": "Recognize text: the PDF can be searched and text copied",

@@ -380,6 +380,8 @@
   "settings.files.pattern_hint": "{date}, {time} und {nr} werden ersetzt.",
   "settings.files.crop": "Auf Papiergröße zuschneiden und gerade ausrichten",
   "settings.files.clean": "Hintergrund weiß machen (Durchscheinendes von der Rückseite entfernen)",
+  "settings.files.holes": "Lochungen entfernen (Abheftlöcher am Rand mit Papier füllen)",
+  "settings.files.sharpen": "Schrift schärfer und etwas kräftiger",
   "settings.files.rotate": "Seiten automatisch richtig herum drehen (liest die Schrift)",
   "settings.files.drop_blank": "Leere Seiten weglassen (etwa leere Rückseiten)",
   "settings.files.ocr": "Text erkennen: PDF lässt sich durchsuchen, Text kopieren",

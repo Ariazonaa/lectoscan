@@ -47,6 +47,11 @@ pub struct Options {
     pub mode: Mode,
     /// Whiten the paper and take away shine-through and shading (see [`crate::clean`]).
     pub clean: bool,
+    /// Fill punch holes near the edges with the paper around them (see [`crate::holes`]). For
+    /// documents, not for photos.
+    pub holes: bool,
+    /// Sharper, a little darker print (see [`crate::tone::sharpen_text`]).
+    pub sharpen: bool,
     /// The JPEG quality of a page that is encoded again (see [`Quality::colour_quality`] and
     /// [`Quality::gray_quality`]).
     pub quality: Quality,
@@ -178,8 +183,8 @@ pub fn prepare_image(img: RgbImage, opt: Options) -> Result<Prepared, PageError>
     finish(img, by_hand(opt), true, false)
 }
 
-/// The steps of [`prepare`] after the cut: blank page, cleaning, straightening by the text lines
-/// (with `opt.crop` and `opt.straighten_text`), tone and the JPEG (`None` when the page did not
+/// The steps of [`prepare`] after the cut: punch holes, blank page, cleaning, straightening by
+/// the text lines (with `opt.crop` and `opt.straighten_text`), sharper text, tone and the JPEG (`None` when the page did not
 /// change and stays in colour).
 fn finish(
     mut img: RgbImage,
@@ -187,6 +192,9 @@ fn finish(
     mut changed: bool,
     cut_by_edges: bool,
 ) -> Result<Prepared, PageError> {
+    if opt.holes && !crate::holes::remove(&mut img, opt.dpi).is_empty() {
+        changed = true;
+    }
     let blank = is_blank_page(&img, opt);
     if opt.clean && crate::clean::clean(&mut img, opt.dpi) {
         changed = true;
@@ -197,6 +205,9 @@ fn finish(
         && let Some(level) = crate::deskew::straighten(&img, opt.dpi, cut_by_edges)
     {
         img = level;
+        changed = true;
+    }
+    if opt.sharpen && !blank && crate::tone::sharpen_text(&mut img, opt.dpi) {
         changed = true;
     }
     let tone = opt.mode.tone(&img, opt.dpi);
@@ -367,6 +378,8 @@ mod tests {
             quality: Default::default(),
             mode: Mode::Color,
             clean: false,
+            holes: false,
+            sharpen: false,
         };
         let p = prepare(&c, opt).unwrap();
         assert_eq!(
@@ -402,6 +415,8 @@ mod tests {
             quality: Default::default(),
             mode: Mode::Color,
             clean: true,
+            holes: false,
+            sharpen: false,
         };
         let p = prepare(&jpeg(&img), opt).unwrap();
         let out = p.jpeg.expect("a new JPEG");
@@ -424,6 +439,8 @@ mod tests {
                 quality: Default::default(),
                 mode: Mode::Gray,
                 clean: false,
+                holes: false,
+                sharpen: false,
             },
         )
         .unwrap();
@@ -457,6 +474,8 @@ mod tests {
                 quality: Default::default(),
                 mode: Mode::Gray,
                 clean: false,
+                holes: false,
+                sharpen: false,
             },
         )
         .unwrap();
@@ -468,6 +487,56 @@ mod tests {
         );
         assert_eq!(jpeg_components(p.jpeg.as_deref().unwrap()), Some(1));
         assert!(!p.blank);
+    }
+
+    #[test]
+    fn punch_holes_are_filled_and_text_sharpened_only_when_asked() {
+        // a blank A5 back at 150 dpi with two holes 80 mm apart near its left edge
+        let k = 150.0 / 25.4;
+        let hole = |x: u32, y: u32| {
+            let (u, v) = (x as f32 / k, y as f32 / k);
+            [60.0, 140.0]
+                .iter()
+                .any(|cy| (u - 12.0).powi(2) + (v - cy).powi(2) <= 2.75f32.powi(2))
+        };
+        let img = RgbImage::from_fn((148.0 * k) as u32, (210.0 * k) as u32, |x, y| {
+            if hole(x, y) {
+                Rgb([20, 20, 22])
+            } else {
+                Rgb([246, 246, 244])
+            }
+        });
+        let opt = Options {
+            dpi: 150,
+            crop: false,
+            straighten_text: false,
+            quality: Default::default(),
+            mode: Mode::Color,
+            clean: false,
+            holes: false,
+            sharpen: false,
+        };
+        let kept = prepare(&jpeg(&img), opt).unwrap();
+        assert_eq!(kept.jpeg, None);
+        let p = prepare(&jpeg(&img), Options { holes: true, ..opt }).unwrap();
+        let out = decode(&p.jpeg.expect("a new JPEG")).unwrap();
+        let (x, y) = ((12.0 * k) as u32, (60.0 * k) as u32);
+        assert!(out.get_pixel(x, y).0.iter().all(|&v| v > 235));
+        assert!(p.blank);
+        // a page with thin print: sharper text gives a new JPEG
+        let print = RgbImage::from_fn(400, 300, |x, y| {
+            let ink = x % 9 < 3 && (100..120).contains(&y);
+            Rgb(if ink { [60, 60, 70] } else { [246, 246, 244] })
+        });
+        let p = prepare(
+            &jpeg(&print),
+            Options {
+                sharpen: true,
+                ..opt
+            },
+        )
+        .unwrap();
+        assert!(p.jpeg.is_some());
     }
 
     #[test]

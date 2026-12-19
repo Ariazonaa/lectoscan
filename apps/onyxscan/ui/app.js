@@ -1712,6 +1712,13 @@ function cleansBackground(p) {
   return p.format !== 'jpeg' && p.panel_icon !== PHOTO_PANEL_ICON;
 }
 
+/** Whether a profile fills punch holes: as chosen, else (as `Profile::removes_holes`) on for
+ * documents, off for JPEG files and the photo icon. */
+function removesHoles(p) {
+  if (typeof p.remove_holes === 'boolean') return p.remove_holes;
+  return p.format !== 'jpeg' && p.panel_icon !== PHOTO_PANEL_ICON;
+}
+
 function openEditor(p) {
   if (!Number.isInteger(p.panel_icon)) p.panel_icon = DEFAULT_PANEL_ICON;
   ui.edit = p;
@@ -1736,6 +1743,8 @@ function openEditor(p) {
   $('pePattern').value = p.name_pattern;
   $('peCrop').checked = p.crop;
   $('peClean').checked = cleansBackground(p);
+  $('peHoles').checked = removesHoles(p);
+  $('peSharpen').checked = !!p.sharpen_text;
   $('peRotate').checked = p.auto_rotate;
   $('peBlank').checked = p.drop_blank;
   $('peOcr').checked = p.ocr;
@@ -1897,7 +1906,8 @@ function renderEditor() {
   $('peAutoHint').hidden = !auto;
   const own = [$('peTargetsBox'), $('pePattern').closest('label'), $('peDpi').closest('.field'),
     $('peColor').closest('.field'), $('peSides').closest('.field'), $('peFormat').closest('.field'), $('peSizeBox'), $('peMrcRow'),
-    $('peUseBox'), $('peCrop').closest('label'), $('peClean').closest('label'), $('peRotate').closest('label'),
+    $('peUseBox'), $('peCrop').closest('label'), $('peClean').closest('label'), $('peHoles').closest('label'),
+    $('peSharpen').closest('label'), $('peRotate').closest('label'),
     $('peOcrRow'), $('peReceipt').closest('.pechecks')];
   for (const el of own) el.hidden = auto;
   if (auto) {
@@ -2064,6 +2074,8 @@ async function saveEditor() {
     name_pattern: $('pePattern').value.trim() || DEFAULT_PATTERN,
     crop: $('peCrop').checked,
     clean_background: $('peClean').checked,
+    remove_holes: $('peHoles').checked,
+    sharpen_text: $('peSharpen').checked,
     auto_rotate: $('peRotate').checked,
     drop_blank: $('peBlank').checked,
     ocr: $('peOcr').checked,

@@ -1762,6 +1762,8 @@ impl Core {
             straighten_text: (s.crop || automatic) && s.active().is_none_or(Profile::is_document),
             mode: s.color_mode().doc_mode(),
             clean: s.active().is_none_or(Profile::cleans_background),
+            holes: s.active().is_none_or(Profile::removes_holes),
+            sharpen: s.active().is_some_and(|p| p.sharpen_text),
             quality: s
                 .active()
                 .map_or_else(Default::default, |p| p.file_size.quality()),
@@ -4159,6 +4161,10 @@ struct Prep {
     mode: onyxscan_doc::tone::Mode,
     /// Whiten the paper, remove shine-through and shading.
     clean: bool,
+    /// Fill punch holes near the edges.
+    holes: bool,
+    /// Sharper, a little darker print.
+    sharpen: bool,
     /// JPEG quality of pages encoded again.
     quality: onyxscan_doc::mrc::Quality,
     /// Find the turn that makes the page readable.
@@ -4186,6 +4192,8 @@ impl Prep {
             straighten_text: self.straighten_text,
             mode: self.mode,
             clean: self.clean,
+            holes: self.holes,
+            sharpen: self.sharpen,
             quality: self.quality,
         }
     }
@@ -4200,6 +4208,8 @@ fn prep_of(p: &Profile, dpi: u16) -> onyxscan_doc::page::Options {
         straighten_text: p.crop && p.is_document(),
         mode: p.color.doc_mode(),
         clean: p.cleans_background(),
+        holes: p.removes_holes(),
+        sharpen: p.sharpen_text,
         quality: p.file_size.quality(),
     }
 }
