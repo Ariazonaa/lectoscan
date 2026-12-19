@@ -5,6 +5,9 @@ release notes, which the app also shows in its update note.
 
 ## 0.1.2
 
+- **ScanSnap Home took the scanner**: when ScanSnap Home is running and chosen on the panel, the main window now
+  offers "Quit ScanSnap Home" too and says to choose Onyxscan on the panel afterwards (before, only a plain
+  "Onyxscan is not chosen" was shown).
 - **ScanSnap iX1500 support (new, untested on a real device)**: Onyxscan now also connects to the
   iX1500, built from the bytes and sequences that scansnack documented for it: its own way of
   connecting and pairing, no `F1`, the longer VPD read, its scan area and mode blocks, the Scan

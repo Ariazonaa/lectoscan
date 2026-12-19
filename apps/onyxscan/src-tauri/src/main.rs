@@ -389,8 +389,9 @@ fn publish(app: &AppHandle, c: &Connection, scanning: bool) {
         saving,
         collect,
         device: device_view(&st.core),
-        // only looked at while busy: a few ms for the process list
-        scansnap_home: *c == Connection::Busy
+        // only looked at while busy or not selected (ScanSnap Home takes the panel's choice when it
+        // connects): a few ms for the process list
+        scansnap_home: matches!(*c, Connection::Busy | Connection::NotSelected)
             && !scansnap_home::running_in(&scansnap_home_dir()).is_empty(),
     };
     let mut cur = lock(&st.view);

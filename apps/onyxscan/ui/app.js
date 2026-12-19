@@ -491,14 +491,14 @@ function render() {
   if (offline) {
     // ScanSnap Home holding the scanner and a missing profile can be fixed from here; another
     // user selected on the panel (not_selected) only at the scanner
-    const ssh = c.state === 'busy' && c.scansnap_home;
+    const ssh = (c.state === 'busy' || c.state === 'not_selected') && c.scansnap_home;
     const prof = c.state === 'profile_missing';
     $('offlineTitle').textContent = c.state === 'searching' ? T('offline.searching')
       : c.state === 'not_selected' ? T('offline.not_selected')
       : c.state === 'busy' ? T('offline.busy')
       : prof ? T('offline.profile_missing') : T('offline.not_found');
     $('offlineText').textContent = c.state === 'searching' ? ''
-      : ssh ? T('offline.ssh_text')
+      : ssh ? (c.state === 'not_selected' ? T('offline.ssh_selected_text') : T('offline.ssh_text'))
       : prof ? T('offline.profile_text')
       : c.text;
     $('endSsh').hidden = !ssh && ui.fixing !== 'ssh';

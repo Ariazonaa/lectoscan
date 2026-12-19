@@ -38,6 +38,7 @@
   "offline.profile_missing": "Profile missing on the scanner",
   "offline.not_found": "Scanner not found",
   "offline.ssh_text": "ScanSnap Home is holding the scanner. Onyxscan can quit it; it starts again the next time you sign in.",
+  "offline.ssh_selected_text": "ScanSnap Home is running and chosen on the scanner. Onyxscan can quit it; then tap the computer name at the top of the panel and choose Onyxscan.",
   "offline.profile_text": "Onyxscan is selected on the display but has no profile there. When you scan, the display says “The device is not responding”.",
   "offline.end_ssh": "Quit ScanSnap Home",
   "offline.ending_ssh": "Quitting ScanSnap Home …",
