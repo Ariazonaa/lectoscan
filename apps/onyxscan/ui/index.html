@@ -37,6 +37,11 @@
             <span id="rollerText"></span>
             <button type="button" class="pill plain" id="rollerLater" data-i18n="update.later"></button>
           </div>
+          <!-- continue scanning: the pages wait for more paper; Finish saves them -->
+          <div class="remind collect" id="collectBar" role="status" hidden>
+            <span data-i18n="collect.hint"></span>
+            <button type="button" class="pill light" id="collectFinish" data-i18n="collect.finish"></button>
+          </div>
           <div class="banner" id="banner" hidden>
             <span id="bannerText"></span>
             <button type="button" class="pill light" id="bannerAgain" data-i18n="banner.again"></button>
@@ -182,6 +187,17 @@
       <section class="card">
         <h2 data-i18n="settings.button.title"></h2>
         <div id="modes"></div>
+        <!-- continue scanning and scanning as soon as paper is in: the waits -->
+        <label class="field" style="margin-top:14px">
+          <span data-i18n="settings.continue.timeout"></span>
+          <select class="input" id="continueTimeout"></select>
+          <span class="hint" data-i18n="settings.continue.hint"></span>
+        </label>
+        <label class="field" style="margin-top:14px">
+          <span data-i18n="settings.paper.settle"></span>
+          <select class="input" id="paperSettle"></select>
+          <span class="hint" data-i18n="settings.paper.hint"></span>
+        </label>
       </section>
 
       <section class="card wide">
@@ -478,6 +494,12 @@
       <label class="check"><input type="checkbox" id="peCard"><span data-i18n="profiles.card_vcard"></span></label>
     </div>
     <div class="hint" id="peExtractHint" hidden data-i18n="profiles.extract_hint"></div>
+    <!-- continue scanning and scanning as soon as paper is in the feeder: sheet by sheet -->
+    <div class="pechecks">
+      <label class="check"><input type="checkbox" id="peContinue"><span data-i18n="profiles.continue_scanning"></span></label>
+      <label class="check"><input type="checkbox" id="pePaper"><span data-i18n="profiles.scan_on_paper"></span></label>
+    </div>
+    <div class="hint" data-i18n="profiles.feeder_hint"></div>
     <!-- stays at the bottom while the long editor scrolls: the error and the buttons in view -->
     <div class="pefoot">
       <div class="err" id="peError" hidden></div>

@@ -4,12 +4,17 @@
 //! Nothing here asks anyone: a scan that cannot be saved where its profile says goes into the
 //! fallback folder ([`Fallback`]), and a lost connection is opened again, for as long as the
 //! service runs.
+//!
+//! A profile that scans as soon as paper is in the feeder starts without the button; one that
+//! continues scanning holds its pages until no new scan came for the timeout in the settings (or
+//! the service stops), then saves them as one document (see [`onyxscan_app::feeder`]).
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use onyxscan_app::core::{Connection, Core, Saved, ScanResult};
+use onyxscan_app::core::{Connection, Core, Poll, Saved, ScanResult};
 use onyxscan_app::diag::folder_name;
+use onyxscan_app::feeder::{self, Collecting};
 use onyxscan_app::profiles::{Destination, Profile};
 use onyxscan_automation::hub::KeepFuture;
 use onyxscan_automation::{Hub, Job, Keep, Source};
@@ -58,7 +63,9 @@ async fn pause(stop: &mut watch::Receiver<bool>, d: Duration) -> bool {
 pub async fn run(hub: &Hub, mut stop: watch::Receiver<bool>, opts: &Options) {
     let core = hub.core();
     note_asking(core);
+    let mut held: Option<Held> = None;
     'connect: while !stopped(&stop) {
+        finish_due(hub, &mut held).await;
         let c = tokio::select! {
             c = core.connect() => c,
             () = stop_asked(&mut stop) => break,
@@ -75,9 +82,15 @@ pub async fn run(hub: &Hub, mut stop: watch::Receiver<bool>, opts: &Options) {
             if stopped(&stop) {
                 break 'connect;
             }
-            match core.button_pressed().await {
-                Ok(true) => on_button(hub).await,
-                Ok(false) => {
+            match core.poll().await {
+                Ok(Poll::Button) => {
+                    if let Ok(r) = hub.scan_only(Job::Button, Source::Button).await {
+                        keep_or_save(hub, r, Source::Button, &mut held).await;
+                    }
+                }
+                Ok(Poll::Paper) => on_paper(hub, &mut held).await,
+                Ok(Poll::Idle) => {
+                    finish_due(hub, &mut held).await;
                     core.sync_panel().await;
                     if pause(&mut stop, opts.poll).await {
                         break 'connect;
@@ -88,8 +101,116 @@ pub async fn run(hub: &Hub, mut stop: watch::Receiver<bool>, opts: &Options) {
             }
         }
     }
+    // the pages held for more are never lost
+    if let Some(h) = held.take() {
+        core.log()
+            .info("service: stopping, saving the document collected so far");
+        finish(hub, h).await;
+    }
     core.log().info("service: stopping, closing the session");
     core.shutdown().await;
+}
+
+/// A document collected with "Continue scanning", waiting for more paper.
+struct Held {
+    collecting: Collecting,
+    result: ScanResult,
+    /// What started its first scan.
+    source: Source,
+}
+
+/// Paper was put into the feeder: scans with the active profile when it scans as soon as paper
+/// is in, unless a document of another profile waits for more paper.
+async fn on_paper(hub: &Hub, held: &mut Option<Held>) {
+    let core = hub.core();
+    let Some(profile) = core.paper_profile() else {
+        return;
+    };
+    if held
+        .as_ref()
+        .is_some_and(|h| h.collecting.profile != profile.id)
+    {
+        core.log().info(
+            "service: paper in the feeder, not scanning: a document of another profile waits \
+             for more paper",
+        );
+        return;
+    }
+    if let Ok(r) = hub.scan_only(Job::Paper, Source::Paper).await {
+        keep_or_save(hub, r, Source::Paper, held).await;
+    }
+}
+
+/// A scan from the button or the feeder ended: its pages are saved right away, or held for
+/// more when its profile continues scanning. A document of another profile held so far is saved
+/// first.
+async fn keep_or_save(hub: &Hub, result: ScanResult, source: Source, held: &mut Option<Held>) {
+    let core = hub.core();
+    if held
+        .as_ref()
+        .is_some_and(|h| h.collecting.profile != result.profile)
+        && let Some(h) = held.take()
+    {
+        finish(hub, h).await;
+    }
+    let (profile, _) = core.bound_profile(&result.profile);
+    if !profile.continue_scanning || (result.pages.is_empty() && held.is_none()) {
+        hub.save_scan(result, source).await;
+        return;
+    }
+    let now = Instant::now();
+    let h = match held.take() {
+        Some(mut h) => {
+            feeder::append(&mut h.result, result);
+            h.collecting.more(now);
+            h
+        }
+        None => Held {
+            collecting: Collecting::new(&result.profile, now),
+            result,
+            source,
+        },
+    };
+    let s = core.settings();
+    core.log().info(format!(
+        "service: continue scanning, {} pages held; insert more paper{}; {}",
+        h.result.pages.len(),
+        if profile.scan_on_paper {
+            ""
+        } else {
+            " and press Scan"
+        },
+        match feeder::continue_timeout(&s) {
+            Some(t) => format!("saved after {} s without a new scan", t.as_secs()),
+            None => "saved when the service stops".to_owned(),
+        }
+    ));
+    *held = Some(h);
+}
+
+/// Saves the held document once no new scan came for the timeout in the settings.
+async fn finish_due(hub: &Hub, held: &mut Option<Held>) {
+    let timeout = feeder::continue_timeout(&hub.core().settings());
+    if held
+        .as_ref()
+        .is_some_and(|h| h.collecting.due(Instant::now(), timeout))
+        && let Some(h) = held.take()
+    {
+        hub.core()
+            .log()
+            .info("service: continue scanning, no new scan in time: saving the document");
+        finish(hub, h).await;
+    }
+}
+
+/// Saves a collected document as one, as a single scan's pages would be.
+async fn finish(hub: &Hub, h: Held) {
+    let mut result = h.result;
+    // the document is complete: a message of one of its scans (an empty feeder) is not its own
+    if !result.pages.is_empty() {
+        result.error = None;
+    }
+    hub.save_scan(result, h.source).await;
 }
 
 /// Logs once that profiles which ask where to save after the scan (a choice of the desktop

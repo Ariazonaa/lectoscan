@@ -21,6 +21,10 @@
   .done .path { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; white-space: pre-line; }
   .wait { flex: 1; justify-content: center; padding: 24px; }
   .wait .sheet { width: 190px; }
+  .collect { padding: 12px 12px 12px 18px; background: #000; border: 1px solid var(--accent); border-radius: 22px; display: flex; align-items: center; gap: 12px; flex: none; }
+  .collect .ctext { flex: 1; display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+  .collect small { color: var(--muted); font-size: 13px; }
+  .collect .outline { flex: none; }
 </style>
 </head>
 <body>
@@ -36,6 +40,11 @@
     <div class="sheets" id="sheets" aria-hidden="true"></div>
     <div class="muted" style="font-size:14px;text-align:center;margin-top:-8px" id="blank" hidden></div>
     <div class="muted" style="font-size:14px;text-align:center;margin-top:-8px" id="parts" hidden></div>
+    <!-- continue scanning: the document waits for more paper -->
+    <div class="collect" id="collect" hidden>
+      <div class="ctext"><span id="collectText" role="status" data-i18n="collect.hint"></span><small id="collectAuto" hidden></small></div>
+      <button type="button" class="outline" id="more" data-i18n="collect.more"></button>
+    </div>
     <!-- the automatic profile: each document with what it was recognised as and its profile -->
     <div class="autodocs" id="docs" hidden></div>
     <label class="field">

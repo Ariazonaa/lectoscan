@@ -20,6 +20,8 @@ use tokio::sync::broadcast;
 pub enum Source {
     /// The scanner's Scan button.
     Button,
+    /// Paper put into the feeder, with a profile that scans as soon as paper is in.
+    Paper,
     /// The local API (a script).
     Api,
     /// MQTT (a Home Assistant button).
@@ -199,6 +201,8 @@ impl Refused {
 pub enum Job {
     /// The Scan button was pressed: the profile chosen on the panel (or the active one).
     Button,
+    /// Paper was put into the feeder: the active profile (see `Core::paper_profile`).
+    Paper,
     /// The profile with this id.
     Profile(String),
 }
@@ -387,6 +391,14 @@ impl Hub {
     ///
     /// [`history_changed`]: Self::history_changed
     pub async fn scan(&self, job: Job, source: Source) -> Result<Outcome, Refused> {
+        let result = self.scan_only(job, source).await?;
+        Ok(self.save_scan(result, source).await)
+    }
+
+    /// Scans as [`scan`](Self::scan) does, telling [`Event::ScanStarted`] and [`Event::Page`],
+    /// but keeps the pages (held by the core) instead of saving them: for "Continue scanning",
+    /// where several scans become one document. Hand them to [`save_scan`](Self::save_scan).
+    pub async fn scan_only(&self, job: Job, source: Source) -> Result<ScanResult, Refused> {
         let events = self.events.clone();
         let core = self.core.clone();
         // the profile is known once the scanner is reached (the button follows the panel)
@@ -404,8 +416,9 @@ impl Hub {
             };
             let _ = events.send(e);
         };
-        let result = match &job {
+        Ok(match &job {
             Job::Button => self.core.scan_with(Trigger::Button, progress).await,
+            Job::Paper => self.core.scan_paper(progress).await,
             Job::Profile(id) => {
                 let Some(name) = self
                     .core
@@ -436,12 +449,12 @@ impl Hub {
                     None => return Err(Refused::UnknownProfile),
                 }
             }
-        };
-        Ok(self.save(result, source).await)
+        })
     }
 
-    /// Saves the pages of `result` with its profile; see [`scan`](Self::scan).
-    async fn save(&self, result: ScanResult, source: Source) -> Outcome {
+    /// Saves the pages of `result` with its profile right away, as [`scan`](Self::scan) does;
+    /// tells [`Event::ScanFailed`] and [`Event::ScanFinished`].
+    pub async fn save_scan(&self, result: ScanResult, source: Source) -> Outcome {
         let core = &self.core;
         let (profile, gone) = core.bound_profile(&result.profile);
         let mut outcome = Outcome {

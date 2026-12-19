@@ -302,6 +302,189 @@ async fn a_stop_during_a_scan_lets_it_finish_and_save() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// ---- continuous scanning --------------------------------------------------------------------
+
+/// A configuration whose profiles continue scanning or scan as soon as paper is in: `profiles`
+/// (id, continue, paper), the first active; `timeout` seconds until a collected document is
+/// saved (0: never); paper rests 1 s.
+fn continuous(name: &str, profiles: &[(&str, bool, bool)], timeout: u32) -> PathBuf {
+    let dir = config(name);
+    let out = dir.join("out");
+    let list: Vec<serde_json::Value> = profiles
+        .iter()
+        .map(|(id, cont, paper)| {
+            json!({"id": id, "name": id, "folder": out, "drop_blank": false,
+                "continue_scanning": cont, "scan_on_paper": paper})
+        })
+        .collect();
+    write_settings(
+        &dir,
+        &json!({"folder": out, "language": "en", "profile": profiles[0].0, "profiles": list,
+            "continue_timeout_secs": timeout, "paper_settle_secs": 1}),
+    );
+    dir
+}
+
+/// Waits until the log says `what` `n` times (at most 30 s).
+async fn wait_log(rig: &Rig, what: &str, n: usize) {
+    let until = Instant::now() + Duration::from_secs(30);
+    while rig.log().matches(what).count() < n {
+        assert!(Instant::now() < until, "no {n}x \"{what}\":\n{}", rig.log());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// The page count of a saved PDF.
+fn pdf_pages(path: &Path) -> usize {
+    let pdf = String::from_utf8_lossy(&std::fs::read(path).unwrap()).into_owned();
+    let n = pdf
+        .split("/Count ")
+        .nth(1)
+        .and_then(|rest| rest.split(|c: char| !c.is_ascii_digit()).next())
+        .and_then(|n| n.parse().ok());
+    n.unwrap_or(0)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn continue_scanning_saves_three_scans_as_one_document_after_the_timeout() {
+    let rig = start(continuous("continue", &[("p1", true, false)], 2)).await;
+    let out = rig.dir.join("out");
+    for (i, sheets) in [1, 2, 1].into_iter().enumerate() {
+        rig.h.pages(sheets);
+        rig.h.button_after(Duration::ZERO);
+        wait_log(&rig, "pages held", i + 1).await;
+        assert!(files(&out, "pdf").is_empty(), "nothing saved yet");
+    }
+    let held = Instant::now();
+    let log = rig.log();
+    assert!(
+        log.contains(
+            "continue scanning, 8 pages held; insert more paper and press Scan; saved after 2 s \
+             without a new scan"
+        ),
+        "{log}"
+    );
+    let pdfs = wait_for_pdfs(&out, 1).await;
+    assert_eq!(pdfs.len(), 1, "{}", rig.log());
+    assert!(
+        held.elapsed() >= Duration::from_millis(1500),
+        "{:?}",
+        held.elapsed()
+    );
+    assert_eq!(pdf_pages(&pdfs[0]), 8, "all pages of the three scans");
+    assert!(
+        rig.log()
+            .contains("no new scan in time: saving the document")
+    );
+    let (core, dir) = rig.stop().await;
+    assert_eq!(core.held_pages(), 0);
+    assert_eq!(files(&dir.join("out"), "pdf").len(), 1, "saved once");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_document_waiting_without_timeout_is_saved_when_the_service_stops() {
+    let rig = start(continuous("never", &[("p1", true, false)], 0)).await;
+    for (i, sheets) in [1, 1].into_iter().enumerate() {
+        rig.h.pages(sheets);
+        rig.h.button_after(Duration::ZERO);
+        wait_log(&rig, "pages held", i + 1).await;
+    }
+    assert!(rig.log().contains("saved when the service stops"));
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(files(&rig.dir.join("out"), "pdf").is_empty());
+    let (core, dir) = rig.stop().await;
+    let pdfs = files(&dir.join("out"), "pdf");
+    assert_eq!(pdfs.len(), 1, "{}", core.log().lines().join("\n"));
+    assert_eq!(pdf_pages(&pdfs[0]), 4);
+    assert_eq!(core.held_pages(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn paper_put_into_the_feeder_scans_once_and_not_again_after_a_jam() {
+    let rig = start(continuous("paper", &[("p1", false, true)], 2)).await;
+    rig.h.pages(0);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let out = rig.dir.join("out");
+    let put_in = Instant::now();
+    rig.h.pages(2);
+    let pdfs = wait_for_pdfs(&out, 1).await;
+    assert_eq!(pdfs.len(), 1, "{}", rig.log());
+    assert!(put_in.elapsed() >= Duration::from_secs(1), "after resting");
+    assert_eq!(pdf_pages(&pdfs[0]), 4);
+    assert!(rig.log().contains("scan started (paper in the feeder)"));
+    // the next stack jams at once: the paper stays in the feeder and is not tried again
+    rig.h.jam_after(1);
+    rig.h.pages(2);
+    wait_log(&rig, "scan failed", 1).await;
+    let fed = rig.h.sheets_fed();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(rig.h.sheets_fed(), fed);
+    assert_eq!(
+        rig.log()
+            .matches("scan started (paper in the feeder)")
+            .count(),
+        2,
+        "{}",
+        rig.log()
+    );
+    // taken out and put in again: scanned
+    rig.h.pages(0);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    rig.h.pages(1);
+    let pdfs = wait_for_pdfs(&out, 2).await;
+    assert_eq!(pdfs.len(), 2, "{}", rig.log());
+    let (_core, dir) = rig.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sheet_by_sheet_becomes_one_document() {
+    let rig = start(continuous("sheets", &[("p1", true, true)], 2)).await;
+    rig.h.pages(0);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    for i in 1..=3 {
+        rig.h.pages(1);
+        wait_log(&rig, "pages held", i).await;
+    }
+    assert!(
+        rig.log()
+            .contains("continue scanning, 6 pages held; insert more paper; saved after 2 s"),
+        "{}",
+        rig.log()
+    );
+    let pdfs = wait_for_pdfs(&rig.dir.join("out"), 1).await;
+    assert_eq!(pdfs.len(), 1, "{}", rig.log());
+    assert_eq!(pdf_pages(&pdfs[0]), 6);
+    let (_core, dir) = rig.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn paper_does_not_start_while_another_profiles_document_waits() {
+    let rig = start(continuous(
+        "other",
+        &[("p1", true, false), ("p2", false, true)],
+        3,
+    ))
+    .await;
+    rig.h.pages(1);
+    rig.h.button_after(Duration::ZERO);
+    wait_log(&rig, "pages held", 1).await;
+    rig.core.select_profile("p2").unwrap();
+    let fed = rig.h.sheets_fed();
+    rig.h.pages(1);
+    wait_log(&rig, "a document of another profile waits", 1).await;
+    assert_eq!(rig.h.sheets_fed(), fed, "not scanned");
+    // the waiting document is saved after its timeout, with its own profile
+    let pdfs = wait_for_pdfs(&rig.dir.join("out"), 1).await;
+    assert_eq!(pdfs.len(), 1, "{}", rig.log());
+    assert_eq!(pdf_pages(&pdfs[0]), 2);
+    let (_core, dir) = rig.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // ---- the program itself ---------------------------------------------------------------------
 
 fn service() -> Command {

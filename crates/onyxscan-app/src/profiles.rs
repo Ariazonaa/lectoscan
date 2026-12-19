@@ -344,6 +344,13 @@ pub struct Profile {
     /// High compression: colour and grey pages that are mostly print go into the PDF as a sharp
     /// text mask over a small background (see `onyxscan_doc::mrc`). PDF only.
     pub high_compression: bool,
+    /// Continue scanning: when the feeder runs empty the document is not finished yet; the
+    /// pages of the next scans with this profile are added to it until "Finish" or the timeout
+    /// (see [`crate::feeder`]).
+    pub continue_scanning: bool,
+    /// Scan as soon as paper is put into the feeder while this profile is chosen on the panel
+    /// (or active in the app), after a short wait (see [`crate::feeder::PaperWatch`]).
+    pub scan_on_paper: bool,
 }
 
 /// The panel icon of a profile that has none chosen: the document icon.
@@ -408,6 +415,8 @@ impl Default for Profile {
             pdf_metadata: true,
             file_size: FileSize::Normal,
             high_compression: false,
+            continue_scanning: false,
+            scan_on_paper: false,
         }
     }
 }

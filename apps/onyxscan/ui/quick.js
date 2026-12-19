@@ -18,6 +18,11 @@ let offerKey = '';
 let picked = new Map();
 let extra = [];
 let ticked = [];
+// continue scanning: the document waits for more paper; `direct`: "Finish" saves at once with
+// the profile's name (the Scan button saves right away); a name typed meanwhile is kept
+let collecting = false;
+let direct = false;
+let nameTouched = false;
 
 function plural(n) { return n === 1 ? T('pages.one') : T('pages.many', { n }); }
 
@@ -72,6 +77,14 @@ async function load() {
     else invoke('quick_close');
     return;
   }
+  collecting = !!q.collecting && !q.saved;
+  direct = !!q.direct;
+  if (!collecting) nameTouched = false;
+  if (collecting) {
+    // more pages are being scanned for this document: show how far, the pages come after
+    const s = await invoke('status');
+    if (s.scanning) { showWait(s); return; }
+  }
   $('wait').hidden = true;
   automatic = !!q.automatic;
   // saving uses the scan's profile: its folder, format and processing (JPEG: no text
@@ -116,12 +129,18 @@ async function load() {
   }
   // several documents of the automatic profile need the room for their list
   box.hidden = !pages.length || (automatic && (q.docs || []).length > 1);
-  $('name').value = q.name;
-  $('name').closest('label').hidden = automatic;
+  if (!(collecting && nameTouched)) $('name').value = q.name;
+  // saved at once on "Finish": named by the profile's pattern, into its own targets
+  $('name').closest('label').hidden = automatic || (collecting && direct);
+  $('collect').hidden = !collecting;
+  $('collectAuto').hidden = !(collecting && q.timeout_secs > 0);
+  $('collectAuto').textContent = T('collect.auto', { min: Math.max(1, Math.round((q.timeout_secs || 0) / 60)) });
+  $('save').textContent = collecting ? T('collect.finish') : saveText;
   showDocs(q);
   $('target').textContent = automatic ? T('quick.target_auto') : T('quick.target', { targets: q.targets });
   // asked where to save: the targets to tick instead of the profile's own
-  ask = !!q.ask;
+  // (not when "Finish" saves at once: then the profile's own targets take it)
+  ask = !!q.ask && !(collecting && direct);
   const key = JSON.stringify([q.profile, q.offer]);
   if (key !== offerKey) { offerKey = key; picked = new Map(); extra = []; }
   offer = q.offer || [];
@@ -133,8 +152,20 @@ async function load() {
   $('save').disabled = !pages.length;
   $('review').hidden = !pages.length;
   $('drop').textContent = pages.length ? T('quick.discard') : T('common.close');
-  if (automatic) $('save').focus();
+  if (collecting) $('more').focus();
+  else if (automatic) $('save').focus();
   else { $('name').focus(); $('name').select(); }
+}
+
+// "Finish" when the Scan button saves right away: the app saves the collected document now and
+// the window shows the result (quick-update).
+async function finish() {
+  for (const b of ['save', 'review', 'drop', 'more']) $(b).disabled = true;
+  try {
+    await invoke('quick_finish');
+  } finally {
+    for (const b of ['save', 'review', 'drop', 'more']) $(b).disabled = false;
+  }
 }
 
 // The automatic profile's documents: what each was recognised as, and the profile it is saved
@@ -181,6 +212,10 @@ function drawTargets() {
 }
 
 async function save() {
+  if (collecting && direct) {
+    if (!$('save').disabled) await finish();
+    return;
+  }
   const name = $('name').value.trim();
   // the automatic profile names each document by its own profile's pattern
   if ((!name && !automatic) || $('save').disabled) return;
@@ -194,6 +229,8 @@ async function save() {
   const slow = setTimeout(() => { $('save').textContent = ocrOn ? T('file.reading_text') : T('file.saving'); }, 300);
   try {
     const r = await invoke('quick_save', { name, targets: ask ? ticked : null });
+    // saving finishes a document collected with "Continue scanning"
+    collecting = false;
     showDone(r.saved, r.note);
   } catch (e) {
     // a split scan may have saved some documents: show what is left
@@ -202,12 +239,14 @@ async function save() {
     $('error').hidden = false;
   } finally {
     clearTimeout(slow);
-    $('save').textContent = saveText;
+    $('save').textContent = collecting ? T('collect.finish') : saveText;
     for (const b of ['save', 'review', 'drop']) $(b).disabled = false;
   }
 }
 
 $('save').onclick = save;
+$('more').onclick = () => invoke('quick_more').catch(() => {});
+$('name').oninput = () => { nameTouched = true; };
 $('name').onkeydown = (e) => { if (e.key === 'Enter') save(); if (e.key === 'Escape' && !$('review').disabled) invoke('quick_review'); };
 $('review').onclick = () => invoke('quick_review');
 $('drop').onclick = () => invoke('quick_discard');
@@ -229,9 +268,13 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('done
 
 loadTexts().then(() => {
   listen('quick-update', load);
-  // while waiting: the progress of the scan (the pages themselves come with quick-update)
+  // continue scanning: no new paper in time, the document is saved as the Save button does
+  listen('quick-finish', () => { if (!$('open').hidden) save(); });
+  // while waiting: the progress of the scan (the pages themselves come with quick-update); a
+  // document waiting for more paper shows it too once the next scan starts
   listen('scanner-state', (e) => {
-    if (!$('wait').hidden && (e.payload.scanning || e.payload.saving)) showWait(e.payload);
+    const waiting = !$('wait').hidden || (collecting && !$('open').hidden);
+    if (waiting && (e.payload.scanning || e.payload.saving)) showWait(e.payload);
   });
   load();
 });

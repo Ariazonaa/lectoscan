@@ -5,6 +5,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod automation;
+mod continuous;
 #[cfg(feature = "fake")]
 mod dev;
 mod main_window;
@@ -18,18 +19,19 @@ mod webview_check;
 use std::borrow::Cow;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use onyxscan_app::backup::{BackupInfo, ImportOutcome};
 use onyxscan_app::core::{
-    AppDirs, AutoDoc, Connection, Core, ImportView, OcrLanguages, PairOutcome, ROLLER_SET_SHEETS,
-    SavedParts, ScanProgress, ScanResult, TargetChoice, connection_message,
+    AppDirs, AutoDoc, Connection, Core, ImportView, OcrLanguages, PairOutcome, Poll,
+    ROLLER_SET_SHEETS, SavedParts, ScanProgress, ScanResult, TargetChoice, connection_message,
     ocr_languages as core_ocr_languages, progress_message, roller_due_soon, save_order,
     targets_text,
 };
 use onyxscan_app::diag::{self, Environment, Log};
+use onyxscan_app::feeder::{self, Collecting};
 use onyxscan_app::history;
 use onyxscan_app::i18n::{self as texts, t, tf};
 use onyxscan_app::profiles::{Format, Profile, SaveTarget};
@@ -46,6 +48,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_dialog::{DialogExt as _, MessageDialogButtons, MessageDialogKind};
 
+use continuous::{Collect, Next, QuickHold};
 use main_window::{CloseAction, MainState, Pending, close_action};
 use updater::{UpdateInfo, UpdateState};
 
@@ -69,6 +72,9 @@ struct StateView {
     saving: bool,
     /// What the scanner told about itself; `None` before the first session.
     device: Option<DeviceView>,
+    /// "Continue scanning": a document waits for more paper in the `quick` or the `main`
+    /// window; `None` otherwise.
+    collect: Option<&'static str>,
     /// The connection state behind `text`, to word it again when the language changes.
     #[serde(skip)]
     conn: Option<Connection>,
@@ -208,6 +214,12 @@ struct QuickView {
     choices: Vec<(u64, String)>,
     /// What saving did, when the button is set to save directly.
     saved: Option<SavedView>,
+    /// "Continue scanning": the pages wait for more paper (see [`set_collect`]); `direct`:
+    /// "Finish" saves at once, as the Scan button is set to; `timeout_secs`: after this long
+    /// without a new scan the document is finished by itself (0: never).
+    collecting: bool,
+    direct: bool,
+    timeout_secs: u32,
     /// Saving runs: closing the window then must not hand the pages to the main window.
     #[serde(skip)]
     saving: bool,
@@ -287,6 +299,13 @@ struct AppState {
     main: Mutex<MainState>,
     /// The question before quitting with unsaved pages is open.
     asking_quit: AtomicBool,
+    /// "Continue scanning": the document waiting for more paper (see [`set_collect`]).
+    collect: Mutex<Option<Collect>>,
+    /// The small window was asked to close by its own buttons and is not gone yet: a scan
+    /// arriving meanwhile gets a new window once it is (see [`close_quick`]).
+    quick_closing: AtomicBool,
+    /// Small windows built so far: a closed one leaves the pages alone once a newer one exists.
+    quick_windows: AtomicU64,
 }
 
 fn state_name(c: &Connection) -> &'static str {
@@ -317,6 +336,11 @@ fn scansnap_home_dir() -> PathBuf {
 /// Stores and announces a new connection state (only when it changed).
 fn publish(app: &AppHandle, c: &Connection, scanning: bool) {
     let st = app.state::<AppState>();
+    // what stays as it is, read once: a guard lives to the end of the statement it is made in
+    let (progress, saving, collect) = {
+        let v = lock(&st.view);
+        (v.progress, v.saving, v.collect)
+    };
     let view = StateView {
         state: state_name(c),
         text: if scanning {
@@ -326,12 +350,9 @@ fn publish(app: &AppHandle, c: &Connection, scanning: bool) {
         },
         conn: Some(c.clone()),
         scanning,
-        progress: if scanning {
-            lock(&st.view).progress
-        } else {
-            None
-        },
-        saving: lock(&st.view).saving,
+        progress: if scanning { progress } else { None },
+        saving,
+        collect,
         device: device_view(&st.core),
         // only looked at while busy: a few ms for the process list
         scansnap_home: *c == Connection::Busy
@@ -439,16 +460,28 @@ fn to_main(app: &AppHandle, result: ScanResult) {
     }
 }
 
-/// The small window's height: taller while it asks where to save (the targets to tick).
+/// The small window's height: taller while it asks where to save (the targets to tick), a bit
+/// taller while it waits for more paper ("Continue scanning").
 fn quick_height(app: &AppHandle) -> f64 {
-    let asks = lock(&app.state::<AppState>().quick)
+    let st = app.state::<AppState>();
+    let asks = lock(&st.quick)
         .as_ref()
         .is_some_and(|q| q.ask && q.saved.is_none());
-    if asks { 680.0 } else { 540.0 }
+    let collecting = lock(&st.collect).as_ref().is_some_and(|c| c.quick);
+    let base = if asks { 680.0 } else { 540.0 };
+    if collecting { base + 120.0 } else { base }
 }
 
 /// Opens (or refreshes) the small window after a button scan.
 fn show_quick(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    if st.quick_closing.load(Ordering::SeqCst) {
+        if app.get_webview_window("quick").is_some() {
+            // the window is on its way out: a new one opens once it is gone
+            return;
+        }
+        st.quick_closing.store(false, Ordering::SeqCst);
+    }
     let height = quick_height(app);
     if let Some(w) = app.get_webview_window("quick") {
         let _ = w.set_size(tauri::LogicalSize::new(460.0, height));
@@ -468,9 +501,27 @@ fn show_quick(app: &AppHandle) {
         .build();
     if let Ok(w) = built {
         let handle = app.clone();
+        let generation = st.quick_windows.fetch_add(1, Ordering::SeqCst) + 1;
         w.on_window_event(move |e| {
             if let WindowEvent::Destroyed = e {
+                let st = handle.state::<AppState>();
+                if st.quick_windows.load(Ordering::SeqCst) != generation {
+                    // a newer small window shows the pages now
+                    return;
+                }
+                // Closed by its own buttons while a new scan came in (paper put in right after
+                // saving): the new pages get a window of their own.
+                let reopen = st.quick_closing.swap(false, Ordering::SeqCst)
+                    && lock(&st.quick)
+                        .as_ref()
+                        .is_some_and(|q| q.saved.is_none() && !q.result.pages.is_empty());
+                if reopen {
+                    let handle = handle.clone();
+                    tauri::async_runtime::spawn(async move { show_quick(&handle) });
+                    return;
+                }
                 // Closed without a choice: nothing gets lost, the pages go to the main window.
+                end_quick_collect(&handle);
                 let pending = lock(&handle.state::<AppState>().quick).take();
                 if let Some(q) = pending
                     && q.saved.is_none()
@@ -485,10 +536,25 @@ fn show_quick(app: &AppHandle) {
     }
 }
 
+/// Closes the small window from its own buttons (see [`AppState::quick_closing`]).
+fn close_quick(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("quick") {
+        app.state::<AppState>()
+            .quick_closing
+            .store(true, Ordering::SeqCst);
+        if w.close().is_err() {
+            app.state::<AppState>()
+                .quick_closing
+                .store(false, Ordering::SeqCst);
+        }
+    }
+}
+
 /// A button scan starts: the window that will show its pages opens now and shows how far the
 /// scan is (the small one waits without pages). Unsaved pages of an earlier button scan in the
 /// small window go to the main window, as they would after the scan; while they are being
-/// saved the small window stays as it is and the tray tooltip tells the progress.
+/// saved the small window stays as it is and the tray tooltip tells the progress. A document
+/// collected there with "Continue scanning" stays: the scan's pages may be added to it.
 fn show_scan_start(app: &AppHandle, after: AfterButton) {
     if after == AfterButton::MainWindow {
         show_main(app);
@@ -499,7 +565,9 @@ fn show_scan_start(app: &AppHandle, after: AfterButton) {
     if q.as_ref().is_some_and(|old| old.saving) {
         return;
     }
-    if let Some(old) = q.take()
+    let collecting = lock(&st.collect).as_ref().is_some_and(|c| c.quick);
+    if !collecting
+        && let Some(old) = q.take()
         && old.saved.is_none()
     {
         to_main(app, old.result);
@@ -515,143 +583,415 @@ fn tell(app: &AppHandle, e: AutoEvent) {
     }
 }
 
-/// The panel's Scan button was pressed: scan, then do what the settings say.
-async fn on_button(app: &AppHandle) {
+/// What starts a scan whose pages go where the Scan button setting says (see [`on_scan`]).
+enum How {
+    /// The panel's Scan button.
+    Button,
+    /// Paper put into the feeder (see `Core::poll`).
+    Paper,
+    /// "Scan more" in the small window: the profile of the document collected there.
+    More(String),
+}
+
+/// The panel's Scan button was pressed, paper was put into the feeder or "Scan more" was
+/// chosen: scan, then do what the settings say. A profile that continues scanning collects the
+/// pages until "Finish" (see [`collect_scan`]).
+async fn on_scan(app: &AppHandle, how: How) {
     let core = app.state::<AppState>().core.clone();
+    let source = match how {
+        How::Paper => Source::Paper,
+        How::Button | How::More(_) => Source::Button,
+    };
     set_scanning(app, true);
     show_scan_start(app, core.settings().after_button);
     let before = core.settings().profile;
     let handle = app.clone();
     let named = core.clone();
-    let result = core
-        .scan_with(Trigger::Button, move |p| {
-            set_progress(&handle, p);
-            tell(
-                &handle,
-                match p {
-                    // the profile chosen on the panel is the active one by now
-                    ScanProgress::Scanning => AutoEvent::ScanStarted {
-                        profile: named
-                            .settings()
-                            .active()
-                            .map(|p| p.name.clone())
-                            .unwrap_or_default(),
-                        source: Source::Button,
+    let fixed = match &how {
+        How::More(id) => Some(id.clone()),
+        How::Button | How::Paper => None,
+    };
+    let progress = move |p| {
+        set_progress(&handle, p);
+        tell(
+            &handle,
+            match p {
+                // the profile chosen on the panel is the active one by now
+                ScanProgress::Scanning => AutoEvent::ScanStarted {
+                    profile: {
+                        let s = named.settings();
+                        match &fixed {
+                            Some(id) => s.profiles.iter().find(|p| p.id == *id),
+                            None => s.active(),
+                        }
+                        .map(|p| p.name.clone())
+                        .unwrap_or_default()
                     },
-                    ScanProgress::Preparing { done, total } => AutoEvent::Page { done, total },
+                    source,
                 },
-            );
-        })
-        .await;
+                ScanProgress::Preparing { done, total } => AutoEvent::Page { done, total },
+            },
+        );
+    };
+    let result = match how {
+        How::Button => core.scan_with(Trigger::Button, progress).await,
+        How::Paper => core.scan_paper(progress).await,
+        How::More(id) => match core.scan_profile(&id, progress).await {
+            Some(r) => r,
+            None => ScanResult {
+                pages: Vec::new(),
+                error: Some(t("profiles.gone")),
+                profile: id,
+            },
+        },
+    };
     set_scanning(app, false);
-    let scan_profile = core.bound_profile(&result.profile).0.name;
+    // the profile the scan was made with, even when the main window chose another one
+    // meanwhile; the active one only when it was deleted
+    let (profile, gone) = core.bound_profile(&result.profile);
     if let Some(e) = result.error.clone() {
         tell(
             app,
             AutoEvent::ScanFailed {
-                profile: scan_profile.clone(),
-                source: Source::Button,
+                profile: profile.name.clone(),
+                source,
                 message: e,
             },
         );
     }
     let pages = result.pages.len();
-    let mut documents = 0;
     let s = core.settings();
     if s.profile != before {
         // the scan took the profile chosen on the scanner's panel: the profile bar follows
         let _ = app.emit("settings-changed", &s);
     }
-    match s.after_button {
-        AfterButton::MainWindow => {
-            to_main(app, result);
-            show_main(app);
+    let open = lock(&app.state::<AppState>().collect)
+        .as_ref()
+        .map(|c| c.c.profile.clone());
+    let documents = match continuous::next(open.as_deref(), &profile, pages) {
+        Next::Normal => {
+            set_collect(app, None);
+            show_scan(app, result, s.after_button, &profile, gone).await
         }
-        AfterButton::SmallWindow | AfterButton::SaveDirectly => {
-            // the profile the scan was made with, even when the main window chose another one
-            // meanwhile; the active one only when it was deleted
-            let (profile, gone) = core.bound_profile(&result.profile);
-            let mut saved = None;
-            let mut result = result;
-            if s.after_button == AfterButton::SaveDirectly
-                && result.error.is_none()
-                && !result.pages.is_empty()
-            {
-                // blank back sides stay out, as in the windows; split as the profile says
-                let order = save_order(&result.pages, profile.drop_blank);
-                set_saving(app, true);
-                let saved_to = core.save_parts_as(&order, None, &profile).await;
-                set_saving(app, false);
-                if let Ok(done) = &saved_to {
-                    documents = done.parts.len();
-                }
-                match saved_to {
-                    Ok(done) if done.error.is_none() => {
-                        let ids: Vec<u64> = result.pages.iter().map(|p| p.id).collect();
-                        core.discard(&ids);
-                        saved = Some(SavedView::from(&done));
-                    }
-                    // a later document failed: the small window keeps the unsaved ones
-                    Ok(done) => {
-                        core.discard(&done.done);
-                        result.pages.retain(|p| !done.done.contains(&p.id));
-                        result.error = done.error;
-                    }
-                    Err(e) => result.error = Some(e),
-                }
-            }
-            // from the scan's first page, unless the pages were saved already
-            let ids: Vec<u64> = result.pages.iter().map(|p| p.id).collect();
-            let mut view = QuickView {
-                name: core.suggested_name_for(&profile, &ids),
-                targets: String::new(),
-                profile: String::new(),
-                format: profile.format,
-                ocr: profile.ocr,
-                drop_blank: profile.drop_blank,
-                ask: false,
-                offer: Vec::new(),
-                parts: Vec::new(),
-                note: None,
-                automatic: false,
-                docs: Vec::new(),
-                profiles: Vec::new(),
-                choices: Vec::new(),
+        next => {
+            collect_scan(
+                app,
                 result,
-                saved,
-                saving: false,
-            };
-            view.show_profile(&core, &profile, gone);
-            view.parts = quick_parts(&core, &view.result, &profile);
-            if view.saved.is_none() {
-                view.show_docs(&core, &profile);
-            }
-            // A second button scan while the small window is open: keep the earlier pages too.
-            {
-                let st = app.state::<AppState>();
-                let mut q = lock(&st.quick);
-                if let Some(old) = q.take()
-                    && old.saved.is_none()
-                {
-                    to_main(app, old.result);
-                }
-                *q = Some(view);
-            }
-            show_quick(app);
+                s.after_button,
+                &profile,
+                gone,
+                next == Next::Add,
+            );
+            0
         }
-    }
+    };
     tell(
         app,
         AutoEvent::ScanFinished {
-            profile: scan_profile,
-            source: Source::Button,
+            profile: profile.name,
+            source,
             pages,
             documents,
         },
     );
 }
 
-/// Keeps the connection up and watches the Scan button.
+/// Shows a scan's pages where the Scan button setting says, or saves them right away; returns
+/// how many documents were saved.
+async fn show_scan(
+    app: &AppHandle,
+    result: ScanResult,
+    after: AfterButton,
+    profile: &Profile,
+    gone: bool,
+) -> usize {
+    if after == AfterButton::MainWindow {
+        to_main(app, result);
+        show_main(app);
+        return 0;
+    }
+    let core = app.state::<AppState>().core.clone();
+    let (result, saved, documents) =
+        if after == AfterButton::SaveDirectly && result.error.is_none() && !result.pages.is_empty()
+        {
+            save_direct(app, &core, profile, result).await
+        } else {
+            (result, None, 0)
+        };
+    let view = quick_view(&core, result, profile, gone, saved);
+    // A second button scan while the small window is open: keep the earlier pages too.
+    {
+        let st = app.state::<AppState>();
+        let mut q = lock(&st.quick);
+        if let Some(old) = q.take()
+            && old.saved.is_none()
+        {
+            to_main(app, old.result);
+        }
+        *q = Some(view);
+    }
+    show_quick(app);
+    documents
+}
+
+/// Saves a scan's pages at once with `profile` (the Scan button saves right away): blank back
+/// sides stay out, as in the windows, and the stack is split as the profile says. Returns the
+/// pages left (those not saved when a later document failed, with its error), what was saved
+/// and how many documents.
+async fn save_direct(
+    app: &AppHandle,
+    core: &Core,
+    profile: &Profile,
+    mut result: ScanResult,
+) -> (ScanResult, Option<SavedView>, usize) {
+    let order = save_order(&result.pages, profile.drop_blank);
+    set_saving(app, true);
+    let saved_to = core.save_parts_as(&order, None, profile).await;
+    set_saving(app, false);
+    let documents = saved_to.as_ref().map_or(0, |done| done.parts.len());
+    let mut saved = None;
+    match saved_to {
+        Ok(done) if done.error.is_none() => {
+            let ids: Vec<u64> = result.pages.iter().map(|p| p.id).collect();
+            core.discard(&ids);
+            saved = Some(SavedView::from(&done));
+        }
+        // a later document failed: the small window keeps the unsaved ones
+        Ok(done) => {
+            core.discard(&done.done);
+            result.pages.retain(|p| !done.done.contains(&p.id));
+            result.error = done.error;
+        }
+        Err(e) => result.error = Some(e),
+    }
+    (result, saved, documents)
+}
+
+/// The small window's view of a scan's pages with the profile they are saved with.
+fn quick_view(
+    core: &Core,
+    result: ScanResult,
+    profile: &Profile,
+    gone: bool,
+    saved: Option<SavedView>,
+) -> QuickView {
+    // from the scan's first page, unless the pages were saved already
+    let ids: Vec<u64> = result.pages.iter().map(|p| p.id).collect();
+    let mut view = QuickView {
+        name: core.suggested_name_for(profile, &ids),
+        targets: String::new(),
+        profile: String::new(),
+        format: profile.format,
+        ocr: profile.ocr,
+        drop_blank: profile.drop_blank,
+        ask: false,
+        offer: Vec::new(),
+        parts: Vec::new(),
+        note: None,
+        automatic: false,
+        docs: Vec::new(),
+        profiles: Vec::new(),
+        choices: Vec::new(),
+        result,
+        saved,
+        saving: false,
+        collecting: false,
+        direct: false,
+        timeout_secs: 0,
+    };
+    view.show_profile(core, profile, gone);
+    view.parts = quick_parts(core, &view.result, profile);
+    if view.saved.is_none() {
+        view.show_docs(core, profile);
+    }
+    view
+}
+
+/// "Continue scanning": adds a scan's pages to the document being collected (`add`) or starts
+/// one with them, in the small window (both small-window settings of the Scan button; nothing
+/// is saved before "Finish") or in the main window.
+fn collect_scan(
+    app: &AppHandle,
+    result: ScanResult,
+    after: AfterButton,
+    profile: &Profile,
+    gone: bool,
+    add: bool,
+) {
+    let st = app.state::<AppState>();
+    let core = st.core.clone();
+    let now = Instant::now();
+    let quick = after != AfterButton::MainWindow;
+    let pages = result.pages.len();
+    if quick {
+        let mut q = lock(&st.quick);
+        let same = add
+            && q.as_ref().is_some_and(|v| {
+                v.saved.is_none() && !v.saving && v.result.profile == result.profile
+            });
+        match q.as_mut() {
+            Some(v) if same => {
+                feeder::append(&mut v.result, result);
+                v.parts = quick_parts(&core, &v.result, profile);
+                v.show_docs(&core, profile);
+            }
+            _ => {
+                if let Some(old) = q.take()
+                    && old.saved.is_none()
+                {
+                    to_main(app, old.result);
+                }
+                *q = Some(quick_view(&core, result, profile, gone, None));
+            }
+        }
+    } else {
+        to_main(app, result);
+    }
+    let c = match lock(&st.collect).clone() {
+        Some(mut c) if add && c.quick == quick => {
+            c.c.more(now);
+            c
+        }
+        _ => Collect {
+            c: Collecting::new(&profile.id, now),
+            quick,
+            direct: after == AfterButton::SaveDirectly,
+        },
+    };
+    core.log().info(format!(
+        "continue scanning: {pages} pages added, waiting for more paper in the {} window",
+        if quick { "small" } else { "main" }
+    ));
+    set_collect(app, Some(c));
+    if quick {
+        show_quick(app);
+    } else {
+        show_main(app);
+    }
+}
+
+/// Stores the document collected with "Continue scanning" (or none) and tells the windows.
+fn set_collect(app: &AppHandle, c: Option<Collect>) {
+    let st = app.state::<AppState>();
+    let place = c.as_ref().map(|c| if c.quick { "quick" } else { "main" });
+    *lock(&st.collect) = c;
+    let v = {
+        let mut v = lock(&st.view);
+        if v.collect == place {
+            return;
+        }
+        v.collect = place;
+        v.clone()
+    };
+    let _ = app.emit("scanner-state", v);
+}
+
+/// Ends the document collected in the small window, if there is one (its pages were saved,
+/// discarded or handed to the main window).
+fn end_quick_collect(app: &AppHandle) {
+    let collecting = lock(&app.state::<AppState>().collect)
+        .as_ref()
+        .is_some_and(|c| c.quick);
+    if collecting {
+        set_collect(app, None);
+    }
+}
+
+/// "Finish" for the document collected in the small window when the Scan button saves right
+/// away: saves it now, as one document.
+async fn finish_direct(app: &AppHandle) {
+    end_quick_collect(app);
+    let st = app.state::<AppState>();
+    let result = {
+        let mut q = lock(&st.quick);
+        let Some(v) = q.as_mut().filter(|v| v.saved.is_none() && !v.saving) else {
+            return;
+        };
+        v.saving = true;
+        v.result.clone()
+    };
+    let core = st.core.clone();
+    let (profile, _) = core.bound_profile(&result.profile);
+    let first = result.pages.first().map(|p| p.id);
+    let mut result = result;
+    // the document is complete: a message of one of its scans (an empty feeder) is not its own
+    result.error = None;
+    let (result, saved, _) = if result.pages.is_empty() {
+        (result, None, 0)
+    } else {
+        save_direct(app, &core, &profile, result).await
+    };
+    if let Some(v) = lock(&st.quick)
+        .as_mut()
+        .filter(|v| v.result.pages.first().map(|p| p.id) == first)
+    {
+        v.saving = false;
+        v.result = result;
+        v.saved = saved;
+    }
+    show_quick(app);
+}
+
+/// Finishes the document collected with "Continue scanning" once no new scan came for the
+/// timeout in the settings: the small window saves it (at once when the Scan button saves right
+/// away, else as its Save button does, with the name shown there). In the main window the
+/// pages stay for checking; only the wait ends.
+async fn collect_timer(app: AppHandle) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let st = app.state::<AppState>();
+        if st.core.is_scanning() {
+            continue;
+        }
+        let timeout = feeder::continue_timeout(&st.core.settings());
+        let due = lock(&st.collect)
+            .clone()
+            .filter(|c| c.c.due(Instant::now(), timeout));
+        let Some(c) = due else {
+            continue;
+        };
+        st.core
+            .log()
+            .info("continue scanning: no new scan in time, the document is finished");
+        if !c.quick {
+            set_collect(&app, None);
+        } else if c.direct {
+            finish_direct(&app).await;
+        } else {
+            set_collect(&app, None);
+            let _ = app.emit_to("quick", "quick-finish", ());
+        }
+    }
+}
+
+/// Paper was put into the feeder: scans with the active profile when it scans as soon as paper
+/// is in, unless the windows hold pages it must not be mixed with (see
+/// [`continuous::paper_blocked`]).
+async fn on_paper(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    let Some(profile) = st.core.paper_profile() else {
+        return;
+    };
+    let why = {
+        let collecting = lock(&st.collect).as_ref().map(|c| c.c.profile.clone());
+        let q = lock(&st.quick);
+        let hold = q.as_ref().map(|v| QuickHold {
+            profile: &v.result.profile,
+            unsaved: v.saved.is_none() && !v.result.pages.is_empty(),
+            saving: v.saving,
+        });
+        continuous::paper_blocked(&profile.id, hold, collecting.as_deref())
+    };
+    if let Some(why) = why {
+        st.core
+            .log()
+            .info(format!("paper in the feeder, not scanning: {why}"));
+        return;
+    }
+    on_scan(app, How::Paper).await;
+}
+
+/// Keeps the connection up and watches the Scan button and the feeder.
 async fn watch(app: AppHandle) {
     let core = app.state::<AppState>().core.clone();
     loop {
@@ -667,9 +1007,10 @@ async fn watch(app: AppHandle) {
             continue;
         }
         loop {
-            match core.button_pressed().await {
-                Ok(true) => on_button(&app).await,
-                Ok(false) => {
+            match core.poll().await {
+                Ok(Poll::Button) => on_scan(&app, How::Button).await,
+                Ok(Poll::Paper) => on_paper(&app).await,
+                Ok(Poll::Idle) => {
                     // profiles changed or a new session: bring the scanner's panel in line
                     // (writing closes the session; the next poll then connects again)
                     core.sync_panel().await;
@@ -705,8 +1046,58 @@ async fn scan(app: AppHandle, st: State<'_, AppState>) -> Result<(), String> {
         .scan_with(Trigger::Pc, move |p| set_progress(&handle, p))
         .await;
     set_scanning(&app, false);
+    // "Continue scanning" in the main window: its Scan button adds more paper too
+    let more = {
+        let mut c = lock(&st.collect);
+        match c.as_mut() {
+            Some(c) if !c.quick && c.c.profile == r.profile => {
+                c.c.more(Instant::now());
+                true
+            }
+            _ => false,
+        }
+    };
+    if more {
+        st.core
+            .log()
+            .info("continue scanning: pages added in the main window");
+    }
     to_main(&app, r);
     Ok(())
+}
+
+/// "Scan more" in the small window: scans with the profile of the document collected there
+/// ("Continue scanning") and adds the pages to it.
+#[tauri::command]
+async fn quick_more(app: AppHandle) -> Result<(), String> {
+    let id = lock(&app.state::<AppState>().collect)
+        .as_ref()
+        .filter(|c| c.quick)
+        .map(|c| c.c.profile.clone());
+    if let Some(id) = id {
+        on_scan(&app, How::More(id)).await;
+    }
+    Ok(())
+}
+
+/// "Finish" in the small window when the Scan button saves right away: saves the document
+/// collected there now.
+#[tauri::command]
+async fn quick_finish(app: AppHandle) -> Result<(), String> {
+    finish_direct(&app).await;
+    Ok(())
+}
+
+/// The main window saved its pages or chose "Finish": the document collected there ("Continue
+/// scanning") is done.
+#[tauri::command]
+fn collect_end(app: AppHandle) {
+    let in_main = lock(&app.state::<AppState>().collect)
+        .as_ref()
+        .is_some_and(|c| !c.quick);
+    if in_main {
+        set_collect(&app, None);
+    }
 }
 
 /// Saves the main window's pages, split into documents as the active profile says: into the
@@ -1302,6 +1693,11 @@ fn quick_get(st: State<'_, AppState>) -> Option<QuickView> {
         q.show_profile(&st.core, &p, gone);
         q.parts = quick_parts(&st.core, &q.result, &p);
         q.show_docs(&st.core, &p);
+        if let Some(c) = lock(&st.collect).as_ref().filter(|c| c.quick) {
+            q.collecting = true;
+            q.direct = c.direct;
+            q.timeout_secs = st.core.settings().continue_timeout_secs;
+        }
     }
     Some(q)
 }
@@ -1333,10 +1729,13 @@ struct QuickSaved {
 /// the saved ones are done and the window keeps the rest with the error.
 #[tauri::command]
 async fn quick_save(
+    app: AppHandle,
     st: State<'_, AppState>,
     name: String,
     targets: Option<Vec<SaveTarget>>,
 ) -> Result<QuickSaved, String> {
+    // "Finish": a document collected with "Continue scanning" is complete
+    end_quick_collect(&app);
     let (order, ids, profile, gone, choices) = {
         let mut q = lock(&st.quick);
         let Some(view) = q.as_mut() else {
@@ -1406,10 +1805,9 @@ fn quick_review(app: AppHandle, st: State<'_, AppState>) {
         to_main(&app, q.result);
     }
     drop(quick);
+    end_quick_collect(&app);
     show_main(&app);
-    if let Some(w) = app.get_webview_window("quick") {
-        let _ = w.close();
-    }
+    close_quick(&app);
 }
 
 #[tauri::command]
@@ -1418,9 +1816,8 @@ fn quick_discard(app: AppHandle, st: State<'_, AppState>) {
         let ids: Vec<u64> = q.result.pages.iter().map(|p| p.id).collect();
         st.core.discard(&ids);
     }
-    if let Some(w) = app.get_webview_window("quick") {
-        let _ = w.close();
-    }
+    end_quick_collect(&app);
+    close_quick(&app);
 }
 
 #[tauri::command]
@@ -1430,9 +1827,7 @@ fn quick_close(app: AppHandle, st: State<'_, AppState>) {
     if done {
         lock(&st.quick).take();
     }
-    if let Some(w) = app.get_webview_window("quick") {
-        let _ = w.close();
-    }
+    close_quick(&app);
 }
 
 /// "All recently saved" in the small window: it closes (its pages are saved) and the main
@@ -2051,11 +2446,15 @@ fn main() {
                 scansnap_home: false,
                 saving: false,
                 device: None,
+                collect: None,
                 conn: None,
             }),
             quick: Mutex::new(None),
             main: Mutex::new(MainState::default()),
             asking_quit: AtomicBool::new(false),
+            collect: Mutex::new(None),
+            quick_closing: AtomicBool::new(false),
+            quick_windows: AtomicU64::new(0),
         })
         .register_uri_scheme_protocol("page", |ctx, req| {
             page_response(ctx.app_handle(), req.uri().path())
@@ -2098,6 +2497,7 @@ fn main() {
                 show_main(app.handle());
             }
             tauri::async_runtime::spawn(watch(app.handle().clone()));
+            tauri::async_runtime::spawn(collect_timer(app.handle().clone()));
             #[cfg(feature = "fake")]
             dev::spawn_control(app.handle().clone());
             updater::check_in_background(
@@ -2191,6 +2591,9 @@ fn main() {
             quick_discard,
             quick_close,
             quick_recent,
+            quick_more,
+            quick_finish,
+            collect_end,
             recent_list,
             recent_open,
             recent_show,

@@ -5,6 +5,7 @@ pub mod backup;
 pub mod core;
 pub mod diag;
 pub mod extract;
+pub mod feeder;
 pub mod files;
 pub mod history;
 pub mod i18n;

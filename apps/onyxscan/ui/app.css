@@ -73,6 +73,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 /* the roller set reminder: quiet, in the card colours */
 .remind { padding: 8px 10px 8px 20px; border: 1px solid var(--line2); border-radius: 28px; background: var(--panel); color: var(--muted); display: flex; flex-wrap: wrap; align-items: center; gap: 12px; max-width: 760px; }
 .remind .plain { color: var(--text); }
+.remind.collect { border-color: var(--accent); color: var(--text); }
+.remind .light { background: #fff; color: #000; font-weight: 600; }
 .banner { padding: 8px 10px 8px 20px; border: 1px solid #7f1d1d; border-radius: 28px; background: #1a0606; color: #fecaca; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .banner .light { background: #fecaca; color: #1a0606; font-weight: 600; }
 .banner .plain { color: #fecaca; }

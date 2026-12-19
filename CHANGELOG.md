@@ -26,6 +26,17 @@ release notes, which the app also shows in its update note.
   *Choose folder …*; Onyxscan remembers your last choice per profile. *Save right away* and the
   headless service use the profile's targets without asking. Existing profiles keep saving
   exactly where they did, and an older Onyxscan still finds the main folder.
+- **Continuous scanning, sheet by sheet** (both off until switched on in a profile): *Continue
+  scanning* keeps the document open when the feeder runs empty; the small window (or the main
+  window) says "Insert more paper and press Scan, or Finish", the panel's Scan button and *Scan
+  more* add the next stack to the same document, *Finish* saves it as one. Without new paper it
+  is saved by itself after 5 minutes (setting: 1 to 30 minutes or never; the main window only
+  ends the wait and keeps the pages for checking). *Scan as soon as paper is in the feeder*
+  starts the scan without pressing Scan, after a short wait to square the stack (setting, 2
+  seconds), while the profile is the active one; once per insertion, never during a scan, never
+  while the small window holds unsaved pages of another profile, and after a paper jam only once
+  the paper was taken out. Both together scan sheet by sheet. The headless service does both
+  too: it saves a continued document after the timeout or when it stops, and logs each step.
 
 ## 0.1.1 – 2026-12-18
 

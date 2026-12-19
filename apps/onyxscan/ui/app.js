@@ -488,6 +488,9 @@ function render() {
   renderDevice();
   $('banner').hidden = !ui.banner;
   $('bannerText').textContent = ui.banner;
+  // continue scanning: the pages here wait for more paper (Scan adds them, Finish saves)
+  $('collectBar').hidden = !(ui.conn && ui.conn.collect === 'main' && has && !scanning);
+  $('collectFinish').disabled = ui.saving;
 
   if (has) {
     ui.sel = Math.min(Math.max(ui.sel, 0), ui.pages.length - 1);
@@ -708,6 +711,8 @@ async function save() {
     // the choice is remembered: the next document starts from it
     ui.picked = new Map(); ui.extraTargets = [];
     ui.saved = saved;
+    // a document collected with "Continue scanning" is complete
+    invoke('collect_end').catch(() => {});
     // the folder of the file saved (the first one ticked, or the main folder when it failed)
     ui.savedFolder = saved.path ? saved.path.replace(/[\\/][^\\/]*$/, '') : targetFolder();
     ui.folder = '';
@@ -1581,6 +1586,32 @@ function renderSettings() {
     l.querySelector('small').textContent = m.info;
     box.append(l);
   }
+  // continue scanning: finished by itself after so many seconds without a new scan (0: never);
+  // paper in the feeder: rests so many seconds before the scan starts
+  const minutes = (n) => (n === 1 ? T('settings.minute') : T('settings.minutes', { n }));
+  const seconds = (n) => (n === 1 ? T('settings.second') : T('settings.seconds', { n }));
+  fillChoice($('continueTimeout'), s.continue_timeout_secs ?? 300,
+    [60, 120, 300, 600, 1800, 0].map((v) => [v, v ? minutes(v / 60) : T('settings.continue.never')]),
+    (v) => saveSettings({ continue_timeout_secs: v }));
+  fillChoice($('paperSettle'), s.paper_settle_secs ?? 2,
+    [1, 2, 3, 5].map((v) => [v, seconds(v)]),
+    (v) => saveSettings({ paper_settle_secs: v }));
+}
+
+// A choice of numbers (`list`: value and text) with `value` chosen; a value set elsewhere (the
+// settings file) is offered too. Left alone while it has the focus.
+function fillChoice(sel, value, list, onChange) {
+  if (document.activeElement === sel) return;
+  const all = list.some(([v]) => v === value) ? list : list.concat([[value, String(value)]]);
+  sel.replaceChildren();
+  for (const [v, text] of all) {
+    const o = document.createElement('option');
+    o.value = String(v);
+    o.textContent = text;
+    sel.append(o);
+  }
+  sel.value = String(value);
+  sel.onchange = () => onChange(Number(sel.value));
 }
 
 // ---------- profiles in the settings ----------
@@ -1779,6 +1810,8 @@ function openEditor(p) {
   $('peCard').checked = !!p.card_vcard;
   $('peReceipt').onchange = renderEditor;
   $('peCard').onchange = renderEditor;
+  $('peContinue').checked = !!p.continue_scanning;
+  $('pePaper').checked = !!p.scan_on_paper;
   $('peError').hidden = true;
   // the password is never sent to the window; it only learns whether one is stored
   $('pePw').value = '';
@@ -2074,6 +2107,8 @@ async function saveEditor() {
     split_pages: splitPages,
     receipt_csv: $('peReceipt').checked,
     card_vcard: $('peCard').checked,
+    continue_scanning: $('peContinue').checked,
+    scan_on_paper: $('pePaper').checked,
     use_for: p.use_for,
     paperless_url: $('pePlUrl').value.trim(),
     paperless_correspondent: $('pePlCorr').value.trim(),
@@ -2827,6 +2862,7 @@ function recentRow(e) {
 
 function wire() {
   $('scanBtn').onclick = doScan;
+  $('collectFinish').onclick = save;
   $('bannerAgain').onclick = () => { ui.banner = ''; doScan(); };
   $('bannerClose').onclick = () => { ui.banner = ''; render(); };
   $('updateNotesBtn').onclick = () => { ui.updateNotes = !ui.updateNotes; render(); };

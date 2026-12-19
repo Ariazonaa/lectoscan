@@ -105,6 +105,12 @@ pub struct Settings {
     /// Scripts and Home Assistant: the local API and MQTT (desktop app; the service takes its
     /// own switches).
     pub automation: Automation,
+    /// Continue scanning (see [`Profile::continue_scanning`]): seconds without a new scan after
+    /// which the collected document is finished by itself; 0: never.
+    pub continue_timeout_secs: u32,
+    /// Scanning as soon as paper is in the feeder (see [`Profile::scan_on_paper`]): seconds the
+    /// paper must rest there first, so the stack can be squared.
+    pub paper_settle_secs: u32,
 }
 
 /// The port the local API listens on unless another is set.
@@ -172,6 +178,8 @@ impl Default for Settings {
             panel_profiles: true,
             ocr_languages: Vec::new(),
             automation: Automation::default(),
+            continue_timeout_secs: crate::feeder::DEFAULT_CONTINUE_SECS,
+            paper_settle_secs: crate::feeder::DEFAULT_SETTLE_SECS,
         }
     }
 }

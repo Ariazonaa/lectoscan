@@ -26,6 +26,7 @@ use serde::Serialize;
 use crate::backup::{self, BackupFile, BackupInfo, IdentityPlan, ImportOutcome, ScannerEntry};
 use crate::diag::{self, Environment, Log, folder_name};
 use crate::extract;
+use crate::feeder::{self, PaperWatch};
 use crate::files::{
     DocParts, NumberedName, file_name_with, numbered_stems, uses_doc_parts, with_doc_parts,
     write_new, write_unique,
@@ -265,6 +266,17 @@ impl ScanValues {
     }
 }
 
+/// What a status poll saw (see [`Core::poll`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Poll {
+    /// Nothing to do.
+    Idle,
+    /// The panel's Scan button was pressed.
+    Button,
+    /// Paper was put into the feeder and rested there; a profile scans as soon as paper is in.
+    Paper,
+}
+
 /// What [`Core::sync_panel`] did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PanelSync {
@@ -361,6 +373,33 @@ struct StoredScan {
     raw: Option<Raw>,
 }
 
+/// How a scan was started: for the scanner (see [`Trigger`]) and the log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Start {
+    Pc,
+    Button,
+    /// Paper was put into the feeder (see [`Core::poll`]); the scanner sees a scan from the PC.
+    Paper,
+}
+
+impl Start {
+    fn trigger(self) -> Trigger {
+        match self {
+            Start::Button => Trigger::Button,
+            Start::Pc | Start::Paper => Trigger::Pc,
+        }
+    }
+}
+
+impl From<Trigger> for Start {
+    fn from(t: Trigger) -> Start {
+        match t {
+            Trigger::Pc => Start::Pc,
+            Trigger::Button => Start::Button,
+        }
+    }
+}
+
 /// Resets the scan flag when a scan ends, also when its future is dropped.
 struct ScanFlag<'a>(&'a AtomicBool);
 
@@ -380,6 +419,8 @@ pub struct Core {
     scanning: AtomicBool,
     /// Paper in the feeder as the last status poll said: 0 not polled yet, 1 no, 2 yes.
     paper: AtomicU8,
+    /// When paper put into the feeder starts a scan (see [`Core::poll`]).
+    paper_watch: Mutex<PaperWatch>,
     /// Set when the session opened: Onyxscan is selected on the panel but has no profile.
     profile_missing: AtomicBool,
     pages: Mutex<BTreeMap<u64, StoredPage>>,
@@ -853,6 +894,7 @@ impl Core {
             session: tokio::sync::Mutex::new(None),
             scanning: AtomicBool::new(false),
             paper: AtomicU8::new(0),
+            paper_watch: Mutex::new(PaperWatch::new()),
             profile_missing: AtomicBool::new(false),
             pages: Mutex::new(BTreeMap::new()),
             next_id: AtomicU64::new(1),
@@ -1012,6 +1054,10 @@ impl Core {
 
     fn panel_state(&self) -> std::sync::MutexGuard<'_, PanelState> {
         self.panel.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn paper_watch(&self) -> std::sync::MutexGuard<'_, PaperWatch> {
+        self.paper_watch.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     /// Changes the settings with `f` and stores them; returns them.
@@ -1602,22 +1648,45 @@ impl Core {
 
     /// One status poll: `Ok(true)` if the panel's Scan button was pressed. Returns `Ok(false)`
     /// while a scan runs or someone else uses the session; an error drops the session so the
-    /// next [`connect`](Self::connect) opens a fresh one.
+    /// next [`connect`](Self::connect) opens a fresh one. See [`poll`](Self::poll), which also
+    /// tells when paper put into the feeder is to start a scan.
     pub async fn button_pressed(&self) -> Result<bool, String> {
+        Ok(self.poll().await? == Poll::Button)
+    }
+
+    /// One status poll, as [`button_pressed`](Self::button_pressed): [`Poll::Button`] when the
+    /// panel's Scan button was pressed, [`Poll::Paper`] when paper put into the feeder rested
+    /// for the settle time and a profile scans as soon as paper is in (see
+    /// [`feeder::PaperWatch`]; once per insertion). Then [`paper_profile`](Self::paper_profile)
+    /// tells whether the profile chosen now is one of them.
+    pub async fn poll(&self) -> Result<Poll, String> {
         if self.scanning.load(Ordering::SeqCst) {
-            return Ok(false);
+            return Ok(Poll::Idle);
         }
         let Ok(mut slot) = self.session.try_lock() else {
-            return Ok(false);
+            return Ok(Poll::Idle);
         };
         let Some(s) = slot.as_mut() else {
             return Err(t("error.not_connected"));
         };
         match s.status().await {
             Ok(st) => {
-                let paper = if st.paper_loaded() { 2 } else { 1 };
-                self.paper.store(paper, Ordering::SeqCst);
-                Ok(st.button_requested())
+                let loaded = st.paper_loaded();
+                self.paper
+                    .store(if loaded { 2 } else { 1 }, Ordering::SeqCst);
+                let settings = self.settings();
+                let start = self.paper_watch().seen(
+                    loaded,
+                    Instant::now(),
+                    feeder::paper_settle(&settings),
+                );
+                Ok(if st.button_requested() {
+                    Poll::Button
+                } else if start && settings.profiles.iter().any(|p| p.scan_on_paper) {
+                    Poll::Paper
+                } else {
+                    Poll::Idle
+                })
             }
             Err(e) => {
                 *slot = None;
@@ -1643,7 +1712,7 @@ impl Core {
         trigger: Trigger,
         progress: impl Fn(ScanProgress) + Send + Sync + 'static,
     ) -> ScanResult {
-        self.scan_in(trigger, progress, None).await
+        self.scan_in(Start::from(trigger), progress, None).await
     }
 
     /// Scans everything in the feeder from the PC with `values` instead of the settings' scan
@@ -1651,7 +1720,7 @@ impl Core {
     /// (cut, turned, cleaned) and held like any scan's, see [`ScanValues`].
     pub async fn scan_values(&self, values: ScanValues) -> ScanResult {
         let s = values.settings(&self.settings());
-        self.scan_in(Trigger::Pc, |_| {}, Some(s)).await
+        self.scan_in(Start::Pc, |_| {}, Some(s)).await
     }
 
     /// Scans everything in the feeder from the PC with the profile `id` instead of the active
@@ -1666,7 +1735,36 @@ impl Core {
         if !s.select(id) {
             return None;
         }
-        Some(self.scan_in(Trigger::Pc, progress, Some(s)).await)
+        Some(self.scan_in(Start::Pc, progress, Some(s)).await)
+    }
+
+    /// The profile that paper put into the feeder scans with (see [`poll`](Self::poll)): the
+    /// active one. `None` when it does not scan as soon as paper is in.
+    ///
+    /// The panel is not asked: it names its choice only when Scan is pressed there (0x0200, see
+    /// `docs/protocol/ix1600-notes.md`), and that press makes the panel's profile the active
+    /// one anyway. So the profile is the one of the last Scan press on the panel, or the one
+    /// chosen in the app since.
+    pub fn paper_profile(&self) -> Option<Profile> {
+        let s = self.settings();
+        let p = s.active()?;
+        if !p.scan_on_paper {
+            self.log.info(format!(
+                "paper in the feeder: the active profile ({}) does not scan on its own",
+                profile_place(&s)
+            ));
+            return None;
+        }
+        Some(p.clone())
+    }
+
+    /// Scans everything in the feeder from the PC with the active profile: paper was put into
+    /// the feeder (see [`paper_profile`](Self::paper_profile)).
+    pub async fn scan_paper(
+        &self,
+        progress: impl Fn(ScanProgress) + Send + Sync + 'static,
+    ) -> ScanResult {
+        self.scan_in(Start::Paper, progress, None).await
     }
 
     /// Whether a scan runs right now (from the PC, the button or an eSCL client).
@@ -1686,10 +1784,11 @@ impl Core {
     /// [`scan_with`](Self::scan_with) with `values` in place of the settings when given.
     async fn scan_in(
         &self,
-        trigger: Trigger,
+        start: Start,
         progress: impl Fn(ScanProgress) + Send + Sync + 'static,
         values: Option<Settings>,
     ) -> ScanResult {
+        let trigger = start.trigger();
         if self
             .scanning
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -1721,9 +1820,10 @@ impl Core {
         let s = values.unwrap_or_else(|| self.settings());
         self.log.info(format!(
             "scan started ({}): {}, {} dpi, {}, {}",
-            match trigger {
-                Trigger::Button => "panel button",
-                Trigger::Pc => "from the PC",
+            match start {
+                Start::Button => "panel button",
+                Start::Pc => "from the PC",
+                Start::Paper => "paper in the feeder",
             },
             profile_place(&s),
             s.dpi,
@@ -1795,6 +1895,9 @@ impl Core {
         drop(tx);
         tracker.scan_over();
         let scanned = Instant::now();
+        // paper seen from now on was put in afresh, unless the scan left some in the feeder
+        self.paper_watch()
+            .scan_ended(matches!(outcome, Ok(()) | Err(Error::FeederEmpty)));
         let error = match outcome {
             Ok(()) => None,
             Err(cause) if arrived > 0 => {
