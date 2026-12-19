@@ -9,6 +9,7 @@
 use std::net::Ipv4Addr;
 
 use crate::frame::MAGIC;
+use crate::model::Model;
 
 /// Length of the probe datagram.
 pub const PROBE_LEN: usize = 32;
@@ -79,6 +80,22 @@ pub fn probe_for(dialect: Dialect, host_ip: Ipv4Addr, host_mac: [u8; 6], seq: u3
     b[12..18].copy_from_slice(&host_mac);
     b[22..24].copy_from_slice(&[0x00, 0xff]);
     b[24..26].copy_from_slice(&dialect.probe_flag().to_be_bytes());
+    b
+}
+
+/// Builds a 32-byte `ssNR` probe with its own flag word and port field: the iX1500's keep-alive
+/// is seq 1, flag `0x1000` and the port it is sent from (scansnack `discovery.py` `Heartbeat`,
+/// `build_probe`).
+pub fn probe_with(
+    host_ip: Ipv4Addr,
+    host_mac: [u8; 6],
+    seq: u32,
+    port: u16,
+    flag: u16,
+) -> [u8; 32] {
+    let mut b = probe_for(Dialect::Ssnr, host_ip, host_mac, seq);
+    b[22..24].copy_from_slice(&port.to_be_bytes());
+    b[24..26].copy_from_slice(&flag.to_be_bytes());
     b
 }
 
@@ -181,13 +198,20 @@ impl Discovery {
             .collect()
     }
 
-    /// Whether Onyxscan can connect to this scanner: an `ssNR` ScanSnap.
+    /// The model profile Onyxscan has for this scanner: an `ssNR` reply naming a known model
+    /// (see [`Model::by_name`]). `None` for other dialects and unknown models.
+    pub fn known_model(&self) -> Option<&'static Model> {
+        if self.format != ReplyFormat::Ssnr {
+            return None;
+        }
+        let name = self.model.as_deref()?;
+        Model::by_name(name).filter(|m| m.dialect == Dialect::Ssnr && name.starts_with("ScanSnap"))
+    }
+
+    /// Whether Onyxscan can connect to this scanner: an `ssNR` ScanSnap of a known model
+    /// (iX1600, iX1500). Others are "not supported yet".
     pub fn supported(&self) -> bool {
-        self.format == ReplyFormat::Ssnr
-            && self
-                .model
-                .as_deref()
-                .is_some_and(|m| m.starts_with("ScanSnap"))
+        self.known_model().is_some()
     }
 
     /// Whether `self` should stand for the scanner rather than `other` (both from one address).
@@ -454,6 +478,49 @@ mod tests {
         assert_eq!(d.dialect(), Some(Dialect::Ssnr));
         assert!(!d.supported());
         assert!(parse_discovery_reply(b"ssN").is_none());
+    }
+
+    #[test]
+    fn heartbeat_probe_of_the_ix1500() {
+        let p = probe_with(
+            Ipv4Addr::new(192, 0, 2, 7),
+            [1, 2, 3, 4, 5, 6],
+            1,
+            55264,
+            0x1000,
+        );
+        let mut want = probe(Ipv4Addr::new(192, 0, 2, 7), [1, 2, 3, 4, 5, 6], 1);
+        want[22..26].copy_from_slice(&[0xd7, 0xe0, 0x10, 0x00]);
+        assert_eq!(p, want);
+    }
+
+    #[test]
+    fn the_ix1500_reply_is_supported_with_its_model() {
+        // scansnack docs/protocol-ix1500.md: 144 bytes, model `ScanSnap iX1500 ` at 104
+        let mut r = reply();
+        r[104..120].copy_from_slice(b"ScanSnap iX1500 ");
+        r[40..57].copy_from_slice(b"iX1500-TEST000000");
+        let d = parse_discovery_reply(&r).unwrap();
+        assert_eq!(d.model.as_deref(), Some("ScanSnap iX1500"));
+        assert_eq!(d.known_model(), Some(&crate::model::IX1500));
+        assert!(d.supported());
+        assert_eq!(
+            parse_discovery_reply(&reply()).unwrap().known_model(),
+            Some(&crate::model::IX1600)
+        );
+    }
+
+    #[test]
+    fn an_unknown_ssnr_model_is_not_supported_yet() {
+        let mut r = reply();
+        r[104..120].copy_from_slice(b"ScanSnap iX2500\0");
+        let d = parse_discovery_reply(&r).unwrap();
+        assert_eq!(d.known_model(), None);
+        assert!(!d.supported());
+        // the INQUIRY-like spelling without "ScanSnap" is not a discovery product name
+        let mut r = reply();
+        r[104..120].copy_from_slice(b"Fake iX1600\0\0\0\0\0");
+        assert!(!parse_discovery_reply(&r).unwrap().supported());
     }
 
     #[test]

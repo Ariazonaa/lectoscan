@@ -180,9 +180,14 @@ pub mod cdb {
     pub fn inquiry() -> Vec<u8> {
         vec![0x12, 0x00, 0x00, 0x00, 0x60, 0x00]
     }
-    /// INQUIRY for vital product data page 0xF0.
+    /// INQUIRY for vital product data page 0xF0 (0x8B bytes, the iX1600's length).
     pub fn vpd_f0() -> Vec<u8> {
-        vec![0x12, 0x01, 0xF0, 0x00, 0x8B, 0x00]
+        vpd_f0_len(0x8B)
+    }
+    /// INQUIRY for vital product data page 0xF0 with allocation length `len` (iX1500: 0x90, per
+    /// scansnack `scsi.py` `open_session`).
+    pub fn vpd_f0_len(len: u8) -> Vec<u8> {
+        vec![0x12, 0x01, 0xF0, 0x00, len, 0x00]
     }
     /// Vendor command E7.
     pub fn e7() -> Vec<u8> {
@@ -216,13 +221,19 @@ pub mod cdb {
     pub fn feed() -> Vec<u8> {
         vec![0xE0, 0, 0, 0, 0, 0]
     }
-    /// READ(10) of image chunk `chunk` for `side`.
+    /// READ(10) of image chunk `chunk` for `side`, 0x300000 bytes (the iX1600's length).
     pub fn read(side: Side, chunk: u8) -> Vec<u8> {
+        read_len(side, chunk, crate::mode::READ_LEN)
+    }
+    /// READ(10) of image chunk `chunk` for `side` with a 24-bit allocation length (scansnack
+    /// `scanner.py` `_read_cdb`).
+    pub fn read_len(side: Side, chunk: u8, len: u32) -> Vec<u8> {
         let (a, b) = match side {
             Side::Front => (0x00, 0x00),
             Side::Back => (0x80, 0x01),
         };
-        vec![0x28, 0, 0, 0x02, 0, a, 0x30, 0, 0, 0, b, chunk]
+        let l = len.min(0xff_ffff).to_be_bytes();
+        vec![0x28, 0, 0, 0x02, 0, a, l[1], l[2], l[3], 0, b, chunk]
     }
     /// READ(10) of the 32-byte image info block for `side`.
     pub fn image_info(side: Side) -> Vec<u8> {
@@ -231,6 +242,13 @@ pub mod cdb {
             Side::Back => 0x80,
         };
         vec![0x28, 0, 0x80, 0, 0, a, 0, 0, 0x20, 0, 0, 0]
+    }
+    /// READ(10) of the image info block for `side` with the side also in byte 10, as scansnack
+    /// reads it on the iX1500 (`scanner.py` `_info_cdb`); the front's is [`image_info`]'s.
+    pub fn image_info_of(side: Side) -> Vec<u8> {
+        let mut c = image_info(side);
+        c[10] = u8::from(side == Side::Back);
+        c
     }
     /// REQUEST SENSE.
     pub fn request_sense() -> Vec<u8> {
@@ -291,6 +309,28 @@ mod tests {
         assert_eq!(cdb::request_sense(), hex("030000001200"));
         assert_eq!(cdb::release(), hex("d60000000000"));
         assert_eq!(cdb::counters(), hex("d90000002000"));
+    }
+
+    #[test]
+    fn ix1500_cdbs_from_scansnack() {
+        // scsi.py open_session and scanner.py _read_cdb
+        assert_eq!(cdb::vpd_f0_len(0x90), hex("1201f0009000"));
+        assert_eq!(
+            cdb::read_len(Side::Back, 2, 0x2_0000),
+            hex("280000020080020000000102")
+        );
+        assert_eq!(
+            cdb::read_len(Side::Front, 0, 0x30_0000),
+            cdb::read(Side::Front, 0)
+        );
+        assert_eq!(
+            cdb::image_info_of(Side::Front),
+            cdb::image_info(Side::Front)
+        );
+        assert_eq!(
+            cdb::image_info_of(Side::Back),
+            hex("280080000080000020000100")
+        );
     }
 
     #[test]

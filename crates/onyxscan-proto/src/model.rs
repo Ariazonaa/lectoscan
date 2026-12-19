@@ -1,0 +1,286 @@
+//! What differs between the scanner models Onyxscan can drive.
+//!
+//! Every model of the `ssNR` dialect uses the same framing, ports, registration, user list and SCSI
+//! tunnel; a [`Model`] holds only what differs on the wire. It is chosen from what the scanner
+//! names itself: the product name of the discovery reply, the device name of the `0x13` reply or
+//! the INQUIRY answer (see [`Model::by_name`]).
+//!
+//! iX1600: our own captures and live tests (`docs/protocol/ix1600-notes.md`). iX1500: the write-up
+//! and code of scansnack (MIT, <https://github.com/elte0/scansnack>, `docs/protocol-ix1500.md`
+//! and `src/scansnap/adapters/ix1500/`, read at commit `cf3464f`); every iX1500 value below names
+//! its place there. The iX1500 has not been tried with Onyxscan on a real device yet.
+//!
+//! The shape is meant to take the `VENS` models (iX1300, iX500, iX100) and `V2ss` later: their
+//! [`Dialect`] is known, the rest is not built yet, so [`Model::by_name`] knows none of them and
+//! they stay "not supported yet".
+
+use crate::probe::Dialect;
+
+/// How the panel's Scan button reaches the host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ButtonSignal {
+    /// In the `C2` status (byte 14 bit 5 and the byte 4 pulse), polled by the host (iX1600).
+    Status,
+    /// As a 48-byte UDP datagram to the host port announced in the registration (iX1500; see
+    /// [`crate::status::parse_button_notice`]).
+    Udp,
+}
+
+/// The order of calls that opens a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Connect {
+    /// ScanSnap Home 4.1 with an iX1600 (our captures): `0x0410`, `0x12` twice, `0x11`, scan
+    /// channel, `0x13`, `0x11`, `0x0210`, `0x0100`, `0x30`.
+    Ix1600,
+    /// ScanSnap Home with an iX1500 (scansnack `docs/protocol-ix1500.md`, "App start / connect";
+    /// `device.py` `Session.open`, `control.py` `Control.connect`): scan channel A with its
+    /// initialisation, `0x13`, `0x0100`, `0x0210`, `0x11`, then A closed and a new scan
+    /// channel B that only polls `C2`.
+    Ix1500,
+}
+
+/// The pairing sequence (writing the user list in the pairing state).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pairing {
+    /// iX1600 (our captures): `0x12`, `0x11` flag 5, `0x0100`, `0x0110`, `0x0100`; finished with
+    /// `0x12`, `0x11` flag 0.
+    Ix1600,
+    /// iX1500 (scansnack `docs/protocol-ix1500.md`, "Pairing" and "Creating our own user and
+    /// profile"; `control.py` `handshake`, `claim`, `finish_pairing`): scan channel open, `0x30`,
+    /// `0x12`, `0x11` flag 5, `0x0210`, `0x0100`, `0x0110`, `0x0210`; finished with `0x30`,
+    /// `0x12`, `0x11` flag 0.
+    Ix1500,
+}
+
+/// What the little-endian length field of a `0x41` call counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JsonLength {
+    /// JSON length + 16, also 16 without JSON (ScanSnap Home with the iX1600; with the plain
+    /// length the iX1600 refused `0x0110`).
+    PlusHeader,
+    /// The JSON length itself, 0 without JSON (ScanSnap Home with the iX1500: scansnack
+    /// `tests/fixtures/captures/01_pairing.json`, every `0x41` request; `control.py` `json_body`).
+    Exact,
+}
+
+/// The `E9`/`D4` blocks a model is sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Blocks {
+    /// The iX1600 capture, colour always (see [`crate::ScanSettings::window_block`]).
+    Ix1600,
+    /// scansnack's iX1500 blocks (`scanner.py` `window_block`, `mode_block`, `_MODE_TEMPLATE`).
+    Ix1500,
+}
+
+/// One scanner model and what differs on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Model {
+    /// Product name as the discovery reply gives it, e.g. `ScanSnap iX1600`.
+    pub name: &'static str,
+    /// The short name found in every name the scanner gives (discovery, `0x13`, INQUIRY).
+    pub short: &'static str,
+    /// The network dialect.
+    pub dialect: Dialect,
+    /// Whether Onyxscan was tried on a real device of this model.
+    pub tested: bool,
+    /// How a session is opened.
+    pub connect: Connect,
+    /// How pairing writes the user list.
+    pub pairing: Pairing,
+    /// The length field of `0x41` calls.
+    pub json_length: JsonLength,
+    /// Allocation length of the `12 01 f0` VPD read.
+    pub vpd_len: u8,
+    /// Scan channel set-up: VPD before `E7` (iX1500) or after it (iX1600).
+    pub vpd_first: bool,
+    /// Scan channel set-up ends with a second `C2` of 0x20 bytes (iX1600).
+    pub second_status: bool,
+    /// The scan job sends `F1 0F 01` after the first `D5`.
+    pub has_f1: bool,
+    /// The scan job sends a second `D5` after `D4`.
+    pub second_open: bool,
+    /// The scan job asks `REQUEST SENSE` once after `D4`, before the first `E0`.
+    pub sense_after_mode: bool,
+    /// `0x0610` (select profile) before every scan, button scans too, right after a `0x0100`
+    /// read; without it `D5` fails with 3/80/33 (iX1500).
+    pub select_every_scan: bool,
+    /// The scanner answers `0x0200` (the profile chosen on the panel).
+    pub panel_choice: bool,
+    /// Image info read after each side (iX1600) or once per sheet for the side that ended last.
+    pub info_per_side: bool,
+    /// The parameter blocks.
+    pub blocks: Blocks,
+    /// Height of the scan area in `E9`, 1/1200 inch.
+    pub scan_height: u32,
+    /// Width of the scan area in `E9`, 1/1200 inch.
+    pub scan_width: u32,
+    /// How the Scan button is signalled.
+    pub button: ButtonSignal,
+    /// Flag word of the keep-alive probe (seq 1).
+    pub heartbeat_flag: u16,
+    /// The keep-alive probe carries the port it is sent from (iX1500) instead of `0x00ff`.
+    pub heartbeat_port: bool,
+    /// Resolutions the scanner takes, in dpi.
+    pub dpis: &'static [u16],
+    /// Both sides are read in one pass.
+    pub duplex: bool,
+    /// Pages arrive turned upside down and must be turned by 180 degrees.
+    pub upside_down: bool,
+    /// The page counters can be read with `D9`.
+    pub counters: bool,
+}
+
+/// The ScanSnap iX1600: the model Onyxscan was written and tested with.
+pub const IX1600: Model = Model {
+    name: "ScanSnap iX1600",
+    short: "iX1600",
+    dialect: Dialect::Ssnr,
+    tested: true,
+    connect: Connect::Ix1600,
+    pairing: Pairing::Ix1600,
+    json_length: JsonLength::PlusHeader,
+    vpd_len: 0x8B,
+    vpd_first: false,
+    second_status: true,
+    has_f1: true,
+    second_open: true,
+    sense_after_mode: false,
+    select_every_scan: false,
+    panel_choice: true,
+    info_per_side: true,
+    blocks: Blocks::Ix1600,
+    scan_height: 0x45A4,
+    scan_width: 0x28D0,
+    button: ButtonSignal::Status,
+    heartbeat_flag: 0x0100,
+    heartbeat_port: false,
+    dpis: &[150, 200, 300, 600],
+    duplex: true,
+    upside_down: false,
+    counters: true,
+};
+
+/// The ScanSnap iX1500, from scansnack's write-up and code (untested with Onyxscan).
+pub const IX1500: Model = Model {
+    name: "ScanSnap iX1500",
+    short: "iX1500",
+    dialect: Dialect::Ssnr,
+    tested: false,
+    connect: Connect::Ix1500,
+    pairing: Pairing::Ix1500,
+    json_length: JsonLength::Exact,
+    // protocol-ix1500.md "Initialising a new connection": `12 01 f0` (0x90 B); scsi.py open_session
+    vpd_len: 0x90,
+    vpd_first: true,
+    second_status: false,
+    // protocol-ix1500.md "Scan sequence" and scanner.py Scanner.scan: D5, D8, E9, D4, 03, E0 ...
+    has_f1: false,
+    second_open: false,
+    sense_after_mode: true,
+    // protocol-ix1500.md "Sense codes" (3/80/33) and "Scan"; device.py Device._scan
+    select_every_scan: true,
+    // ix1600-notes.md: "The iX1500 write-up has no 0x0410 and no 0x0200"
+    panel_choice: false,
+    // scanner.py Scanner.scan: one image info per sheet, for the side read last
+    info_per_side: false,
+    blocks: Blocks::Ix1500,
+    // protocol-ix1500.md "Scan sequence": scan area 0x28D0 x 0x44DC
+    scan_height: 0x44DC,
+    scan_width: 0x28D0,
+    // protocol-ix1500.md "Scan button on the touch panel"; button.py
+    button: ButtonSignal::Udp,
+    // protocol-ix1500.md "Discovery and heartbeat"; discovery.py HEARTBEAT_FLAG and Heartbeat
+    heartbeat_flag: 0x1000,
+    heartbeat_port: true,
+    // scanner.py VERIFIED (gray/150, color/600 from captures) and the derived blocks in between
+    dpis: &[150, 200, 300, 600],
+    duplex: true,
+    // device.py Device.__init__: "rotated by 180 degrees (live test 2026-10-29, front and back)"
+    upside_down: true,
+    // D9 was captured on the iX1600 only; scansnack never sends it
+    counters: false,
+};
+
+/// Every model Onyxscan can connect to.
+pub const KNOWN: [&Model; 2] = [&IX1600, &IX1500];
+
+impl Model {
+    /// The known model named in `text` (a product name such as `ScanSnap iX1500`, a device name
+    /// such as `iX1500-TEST000000`, an INQUIRY product field): the short name must stand as a
+    /// word of its own, case ignored. `None` for every other text.
+    pub fn by_name(text: &str) -> Option<&'static Model> {
+        let words: Vec<&str> = text
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
+        KNOWN
+            .into_iter()
+            .find(|m| words.iter().any(|w| w.eq_ignore_ascii_case(m.short)))
+    }
+
+    /// Whether `dpi` is one of the model's resolutions.
+    pub fn takes_dpi(&self, dpi: u16) -> bool {
+        self.dpis.contains(&dpi)
+    }
+
+    /// Highest resolution in dpi.
+    pub fn max_dpi(&self) -> u16 {
+        self.dpis.iter().copied().max().unwrap_or(300)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_recognised_from_every_source() {
+        for text in [
+            "ScanSnap iX1600",
+            "ScanSnap iX1600 ",
+            "iX1600-TEST000001",
+            "IX1600",
+        ] {
+            assert_eq!(Model::by_name(text), Some(&IX1600), "{text}");
+        }
+        for text in ["ScanSnap iX1500", "ScanSnap iX1500 ", "iX1500-TEST000000"] {
+            assert_eq!(Model::by_name(text), Some(&IX1500), "{text}");
+        }
+    }
+
+    #[test]
+    fn other_models_are_unknown() {
+        for text in [
+            "",
+            "ScanSnap iX1300",
+            "ScanSnap iX500",
+            "ScanSnap iX2500",
+            "ScanSnap iX15000",
+            "ScanSnap iX150",
+            "XiX1500",
+        ] {
+            assert_eq!(Model::by_name(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn known_models_speak_ssnr() {
+        for m in KNOWN {
+            assert_eq!(m.dialect, Dialect::Ssnr);
+            assert!(m.name.ends_with(m.short));
+            assert_eq!(m.max_dpi(), 600);
+            assert!(m.takes_dpi(300) && !m.takes_dpi(250));
+        }
+    }
+
+    #[test]
+    fn the_differences_of_the_ix1500() {
+        // scansnack docs/protocol-ix1500.md and ix1600-notes.md ("Known differences")
+        assert_eq!((IX1600.vpd_len, IX1500.vpd_len), (0x8B, 0x90));
+        assert_eq!((IX1600.has_f1, IX1500.has_f1), (true, false));
+        assert_eq!((IX1600.scan_height, IX1500.scan_height), (0x45A4, 0x44DC));
+        assert_eq!(IX1600.button, ButtonSignal::Status);
+        assert_eq!(IX1500.button, ButtonSignal::Udp);
+        assert_eq!((IX1600.tested, IX1500.tested), (true, false));
+    }
+}

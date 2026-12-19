@@ -1,11 +1,12 @@
 //! Built-in test scanner (cargo feature `fake`): with `ONYXSCAN_FAKE=1` the app talks to an
-//! in-process fake instead of the iX1600. `ONYXSCAN_FAKE_IMAGES` names a folder of JPEGs
-//! delivered as pages. The window can steer it through the `dev_fake` command.
+//! in-process fake instead of the iX1600 (`ONYXSCAN_FAKE_MODEL=ix1500`: it plays an iX1500).
+//! `ONYXSCAN_FAKE_IMAGES` names a folder of JPEGs delivered as pages. The window can steer it
+//! through the `dev_fake` command.
 
 use std::path::{Path, PathBuf};
 
 use onyxscan_net::Endpoint;
-use onyxscan_net::fake::{FakeHandle, FakeScanner};
+use onyxscan_net::fake::{FakeHandle, FakeModel, FakeScanner};
 
 /// The fake, kept for the `dev_fake` command.
 pub struct Dev(pub std::sync::Arc<FakeHandle>);
@@ -58,6 +59,9 @@ pub fn start() -> Option<(Endpoint, Dev)> {
     std::env::var_os("ONYXSCAN_FAKE")?;
     let (ep, h) = tauri::async_runtime::block_on(FakeScanner::start());
     let h = std::sync::Arc::new(h);
+    if std::env::var("ONYXSCAN_FAKE_MODEL").is_ok_and(|m| m.eq_ignore_ascii_case("ix1500")) {
+        h.model(FakeModel::Ix1500);
+    }
     h.pages(2);
     if let Ok(counts) = std::env::var("ONYXSCAN_FAKE_REFILL") {
         // a load test without the `dev_fake` command (e.g. in Windows Sandbox, no debug port):

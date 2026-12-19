@@ -2,11 +2,13 @@ pub mod control;
 pub mod frame;
 pub mod image;
 pub mod mode;
+pub mod model;
 pub mod probe;
 pub mod scsi;
 pub mod status;
 pub mod users;
 
 pub use mode::{ScanMode, ScanSettings};
+pub use model::Model;
 pub use scsi::Side;
 pub use status::Status;

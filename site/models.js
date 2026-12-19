@@ -7,6 +7,8 @@
   if (!body || !window.fetch) return;
 
   var LABEL = { supported: "Works", planned: "Planned, help wanted", later: "Later" };
+  // a supported model nobody tried on a real device yet
+  var UNTESTED = "Supported, untested";
   var ORDER = { supported: 0, planned: 1, later: 2 };
 
   function cell(cls, text) {
@@ -31,7 +33,8 @@
         status.className = "status";
         var badge = document.createElement("span");
         badge.className = "badge " + (LABEL[m.status] ? m.status : "later");
-        badge.textContent = LABEL[m.status] || m.status;
+        badge.textContent = m.status === "supported" && m.tested === false
+          ? UNTESTED : (LABEL[m.status] || m.status);
         status.appendChild(badge);
         tr.appendChild(status);
         tr.appendChild(cell("dialect", m.dialect));

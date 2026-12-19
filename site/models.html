@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Supported ScanSnap scanners – Onyxscan (iX1600, iX1500, iX1300, iX500, iX100, iX2500)</title>
-<meta name="description" content="Which ScanSnap Wi-Fi scanners work with Onyxscan on Linux and Windows: the iX1600 is supported; iX1500, iX2500, iX1300, iX500 and iX100 are planned, help wanted.">
+<meta name="description" content="Which ScanSnap Wi-Fi scanners work with Onyxscan on Linux and Windows: the iX1600 is supported, the iX1500 supported but untested; iX2500, iX1300, iX500 and iX100 are planned, help wanted.">
 <link rel="canonical" href="https://ariazonaa.github.io/onyxscan/models.html">
 <meta name="theme-color" content="#000000">
 <meta property="og:type" content="website">
@@ -40,8 +40,11 @@
   <div class="wrap">
     <h1>Supported ScanSnap scanners</h1>
     <p class="lead">Onyxscan talks to the scanner directly over Wi-Fi. The <strong>ScanSnap iX1600</strong>
-      works today and is tested on the device. The other Wi-Fi models are planned: each one speaks a
-      slightly different dialect, and an owner with the scanner at hand can make it work.</p>
+      works today and is tested on the device. The <strong>ScanSnap iX1500</strong> is supported but
+      untested on a real device: if you own one, please
+      <a href="https://github.com/Ariazonaa/onyxscan/issues/new?template=scanner-report.yml">tell us how it
+      went</a>. The other Wi-Fi models are planned: each one speaks a slightly different dialect, and an
+      owner with the scanner at hand can make it work.</p>
 
     <table class="models">
       <thead>
@@ -51,6 +54,8 @@
         <tr><td class="model">ScanSnap iX1600</td><td class="status"><span class="badge supported">Works</span></td>
           <td class="dialect">ssNR</td><td class="notes">The full list needs JavaScript; it is also in the
           <a href="https://github.com/Ariazonaa/onyxscan#supported-scanners">README on GitHub</a>.</td></tr>
+        <tr><td class="model">ScanSnap iX1500</td><td class="status"><span class="badge supported">Supported, untested</span></td>
+          <td class="dialect">ssNR</td><td class="notes">Untested on a real device. Reports welcome.</td></tr>
       </tbody>
     </table>
 

@@ -1,15 +1,17 @@
 //! In-process fake scanner on 127.0.0.1 (ephemeral ports) that speaks the ssNR protocol and can
-//! answer discovery like scanners of the other dialects (see [`FakeReply`]).
+//! answer discovery like scanners of the other dialects (see [`FakeReply`]). It plays an iX1600
+//! (the default) or an iX1500 (see [`FakeModel`]).
 //!
 //! Options are set on the [`FakeHandle`] and take effect immediately.
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use onyxscan_proto::frame::{FrameReader, MAGIC};
+use onyxscan_proto::status::button_notice;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
@@ -27,6 +29,30 @@ const JAM_SENSE: [u8; 18] = [
 const EOM_SENSE: [u8; 18] = [
     0xf0, 0, 0x60, 0, 0, 0, 0, 0x0a, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
+/// 3/80/33, "Wi-Fi control error": the iX1500's answer to `D5` without a `0x0610` before it
+/// (scansnack `docs/protocol-ix1500.md`, "Sense codes", live).
+const NOT_SELECTED_SENSE: [u8; 18] = [
+    0xf0, 0, 0x03, 0, 0, 0, 0, 0x0a, 0, 0, 0, 0, 0x80, 0x33, 0, 0, 0, 0,
+];
+/// 5/20/00, invalid command: how the fake iX1500 answers `F1` (made up: what a real iX1500 does
+/// with it is not known; ScanSnap Home never sends it there).
+const INVALID_SENSE: [u8; 18] = [
+    0xf0, 0, 0x05, 0, 0, 0, 0, 0x0a, 0, 0, 0, 0, 0x20, 0, 0, 0, 0, 0,
+];
+
+/// The model the fake plays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FakeModel {
+    /// The iX1600, as in our captures (the default).
+    Ix1600,
+    /// The iX1500, from the bytes documented by scansnack (`docs/protocol-ix1500.md`): discovery
+    /// as `ScanSnap iX1500`, device name `iX1500-TEST000015` in the `0x13` reply, JSON calls
+    /// checked for the exact length, `F1` refused, `D5` refused with 3/80/33 unless a `0x0610`
+    /// came first, and the Scan button sent as UDP notices to the registered host port (three
+    /// per press, 50 ms apart instead of the real 0.5 s; the `C2` status stays quiet, so only the
+    /// notice tells of the press).
+    Ix1500,
+}
 
 struct State {
     pages: u32,
@@ -91,6 +117,17 @@ struct State {
     counters: [u32; 3],
     /// Bytes the `D9` read answers instead of the counters (see [`FakeHandle::counter_reply`]).
     counter_reply: Option<Vec<u8>>,
+    /// Every TCP frame received, in order: `true` for the scan channel (see
+    /// [`FakeHandle::frames`]).
+    frames: Vec<(bool, Vec<u8>)>,
+    /// The model played.
+    model: FakeModel,
+    /// Host address and port of the last registration (`0x11`).
+    host: Option<SocketAddrV4>,
+    /// A `0x0610` came since the last `D6` (iX1500: `D5` needs it).
+    profile_selected: bool,
+    /// Button presses notified by UDP so far (the notice's counter).
+    presses: u8,
 }
 
 /// One way the fake answers discovery (see [`FakeHandle::answer_as`]). All replies are made up;
@@ -99,6 +136,10 @@ struct State {
 pub enum FakeReply {
     /// Answers the `ssNR` probe with the 144-byte reply of an iX1600 (the default).
     Ix1600,
+    /// Answers the `ssNR` probe with the 144-byte reply of an iX1500 (scansnack
+    /// `docs/protocol-ix1500.md`, "Discovery and heartbeat": model `ScanSnap iX1500 ` padded with
+    /// a space, device name and serial made up).
+    Ix1500,
     /// Answers the `VENS` probe with the newer 144-byte `VENS` reply of an iX1300 (password set).
     Ix1300,
     /// Answers the `VENS` probe with the older 132-byte `VENS` reply of an iX500 (interface
@@ -118,7 +159,7 @@ impl FakeReply {
     /// The probe tag this reply answers (also the tag of the reply, except for `Unknown`).
     fn answers(self) -> [u8; 4] {
         match self {
-            FakeReply::Ix1600 | FakeReply::Unknown => *b"ssNR",
+            FakeReply::Ix1600 | FakeReply::Ix1500 | FakeReply::Unknown => *b"ssNR",
             FakeReply::Ix1300 | FakeReply::Ix500 => *b"VENS",
             FakeReply::V2ss => *b"V2ss",
         }
@@ -128,6 +169,13 @@ impl FakeReply {
     fn bytes(self, ep: &Endpoint) -> Vec<u8> {
         let (len, model, name, serial, last): ReplyFields = match self {
             FakeReply::Ix1600 => (144, b"ScanSnap iX1600", b"", b"", 0),
+            FakeReply::Ix1500 => (
+                144,
+                b"ScanSnap iX1500 ",
+                b"iX1500-TEST000015",
+                b"TEST00000015",
+                0x15,
+            ),
             FakeReply::Ix1300 => (
                 144,
                 b"ScanSnap iX1300",
@@ -250,6 +298,11 @@ impl FakeScanner {
             probes: Vec::new(),
             counters: [1234, 1234, 1234],
             counter_reply: None,
+            frames: Vec::new(),
+            model: FakeModel::Ix1600,
+            host: None,
+            profile_selected: false,
+            presses: 0,
         }));
         let tasks = vec![
             serve(control, state.clone(), control_conn),
@@ -257,6 +310,13 @@ impl FakeScanner {
             tokio::spawn(discovery(udp, ep, state.clone())),
         ];
         (ep, FakeHandle { state, tasks })
+    }
+
+    /// Starts a fake that plays `model` (see [`FakeHandle::model`]).
+    pub async fn start_as(model: FakeModel) -> (Endpoint, FakeHandle) {
+        let (ep, h) = Self::start().await;
+        h.model(model);
+        (ep, h)
     }
 }
 
@@ -269,6 +329,19 @@ impl Drop for FakeHandle {
 }
 
 impl FakeHandle {
+    /// Plays `model` from now on; discovery answers as that model alone.
+    pub fn model(&self, model: FakeModel) {
+        let mut g = lock(&self.state);
+        g.model = model;
+        g.replies = vec![match model {
+            FakeModel::Ix1600 => FakeReply::Ix1600,
+            FakeModel::Ix1500 => FakeReply::Ix1500,
+        }];
+    }
+    /// Host address and port of the last registration (`0x11`), if any.
+    pub fn registered_host(&self) -> Option<SocketAddrV4> {
+        lock(&self.state).host
+    }
     /// Answers discovery probes as these replies say, each to its own probe (default: only the
     /// iX1600 to `ssNR`); `&[]` answers none.
     pub fn answer_as(&self, replies: &[FakeReply]) {
@@ -305,9 +378,15 @@ impl FakeHandle {
         s.refill = counts.to_vec();
         s.refill_next = 1;
     }
-    /// The button is pressed `d` from now (until the next D5..D6 run ends).
+    /// The button is pressed `d` from now (iX1600: shown in the status until the next D5..D6 run
+    /// ends; iX1500: notified by UDP to the registered host, see [`FakeModel::Ix1500`]).
     pub fn button_after(&self, d: Duration) {
         let mut s = lock(&self.state);
+        if s.model == FakeModel::Ix1500 {
+            drop(s);
+            tokio::spawn(notify_button(self.state.clone(), d));
+            return;
+        }
         s.button_at = Some(Instant::now() + d);
         s.pulse_done = false;
         s.pulse_only = false;
@@ -474,6 +553,11 @@ impl FakeHandle {
     pub fn cdbs(&self) -> Vec<Vec<u8>> {
         lock(&self.state).cdbs.clone()
     }
+    /// Every TCP frame received so far, as sent by the client, in order; `true` marks the scan
+    /// channel, `false` the control channel.
+    pub fn frames(&self) -> Vec<(bool, Vec<u8>)> {
+        lock(&self.state).frames.clone()
+    }
     /// Every control command received so far: command and, for 0x41, the sub-call.
     pub fn control_cmds(&self) -> Vec<(u32, Option<u16>)> {
         lock(&self.state).control_cmds.clone()
@@ -620,8 +704,10 @@ async fn list_call(st: &Shared, sub: u16, f: &[u8]) -> Option<Vec<u8>> {
             let len = f
                 .get(48..52)
                 .map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap_or_default()));
+            let exact = lock(st).model == FakeModel::Ix1500;
+            let len = if exact { len } else { len.saturating_sub(16) };
             let json = f.get(52..).unwrap_or_default();
-            let json = &json[..json.len().min(len.saturating_sub(16) as usize)];
+            let json = &json[..json.len().min(len as usize)];
             let Ok(v) = serde_json::from_slice::<Value>(json) else {
                 return Some(error_frame(0xffff_ffff));
             };
@@ -655,6 +741,7 @@ async fn control_conn(mut s: TcpStream, st: Shared) {
     let sub = (cmd == 0x41 && f.len() >= 38).then(|| u16::from_be_bytes([f[36], f[37]]));
     let (reject, not_selected, stalled) = {
         let mut g = lock(&st);
+        g.frames.push((false, f.clone()));
         g.control_cmds.push((cmd, sub));
         (g.reject, g.not_selected, g.stall_control == Some(cmd))
     };
@@ -664,6 +751,25 @@ async fn control_conn(mut s: TcpStream, st: Shared) {
     let reg_flag = f
         .get(36..40)
         .map_or(0, |b| u32::from_be_bytes(b.try_into().unwrap_or_default()));
+    let model = lock(&st).model;
+    if cmd == 0x11 && f.len() >= 52 {
+        // host IP at body offset 12, host port at 18
+        let ip = Ipv4Addr::new(f[44], f[45], f[46], f[47]);
+        lock(&st).host = Some(SocketAddrV4::new(ip, u16::from_be_bytes([f[50], f[51]])));
+    }
+    // the iX1500 takes JSON calls whose LE length field is the JSON length itself
+    if model == FakeModel::Ix1500 && cmd == 0x41 {
+        let le = f
+            .get(48..52)
+            .map(|b| u32::from_le_bytes(b.try_into().unwrap_or_default()) as usize);
+        if le != Some(f.len().saturating_sub(52)) {
+            let _ = send(&mut s, &st, &error_frame(0xffff_ffff)).await;
+            return;
+        }
+    }
+    if cmd == 0x41 && sub == Some(0x0610) {
+        lock(&st).profile_selected = true;
+    }
     let reply = match cmd {
         // the panel's selection only blocks a normal connect, not the pairing registration
         0x11 if not_selected && reg_flag != 5 => {
@@ -687,7 +793,13 @@ async fn control_conn(mut s: TcpStream, st: Shared) {
             body.resize(20, 0);
             server_frame(0, &body)
         }
-        0x13 => server_frame(0, &[0; 96]),
+        0x13 => {
+            let mut body = [0u8; 96];
+            if model == FakeModel::Ix1500 {
+                body[..17].copy_from_slice(b"iX1500-TEST000015");
+            }
+            server_frame(0, &body)
+        }
         0x30 => server_frame(0, &[0; 16]),
         _ => {
             tokio::time::sleep(Duration::from_millis(200)).await;
@@ -730,6 +842,7 @@ async fn scan_conn(mut s: TcpStream, st: Shared) {
         let cdb = f[48..(48 + cdb_len).min(f.len())].to_vec();
         let (answer, hang_up, delay) = {
             let mut g = lock(&st);
+            g.frames.push((true, f.clone()));
             let answer = scsi(&mut g, &cdb, in_len);
             let delay = g.feed_delay.filter(|_| cdb.first() == Some(&0xE0));
             (answer, std::mem::take(&mut g.hang_up), delay)
@@ -773,7 +886,7 @@ fn scsi(st: &mut State, cdb: &[u8], in_len: usize) -> Option<(u32, Vec<u8>)> {
             if st.pages == 0 {
                 d[3] = 0x80;
             }
-            if st.button_at.is_some_and(|t| Instant::now() >= t) {
+            if st.model == FakeModel::Ix1600 && st.button_at.is_some_and(|t| Instant::now() >= t) {
                 if !st.pulse_only {
                     d[14] = 0x20;
                 }
@@ -878,13 +991,24 @@ fn scsi(st: &mut State, cdb: &[u8], in_len: usize) -> Option<(u32, Vec<u8>)> {
             st.pending_sense = Some(EOM_SENSE.to_vec());
             (2, d)
         }
-        // standard INQUIRY: made-up vendor and firmware, the model the app is written for
+        // standard INQUIRY: made-up vendor and firmware, the model played
         0x12 if cdb.get(1) == Some(&0) => {
             let mut d = vec![0u8; in_len.max(36)];
             d[8..16].copy_from_slice(b"FAKE    ");
-            d[16..32].copy_from_slice(b"ScanSnap iX1600 ");
+            d[16..32].copy_from_slice(match st.model {
+                FakeModel::Ix1600 => b"ScanSnap iX1600 ",
+                FakeModel::Ix1500 => b"ScanSnap iX1500 ",
+            });
             d[32..36].copy_from_slice(b"0T00");
             (0, d)
+        }
+        0xF1 if st.model == FakeModel::Ix1500 => {
+            st.pending_sense = Some(INVALID_SENSE.to_vec());
+            (2, vec![])
+        }
+        0xD5 if st.model == FakeModel::Ix1500 && cdb.get(3) == Some(&1) && !st.profile_selected => {
+            st.pending_sense = Some(NOT_SELECTED_SENSE.to_vec());
+            (2, vec![])
         }
         0x03 => (0, st.pending_sense.take().unwrap_or_else(|| vec![0; 18])),
         // page counters: three big-endian u32, then zero bytes up to the 32 asked for
@@ -900,10 +1024,34 @@ fn scsi(st: &mut State, cdb: &[u8], in_len: usize) -> Option<(u32, Vec<u8>)> {
         0xD6 => {
             st.button_at = None;
             st.pulse_done = false;
+            st.profile_selected = false;
             (0, vec![])
         }
         _ => (0, vec![]),
     })
+}
+
+/// Sends the iX1500's Scan button notice for one press to the registered host, three times
+/// (scansnack `docs/protocol-ix1500.md`, "Scan button on the touch panel": 0.5 s apart; 50 ms
+/// here), after `d`. Without a registration nothing is sent, as the real one notifies only the
+/// selected host.
+async fn notify_button(st: Shared, d: Duration) {
+    tokio::time::sleep(d).await;
+    let (host, counter) = {
+        let mut g = lock(&st);
+        g.presses = g.presses.wrapping_add(1);
+        (g.host, g.presses)
+    };
+    let (Some(host), Ok(sock)) = (host, UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await) else {
+        return;
+    };
+    let notice = button_notice(counter, Ipv4Addr::LOCALHOST, [0x02, 0, 0, 0, 0, 0x15]);
+    for i in 0..3 {
+        if i > 0 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let _ = sock.send_to(&notice, host).await;
+    }
 }
 
 const TAG: &[u8] = b"onyxscan-fake sheet ";

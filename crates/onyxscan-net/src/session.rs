@@ -1,19 +1,24 @@
 //! A scanner session: connect like ScanSnap Home does, then scan.
 
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket as StdUdp};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use onyxscan_proto::control::{
     CMD_HELLO, CMD_JSON, CMD_NAME, CMD_REGISTER, CMD_STATE, REG_NOT_SELECTED, Registration,
-    SUB_ANNOUNCE, SUB_ANNOUNCE_START, SUB_SELECT_PROFILE, SUB_USERS, announce_json, json_call,
-    registration_body, registration_error, registration_ok, select_profile_json,
+    SUB_ANNOUNCE, SUB_ANNOUNCE_START, SUB_SELECT_PROFILE, SUB_USERS, announce_json, device_name,
+    json_call, json_call_with, registration_body, registration_error, registration_ok,
+    select_profile_json,
 };
 use onyxscan_proto::frame::client_frame;
-use onyxscan_proto::probe::probe;
+use onyxscan_proto::model::{ButtonSignal, Connect, IX1600};
+use onyxscan_proto::probe::{Discovery, parse_discovery_reply, probe, probe_with};
 use onyxscan_proto::scsi::{
     COUNTERS_LEN, Counters, Inquiry, Sense, Side, cdb, parse_counters, parse_inquiry, parse_sense,
 };
-use onyxscan_proto::{ScanSettings, Status};
+use onyxscan_proto::status::parse_button_notice;
+use onyxscan_proto::{Model, ScanSettings, Status};
 use tokio::net::UdpSocket;
 use tokio::task::JoinHandle;
 
@@ -23,8 +28,6 @@ use crate::{Endpoint, Error, Identity, ScanChannel, control};
 pub(crate) const CMD_T: Duration = Duration::from_secs(5);
 /// Limit for `E0` (feed) and `READ`.
 const FEED_T: Duration = Duration::from_secs(20);
-/// Allocation length of a `READ` chunk.
-const CHUNK: u32 = 0x30_0000;
 /// Limit for the two `0x12` calls, whose reply is unused.
 pub(crate) const QUICK_T: Duration = Duration::from_millis(300);
 const HEARTBEAT: Duration = Duration::from_millis(500);
@@ -72,6 +75,71 @@ impl Drop for Heartbeat {
     }
 }
 
+/// Pause between closing scan channel A and opening channel B when an iX1500 session opens, and
+/// the pause after it (scansnack `device.py` `Session.open`: 0.2 s and 1.0 s, marked there as not
+/// tested one by one).
+const IX1500_CHANNEL_GAP: Duration = Duration::from_millis(200);
+const IX1500_SETTLE: Duration = Duration::from_secs(1);
+
+/// Listens for the Scan button notices a model sends by UDP (see
+/// [`onyxscan_proto::status::parse_button_notice`]); stops when dropped.
+#[derive(Debug)]
+struct ButtonListener {
+    /// Presses not taken yet.
+    pending: Arc<AtomicU32>,
+    /// The UDP port it listens on.
+    port: u16,
+    task: JoinHandle<()>,
+}
+
+impl Drop for ButtonListener {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl ButtonListener {
+    /// Listens on `local:port` (the address that reaches the scanner; port 0: any free port) for
+    /// notices from `scanner`. `None` if the port is taken (ScanSnap Home may hold it): the
+    /// button then only works through the status.
+    async fn start(local: Ipv4Addr, scanner: Ipv4Addr, port: u16) -> Option<ButtonListener> {
+        let sock = UdpSocket::bind((local, port)).await.ok()?;
+        let port = sock.local_addr().ok()?.port();
+        let pending = Arc::new(AtomicU32::new(0));
+        let count = pending.clone();
+        let task = tokio::spawn(async move {
+            let mut buf = [0u8; 512];
+            let mut last = None;
+            loop {
+                let Ok((n, from)) = sock.recv_from(&mut buf).await else {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    continue;
+                };
+                if from.ip() != std::net::IpAddr::V4(scanner) {
+                    continue;
+                }
+                // the notice comes three times per press with the same counter
+                if let Some(n) = parse_button_notice(&buf[..n])
+                    && last != Some(n.counter)
+                {
+                    last = Some(n.counter);
+                    count.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        });
+        Some(ButtonListener {
+            pending,
+            port,
+            task,
+        })
+    }
+
+    /// Whether a press came in since the last call.
+    fn take(&self) -> bool {
+        self.pending.swap(0, Ordering::SeqCst) > 0
+    }
+}
+
 /// A registered connection to the scanner.
 ///
 /// Dropping a `Session` without [`close`](Session::close) sends no `D6`: an open scan job
@@ -86,6 +154,10 @@ pub struct Session {
     job_open: bool,
     /// Model and firmware from the INQUIRY answer, if the scanner gave them.
     device: Option<Inquiry>,
+    /// What differs on the wire for this scanner.
+    model: &'static Model,
+    /// Scan button notices by UDP (models with [`ButtonSignal::Udp`]).
+    button: Option<ButtonListener>,
     _heartbeat: Heartbeat,
 }
 
@@ -121,27 +193,74 @@ fn registration_fields(now: time::OffsetDateTime) -> ((u16, u8, u8, u8, u8, u8),
     (t, -now.offset().whole_seconds())
 }
 
-/// Discovery probe (seq 0); up to 3 tries of 1 s. Failure is ignored.
-async fn discover(ep: &Endpoint, mac: [u8; 6], host_ip: Ipv4Addr) {
-    let Ok(sock) = UdpSocket::bind((host_ip, 0)).await else {
-        return;
-    };
+/// Discovery probe (seq 0); up to 3 tries of 1 s. Returns the reply; failure is ignored.
+async fn discover(ep: &Endpoint, mac: [u8; 6], host_ip: Ipv4Addr) -> Option<Discovery> {
+    let sock = UdpSocket::bind((host_ip, 0)).await.ok()?;
     let pkt = probe(host_ip, mac, 0);
     let mut buf = [0u8; 512];
     for _ in 0..3 {
-        if sock
-            .send_to(&pkt, (ep.ip, ep.discovery_port))
-            .await
-            .is_err()
-        {
-            return;
-        }
-        if let Ok(Ok(_)) =
+        sock.send_to(&pkt, (ep.ip, ep.discovery_port)).await.ok()?;
+        if let Ok(Ok((n, _))) =
             tokio::time::timeout(Duration::from_secs(1), sock.recv_from(&mut buf)).await
         {
-            return;
+            return parse_discovery_reply(&buf[..n]);
         }
     }
+    None
+}
+
+/// Starts the keep-alive: `pkt` to the scanner every 0.5 s from `sock`.
+fn heartbeat(sock: UdpSocket, pkt: [u8; 32], to: (Ipv4Addr, u16)) -> Heartbeat {
+    Heartbeat(tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(HEARTBEAT).await;
+            let _ = sock.send_to(&pkt, to).await;
+        }
+    }))
+}
+
+/// The registration body (flag 0) for this host, announcing `host_port`.
+fn registration(id: &Identity, host_ip: Ipv4Addr, host_port: u16) -> [u8; 352] {
+    let (local_time, tz_bias_s) = registration_time();
+    registration_body(&Registration {
+        host_ip,
+        host_port,
+        host_id: id.host_id,
+        local_time,
+        tz_bias_s,
+    })
+}
+
+/// Checks a registration reply: refused or missing is [`Error::Busy`], `fffffff9`
+/// [`Error::NotSelected`].
+fn check_registration(reply: Option<Vec<u8>>) -> Result<(), Error> {
+    match reply {
+        Some(r) if registration_ok(&r) => Ok(()),
+        Some(r) if registration_error(&r) == Some(REG_NOT_SELECTED) => Err(Error::NotSelected),
+        _ => Err(Error::Busy),
+    }
+}
+
+/// The model of the scanner at `ep`: from its discovery reply, else `hint`, else the device name
+/// of a `0x13` call (read only; the first call ScanSnap Home makes to an iX1500), else the iX1600.
+async fn choose_model(
+    ep: &Endpoint,
+    mac: [u8; 6],
+    found: Option<&Discovery>,
+    hint: Option<&'static Model>,
+) -> &'static Model {
+    if let Some(m) = found.and_then(Discovery::known_model).or(hint) {
+        return m;
+    }
+    if found.is_some() {
+        return &IX1600; // an answer naming another model: tried like the iX1600, as before
+    }
+    let named = ctl(ep, mac, CMD_NAME, &[], [0; 4]).await.ok().flatten();
+    named
+        .as_deref()
+        .and_then(device_name)
+        .and_then(|n| Model::by_name(&n))
+        .unwrap_or(&IX1600)
 }
 
 /// One control call; `None` means the scanner sent no reply.
@@ -166,35 +285,73 @@ pub(crate) async fn ctl_within(
     control(ep, &client_frame(cmd, body, mac, extra), limit).await
 }
 
-/// Initialises the scan channel; returns what the scanner named itself in the INQUIRY answer.
-async fn init_channel(ch: &mut ScanChannel) -> Result<Option<Inquiry>, Error> {
+/// Initialises the scan channel as ScanSnap Home does for `model`; returns what the scanner named
+/// itself in the INQUIRY answer. iX1600: INQUIRY, `E7`, VPD, `C2` 0x30, `C2` 0x20. iX1500:
+/// INQUIRY, VPD (0x90), `E7`, `C2` (scansnack `scsi.py` `open_session`).
+async fn init_channel(ch: &mut ScanChannel, model: &Model) -> Result<Option<Inquiry>, Error> {
     let inquiry = ch.cmd(&cdb::inquiry(), 0x60, &[], CMD_T).await?;
-    ch.cmd(&cdb::e7(), 0x0C, &[], CMD_T).await?;
-    ch.cmd(&cdb::vpd_f0(), 0x8B, &[], CMD_T).await?;
+    let vpd = cdb::vpd_f0_len(model.vpd_len);
+    let vpd_len = u32::from(model.vpd_len);
+    if model.vpd_first {
+        ch.cmd(&vpd, vpd_len, &[], CMD_T).await?;
+        ch.cmd(&cdb::e7(), 0x0C, &[], CMD_T).await?;
+    } else {
+        ch.cmd(&cdb::e7(), 0x0C, &[], CMD_T).await?;
+        ch.cmd(&vpd, vpd_len, &[], CMD_T).await?;
+    }
     ch.cmd(&cdb::status(0x30), 0x30, &[], CMD_T).await?;
-    ch.cmd(&cdb::status(0x20), 0x20, &[], CMD_T).await?;
+    if model.second_status {
+        ch.cmd(&cdb::status(0x20), 0x20, &[], CMD_T).await?;
+    }
     Ok(parse_inquiry(&inquiry.data))
 }
 
+/// The model the INQUIRY answer names, when it is a known one; else `model`.
+fn model_of(device: Option<&Inquiry>, model: &'static Model) -> &'static Model {
+    device
+        .and_then(|d| Model::by_name(&d.product))
+        .unwrap_or(model)
+}
+
 impl Session {
-    /// Connects exactly like ScanSnap Home: discovery, heartbeat, announce, registration,
-    /// scan channel and init. A refused or missing registration is [`Error::Busy`].
+    /// Connects exactly like ScanSnap Home does with this model (see [`open_as`](Self::open_as)).
     pub async fn open(ep: Endpoint, id: Identity) -> Result<Session, Error> {
+        Self::open_as(ep, id, None).await
+    }
+
+    /// Connects exactly like ScanSnap Home does with the scanner's model: discovery, then the
+    /// model's sequence of announce, registration, scan channel and init. The model comes from
+    /// the discovery reply; a scanner that does not answer it (it stays silent for a while after
+    /// a session) is taken to be `hint` (e.g. the model seen last), else the model its `0x13`
+    /// device name names, else an iX1600. A refused or missing registration is [`Error::Busy`].
+    pub async fn open_as(
+        ep: Endpoint,
+        id: Identity,
+        hint: Option<&'static Model>,
+    ) -> Result<Session, Error> {
         let host_ip = local_ip(&ep)?;
         let mac = id.host_mac;
-        discover(&ep, mac, host_ip).await;
+        let found = discover(&ep, mac, host_ip).await;
+        let model = choose_model(&ep, mac, found.as_ref(), hint).await;
+        match model.connect {
+            Connect::Ix1600 => Self::open_ix1600(ep, id, host_ip, model).await,
+            Connect::Ix1500 => Self::open_ix1500(ep, id, host_ip, model).await,
+        }
+    }
 
+    /// ScanSnap Home 4.1 with the iX1600: heartbeat, `0x0410`, `0x12` twice, `0x11`, scan
+    /// channel and init, `0x13`, `0x11`, `0x0210`, `0x0100`, `0x30`.
+    async fn open_ix1600(
+        ep: Endpoint,
+        id: Identity,
+        host_ip: Ipv4Addr,
+        model: &'static Model,
+    ) -> Result<Session, Error> {
+        let mac = id.host_mac;
         let sock = UdpSocket::bind((host_ip, 0))
             .await
             .map_err(Error::Unreachable)?;
-        let pkt = probe(host_ip, mac, 1);
-        let to = (ep.ip, ep.discovery_port);
-        let heartbeat = Heartbeat(tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(HEARTBEAT).await;
-                let _ = sock.send_to(&pkt, to).await;
-            }
-        }));
+        let heartbeat = heartbeat(sock, probe(host_ip, mac, 1), (ep.ip, ep.discovery_port));
 
         let json = announce_json(&id.user_id, host_ip, id.host_port);
         let sub = |s: u16, j: Option<&str>| json_call(s, j);
@@ -220,21 +377,21 @@ impl Session {
                 tz_bias_s,
             })
         };
-        match ctl(&ep, mac, CMD_REGISTER, &register(), zero).await? {
-            Some(r) if registration_ok(&r) => {}
-            Some(r) if registration_error(&r) == Some(REG_NOT_SELECTED) => {
-                return Err(Error::NotSelected);
-            }
-            _ => return Err(Error::Busy),
-        }
+        check_registration(ctl(&ep, mac, CMD_REGISTER, &register(), zero).await?)?;
         let mut ch = ScanChannel::connect(&ep, mac, host_ip).await?;
-        let device = init_channel(&mut ch).await?;
+        let device = init_channel(&mut ch, model).await?;
         ctl(&ep, mac, CMD_NAME, &[], zero).await?;
         let _ = ctl(&ep, mac, CMD_REGISTER, &register(), zero).await; // failure is not fatal
         ctl(&ep, mac, CMD_JSON, &sub(SUB_ANNOUNCE, Some(&json)), zero).await?;
         ctl(&ep, mac, CMD_JSON, &sub(SUB_USERS, None), zero).await?;
         ctl(&ep, mac, CMD_STATE, &[], zero).await?;
 
+        // the INQUIRY answer has the last word on what is scanned with
+        let model = model_of(device.as_ref(), model);
+        let button = match model.button {
+            ButtonSignal::Udp => ButtonListener::start(host_ip, ep.ip, id.host_port).await,
+            ButtonSignal::Status => None,
+        };
         Ok(Session {
             ep,
             id,
@@ -242,8 +399,94 @@ impl Session {
             ch: Some(ch),
             job_open: false,
             device,
+            model,
+            button,
             _heartbeat: heartbeat,
         })
+    }
+
+    /// ScanSnap Home with the iX1500 (scansnack `docs/protocol-ix1500.md`, "App start / connect";
+    /// `device.py` `Session.open`, `control.py` `Control.connect`): scan channel A with INQUIRY,
+    /// VPD, `E7`, `C2`; `0x13`, `0x0100`, `0x0210`, `0x11` flag 0; A closed, a new channel B with
+    /// `C2`; then the keep-alive (seq 1, flag `0x1000`, its own port). The Scan button listener
+    /// binds the identity's host port first: that port is announced and registered.
+    async fn open_ix1500(
+        ep: Endpoint,
+        id: Identity,
+        host_ip: Ipv4Addr,
+        model: &'static Model,
+    ) -> Result<Session, Error> {
+        let mac = id.host_mac;
+        let zero = [0u8; 4];
+        let len = model.json_length;
+        let button = ButtonListener::start(host_ip, ep.ip, id.host_port).await;
+        let host_port = button.as_ref().map_or(id.host_port, |b| b.port);
+
+        let mut a = ScanChannel::connect(&ep, mac, host_ip).await?;
+        let device = init_channel(&mut a, model).await?;
+        ctl(&ep, mac, CMD_NAME, &[], zero).await?;
+        ctl(
+            &ep,
+            mac,
+            CMD_JSON,
+            &json_call_with(SUB_USERS, None, len),
+            zero,
+        )
+        .await?;
+        let json = announce_json(&id.user_id, host_ip, host_port);
+        let announce = json_call_with(SUB_ANNOUNCE, Some(&json), len);
+        ctl(&ep, mac, CMD_JSON, &announce, zero).await?;
+        let reply = ctl(
+            &ep,
+            mac,
+            CMD_REGISTER,
+            &registration(&id, host_ip, host_port),
+            zero,
+        )
+        .await?;
+        check_registration(reply)?;
+        drop(a);
+        tokio::time::sleep(IX1500_CHANNEL_GAP).await;
+        let mut ch = ScanChannel::connect(&ep, mac, host_ip).await?;
+        ch.cmd(&cdb::status(0x30), 0x30, &[], CMD_T).await?;
+
+        let sock = UdpSocket::bind((host_ip, 0))
+            .await
+            .map_err(Error::Unreachable)?;
+        let port = sock.local_addr().map_err(Error::Unreachable)?.port();
+        let pkt = probe_with(host_ip, mac, 1, port, model.heartbeat_flag);
+        let heartbeat = heartbeat(sock, pkt, (ep.ip, ep.discovery_port));
+        tokio::time::sleep(IX1500_SETTLE).await;
+
+        let model = model_of(device.as_ref(), model);
+        Ok(Session {
+            ep,
+            id,
+            host_ip,
+            ch: Some(ch),
+            job_open: false,
+            device,
+            model,
+            button,
+            _heartbeat: heartbeat,
+        })
+    }
+
+    /// What differs on the wire for this scanner (iX1600, iX1500).
+    pub fn model(&self) -> &'static Model {
+        self.model
+    }
+
+    /// Whether the scanner sent a Scan button notice by UDP since the last call (models with
+    /// [`ButtonSignal::Udp`]; always `false` for the others, whose button is in the
+    /// [`status`](Self::status)). A scan answers every press made before it.
+    pub fn take_button_press(&self) -> bool {
+        self.button.as_ref().is_some_and(ButtonListener::take)
+    }
+
+    /// Whether Scan button notices by UDP are listened for (the port was free).
+    pub fn listens_for_button(&self) -> bool {
+        self.button.is_some()
     }
 
     /// Ends the session: releases an open scan job with `D6` (on a fresh channel if the
@@ -271,6 +514,12 @@ impl Session {
     /// dropped scan is released first. A reply too short for the three counters is an
     /// [`Error::Protocol`].
     pub async fn read_counters(&mut self) -> Result<Counters, Error> {
+        if !self.model.counters {
+            return Err(Error::Protocol(format!(
+                "page counters: not known how to read them on the {}",
+                self.model.name
+            )));
+        }
         self.ensure_channel().await?;
         if self.job_open {
             self.close_job().await?;
@@ -322,17 +571,29 @@ impl Session {
         if self.job_open {
             self.close_job().await?; // an earlier scan future was dropped
         }
-        if trigger == Trigger::Pc {
-            let body = json_call(
+        let zero = [0u8; 4];
+        let len = self.model.json_length;
+        if self.model.select_every_scan {
+            // iX1500: 0x0100 right before 0x0610, for button scans too (scansnack device.py
+            // Device._scan; without 0x0610 D5 fails with 3/80/33)
+            let users = json_call_with(SUB_USERS, None, len);
+            ctl(&self.ep, self.id.host_mac, CMD_JSON, &users, zero).await?;
+        }
+        if trigger == Trigger::Pc || self.model.select_every_scan {
+            let body = json_call_with(
                 SUB_SELECT_PROFILE,
                 Some(&select_profile_json(&self.id.prof_id)),
+                len,
             );
-            let zero = [0u8; 4];
             ctl(&self.ep, self.id.host_mac, CMD_JSON, &body, zero).await?;
         }
+        // this scan answers the presses made before it
+        self.take_button_press();
         self.job_open = true;
         let result = self.run_job(settings, &mut on_page).await;
         let _ = self.close_job().await;
+        // and those made while it ran (the scanner sends the same press as status and notice)
+        self.take_button_press();
         // A failed scan reports its own error. After a good scan the pages are kept even if
         // D6 failed: `job_open` stays set and the next scan retries the release.
         result
@@ -342,8 +603,16 @@ impl Session {
         // Close the old socket first: the scanner may refuse a second scan connection.
         self.ch = None;
         let mut ch = ScanChannel::connect(&self.ep, self.id.host_mac, self.host_ip).await?;
-        if let Some(device) = init_channel(&mut ch).await? {
-            self.device = Some(device);
+        match self.model.connect {
+            Connect::Ix1600 => {
+                if let Some(device) = init_channel(&mut ch, self.model).await? {
+                    self.device = Some(device);
+                }
+            }
+            // like channel B when the session opened: status only (scansnack device.py)
+            Connect::Ix1500 => {
+                ch.cmd(&cdb::status(0x30), 0x30, &[], CMD_T).await?;
+            }
         }
         self.ch = Some(ch);
         Ok(())
@@ -394,14 +663,27 @@ impl Session {
         settings: ScanSettings,
         on_page: &mut (dyn FnMut(Page) + Send),
     ) -> Result<(), Error> {
+        let model = self.model;
         self.checked(&cdb::open_session(true), 8, &[0; 8]).await?;
-        self.checked(&cdb::f1(), 0, &[]).await?;
+        if model.has_f1 {
+            self.checked(&cdb::f1(), 0, &[]).await?;
+        }
         self.checked(&cdb::start(), 0, &[]).await?;
-        self.checked(&cdb::set_window(), 0, &settings.window_block())
+        self.checked(&cdb::set_window(), 0, &settings.window_block_for(model))
             .await?;
-        self.checked(&cdb::set_mode(), 0, &settings.mode_block())
+        self.checked(&cdb::set_mode(), 0, &settings.mode_block_for(model))
             .await?;
-        self.checked(&cdb::open_session(false), 8, &[0; 8]).await?;
+        if model.second_open {
+            self.checked(&cdb::open_session(false), 8, &[0; 8]).await?;
+        }
+        if model.sense_after_mode {
+            // iX1500: one REQUEST SENSE before the first feed, as ScanSnap Home (scansnack
+            // scanner.py Scanner.scan); its answer is not needed
+            self.ch()?
+                .cmd(&cdb::request_sense(), 18, &[], CMD_T)
+                .await?;
+        }
+        let read_len = settings.read_len_for(model);
 
         let mut sheet = 0u32;
         loop {
@@ -420,7 +702,7 @@ impl Session {
                 };
             }
             sheet += 1;
-            for page in self.read_sheet(sheet).await? {
+            for page in self.read_sheet(sheet, read_len).await? {
                 if settings.duplex || page.side == Side::Front {
                     on_page(page);
                 }
@@ -429,21 +711,24 @@ impl Session {
     }
 
     /// Reads both sides of one sheet, chunk by chunk and alternating (front 0, back 0, front 1,
-    /// …) as scansnack does on the iX1500; a side's image info is fetched as soon as it is done.
-    async fn read_sheet(&mut self, sheet: u32) -> Result<Vec<Page>, Error> {
+    /// …) as scansnack does on the iX1500, `read_len` bytes at most per chunk. The image info
+    /// (the real size) is read for each side as soon as it is done (iX1600), or once per sheet
+    /// for the side that ended last and taken for both (iX1500, scansnack `scanner.py`).
+    async fn read_sheet(&mut self, sheet: u32, read_len: u32) -> Result<Vec<Page>, Error> {
         let sides = [Side::Front, Side::Back];
+        let per_side = self.model.info_per_side;
         let mut jpeg: [Vec<u8>; 2] = [Vec::new(), Vec::new()];
         let mut chunk = [0u8; 2];
+        let mut done = [false; 2];
         let mut info: [Option<(u32, u32)>; 2] = [None, None];
-        while info.iter().any(Option::is_none) {
+        let mut last = 0;
+        while done.iter().any(|d| !d) {
             for i in 0..2 {
-                if info[i].is_some() {
+                if done[i] {
                     continue;
                 }
-                let r = self
-                    .ch()?
-                    .cmd(&cdb::read(sides[i], chunk[i]), CHUNK, &[], FEED_T)
-                    .await?;
+                let read = cdb::read_len(sides[i], chunk[i], read_len);
+                let r = self.ch()?.cmd(&read, read_len, &[], FEED_T).await?;
                 let want = [u8::from(i == 1), chunk[i]];
                 if r.data.get(..2) != Some(&want[..]) {
                     return Err(Error::Protocol(format!(
@@ -462,33 +747,18 @@ impl Session {
                 if !sense.eom {
                     return Err(Error::Scanner(sense));
                 }
-                let r = self
-                    .ch()?
-                    .cmd(&cdb::image_info(sides[i]), 0x20, &[], CMD_T)
-                    .await?;
-                if r.status != 0 {
-                    return Err(Error::Scanner(self.sense().await?));
+                done[i] = true;
+                last = i;
+                if per_side {
+                    let size = self.image_size(&cdb::image_info(sides[i])).await?;
+                    info[i] = Some(page_size(&mut jpeg[i], size)?);
                 }
-                let d = r.data;
-                let be = |o: usize| {
-                    d.get(o..o + 4)
-                        .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
-                };
-                match (be(8), be(12)) {
-                    (Some(w), Some(h)) if w > 0 && h > 0 => {
-                        info[i] = Some((w, h));
-                        // At 600 dpi the JPEG header claims the maximum page height; use the
-                        // real one.
-                        onyxscan_proto::image::fix_jpeg_height(&mut jpeg[i], h);
-                    }
-                    // status 0 but no usable size: take it from the JPEG itself
-                    _ => {
-                        let size = onyxscan_proto::image::jpeg_size(&jpeg[i]).ok_or_else(|| {
-                            Error::Protocol("image size missing in image info and JPEG".into())
-                        })?;
-                        info[i] = Some(size);
-                    }
-                }
+            }
+        }
+        if !per_side {
+            let size = self.image_size(&cdb::image_info_of(sides[last])).await?;
+            for i in 0..2 {
+                info[i] = Some(page_size(&mut jpeg[i], size)?);
             }
         }
         Ok(sides
@@ -506,6 +776,38 @@ impl Session {
                 }
             })
             .collect())
+    }
+
+    /// Reads an image info block: width and height when both are usable, `None` when the
+    /// scanner answered without them; a refusal is an error.
+    async fn image_size(&mut self, info: &[u8]) -> Result<Option<(u32, u32)>, Error> {
+        let r = self.ch()?.cmd(info, 0x20, &[], CMD_T).await?;
+        if r.status != 0 {
+            return Err(Error::Scanner(self.sense().await?));
+        }
+        let d = r.data;
+        let be = |o: usize| {
+            d.get(o..o + 4)
+                .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+        };
+        Ok(match (be(8), be(12)) {
+            (Some(w), Some(h)) if w > 0 && h > 0 => Some((w, h)),
+            _ => None,
+        })
+    }
+}
+
+/// A page's size from its image info, fixing the JPEG header's height to it (at 600 dpi the
+/// iX1600 claims the maximum page height there); without usable info, the JPEG's own size.
+fn page_size(jpeg: &mut [u8], info: Option<(u32, u32)>) -> Result<(u32, u32), Error> {
+    match info {
+        Some((w, h)) => {
+            onyxscan_proto::image::fix_jpeg_height(jpeg, h);
+            Ok((w, h))
+        }
+        // status 0 but no usable size: take it from the JPEG itself
+        None => onyxscan_proto::image::jpeg_size(jpeg)
+            .ok_or_else(|| Error::Protocol("image size missing in image info and JPEG".into())),
     }
 }
 

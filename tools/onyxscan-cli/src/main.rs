@@ -817,10 +817,10 @@ async fn run_find_all(cli: &Cli) -> Result<(), Failure> {
         if let Some(p) = r.password {
             println!("  password set: {}", if p { "yes" } else { "no" });
         }
-        let support = if r.supported() {
-            "supported"
-        } else {
-            "not supported yet"
+        let support = match r.known_model() {
+            Some(m) if m.tested => "supported",
+            Some(_) => "supported, not tested on a real device yet (please report how it works)",
+            None => "not supported yet",
         };
         println!("  Onyxscan: {support}");
         println!(
@@ -834,7 +834,7 @@ async fn run_find_all(cli: &Cli) -> Result<(), Failure> {
     }
     println!();
     println!(
-        "Another model than the iX1600? Please report it with the form \"Support my scanner\": {REPORT_URL}"
+        "Another model than the iX1600 or the iX1500? Please report it with the form \"Support my scanner\": {REPORT_URL}"
     );
     println!(
         "Paste everything from \"Probes sent\" on; you may leave out the address at the start of each reply."

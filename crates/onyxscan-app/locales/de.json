@@ -10,6 +10,7 @@
   "common.searching": "Sucht …",
 
   "status.connected": "Verbunden",
+  "status.connected_model": "Verbunden mit {model}",
   "status.ready": "bereit",
   "status.scanning": "scannt",
   "status.preparing": "bereitet Seiten auf ({done} von {total})",
@@ -404,6 +405,7 @@
   "settings.device.wifi_off": "WLAN, gerade nicht verbunden",
   "settings.device.pages": "Seiten insgesamt gescannt",
   "settings.device.unknown": "noch nicht bekannt",
+  "settings.device.untested": "Neu unterstützt und noch nicht an einem echten Gerät getestet. Eine Rückmeldung, ob es klappt, hilft sehr.",
   "settings.device.roller": "Rollensatz: {n} von {max} Blatt (Wechsel bei {max})",
   "settings.device.roller_hint": "Gezählt, seit der Scanner neu ist. Das Zurücksetzen nach einem Wechsel kommt in einer späteren Version.",
   "roller.soon": "Der Rollensatz ist bald fällig: {n} von {max} Blatt gescannt.",

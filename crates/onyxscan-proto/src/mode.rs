@@ -1,5 +1,7 @@
 //! Scan modes: the E9 window block and the D4 mode block.
 
+use crate::model::{Blocks, Model};
+
 /// A supported scan mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScanMode {
@@ -86,6 +88,70 @@ impl ScanSettings {
     }
 }
 
+/// scansnack's iX1500 D4 template (`scanner.py` `_MODE_TEMPLATE`, gray 150 dpi as captured in
+/// `tests/fixtures/captures/02_grayscale_simplex_normalquality.json`), zero-padded to 80 bytes.
+const IX1500_MODE: [u8; 51] = [
+    0x00, 0x03, 0x01, 0x01, 0xd0, 0x00, 0xc1, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x30,
+    0x00, 0x10, 0x00, 0x96, 0x00, 0x96, 0x05, 0x81, 0x05, 0x00, 0x00, 0x00, 0x28, 0xd0, 0x00, 0x00,
+    0x44, 0xdc, 0x04,
+];
+
+/// READ length of the iX1600 (every chunk).
+pub const READ_LEN: u32 = 0x30_0000;
+
+impl ScanSettings {
+    /// The 32-byte `E9` block for `model`. The iX1600's is [`window_block`](Self::window_block)
+    /// unchanged; the iX1500's has its own scan height (scansnack `scanner.py` `window_block`:
+    /// dpi x/y, width, height in 1/1200 inch, `05`).
+    pub fn window_block_for(&self, model: &Model) -> [u8; 32] {
+        match model.blocks {
+            Blocks::Ix1600 => self.window_block(),
+            Blocks::Ix1500 => {
+                let mut b = [0u8; 32];
+                let d = self.dpi.to_be_bytes();
+                b[0..4].copy_from_slice(&[d[0], d[1], d[0], d[1]]);
+                b[4..8].copy_from_slice(&model.scan_width.to_be_bytes());
+                b[8..12].copy_from_slice(&model.scan_height.to_be_bytes());
+                b[12] = 0x05;
+                b
+            }
+        }
+    }
+
+    /// The 80-byte `D4` block for `model`. The iX1600's is [`mode_block`](Self::mode_block)
+    /// unchanged (colour always). The iX1500 is sent its colour or gray mode as scansnack does
+    /// (`scanner.py` `mode_block`: byte 13 `80` for colour, bytes 34..38 the dpi, byte 40 `0a`
+    /// for colour, `05` for gray); gray/150 and colour/600 match ScanSnap Home's captures, the
+    /// rest is derived there. A gray page still arrives as a colour JPEG (protocol-ix1500.md,
+    /// open question 11), so gray is made on the host either way.
+    pub fn mode_block_for(&self, model: &Model) -> [u8; 80] {
+        match model.blocks {
+            Blocks::Ix1600 => self.mode_block(),
+            Blocks::Ix1500 => {
+                let mut b = [0u8; 80];
+                b[..IX1500_MODE.len()].copy_from_slice(&IX1500_MODE);
+                b[13] = if self.color { 0x80 } else { 0x00 };
+                let d = self.dpi.to_be_bytes();
+                b[34..38].copy_from_slice(&[d[0], d[1], d[0], d[1]]);
+                b[40] = if self.color { 0x0a } else { 0x05 };
+                b
+            }
+        }
+    }
+
+    /// Allocation length of each image `READ` for `model`. iX1600: [`READ_LEN`]. iX1500: as
+    /// scansnack's `scanner.py` `read_len` (0x300000 for gray/150 and 0x20000 for colour/600
+    /// from the captures, 0x20000 for everything else, accepted live for colour/300).
+    pub fn read_len_for(&self, model: &Model) -> u32 {
+        match model.blocks {
+            Blocks::Ix1600 => READ_LEN,
+            Blocks::Ix1500 if !self.color && self.dpi == 150 => 0x30_0000,
+            Blocks::Ix1500 => 0x2_0000,
+        }
+    }
+}
+
 impl From<ScanMode> for ScanSettings {
     fn from(m: ScanMode) -> Self {
         m.settings()
@@ -110,6 +176,59 @@ mod tests {
             .step_by(2)
             .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn ix1600_blocks_for_the_model_are_the_old_ones() {
+        use crate::model::IX1600;
+        for color in [true, false] {
+            for dpi in [150, 200, 300, 600] {
+                let s = ScanSettings {
+                    color,
+                    dpi,
+                    duplex: true,
+                };
+                assert_eq!(s.window_block_for(&IX1600), s.window_block());
+                assert_eq!(s.mode_block_for(&IX1600), s.mode_block());
+                assert_eq!(s.read_len_for(&IX1600), 0x30_0000);
+            }
+        }
+    }
+
+    #[test]
+    fn ix1500_blocks_match_scansnacks_captures() {
+        use crate::model::IX1500;
+        // scansnack tests/fixtures/captures/04_color_simplex_bestquality.json
+        let color600 = ScanSettings {
+            color: true,
+            dpi: 600,
+            duplex: false,
+        };
+        let mut e9 = unhex("02580258000028d0000044dc05");
+        e9.resize(32, 0);
+        assert_eq!(color600.window_block_for(&IX1500).to_vec(), e9);
+        let mut d4 = unhex(
+            "00030101d000c18080808080808000000000000000000000000000000000003000100258025805810a00000028d0000044dc04",
+        );
+        d4.resize(80, 0);
+        assert_eq!(color600.mode_block_for(&IX1500).to_vec(), d4);
+        assert_eq!(color600.read_len_for(&IX1500), 0x2_0000);
+        // scansnack tests/fixtures/captures/02_grayscale_simplex_normalquality.json
+        let gray150 = ScanSettings {
+            color: false,
+            dpi: 150,
+            duplex: false,
+        };
+        let mut e9 = unhex("00960096000028d0000044dc05");
+        e9.resize(32, 0);
+        assert_eq!(gray150.window_block_for(&IX1500).to_vec(), e9);
+        let mut d4 = unhex(
+            "00030101d000c18080808080800000000000000000000000000000000000003000100096009605810500000028d0000044dc04",
+        );
+        d4.resize(80, 0);
+        assert_eq!(gray150.mode_block_for(&IX1500).to_vec(), d4);
+        assert_eq!(gray150.read_len_for(&IX1500), 0x30_0000);
+        assert_eq!(ScanSettings::DEFAULT.read_len_for(&IX1500), 0x2_0000);
     }
 
     #[test]

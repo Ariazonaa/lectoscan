@@ -7,9 +7,10 @@
   },
   {
     "model": "iX1500",
-    "status": "planned",
+    "status": "supported",
+    "tested": false,
     "dialect": "ssNR",
-    "note": "Same protocol family as the iX1600 with a few known differences. An owner with a short capture or a test device would make it happen."
+    "note": "Supported, untested on a real device: built from the bytes documented by scansnack and tried against the built-in test scanner. Reports welcome, whether it works or not."
   },
   {
     "model": "iX2500",

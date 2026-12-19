@@ -87,6 +87,13 @@ fn site_models(json: &str) -> BTreeMap<String, String> {
         let status = field("status");
         field("dialect");
         field("note");
+        // optional: a supported model nobody tried on a real device yet says so
+        if let Some(t) = entry.get("tested") {
+            assert!(
+                t.is_boolean() && status == "supported",
+                "{model}: \"tested\" is a yes or no, for supported models only"
+            );
+        }
         assert!(
             STATUSES.contains(&status.as_str()),
             "{model}: status \"{status}\" is not one of {STATUSES:?}"

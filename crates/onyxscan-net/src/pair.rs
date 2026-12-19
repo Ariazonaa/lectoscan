@@ -2,16 +2,23 @@
 //! profile) to the scanner's list, as ScanSnap Home does it; writes several Onyxscan profiles for
 //! the panel the same way; reads the profile selected on the panel.
 //!
-//! Sequence: 0x13 → 0x0100 (backup) → 0x12 → 0x11 flag 5 → 0x0100 → 0x0110 → 0x0100, then always
-//! 0x12 → 0x11 flag 0. Without that finish the panel stays on "Wird verarbeitet".
+//! Sequence (iX1600): 0x13 → 0x0100 (backup) → 0x12 → 0x11 flag 5 → 0x0100 → 0x0110 → 0x0100, then
+//! always 0x12 → 0x11 flag 0. Without that finish the panel stays on "Wird verarbeitet".
+//!
+//! iX1500 (scansnack `docs/protocol-ix1500.md`, "Pairing" and "Creating our own user and profile";
+//! `control.py` `handshake`, `claim`, `finish_pairing`): 0x13 → 0x0100 (backup) → 0x30 → 0x12 →
+//! 0x11 flag 5 → 0x0210 → 0x0100 → 0x0110 → 0x0210, then always 0x30 → 0x12 → 0x11 flag 0; JSON
+//! calls with the exact JSON length. The model is told by the device name in the 0x13 reply.
 
 use std::net::Ipv4Addr;
 
+use onyxscan_proto::Model;
 use onyxscan_proto::control::{
-    CMD_HELLO, CMD_JSON, CMD_NAME, CMD_REGISTER, Registration, SUB_PROFILES, SUB_SET_USERS,
-    SUB_USERS, json_call, json_reply, pairing_body, registration_body, registration_ok,
-    reply_error,
+    CMD_HELLO, CMD_JSON, CMD_NAME, CMD_REGISTER, CMD_STATE, Registration, SUB_ANNOUNCE,
+    SUB_PROFILES, SUB_SET_USERS, SUB_USERS, announce_json, device_name, json_call_with, json_reply,
+    pairing_body, registration_body, registration_ok, reply_error,
 };
+use onyxscan_proto::model::{IX1600, JsonLength, Pairing};
 use onyxscan_proto::users::{
     ListError, OwnUser, PanelProfile, SelectedProfile, build_list, build_panel_list,
     parse_selected_profile, selected_host,
@@ -51,10 +58,27 @@ fn registration(id: &Identity, host_ip: Ipv4Addr) -> Registration {
     }
 }
 
-async fn read_list(ep: &Endpoint, mac: [u8; 6]) -> Result<(String, Value), Error> {
-    let reply = ctl(ep, mac, CMD_JSON, &json_call(SUB_USERS, None), [0; 4])
-        .await?
-        .ok_or(Error::Timeout(Step::UserListReply))?;
+/// The device name call (0x13) every pairing call starts with; its reply tells the model (an
+/// iX1600 when it names none Onyxscan knows).
+async fn named_model(ep: &Endpoint, mac: [u8; 6]) -> Result<&'static Model, Error> {
+    let reply = ctl(ep, mac, CMD_NAME, &[], [0; 4]).await?;
+    Ok(reply
+        .as_deref()
+        .and_then(device_name)
+        .and_then(|n| Model::by_name(&n))
+        .unwrap_or(&IX1600))
+}
+
+async fn read_list(ep: &Endpoint, mac: [u8; 6], len: JsonLength) -> Result<(String, Value), Error> {
+    let reply = ctl(
+        ep,
+        mac,
+        CMD_JSON,
+        &json_call_with(SUB_USERS, None, len),
+        [0; 4],
+    )
+    .await?
+    .ok_or(Error::Timeout(Step::UserListReply))?;
     if let Some(code) = reply_error(&reply) {
         return Err(Error::Rejected(format!(
             "reading the user list (code {code:08x})"
@@ -69,27 +93,31 @@ async fn read_list(ep: &Endpoint, mac: [u8; 6]) -> Result<(String, Value), Error
 /// Reads the scanner's user list (users and the selected user's profiles) as JSON text.
 /// Read only: no registration, nothing is written.
 pub async fn read_users(ep: Endpoint, id: &Identity) -> Result<String, Error> {
-    ctl(&ep, id.host_mac, CMD_NAME, &[], [0; 4]).await?;
-    Ok(read_list(&ep, id.host_mac).await?.0)
+    let model = named_model(&ep, id.host_mac).await?;
+    Ok(read_list(&ep, id.host_mac, model.json_length).await?.0)
 }
 
-/// Ends the pairing state: 0x12, then 0x11 with flag 0. Errors are ignored; this is best effort.
-async fn finish(ep: Endpoint, id: Identity, host_ip: Ipv4Addr) {
+/// Ends the pairing state: (iX1500: 0x30,) 0x12, then 0x11 with flag 0. Errors are ignored; this
+/// is best effort.
+async fn finish(ep: Endpoint, id: Identity, host_ip: Ipv4Addr, model: &'static Model) {
     let mac = id.host_mac;
+    if model.pairing == Pairing::Ix1500 {
+        let _ = ctl(&ep, mac, CMD_STATE, &[], [0; 4]).await;
+    }
     let _ = ctl_within(&ep, mac, CMD_HELLO, &[], HELLO_EXTRA, QUICK_T).await;
     let body = registration_body(&registration(&id, host_ip));
     let _ = ctl(&ep, mac, CMD_REGISTER, &body, [0; 4]).await;
 }
 
 /// Runs `finish` when dropped unless disarmed, so a cancelled pairing still leaves the state.
-struct FinishGuard(Option<(Endpoint, Identity, Ipv4Addr)>);
+struct FinishGuard(Option<(Endpoint, Identity, Ipv4Addr, &'static Model)>);
 
 impl FinishGuard {
     /// Runs the finish and disarms only after it has completed; if this future is dropped while
     /// finishing, `Drop` starts the finish again.
     async fn finish_now(mut self) {
-        if let Some((ep, id, ip)) = self.0.clone() {
-            finish(ep, id, ip).await;
+        if let Some((ep, id, ip, model)) = self.0.clone() {
+            finish(ep, id, ip, model).await;
             self.0 = None;
         }
     }
@@ -97,10 +125,10 @@ impl FinishGuard {
 
 impl Drop for FinishGuard {
     fn drop(&mut self) {
-        if let Some((ep, id, ip)) = self.0.take()
+        if let Some((ep, id, ip, model)) = self.0.take()
             && let Ok(rt) = tokio::runtime::Handle::try_current()
         {
-            rt.spawn(finish(ep, id, ip));
+            rt.spawn(finish(ep, id, ip, model));
         }
     }
 }
@@ -166,14 +194,19 @@ pub async fn write_profiles(
 }
 
 /// The profile selected on the panel (0x0200), as ScanSnap Home reads it right after the panel's
-/// Scan button was pressed. `None` when the scanner names no profile. Read only.
+/// Scan button was pressed. `None` when the scanner names no profile, and for models where the
+/// call was never seen (iX1500: it is not sent there). Read only.
 pub async fn selected_profile(
     ep: Endpoint,
     id: &Identity,
 ) -> Result<Option<SelectedProfile>, Error> {
     let mac = id.host_mac;
-    ctl(&ep, mac, CMD_NAME, &[], [0; 4]).await?;
-    let reply = ctl(&ep, mac, CMD_JSON, &json_call(SUB_PROFILES, None), [0; 4])
+    let model = named_model(&ep, mac).await?;
+    if !model.panel_choice {
+        return Ok(None);
+    }
+    let call = json_call_with(SUB_PROFILES, None, model.json_length);
+    let reply = ctl(&ep, mac, CMD_JSON, &call, [0; 4])
         .await?
         .ok_or(Error::Timeout(Step::ProfileReply))?;
     if let Some(code) = reply_error(&reply) {
@@ -197,8 +230,9 @@ async fn write_list(
 ) -> Result<PairReport, Error> {
     let host_ip = local_ip(&ep)?;
     let mac = id.host_mac;
-    ctl(&ep, mac, CMD_NAME, &[], [0; 4]).await?;
-    let (backup_json, backup) = read_list(&ep, mac).await?;
+    let model = named_model(&ep, mac).await?;
+    let len = model.json_length;
+    let (backup_json, backup) = read_list(&ep, mac, len).await?;
     // Dry run on the current list: refuses a foreign identity (e.g. the borrowed ScanSnap Home one)
     // or a list without selection before the scanner enters the pairing state.
     let host_hex = id.host_id_hex();
@@ -211,14 +245,17 @@ async fn write_list(
     build(&backup, &me)?;
     on_backup(&backup_json)?;
 
+    if model.pairing == Pairing::Ix1500 {
+        let _ = ctl(&ep, mac, CMD_STATE, &[], [0; 4]).await;
+    }
     let _ = ctl_within(&ep, mac, CMD_HELLO, &[], HELLO_EXTRA, QUICK_T).await;
-    let guard = FinishGuard(Some((ep, id.clone(), host_ip)));
-    let result = pair_inner(&ep, id, host_ip, build).await;
+    let guard = FinishGuard(Some((ep, id.clone(), host_ip, model)));
+    let result = pair_inner(&ep, id, host_ip, model, build).await;
     guard.finish_now().await;
     let (profile_written, written) = result?;
 
     // The list is written; if reading it back fails now, report the counts of what was written.
-    let (after, read_back) = match read_list(&ep, mac).await {
+    let (after, read_back) = match read_list(&ep, mac, len).await {
         Ok((_, after)) => (after, true),
         Err(_) => (serde_json::from_str(&written).unwrap_or_default(), false),
     };
@@ -238,9 +275,19 @@ async fn pair_inner(
     ep: &Endpoint,
     id: &Identity,
     host_ip: Ipv4Addr,
+    model: &'static Model,
     build: Build<'_>,
 ) -> Result<(bool, String), Error> {
     let mac = id.host_mac;
+    let len = model.json_length;
+    // iX1500: 0x0210 after 0x11 flag 5 and after 0x0110 (scansnack control.py handshake, claim)
+    let announce = || {
+        json_call_with(
+            SUB_ANNOUNCE,
+            Some(&announce_json(&id.user_id, host_ip, id.host_port)),
+            len,
+        )
+    };
     let reply = ctl(
         ep,
         mac,
@@ -256,7 +303,10 @@ async fn pair_inner(
             reply_error(&reply).unwrap_or(0)
         )));
     }
-    let (_, current) = read_list(ep, mac).await?;
+    if model.pairing == Pairing::Ix1500 {
+        ctl(ep, mac, CMD_JSON, &announce(), [0; 4]).await?;
+    }
+    let (_, current) = read_list(ep, mac, len).await?;
     let host_hex = id.host_id_hex();
     let me = OwnUser {
         host_id_hex: &host_hex,
@@ -270,7 +320,7 @@ async fn pair_inner(
         ep,
         mac,
         CMD_JSON,
-        &json_call(SUB_SET_USERS, Some(&json)),
+        &json_call_with(SUB_SET_USERS, Some(&json), len),
         [0; 4],
         CMD_T,
     )
@@ -279,6 +329,10 @@ async fn pair_inner(
     if let Some(code) = reply_error(&reply) {
         return Err(Error::ListRejected(code));
     }
-    let _ = read_list(ep, mac).await; // as ScanSnap Home; the result is not needed
+    match model.pairing {
+        // as ScanSnap Home; the result is not needed
+        Pairing::Ix1600 => drop(read_list(ep, mac, len).await),
+        Pairing::Ix1500 => drop(ctl(ep, mac, CMD_JSON, &announce(), [0; 4]).await),
+    }
     Ok((profile_written, json))
 }
