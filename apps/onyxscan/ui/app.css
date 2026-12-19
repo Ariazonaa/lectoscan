@@ -276,6 +276,13 @@ select.input option { background: #000; color: var(--text); }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; white-space: pre-line; }
 
+/* after saving: hand the document on (after.js) */
+.afterrow { display: flex; flex-wrap: wrap; gap: 4px 18px; justify-content: center; }
+.afterrow .link { min-height: 36px; text-decoration: underline; text-underline-offset: 3px; }
+.afterask { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; margin-top: 8px; }
+.afterask .white, .afterask .outline { min-height: 40px; }
+.after > .err { margin-top: 6px; font-size: 13px; text-align: center; }
+
 /* recently saved documents */
 .recentempty { margin-top: 12vh; }
 .rlist { display: flex; flex-direction: column; gap: 8px; max-width: 1040px; }
@@ -293,3 +300,7 @@ select.input option { background: #000; color: var(--text); }
 .rrow .redit .white { min-height: 44px; }
 .rrow .redit .outline { min-height: 44px; }
 .rrow > .err, .rrow > .hint { flex-basis: 100%; font-size: 13px; }
+.rrow .after { flex-basis: 100%; }
+.rrow .afterrow { justify-content: flex-start; gap: 4px; margin-left: -14px; }
+.rrow .afterask { justify-content: flex-start; }
+.rrow .after > .err { text-align: left; }

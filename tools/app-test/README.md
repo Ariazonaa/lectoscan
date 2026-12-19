@@ -64,6 +64,12 @@ Driving the window:
 - `{"cdp":"Emulation.setDeviceMetricsOverride","params":{...}}` sends any DevTools command, e.g. a
   fixed 1280 x 840 viewport at scale 1, so screenshots do not depend on the display scaling.
 
+Without the app: `mock/after-save.mjs` loads the windows' pages in headless Chromium with a
+made-up app interface (`mock/settings.json`, synthetic) and checks the buttons after saving
+(show in folder, open with, e-mail, print with its question), the profile editor's choice and
+the notification switch; nothing is opened, mailed or printed. It runs in the Playwright
+container (see the comment at its top), so no window opens on the PC.
+
 README screenshots (`docs/screenshots`), all from `screenshots/`:
 
 1. Pages: `cargo run -p onyxscan-cli --example test-pages -- scans <pages>` writes eight made-up

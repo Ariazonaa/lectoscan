@@ -313,6 +313,9 @@ async fn a_pdf_goes_to_paperless_with_title_token_and_the_known_names() {
             extract_notes: Vec::new(),
             copies: Vec::new(),
             target_errors: Vec::new(),
+            files: Vec::new(),
+            pages: order.len(),
+            profile: r.core.settings().profile,
         }
     );
     assert!(

@@ -31,6 +31,8 @@ fn main() {
                 quality: Default::default(),
                 mode: Mode::Color,
                 clean,
+                holes: false,
+                sharpen: false,
             },
         );
         let ms = t.elapsed().as_millis();
@@ -58,6 +60,8 @@ fn main() {
                 quality: Default::default(),
                 mode: Mode::Gray,
                 clean,
+                holes: false,
+                sharpen: false,
             },
         )
         .expect("grey");

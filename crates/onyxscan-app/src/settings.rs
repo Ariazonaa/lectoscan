@@ -111,6 +111,10 @@ pub struct Settings {
     /// Scanning as soon as paper is in the feeder (see [`Profile::scan_on_paper`]): seconds the
     /// paper must rest there first, so the stack can be squared.
     pub paper_settle_secs: u32,
+    /// Show a notification after saving (Windows toast, Linux desktop notification) while no
+    /// Onyxscan window is in view: "Saved: <name> in <folder>", a click opens it. Never with
+    /// the document's text.
+    pub notify_saved: bool,
 }
 
 /// The port the local API listens on unless another is set.
@@ -180,6 +184,7 @@ impl Default for Settings {
             automation: Automation::default(),
             continue_timeout_secs: crate::feeder::DEFAULT_CONTINUE_SECS,
             paper_settle_secs: crate::feeder::DEFAULT_SETTLE_SECS,
+            notify_saved: true,
         }
     }
 }

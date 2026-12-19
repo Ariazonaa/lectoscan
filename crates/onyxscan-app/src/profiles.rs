@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use onyxscan_doc::kind::Kind;
 use serde::{Deserialize, Serialize};
 
+use crate::after_save::AfterSave;
 use crate::settings::Settings;
 
 /// Colour of the saved pages. The scanner always sends colour; grey and black and white are
@@ -288,6 +289,12 @@ pub struct Profile {
     /// `None` until chosen in the profile editor: then on for documents, off for JPEG and the
     /// photo icon (see [`Profile::cleans_background`]).
     pub clean_background: Option<bool>,
+    /// Fill punch holes near the paper's edges with the paper around them (see
+    /// `onyxscan_doc::holes`). `None` until chosen in the profile editor: then on for documents,
+    /// off for JPEG and the photo icon (see [`Profile::removes_holes`]).
+    pub remove_holes: Option<bool>,
+    /// Sharper, a little darker print (see `onyxscan_doc::tone::sharpen_text`); off unless chosen.
+    pub sharpen_text: bool,
     /// The profile's ID on the scanner's touch panel (32 hex digits), given once and kept when
     /// the profile is renamed or moved (see [`crate::panel::assign_ids`]); empty until then.
     pub panel_id: String,
@@ -351,6 +358,11 @@ pub struct Profile {
     /// Scan as soon as paper is put into the feeder while this profile is chosen on the panel
     /// (or active in the app), after a short wait (see [`crate::feeder::PaperWatch`]).
     pub scan_on_paper: bool,
+    /// What happens with each document once it is saved (see [`crate::after_save`]).
+    pub after_save: AfterSave,
+    /// The program [`AfterSave::OpenWith`] opens the documents with: a full path to an
+    /// executable file; empty: none chosen yet.
+    pub open_with: PathBuf,
 }
 
 /// The panel icon of a profile that has none chosen: the document icon.
@@ -396,6 +408,8 @@ impl Default for Profile {
             auto_rotate: s.auto_rotate,
             crop: s.crop,
             clean_background: None,
+            remove_holes: None,
+            sharpen_text: false,
             panel_id: String::new(),
             panel_icon: DEFAULT_PANEL_ICON,
             destination: Destination::Folder,
@@ -417,6 +431,8 @@ impl Default for Profile {
             high_compression: false,
             continue_scanning: false,
             scan_on_paper: false,
+            after_save: AfterSave::Nothing,
+            open_with: PathBuf::new(),
         }
     }
 }
@@ -478,6 +494,12 @@ impl Profile {
     /// and off for photos (see [`Profile::is_document`]), which should keep their paper tone.
     pub fn cleans_background(&self) -> bool {
         self.clean_background.unwrap_or(self.is_document())
+    }
+
+    /// Whether punch holes are filled (see `remove_holes`): as chosen, else on for documents
+    /// and off for photos (see [`Profile::is_document`]).
+    pub fn removes_holes(&self) -> bool {
+        self.remove_holes.unwrap_or(self.is_document())
     }
 
     /// How the profile splits its scans: as chosen for PDFs, never for JPEG files (one per page
@@ -832,6 +854,36 @@ mod tests {
         assert!(p.cleans_background());
         let p: Profile = serde_json::from_str(r#"{"id":"p1","clean_background":false}"#).unwrap();
         assert_eq!(p.clean_background, Some(false));
+    }
+
+    #[test]
+    fn documents_lose_their_punch_holes_and_text_is_sharpened_only_when_chosen() {
+        let list = defaults_from(&Settings::default(), NAMES);
+        let holes: Vec<bool> = list.iter().map(Profile::removes_holes).collect();
+        assert_eq!(
+            holes,
+            [true, true, false, true],
+            "document, grey, photo, one-sided"
+        );
+        assert!(list.iter().all(|p| !p.sharpen_text));
+        let jpeg = Profile {
+            format: Format::Jpeg,
+            ..Profile::default()
+        };
+        assert!(!jpeg.removes_holes());
+        let kept = Profile {
+            remove_holes: Some(false),
+            ..list[0].clone()
+        };
+        assert!(!kept.removes_holes());
+        // profiles of an older version have no choice yet
+        let p: Profile = serde_json::from_str(r#"{"id":"p1","name":"Brief"}"#).unwrap();
+        assert_eq!((p.remove_holes, p.sharpen_text), (None, false));
+        assert!(p.removes_holes());
+        let p: Profile =
+            serde_json::from_str(r#"{"id":"p1","remove_holes":false,"sharpen_text":true}"#)
+                .unwrap();
+        assert_eq!((p.remove_holes, p.sharpen_text), (Some(false), true));
     }
 
     #[test]

@@ -15,6 +15,8 @@ libfuzzer-sys = "0.4"
 onyxscan-proto = { path = "../crates/onyxscan-proto" }
 onyxscan-net = { path = "../crates/onyxscan-net" }
 onyxscan-doc = { path = "../crates/onyxscan-doc" }
+onyxscan-automation = { path = "../crates/onyxscan-automation" }
+onyxscan-escl = { path = "../crates/onyxscan-escl" }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 
 # its own workspace: the main build never compiles the fuzz targets
@@ -69,6 +71,27 @@ bench = false
 [[bin]]
 name = "pcap"
 path = "fuzz_targets/pcap.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mqtt_packet"
+path = "fuzz_targets/mqtt_packet.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "escl_settings"
+path = "fuzz_targets/escl_settings.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "api_request"
+path = "fuzz_targets/api_request.rs"
 test = false
 doc = false
 bench = false

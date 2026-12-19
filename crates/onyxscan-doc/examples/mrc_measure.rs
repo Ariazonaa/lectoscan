@@ -103,6 +103,8 @@ fn measure(
         straighten_text: crop,
         mode: onyxscan_doc::tone::Mode::Color,
         clean: true,
+        holes: false,
+        sharpen: false,
         quality: Quality::Normal,
     };
     let prepared = onyxscan_doc::page::prepare(raw, opt).expect("prepare");

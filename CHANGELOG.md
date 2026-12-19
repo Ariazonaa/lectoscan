@@ -37,6 +37,29 @@ release notes, which the app also shows in its update note.
   while the small window holds unsaved pages of another profile, and after a paper jam only once
   the paper was taken out. Both together scan sheet by sheet. The headless service does both
   too: it saves a continued document after the timeout or when it stops, and logs each step.
+- **Punch holes removed**: holes of a filed letter (two or four 80 mm apart, three at 108 mm, also
+  torn ones with their flap) near an edge are filled with the paper around them. Only round holes
+  in such a row count, so dots, bullets and letters near the edge stay; photos are left alone. New
+  profile option *Remove punch holes*, on for document profiles, off for photos.
+- **Sharper text**: new profile option that makes print a little sharper and darker (off unless
+  you choose it); pictures on the page stay as they are. On made-up soft scans the text
+  recognition read up to 4 more of 86 words, never fewer.
+- **Fuzzing**: new fuzz targets for MQTT packets from the broker, the eSCL scan settings a client
+  posts and the local API's token and scan request (no crashes in 11 minutes each).
+- **After saving, like ScanSnap Home's Quick Menu**: a profile can now do something with each
+  document once it is saved: open it, show it in its folder, open it with a program you pick
+  (say a PDF editor), put it into a new e-mail with the file attached (Windows: the default mail
+  program via Simple MAPI, such as Outlook or Thunderbird; Linux: `xdg-email`), or print it
+  (Windows: the PDF program's print command; Linux: `lp`). Nothing is ever sent by itself: the
+  e-mail opens for you to write and send, and printing always asks "Print 3 pages?" first. The
+  small window, the main window and *Recently saved* have the same actions as buttons. Without
+  a mail program Onyxscan says so and *Show in folder* is right there.
+- **Notification after saving**: when no Onyxscan window is open (say with *Save right away*
+  or a scan from a script), a Windows or Linux desktop notification says "Saved: <name> in
+  <folder>"; a click opens the file. It names the file and folder only, never what the document
+  says. On by default; *Show a notification after saving* in the Scan button settings switches
+  it off. With *Save right away*, a small window closed during the scan now stays closed when
+  the notification told.
 
 ## 0.1.1 – 2026-12-18
 

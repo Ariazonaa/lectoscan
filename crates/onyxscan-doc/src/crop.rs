@@ -2536,6 +2536,8 @@ mod tests {
                     crop,
                     mode: crate::tone::Mode::Color,
                     clean: false,
+                    holes: false,
+                    sharpen: false,
                     straighten_text: false,
                     quality: Default::default(),
                 };
@@ -2603,6 +2605,8 @@ mod tests {
                 crop: true,
                 mode: crate::tone::Mode::Color,
                 clean: false,
+                holes: false,
+                sharpen: false,
                 straighten_text: false,
                 quality: Default::default(),
             };

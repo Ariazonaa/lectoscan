@@ -23,6 +23,7 @@ use onyxscan_net::{
 use onyxscan_proto::scsi::Side;
 use serde::Serialize;
 
+use crate::after_save::AfterSave;
 use crate::backup::{self, BackupFile, BackupInfo, IdentityPlan, ImportOutcome, ScannerEntry};
 use crate::diag::{self, Environment, Log, folder_name};
 use crate::extract;
@@ -592,6 +593,14 @@ pub struct Saved {
     /// The folders that could not be written, each with why, in the user's language; the
     /// other targets took the document.
     pub target_errors: Vec<String>,
+    /// Every file written into the main folder (the PDF, or each JPEG page); none for a PDF
+    /// sent to Paperless-ngx only. What is done after saving works on these.
+    pub files: Vec<PathBuf>,
+    /// How many pages the document has.
+    pub pages: usize,
+    /// The id of the profile it was saved with (for the automatic profile: the document's
+    /// own), whose action after saving applies (see [`crate::after_save`]).
+    pub profile: String,
 }
 
 impl Saved {
@@ -1134,6 +1143,9 @@ impl Core {
         // the editor sends the targets with their mirror; a caller that changed only the mirror
         // (`folder`, `destination`) changes the targets with it
         p.fix_targets();
+        if p.after_save == AfterSave::OpenWith && !p.automatic {
+            crate::after_save::check_program(&p.open_with)?;
+        }
         let known = !p.id.is_empty() && self.settings().profiles.iter().any(|q| q.id == p.id);
         if !known {
             // the id the password is kept under must be the one the profile is stored with
@@ -1862,6 +1874,8 @@ impl Core {
             straighten_text: (s.crop || automatic) && s.active().is_none_or(Profile::is_document),
             mode: s.color_mode().doc_mode(),
             clean: s.active().is_none_or(Profile::cleans_background),
+            holes: s.active().is_none_or(Profile::removes_holes),
+            sharpen: s.active().is_some_and(|p| p.sharpen_text),
             quality: s
                 .active()
                 .map_or_else(Default::default, |p| p.file_size.quality()),
@@ -2738,7 +2752,14 @@ impl Core {
             }
         );
         match self.write_files(order, name, folder, &target).await {
-            Ok(Written { saved, files, name }) => {
+            Ok(Written {
+                mut saved,
+                files,
+                name,
+            }) => {
+                saved.files.clone_from(&files);
+                saved.pages = order.len();
+                saved.profile.clone_from(&target.profile);
                 self.remember_saved(&saved, files, name, order.len(), &target);
                 if let Some(task) = &saved.paperless_task {
                     // the task id is redacted like every id; it still tells two uploads apart
@@ -4262,6 +4283,10 @@ struct Prep {
     mode: onyxscan_doc::tone::Mode,
     /// Whiten the paper, remove shine-through and shading.
     clean: bool,
+    /// Fill punch holes near the edges.
+    holes: bool,
+    /// Sharper, a little darker print.
+    sharpen: bool,
     /// JPEG quality of pages encoded again.
     quality: onyxscan_doc::mrc::Quality,
     /// Find the turn that makes the page readable.
@@ -4289,6 +4314,8 @@ impl Prep {
             straighten_text: self.straighten_text,
             mode: self.mode,
             clean: self.clean,
+            holes: self.holes,
+            sharpen: self.sharpen,
             quality: self.quality,
         }
     }
@@ -4303,6 +4330,8 @@ fn prep_of(p: &Profile, dpi: u16) -> onyxscan_doc::page::Options {
         straighten_text: p.crop && p.is_document(),
         mode: p.color.doc_mode(),
         clean: p.cleans_background(),
+        holes: p.removes_holes(),
+        sharpen: p.sharpen_text,
         quality: p.file_size.quality(),
     }
 }

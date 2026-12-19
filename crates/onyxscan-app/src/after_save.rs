@@ -1,0 +1,657 @@
+//! What happens with a document after it is saved, like ScanSnap Home's Quick Menu: open it,
+//! show it in its folder, open it with a program the user picked, put it into a new e-mail, or
+//! print it (see [`crate::profiles::Profile::after_save`]); and the text of the notification
+//! after saving.
+//!
+//! Nothing here goes through a shell: every program gets its arguments one by one. [`plan`]
+//! only describes what to start ([`Launch`]), so the tests check it without starting anything;
+//! a [`Runner`] carries it out ([`System`] for real).
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde::{Deserialize, Serialize};
+
+use crate::i18n::{t, tf};
+
+/// What a profile does with each document once it is saved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AfterSave {
+    /// Nothing (the window shows what was saved).
+    #[default]
+    Nothing,
+    /// Open it with the system's program for it (several documents: their folder).
+    Open,
+    /// Show it selected in its folder.
+    ShowFolder,
+    /// Open it with the program in the profile's `open_with`.
+    OpenWith,
+    /// A new e-mail in the mail program with the file attached; the user sends it.
+    Email,
+    /// Print it; the window asks first, every time.
+    Print,
+}
+
+/// The system a plan is made for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Os {
+    /// Simple MAPI for e-mails, the PDF program's "print" command for printing.
+    Windows,
+    /// `xdg-email` for e-mails; printing with `lp` at the path given, when there is one.
+    Unix { lp: Option<PathBuf> },
+}
+
+impl Os {
+    /// This system (on Linux: with `lp` looked up in `PATH`).
+    pub fn this() -> Os {
+        if cfg!(windows) {
+            Os::Windows
+        } else {
+            Os::Unix {
+                lp: find_program("lp", std::env::var_os("PATH")),
+            }
+        }
+    }
+}
+
+/// One thing to start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Launch {
+    /// Open a file or folder with the system's program for it.
+    Open(PathBuf),
+    /// Show the file selected in its folder (Explorer; elsewhere the folder opens).
+    Reveal(PathBuf),
+    /// Start `program` with `args`, each one argument, never through a shell. `wait`: wait
+    /// for it to end and count a failure exit as an error (`lp` only queues and ends at once).
+    Run {
+        program: PathBuf,
+        args: Vec<OsString>,
+        wait: bool,
+    },
+    /// Windows: print the file with the "print" command of its program.
+    Print(PathBuf),
+    /// Windows: a new e-mail in the default mail program (Simple MAPI) with `files` attached.
+    Mail {
+        subject: String,
+        files: Vec<PathBuf>,
+    },
+}
+
+/// Carries out a [`Launch`]; the tests use one that only records.
+pub trait Runner {
+    /// Starts it; an error in the user's language.
+    fn run(&self, launch: &Launch) -> Result<(), String>;
+}
+
+/// Runs every launch in order; stops at the first error.
+pub fn run_all(runner: &dyn Runner, launches: &[Launch]) -> Result<(), String> {
+    launches.iter().try_for_each(|l| runner.run(l))
+}
+
+/// What to start for `action` on the saved `files` (the main files of one or more documents):
+/// `program` is the profile's program for [`AfterSave::OpenWith`]. Only existing PDF and JPEG
+/// files with a full path are taken.
+pub fn plan(
+    action: AfterSave,
+    files: &[PathBuf],
+    program: &Path,
+    os: &Os,
+) -> Result<Vec<Launch>, String> {
+    if action == AfterSave::Nothing {
+        return Ok(Vec::new());
+    }
+    check_files(files)?;
+    let first = files[0].clone();
+    Ok(match action {
+        AfterSave::Nothing => Vec::new(),
+        // several documents (or JPEG pages) would open as many windows: their folder instead
+        AfterSave::Open => match common_folder(files) {
+            Some(dir) if files.len() > 1 => vec![Launch::Open(dir)],
+            _ => vec![Launch::Open(first)],
+        },
+        AfterSave::ShowFolder => vec![Launch::Reveal(first)],
+        AfterSave::OpenWith => {
+            check_program(program)?;
+            vec![Launch::Run {
+                program: program.to_path_buf(),
+                args: files.iter().map(|f| f.clone().into_os_string()).collect(),
+                wait: false,
+            }]
+        }
+        AfterSave::Email => match os {
+            Os::Windows => vec![Launch::Mail {
+                subject: subject(files),
+                files: files.to_vec(),
+            }],
+            Os::Unix { .. } => vec![xdg_email(&subject(files), files)],
+        },
+        AfterSave::Print => match os {
+            Os::Windows => files.iter().cloned().map(Launch::Print).collect(),
+            Os::Unix { lp: Some(lp) } => vec![Launch::Run {
+                program: lp.clone(),
+                // the paths are absolute: none can be taken for an option
+                args: files.iter().map(|f| f.clone().into_os_string()).collect(),
+                wait: true,
+            }],
+            Os::Unix { lp: None } => return Err(t("after.no_lp")),
+        },
+    })
+}
+
+/// `xdg-email` with the subject and each file attached; it opens the user's mail program with
+/// a new message and sends nothing.
+pub fn xdg_email(subject: &str, files: &[PathBuf]) -> Launch {
+    let mut args: Vec<OsString> = vec!["--utf8".into(), "--subject".into(), subject.into()];
+    for f in files {
+        args.push("--attach".into());
+        args.push(f.clone().into_os_string());
+    }
+    Launch::Run {
+        program: PathBuf::from("xdg-email"),
+        args,
+        wait: false,
+    }
+}
+
+/// The e-mail's subject: the files' names without extension.
+pub fn subject(files: &[PathBuf]) -> String {
+    let mut names: Vec<String> = Vec::new();
+    for f in files {
+        let name = f
+            .file_stem()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names.join(", ")
+}
+
+/// The folder all `files` are in, if they share one.
+fn common_folder(files: &[PathBuf]) -> Option<PathBuf> {
+    let dir = files.first()?.parent()?;
+    files
+        .iter()
+        .all(|f| f.parent() == Some(dir))
+        .then(|| dir.to_path_buf())
+}
+
+/// Whether `path` is a scan Onyxscan saves: an existing PDF or JPEG file with a full path. A
+/// program is never handed anything else.
+pub fn is_scan_file(path: &Path) -> bool {
+    path.is_absolute()
+        && path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+            ["pdf", "jpg", "jpeg"]
+                .iter()
+                .any(|x| e.eq_ignore_ascii_case(x))
+        })
+        && path.is_file()
+}
+
+/// Every one of `files` is a scan (see [`is_scan_file`]), and there is one at least.
+pub fn check_files(files: &[PathBuf]) -> Result<(), String> {
+    if files.is_empty() {
+        return Err(t("after.no_file"));
+    }
+    match files.iter().find(|f| !is_scan_file(f)) {
+        Some(f) => Err(tf("after.file_missing", &[("name", &file_name(f))])),
+        None => Ok(()),
+    }
+}
+
+/// Whether `path` may be started as the program to open documents with: an existing program
+/// file with a full path. On Windows an `.exe` (batch files and shortcuts would run through
+/// other programs); elsewhere an executable file, not a `.desktop` entry.
+pub fn check_program(path: &Path) -> Result<(), String> {
+    if path.as_os_str().is_empty() {
+        return Err(t("after.program_none"));
+    }
+    let name = file_name(path);
+    if !path.is_absolute() || !path.is_file() {
+        return Err(tf("after.program_missing", &[("name", &name)]));
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if cfg!(windows) {
+        if ext != "exe" {
+            return Err(t("after.program_not_exe"));
+        }
+        return Ok(());
+    }
+    if ext == "desktop" {
+        return Err(t("after.program_desktop"));
+    }
+    if !is_executable(path) {
+        return Err(tf("after.program_not_executable", &[("name", &name)]));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_executable(path: &Path) -> bool {
+    path.is_file()
+}
+
+/// The executable file `name` in one of the folders of `path` (a `PATH` value), if any.
+pub fn find_program(name: &str, path: Option<OsString>) -> Option<PathBuf> {
+    std::env::split_paths(&path?)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(name))
+        .find(|p| is_executable(p))
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+/// The notification's text after saving a document with the main `files` (none: sent to
+/// Paperless-ngx only) under `title`: only its file name and folder, never what the document
+/// says.
+pub fn notification_text(files: &[PathBuf], title: &str) -> String {
+    let Some(first) = files.first() else {
+        return tf("notify.sent", &[("name", title)]);
+    };
+    // several JPEG pages: the document's name instead of the first page's file
+    let name = if files.len() == 1 {
+        file_name(first)
+    } else {
+        title.to_owned()
+    };
+    let folder = first.parent().map(file_name).unwrap_or_default();
+    tf("notify.saved", &[("name", &name), ("folder", &folder)])
+}
+
+/// What a click on the notification opens: the file, the folder of several, nothing without
+/// a file on this PC.
+pub fn click_target(files: &[PathBuf]) -> Option<PathBuf> {
+    match files {
+        [] => None,
+        [one] => Some(one.clone()),
+        [first, ..] => first.parent().map(Path::to_path_buf),
+    }
+}
+
+/// A Windows toast with the title "Onyxscan" and `body`, as XML; a click starts the app's
+/// handler (`activationType` foreground), which opens [`click_target`].
+pub fn toast_xml(body: &str) -> String {
+    format!(
+        "<toast activationType=\"foreground\" launch=\"open\"><visual><binding \
+         template=\"ToastGeneric\"><text>Onyxscan</text><text>{}</text></binding></visual>\
+         </toast>",
+        escape_markup(body)
+    )
+}
+
+/// `s` for XML or the markup of Linux notifications: `&`, `<`, `>` and quotes as entities,
+/// control characters as spaces.
+pub fn escape_markup(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            // XML 1.0 has no place for other control characters
+            c if c.is_control() && !matches!(c, '\n' | '\t') => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// A command for `program`. Started from an AppImage, `LD_LIBRARY_PATH` points at the
+/// bundled libraries; the system's programs must load their own.
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(program);
+    #[cfg(target_os = "linux")]
+    if let (Some(appdir), Some(paths)) = (
+        std::env::var_os("APPDIR"),
+        std::env::var_os("LD_LIBRARY_PATH"),
+    ) {
+        let own: Vec<_> = std::env::split_paths(&paths)
+            .filter(|p| !p.starts_with(&appdir))
+            .collect();
+        match std::env::join_paths(own) {
+            Ok(p) if !p.is_empty() => cmd.env("LD_LIBRARY_PATH", p),
+            _ => cmd.env_remove("LD_LIBRARY_PATH"),
+        };
+    }
+    cmd
+}
+
+/// Starts things for real.
+pub struct System;
+
+impl Runner for System {
+    fn run(&self, launch: &Launch) -> Result<(), String> {
+        match launch {
+            Launch::Open(path) => {
+                #[cfg(windows)]
+                let opener = "explorer";
+                #[cfg(target_os = "macos")]
+                let opener = "open";
+                #[cfg(all(unix, not(target_os = "macos")))]
+                let opener = "xdg-open";
+                spawn(command(opener).arg(path), Path::new(opener))
+            }
+            Launch::Reveal(file) => reveal(file),
+            Launch::Run {
+                program,
+                args,
+                wait,
+            } => {
+                let mut cmd = command(program);
+                cmd.args(args);
+                if *wait {
+                    run_waiting(&mut cmd, program)
+                } else {
+                    spawn(&mut cmd, program)
+                }
+            }
+            #[cfg(windows)]
+            Launch::Print(file) => win::print(file),
+            #[cfg(windows)]
+            Launch::Mail { subject, files } => win::send_mail(&win::Mail::new(subject, files)),
+            #[cfg(not(windows))]
+            Launch::Print(_) | Launch::Mail { .. } => Err(t("after.not_here")),
+        }
+    }
+}
+
+/// The program could not be started: `xdg-email` missing has its own text.
+fn start_error(program: &Path, e: &std::io::Error) -> String {
+    if e.kind() == std::io::ErrorKind::NotFound && program == Path::new("xdg-email") {
+        return t("after.no_xdg_email");
+    }
+    tf(
+        "after.program_failed",
+        &[("name", &file_name(program)), ("error", &e.to_string())],
+    )
+}
+
+fn spawn(cmd: &mut Command, program: &Path) -> Result<(), String> {
+    cmd.spawn().map(drop).map_err(|e| start_error(program, &e))
+}
+
+fn run_waiting(cmd: &mut Command, program: &Path) -> Result<(), String> {
+    let out = cmd.output().map_err(|e| start_error(program, &e))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let mut said = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+    if said.is_empty() {
+        said = out.status.to_string();
+    }
+    Err(tf("after.print_failed", &[("error", &said)]))
+}
+
+/// Shows `file` selected in Explorer; elsewhere opens its folder.
+fn reveal(file: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        // Explorer wants the switch and the quoted path as one argument; a path on Windows
+        // never holds a quote
+        spawn(
+            Command::new("explorer").raw_arg(format!("/select,\"{}\"", file.display())),
+            Path::new("explorer"),
+        )
+    }
+    #[cfg(not(windows))]
+    match file.parent() {
+        Some(dir) => System.run(&Launch::Open(dir.to_path_buf())),
+        None => Ok(()),
+    }
+}
+
+/// Windows: Simple MAPI and the shell's "print" command.
+#[cfg(windows)]
+pub mod win {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt as _;
+    use std::path::PathBuf;
+
+    use windows_sys::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+    };
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows_sys::Win32::System::Mapi::{
+        LPMAPISENDMAILW, MAPI_DIALOG, MAPI_E_FAILURE, MAPI_E_NOT_SUPPORTED, MAPI_LOGON_UI,
+        MAPI_USER_ABORT, MapiFileDescW, MapiMessageW,
+    };
+    use windows_sys::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW,
+    };
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+
+    use crate::i18n::{t, tf};
+
+    /// How `MAPISendMailW` is called: always with the mail program's window to write the
+    /// message in (`MAPI_DIALOG`), so nothing is ever sent without the user.
+    pub const FLAGS: u32 = MAPI_DIALOG | MAPI_LOGON_UI;
+
+    /// `nPosition` of an attachment that is not placed in the text.
+    pub const NO_POSITION: u32 = u32::MAX;
+
+    fn wide(s: &OsStr) -> Vec<u16> {
+        s.encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    /// A Simple MAPI message with a subject and attachments: the strings it points to live in
+    /// the vectors beside it (their buffers stay put when the `Mail` moves).
+    pub struct Mail {
+        subject: Vec<u16>,
+        paths: Vec<Vec<u16>>,
+        names: Vec<Vec<u16>>,
+        files: Vec<MapiFileDescW>,
+        message: MapiMessageW,
+    }
+
+    impl Mail {
+        /// A message with `subject` and `files` attached under their own names; no
+        /// recipients and no text (the user adds them in the mail program).
+        pub fn new(subject: &str, files: &[PathBuf]) -> Mail {
+            let mut paths: Vec<Vec<u16>> = files.iter().map(|f| wide(f.as_os_str())).collect();
+            let mut names: Vec<Vec<u16>> = files
+                .iter()
+                .map(|f| wide(f.file_name().unwrap_or(f.as_os_str())))
+                .collect();
+            let mut subject = wide(OsStr::new(subject));
+            let mut descs: Vec<MapiFileDescW> = paths
+                .iter_mut()
+                .zip(names.iter_mut())
+                .map(|(path, name)| MapiFileDescW {
+                    ulReserved: 0,
+                    flFlags: 0,
+                    nPosition: NO_POSITION,
+                    lpszPathName: path.as_mut_ptr(),
+                    lpszFileName: name.as_mut_ptr(),
+                    lpFileType: std::ptr::null_mut(),
+                })
+                .collect();
+            let message = MapiMessageW {
+                lpszSubject: subject.as_mut_ptr(),
+                nFileCount: u32::try_from(descs.len()).unwrap_or(u32::MAX),
+                lpFiles: descs.as_mut_ptr(),
+                ..MapiMessageW::default()
+            };
+            Mail {
+                subject,
+                paths,
+                names,
+                files: descs,
+                message,
+            }
+        }
+
+        /// The message to hand to `MAPISendMailW`.
+        pub fn message(&self) -> &MapiMessageW {
+            &self.message
+        }
+
+        /// The attachments' descriptions.
+        pub fn files(&self) -> &[MapiFileDescW] {
+            &self.files
+        }
+
+        /// The subject and the files' paths and names as given to MAPI (without the NUL), for
+        /// the tests.
+        pub fn strings(&self) -> (String, Vec<String>, Vec<String>) {
+            let text = |w: &[u16]| String::from_utf16_lossy(&w[..w.len().saturating_sub(1)]);
+            (
+                text(&self.subject),
+                self.paths.iter().map(|p| text(p)).collect(),
+                self.names.iter().map(|n| text(n)).collect(),
+            )
+        }
+    }
+
+    /// Whether a mail program is registered for Simple MAPI: the default value of
+    /// `Software\Clients\Mail`, for the user or the machine. Without one the system's stub
+    /// would only show its own error box.
+    pub fn mail_client() -> bool {
+        [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
+            .into_iter()
+            .any(|root| default_value_len(root, r"Software\Clients\Mail") > 1)
+    }
+
+    /// The length in UTF-16 units (with the NUL) of the default value of `key` under `root`;
+    /// 0 when there is none.
+    fn default_value_len(root: HKEY, key: &str) -> usize {
+        let key = wide(OsStr::new(key));
+        let mut size: u32 = 0;
+        // SAFETY: `key` is NUL-terminated UTF-16; a null value name reads the default value;
+        // with no buffer the call only reports the needed size in bytes into `size`.
+        let status = unsafe {
+            RegGetValueW(
+                root,
+                key.as_ptr(),
+                std::ptr::null(),
+                RRF_RT_REG_SZ,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut size,
+            )
+        };
+        if status != 0 { 0 } else { size as usize / 2 }
+    }
+
+    /// COM for the calling thread while `f` runs: the shell's verbs and some mail programs
+    /// need a single-threaded apartment.
+    fn with_com<R>(f: impl FnOnce() -> R) -> R {
+        // SAFETY: plain call; a success (S_OK or S_FALSE) is paired with CoUninitialize below.
+        let hr = unsafe {
+            CoInitializeEx(
+                std::ptr::null(),
+                (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+            )
+        };
+        let r = f();
+        if hr >= 0 {
+            // SAFETY: pairs the successful CoInitializeEx on this thread.
+            unsafe { CoUninitialize() };
+        }
+        r
+    }
+
+    /// Opens a new message in the default mail program with `mail`'s attachments (the call
+    /// returns when the user sent or closed it). No mail program: says so.
+    pub fn send_mail(mail: &Mail) -> Result<(), String> {
+        if !mail_client() {
+            return Err(t("after.no_mail"));
+        }
+        let lib = wide(OsStr::new("mapi32.dll"));
+        // SAFETY: `lib` is NUL-terminated UTF-16; a null handle means it is not there.
+        let module = unsafe { LoadLibraryW(lib.as_ptr()) };
+        if module.is_null() {
+            return Err(t("after.no_mail"));
+        }
+        // SAFETY: the name is NUL-terminated ASCII; `None` when the function is missing. The
+        // library stays loaded: the mail program may keep its window open after the call.
+        let Some(proc) = (unsafe { GetProcAddress(module, c"MAPISendMailW".as_ptr().cast()) })
+        else {
+            return Err(t("after.no_mail"));
+        };
+        // SAFETY: MAPISendMailW has exactly the signature of LPMAPISENDMAILW (mapi.h).
+        let send = unsafe {
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, LPMAPISENDMAILW>(proc)
+        };
+        let Some(send) = send else {
+            return Err(t("after.no_mail"));
+        };
+        // SAFETY: the message and every string it points to live in `mail` for the call.
+        let code = with_com(|| unsafe { send(0, 0, mail.message(), FLAGS, 0) });
+        match code {
+            0 | MAPI_USER_ABORT => Ok(()),
+            MAPI_E_FAILURE | MAPI_E_NOT_SUPPORTED => Err(t("after.no_mail")),
+            code => Err(tf("after.mail_failed", &[("code", &code.to_string())])),
+        }
+    }
+
+    /// Prints `file` with the "print" command of the program it opens with.
+    pub fn print(file: &std::path::Path) -> Result<(), String> {
+        // SE_ERR_NOASSOC: no program, or one without a print command
+        const NO_ASSOC: isize = 31;
+        // SW_SHOWNORMAL: the PDF program may show its print progress
+        const SHOW: i32 = 1;
+        let verb = wide(OsStr::new("print"));
+        let path = wide(file.as_os_str());
+        // SAFETY: the strings are NUL-terminated UTF-16 and live for the call; a result above
+        // 32 means success.
+        let r = with_com(|| unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                verb.as_ptr(),
+                path.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SHOW,
+            )
+        }) as isize;
+        match r {
+            r if r > 32 => Ok(()),
+            NO_ASSOC => Err(t("after.no_print_verb")),
+            r => Err(tf("after.print_failed", &[("error", &r.to_string())])),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xml_text_is_escaped() {
+        let x = toast_xml("Saved: A & B <x> \"q\" 'a'\u{7}");
+        assert!(x.contains("Saved: A &amp; B &lt;x&gt; &quot;q&quot; &apos;a&apos; "));
+        assert!(!x.contains('\u{7}'));
+    }
+
+    #[test]
+    fn subject_is_the_names_without_extension() {
+        let files = [
+            PathBuf::from("/d/Rechnung_2026.pdf"),
+            PathBuf::from("/d/Brief.pdf"),
+            PathBuf::from("/e/Brief.pdf"),
+        ];
+        assert_eq!(subject(&files), "Rechnung_2026, Brief");
+    }
+}
