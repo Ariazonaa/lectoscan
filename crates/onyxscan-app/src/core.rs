@@ -5005,6 +5005,7 @@ mod tests {
             automatic: false,
             cards: false,
             text_profile: true,
+            upside_down: false,
         };
         // A4 at 100 dpi: 827 x 1169 px
         let a4 = |sheet: u32, side_: Side| Prepared {
