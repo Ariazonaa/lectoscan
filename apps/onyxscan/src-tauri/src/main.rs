@@ -8,6 +8,7 @@ mod automation;
 #[cfg(feature = "fake")]
 mod dev;
 mod main_window;
+mod notify;
 mod page_edit;
 #[cfg(target_os = "linux")]
 mod tray_host;
@@ -22,6 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use onyxscan_app::after_save::{self, AfterSave, Launch, Os, Runner as _};
 use onyxscan_app::backup::{BackupInfo, ImportOutcome};
 use onyxscan_app::core::{
     AppDirs, AutoDoc, Connection, Core, ImportView, OcrLanguages, PairOutcome, ROLLER_SET_SHEETS,
@@ -129,6 +131,15 @@ struct SavedView {
     /// The task id and names left out, or why sending failed (active language); one line per
     /// document that has one.
     note: Option<String>,
+    /// Every file of every document in the main folder (each JPEG page): what the buttons
+    /// after saving hand on.
+    files: Vec<String>,
+    /// The pages of all documents, for the question before printing.
+    pages: usize,
+    /// The id of the profile the (first) document was saved with.
+    profile: String,
+    /// Its profile prints after saving: the window asks first (see [`after_saved`]).
+    print: bool,
 }
 
 impl From<&SavedParts> for SavedView {
@@ -162,6 +173,19 @@ impl From<&SavedParts> for SavedView {
             failed: s.parts.iter().any(|p| p.paperless_error.is_some()),
             missed: s.parts.iter().any(|p| !p.target_errors.is_empty()),
             note: (!notes.is_empty()).then(|| notes.join("\n")),
+            files: s
+                .parts
+                .iter()
+                .flat_map(|p| &p.files)
+                .map(|p| p.display().to_string())
+                .collect(),
+            pages: s.parts.iter().map(|p| p.pages).sum(),
+            profile: s
+                .parts
+                .first()
+                .map(|p| p.profile.clone())
+                .unwrap_or_default(),
+            print: false,
         }
     }
 }
@@ -589,10 +613,13 @@ async fn on_button(app: &AppHandle) {
                     Ok(done) if done.error.is_none() => {
                         let ids: Vec<u64> = result.pages.iter().map(|p| p.id).collect();
                         core.discard(&ids);
-                        saved = Some(SavedView::from(&done));
+                        let mut view = SavedView::from(&done);
+                        view.print = after_saved(app, &done);
+                        saved = Some(view);
                     }
                     // a later document failed: the small window keeps the unsaved ones
                     Ok(done) => {
+                        after_saved(app, &done);
                         core.discard(&done.done);
                         result.pages.retain(|p| !done.done.contains(&p.id));
                         result.error = done.error;
@@ -626,6 +653,13 @@ async fn on_button(app: &AppHandle) {
             if view.saved.is_none() {
                 view.show_docs(&core, &profile);
             }
+            // Saved right away while no window is in view (the small one was closed during the
+            // scan): the notification told, nothing waits, so the window stays closed. Not
+            // when printing is to be asked.
+            let quiet = s.notify_saved
+                && view.result.error.is_none()
+                && view.saved.as_ref().is_some_and(|v| !v.print)
+                && !window_in_view(app);
             // A second button scan while the small window is open: keep the earlier pages too.
             {
                 let st = app.state::<AppState>();
@@ -635,9 +669,18 @@ async fn on_button(app: &AppHandle) {
                 {
                     to_main(app, old.result);
                 }
-                *q = Some(view);
+                if !quiet {
+                    *q = Some(view);
+                }
             }
-            show_quick(app);
+            if quiet {
+                // a minimised small window still waiting for the scan has nothing to show
+                if let Some(w) = app.get_webview_window("quick") {
+                    let _ = w.close();
+                }
+            } else {
+                show_quick(app);
+            }
         }
     }
     tell(
@@ -715,6 +758,7 @@ async fn scan(app: AppHandle, st: State<'_, AppState>) -> Result<(), String> {
 /// document failed, the answer names the pages saved.
 #[tauri::command]
 async fn save_pdf(
+    app: AppHandle,
     st: State<'_, AppState>,
     order: Vec<(u64, u16)>,
     name: String,
@@ -743,8 +787,10 @@ async fn save_pdf(
         }
         (_, _, None) => st.core.save_parts(&order, Some(&name)).await,
     }?;
+    let mut view = SavedView::from(&saved);
+    view.print = after_saved(&app, &saved);
     Ok(SaveOutcome {
-        saved: SavedView::from(&saved),
+        saved: view,
         done: saved.done,
         error: saved.error,
     })
@@ -1333,6 +1379,7 @@ struct QuickSaved {
 /// the saved ones are done and the window keeps the rest with the error.
 #[tauri::command]
 async fn quick_save(
+    app: AppHandle,
     st: State<'_, AppState>,
     name: String,
     targets: Option<Vec<SaveTarget>>,
@@ -1373,6 +1420,7 @@ async fn quick_save(
         view.saving = false;
     }
     let saved = saved?;
+    let print = after_saved(&app, &saved);
     if let Some(error) = saved.error {
         st.core.discard(&saved.done);
         if let Some(view) = q.as_mut() {
@@ -1381,7 +1429,8 @@ async fn quick_save(
         }
         return Err(error);
     }
-    let saved = SavedView::from(&saved);
+    let mut saved = SavedView::from(&saved);
+    saved.print = print;
     st.core.discard(&ids);
     if let Some(view) = q.as_mut() {
         view.saved = Some(saved.clone());
@@ -1450,6 +1499,192 @@ fn show_recent(app: &AppHandle) {
         let _ = app.emit_to("main", "show-recent", ());
     }
     show_main(app);
+}
+
+// ---- after saving ---------------------------------------------------------------------------
+
+/// Whether an Onyxscan window is in view (shown and not minimised): then it tells what was
+/// saved, else the notification does.
+fn window_in_view(app: &AppHandle) -> bool {
+    ["main", "quick"].iter().any(|label| {
+        app.get_webview_window(label)
+            .is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
+    })
+}
+
+/// The documents just saved from a window or with the Scan button: what their profiles do
+/// after saving runs in the background (a mail program may hold the call until its window
+/// closes). Printing is left to the window, which asks first: the answer says whether a
+/// profile wants it. Documents of one profile go together (one e-mail, one program start).
+fn after_saved(app: &AppHandle, saved: &SavedParts) -> bool {
+    let settings = app.state::<AppState>().core.settings();
+    let mut print = false;
+    let mut groups: Vec<(Profile, Vec<PathBuf>)> = Vec::new();
+    for part in saved.parts.iter().filter(|p| !p.files.is_empty()) {
+        let Some(p) = settings.profiles.iter().find(|p| p.id == part.profile) else {
+            continue;
+        };
+        match p.after_save {
+            AfterSave::Nothing => {}
+            AfterSave::Print => print = true,
+            _ => match groups.iter_mut().find(|(q, _)| q.id == p.id) {
+                Some((_, files)) => files.extend(part.files.iter().cloned()),
+                None => groups.push((p.clone(), part.files.clone())),
+            },
+        }
+    }
+    for (p, files) in groups {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            let log = app.state::<AppState>().core.log().clone();
+            let action = p.after_save;
+            log.info(format!("after saving: {action:?}, {} files", files.len()));
+            let done = after_save::plan(action, &files, &p.open_with, &Os::this())
+                .and_then(|l| after_save::run_all(&after_save::System, &l));
+            if let Err(text) = done {
+                log.warn(format!("after saving: {action:?} failed"));
+                after_failed(&app, text, &files);
+            }
+        });
+    }
+    print
+}
+
+/// What a failed action after saving shows: the windows show it (`after-failed`); with none
+/// in view, the notification (a click opens the folder, to attach or print by hand).
+fn after_failed(app: &AppHandle, text: String, files: &[PathBuf]) {
+    let _ = app.emit("after-failed", &text);
+    if !window_in_view(app) && app.state::<AppState>().core.settings().notify_saved {
+        let folder = files.first().and_then(|f| f.parent()).map(PathBuf::from);
+        notify::show(app.config().identifier.clone(), text, folder);
+    }
+}
+
+/// Every document saved (from the windows, the Scan button, scripts and Home Assistant): the
+/// notification, when it is wanted and no window is in view.
+async fn follow_saved(app: AppHandle) {
+    use tokio::sync::broadcast::error::RecvError;
+    let mut events = app.state::<automation::AutoState>().hub.subscribe();
+    loop {
+        match events.recv().await {
+            Ok(AutoEvent::Saved(doc)) => saved_notice(&app, doc.id),
+            Ok(_) | Err(RecvError::Lagged(_)) => {}
+            Err(RecvError::Closed) => return,
+        }
+    }
+}
+
+/// The notification for the recently saved document `id`: its file name and folder only.
+fn saved_notice(app: &AppHandle, id: u64) {
+    let core = app.state::<AppState>().core.clone();
+    if !core.settings().notify_saved || window_in_view(app) {
+        return;
+    }
+    let Some(entry) = core.recent_entry(id) else {
+        return;
+    };
+    let text = after_save::notification_text(&entry.files, &entry.title);
+    notify::show(
+        app.config().identifier.clone(),
+        text,
+        after_save::click_target(&entry.files),
+    );
+}
+
+/// Asks for the program to open documents with; `None` if cancelled. Only a program
+/// [`after_save::check_program`] takes.
+async fn choose_program(app: &AppHandle) -> Result<Option<PathBuf>, String> {
+    let mut dialog = app.dialog().file().set_title(t("after.pick_title"));
+    if cfg!(windows) {
+        dialog = dialog.add_filter(t("after.pick_filter"), &["exe"]);
+    }
+    let Some(picked) = dialog.blocking_pick_file() else {
+        return Ok(None);
+    };
+    let path = picked.into_path().map_err(|e| e.to_string())?;
+    after_save::check_program(&path)?;
+    Ok(Some(path))
+}
+
+/// The profile editor's "Choose program": the program's path, or `None` if cancelled.
+#[tauri::command]
+async fn pick_program(app: AppHandle) -> Result<Option<String>, String> {
+    Ok(choose_program(&app).await?.map(|p| p.display().to_string()))
+}
+
+/// Does `action` with saved `files` of the profile `profile` (a button in the windows; for
+/// printing the window has asked). "Open with" without a usable program asks for one first and
+/// keeps it in the profile.
+async fn run_after(
+    app: AppHandle,
+    action: AfterSave,
+    files: Vec<PathBuf>,
+    profile: String,
+) -> Result<(), String> {
+    after_save::check_files(&files)?;
+    let core = app.state::<AppState>().core.clone();
+    let mut program = core
+        .settings()
+        .profiles
+        .iter()
+        .find(|p| p.id == profile)
+        .map(|p| p.open_with.clone())
+        .unwrap_or_default();
+    if action == AfterSave::OpenWith && after_save::check_program(&program).is_err() {
+        let Some(picked) = choose_program(&app).await? else {
+            return Ok(());
+        };
+        program = picked;
+        let found = core
+            .settings()
+            .profiles
+            .iter()
+            .find(|p| p.id == profile && !p.automatic)
+            .cloned();
+        if let Some(mut p) = found {
+            p.open_with.clone_from(&program);
+            if let Ok(s) = core.save_profile(p) {
+                let _ = app.emit("settings-changed", &s);
+            }
+        }
+    }
+    core.log().info(format!(
+        "after saving, by hand: {action:?}, {} files",
+        files.len()
+    ));
+    tauri::async_runtime::spawn_blocking(move || {
+        let launches = after_save::plan(action, &files, &program, &Os::this())?;
+        after_save::run_all(&after_save::System, &launches)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// A button after saving in the small or the main window, for the `files` just saved with the
+/// profile `profile`.
+#[tauri::command]
+async fn after_run(
+    app: AppHandle,
+    action: AfterSave,
+    files: Vec<String>,
+    profile: String,
+) -> Result<(), String> {
+    let files = files.into_iter().map(PathBuf::from).collect();
+    run_after(app, action, files, profile).await
+}
+
+/// A button after saving for the recently saved document `id`: its files, its profile.
+#[tauri::command]
+async fn recent_after(app: AppHandle, id: u64, action: AfterSave) -> Result<(), String> {
+    let entry = app
+        .state::<AppState>()
+        .core
+        .recent_entry(id)
+        .ok_or_else(|| t("recent.gone"))?;
+    if entry.files.is_empty() {
+        return Err(t("recent.no_file"));
+    }
+    run_after(app, action, entry.files, entry.profile).await
 }
 
 // ---- recently saved documents -------------------------------------------------------------
@@ -1722,32 +1957,10 @@ fn main_stash(st: State<'_, AppState>, doc: serde_json::Value) {
     lock(&st.main).stash(doc);
 }
 
-/// Opens a file or folder with the system's default program.
+/// Opens a file or folder with the system's default program (see
+/// [`after_save::System`]).
 fn open_path(path: &str) {
-    #[cfg(windows)]
-    let program = "explorer";
-    #[cfg(target_os = "macos")]
-    let program = "open";
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let program = "xdg-open";
-    let mut cmd = std::process::Command::new(program);
-    cmd.arg(path);
-    // Started from an AppImage, LD_LIBRARY_PATH points at the bundled libraries; the system's
-    // file manager or PDF viewer must load its own.
-    #[cfg(target_os = "linux")]
-    if let (Some(appdir), Some(paths)) = (
-        std::env::var_os("APPDIR"),
-        std::env::var_os("LD_LIBRARY_PATH"),
-    ) {
-        let own: Vec<_> = std::env::split_paths(&paths)
-            .filter(|p| !p.starts_with(&appdir))
-            .collect();
-        match std::env::join_paths(own) {
-            Ok(p) if !p.is_empty() => cmd.env("LD_LIBRARY_PATH", p),
-            _ => cmd.env_remove("LD_LIBRARY_PATH"),
-        };
-    }
-    let _ = cmd.spawn();
+    let _ = after_save::System.run(&Launch::Open(PathBuf::from(path)));
 }
 
 /// Whether the window may open `path`: an existing folder (`folder`), or an existing PDF or
@@ -1786,19 +1999,7 @@ fn open_file(path: String) {
 /// Shows `file` selected in Explorer; elsewhere opens its folder. Only for files
 /// [`openable`] takes.
 fn show_in_folder(file: &std::path::Path) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        // Explorer wants the switch and the quoted path as one argument; a path on Windows
-        // never holds a quote
-        let _ = std::process::Command::new("explorer")
-            .raw_arg(format!("/select,\"{}\"", file.display()))
-            .spawn();
-    }
-    #[cfg(not(windows))]
-    if let Some(dir) = file.parent() {
-        open_path(&dir.display().to_string());
-    }
+    let _ = after_save::System.run(&Launch::Reveal(file.to_path_buf()));
 }
 
 /// Steers the built-in test scanner (only in builds with the `fake` feature).
@@ -2079,6 +2280,7 @@ fn main() {
             let handle = app.handle().clone();
             core.on_history_change(move || recent_changed(&handle));
             tauri::async_runtime::spawn(automation::follow_scans(app.handle().clone()));
+            tauri::async_runtime::spawn(follow_saved(app.handle().clone()));
             let a = core.settings().automation;
             if a.api || a.mqtt {
                 let handle = app.handle().clone();
@@ -2197,6 +2399,9 @@ fn main() {
             recent_rename,
             recent_move,
             recent_remove,
+            recent_after,
+            after_run,
+            pick_program,
             open_folder,
             open_file,
             dev_fake,

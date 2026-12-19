@@ -94,6 +94,8 @@
               <button type="button" class="outline" id="openDir" data-i18n="saved.open_folder"></button>
               <button type="button" class="outline" id="nextDoc" data-i18n="saved.next"></button>
             </div>
+            <!-- hand the document on: show in folder, open with, e-mail, print (after.js) -->
+            <div class="after" id="savedAfter" hidden></div>
           </div>
         </div>
 
@@ -182,6 +184,8 @@
       <section class="card">
         <h2 data-i18n="settings.button.title"></h2>
         <div id="modes"></div>
+        <label class="check" style="margin-top:14px"><input type="checkbox" id="notifySaved"><span data-i18n="settings.button.notify"></span></label>
+        <div class="hint" data-i18n="settings.button.notify_hint"></div>
       </section>
 
       <section class="card wide">
@@ -427,6 +431,16 @@
       <label class="check"><input type="checkbox" id="peAsk"><span data-i18n="profiles.ask_targets"></span></label>
       <span class="hint" data-i18n="profiles.ask_targets_hint"></span>
     </div>
+    <!-- what happens with each document once it is saved (like ScanSnap Home's Quick Menu) -->
+    <div class="field" id="peAfterBox">
+      <span id="peAfterLabel" data-i18n="after.label"></span>
+      <select class="input" id="peAfter" aria-labelledby="peAfterLabel"></select>
+      <div class="line" id="peProgramBox" hidden>
+        <input class="input" type="text" id="peProgram" readonly spellcheck="false" data-i18n-aria="after.program" style="flex:1 1 280px;width:auto">
+        <button type="button" class="outline" id="peProgramPick" data-i18n="after.program_pick"></button>
+      </div>
+      <span class="hint" id="peAfterHint" hidden></span>
+    </div>
     <div class="pe" id="pePaperless" hidden>
       <div class="pecol">
         <label class="field">
@@ -553,6 +567,7 @@
 </div>
 <script src="i18n.js"></script>
 <script src="targets.js"></script>
+<script src="after.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

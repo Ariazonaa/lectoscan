@@ -474,6 +474,7 @@ function render() {
     $('savedNote').classList.toggle('err', !!r.failed);
     $('openPdf').hidden = !r.path || several;
     $('openDir').hidden = !r.path;
+    renderSavedAfter(r);
   }
   const dest = activeProfile();
   const hints = [];
@@ -552,6 +553,19 @@ function render() {
     : auto ? T('quick.save') : jpeg ? T('file.save_jpeg') : T('file.save');
   $('ocrMain').checked = !!(ui.settings && ui.settings.ocr) && !jpeg;
   $('ocrMain').disabled = ui.saving || jpeg;
+}
+
+// Hand the saved files on (after.js): drawn once per save, so a question or an error stays
+// while the window renders; asks about printing at once when the profile prints after saving.
+function renderSavedAfter(r) {
+  if (ui.afterFor === r) return;
+  ui.afterFor = r;
+  const files = r.files || [];
+  ui.after = null;
+  $('savedAfter').hidden = true;
+  if (!files.length) return;
+  ui.after = drawAfter($('savedAfter'), r.pages, (action) => invoke('after_run', { action, files, profile: r.profile }),
+    { askPrint: !!r.print });
 }
 
 // ---------- target folder ----------
@@ -1562,6 +1576,7 @@ function renderSettings() {
   if (!s) return;
   $('updateCheck').checked = s.update_check;
   $('autostart').checked = s.autostart;
+  $('notifySaved').checked = s.notify_saved !== false;
   $('panelProfiles').checked = s.panel_profiles !== false;
   $('profilesHint').textContent = s.panel_profiles !== false ? T('profiles.hint') : T('profiles.hint_off');
   renderProfileList();
@@ -1798,6 +1813,24 @@ function openEditor(p) {
   // the targets are edited on a copy of their own
   p.targets = targetsOf(p).map((t) => ({ ...t }));
   $('peAsk').checked = !!p.ask_targets;
+  // after saving: one of the actions, the program for "Open with"
+  if (!['nothing', 'open', 'show_folder', 'open_with', 'email', 'print'].includes(p.after_save)) p.after_save = 'nothing';
+  p.open_with = p.open_with || '';
+  $('peAfter').replaceChildren(...[['nothing', T('after.nothing')], ['open', T('after.open')],
+    ['show_folder', T('recent.show_folder')], ['open_with', T('after.open_with')], ['email', T('after.email')],
+    ['print', T('after.print')]].map(([v, text]) => {
+    const o = document.createElement('option');
+    o.value = v;
+    o.textContent = text;
+    return o;
+  }));
+  $('peAfter').value = p.after_save;
+  $('peAfter').onchange = () => {
+    p.after_save = $('peAfter').value;
+    renderEditor();
+    if (p.after_save === 'open_with' && !p.open_with) $('peProgramPick').focus();
+  };
+  $('peProgram').value = p.open_with;
   $('pePlUrl').value = p.paperless_url || '';
   $('pePlToken').value = '';
   $('pePlCorr').value = p.paperless_correspondent || '';
@@ -1900,13 +1933,21 @@ function renderEditor() {
   $('peSplitHint').hidden = !splitHint;
   $('peSplitPrint').hidden = p.split !== 'separator';
   $('peExtractHint').hidden = !($('peReceipt').checked || $('peCard').checked);
+  const act = p.after_save;
+  $('peProgramBox').hidden = act !== 'open_with';
+  $('peProgram').value = p.open_with || '';
+  $('peProgram').title = p.open_with || '';
+  const afterHint = act === 'open_with' ? T('after.program_hint') : act === 'email' ? T('after.email_hint')
+    : act === 'print' ? T('after.print_hint') : '';
+  $('peAfterHint').textContent = afterHint;
+  $('peAfterHint').hidden = !afterHint;
   // the automatic profile scans colour at 300 dpi on both sides; the documents' own profiles
   // decide everything else
   const auto = !!p.automatic;
   $('peAutoHint').hidden = !auto;
   const own = [$('peTargetsBox'), $('pePattern').closest('label'), $('peDpi').closest('.field'),
     $('peColor').closest('.field'), $('peSides').closest('.field'), $('peFormat').closest('.field'), $('peSizeBox'), $('peMrcRow'),
-    $('peUseBox'), $('peCrop').closest('label'), $('peClean').closest('label'), $('peHoles').closest('label'),
+    $('peUseBox'), $('peAfterBox'), $('peCrop').closest('label'), $('peClean').closest('label'), $('peHoles').closest('label'),
     $('peSharpen').closest('label'), $('peRotate').closest('label'),
     $('peOcrRow'), $('peReceipt').closest('.pechecks')];
   for (const el of own) el.hidden = auto;
@@ -2052,6 +2093,12 @@ async function saveEditor() {
     $('peAddFolder').focus();
     return;
   }
+  if (!p.automatic && p.after_save === 'open_with' && !p.open_with) {
+    $('peError').textContent = T('after.program_none');
+    $('peError').hidden = false;
+    $('peProgramPick').focus();
+    return;
+  }
   let token = null;
   const tags = $('pePlTags').value.split(',').map((t) => t.trim()).filter(Boolean);
   if (sendsToPaperless(p)) {
@@ -2091,6 +2138,8 @@ async function saveEditor() {
     paperless_correspondent: $('pePlCorr').value.trim(),
     paperless_document_type: $('pePlType').value.trim(),
     paperless_tags: tags,
+    after_save: p.after_save,
+    open_with: p.open_with,
   };
   try {
     ui.settings = await invoke('profile_save', { profile, password, token });
@@ -2773,6 +2822,13 @@ function recentRow(e) {
     button(actions, T('recent.move'), 'pill ghost', () => startEdit(e, 'move'), !!edit);
   }
   row.append(actions);
+  if (!e.missing && e.files.length && !edit) {
+    // open with, e-mail, print (asks first): the files of the document, its profile's program
+    const box = document.createElement('div');
+    box.className = 'after';
+    drawAfter(box, e.pages, (action) => invoke('recent_after', { id: e.id, action }), { folder: false, cls: 'pill ghost' });
+    row.append(box);
+  }
   if (e.missing) {
     const h = document.createElement('div');
     h.className = 'hint';
@@ -2954,6 +3010,7 @@ function wire() {
   $('toSettings').onclick = openSettings;
   $('back').onclick = () => { ui.view = 'main'; render(); };
   $('autostart').onchange = () => saveSettings({ autostart: $('autostart').checked });
+  $('notifySaved').onchange = () => saveSettings({ notify_saved: $('notifySaved').checked });
   $('panelProfiles').onchange = () => saveSettings({ panel_profiles: $('panelProfiles').checked });
   $('ocrMain').onchange = () => saveSettings({ ocr: $('ocrMain').checked });
   $('ocrAuto').onchange = () => setOcr([]);
@@ -3037,6 +3094,21 @@ function wire() {
   $('peSave').onclick = saveEditor;
   $('pePlUrl').oninput = () => { $('pePlHttp').hidden = !/^\s*http:\/\//i.test($('pePlUrl').value); };
   $('pePlCheck').onclick = checkPaperless;
+  // "Open with": the program comes from a file dialog only, checked by the app
+  $('peProgramPick').onclick = async () => {
+    const p = ui.edit;
+    if (!p) return;
+    try {
+      const path = await invoke('pick_program');
+      if (!path || ui.edit !== p) return;
+      p.open_with = path;
+      $('peError').hidden = true;
+      renderEditor();
+    } catch (e) {
+      $('peError').textContent = errText(e);
+      $('peError').hidden = false;
+    }
+  };
   $('peSplitPrint').onclick = () => {
     invoke('separator_sheet').catch((e) => { $('peError').textContent = errText(e); $('peError').hidden = false; });
   };
@@ -3095,6 +3167,8 @@ async function start() {
   // a document saved, renamed, moved or taken off the list (from any window or the tray)
   await listen('history-changed', () => { if (ui.view === 'recent') loadRecent(); });
   await listen('show-recent', openRecent);
+  // an action after saving that ran by itself failed (e.g. no mail program)
+  await listen('after-failed', (e) => { if (ui.after && ui.saved) ui.after.fail(e.payload); });
   // listening now: scans that came while the window was closed, a scan asked for from the tray
   const waiting = await invoke('main_ready');
   for (const r of waiting.pages) { if (ui.view !== 'main') ui.view = 'main'; addPages(r); }

@@ -105,6 +105,10 @@ pub struct Settings {
     /// Scripts and Home Assistant: the local API and MQTT (desktop app; the service takes its
     /// own switches).
     pub automation: Automation,
+    /// Show a notification after saving (Windows toast, Linux desktop notification) while no
+    /// Onyxscan window is in view: "Saved: <name> in <folder>", a click opens it. Never with
+    /// the document's text.
+    pub notify_saved: bool,
 }
 
 /// The port the local API listens on unless another is set.
@@ -172,6 +176,7 @@ impl Default for Settings {
             panel_profiles: true,
             ocr_languages: Vec::new(),
             automation: Automation::default(),
+            notify_saved: true,
         }
     }
 }
