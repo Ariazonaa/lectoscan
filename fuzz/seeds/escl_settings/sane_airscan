@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<scan:ScanSettings xmlns:scan="http://schemas.hp.com/imaging/escl/2011/05/03" xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm">
+<pwg:Version>2.0</pwg:Version>
+<pwg:InputSource>Feeder</pwg:InputSource>
+<scan:ColorMode>Grayscale8</scan:ColorMode>
+<pwg:DocumentFormat>image/jpeg</pwg:DocumentFormat>
+<scan:DocumentFormatExt>image/jpeg</scan:DocumentFormatExt>
+<scan:XResolution>200</scan:XResolution>
+<scan:YResolution>200</scan:YResolution>
+<scan:ContentType>Photo</scan:ContentType>
+</scan:ScanSettings>

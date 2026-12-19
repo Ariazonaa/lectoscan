@@ -137,9 +137,8 @@ fn error(status: StatusCode, message: &str) -> Response<Body> {
     json(status, &serde_json::json!({ "error": message }))
 }
 
-/// The token in an `Authorization: Bearer <token>` header.
-fn bearer(v: &HeaderValue) -> Option<&[u8]> {
-    let v = v.as_bytes();
+/// The token in an `Authorization: Bearer <token>` header's value.
+pub fn bearer(v: &[u8]) -> Option<&[u8]> {
     let scheme = v.get(..7)?;
     scheme
         .eq_ignore_ascii_case(b"bearer ")
@@ -151,6 +150,17 @@ fn bearer(v: &HeaderValue) -> Option<&[u8]> {
 struct ScanRequest {
     #[serde(default)]
     profile: String,
+}
+
+/// The profile a `POST /api/v1/scan` body asks for (name or id; empty: the active one), or why
+/// the body is refused.
+pub fn scan_request(body: &[u8]) -> Result<String, String> {
+    if body.trim_ascii().is_empty() {
+        return Ok(String::new());
+    }
+    serde_json::from_slice::<ScanRequest>(body)
+        .map(|r| r.profile)
+        .map_err(|e| e.to_string())
 }
 
 /// An event stream: the lines a pump task hands over.
@@ -224,7 +234,7 @@ impl Site {
         let expected = lock(&self.token).clone();
         req.headers()
             .get(AUTHORIZATION)
-            .and_then(bearer)
+            .and_then(|v| bearer(v.as_bytes()))
             .is_some_and(|given| crate::same_token(given, expected.as_bytes()))
     }
 
@@ -277,15 +287,11 @@ impl Site {
             Ok(Err(_)) => return error(StatusCode::PAYLOAD_TOO_LARGE, "request too large"),
             Err(_) => return error(StatusCode::REQUEST_TIMEOUT, "request too slow"),
         };
-        let asked: ScanRequest = if body.trim_ascii().is_empty() {
-            ScanRequest::default()
-        } else {
-            match serde_json::from_slice(&body) {
-                Ok(r) => r,
-                Err(e) => return error(StatusCode::BAD_REQUEST, &e.to_string()),
-            }
+        let asked = match scan_request(&body) {
+            Ok(p) => p,
+            Err(e) => return error(StatusCode::BAD_REQUEST, &e),
         };
-        let Some(profile) = self.hub.find_profile(&asked.profile) else {
+        let Some(profile) = self.hub.find_profile(&asked) else {
             return error(StatusCode::NOT_FOUND, &Refused::UnknownProfile.message());
         };
         self.hub
@@ -343,11 +349,28 @@ mod tests {
 
     #[test]
     fn bearer_tokens_are_read_from_the_header() {
-        let h = |s: &str| HeaderValue::from_str(s).unwrap();
-        assert_eq!(bearer(&h("Bearer abc")), Some(&b"abc"[..]));
-        assert_eq!(bearer(&h("bearer  abc ")), Some(&b"abc"[..]));
-        assert_eq!(bearer(&h("Basic abc")), None);
-        assert_eq!(bearer(&h("Bearer")), None);
+        assert_eq!(bearer(b"Bearer abc"), Some(&b"abc"[..]));
+        assert_eq!(bearer(b"bearer  abc "), Some(&b"abc"[..]));
+        assert_eq!(bearer(b"Basic abc"), None);
+        assert_eq!(bearer(b"Bearer"), None);
+    }
+
+    #[test]
+    fn scan_requests_name_a_profile_or_none() {
+        assert_eq!(scan_request(b"").unwrap(), "");
+        assert_eq!(
+            scan_request(
+                b" 
+"
+            )
+            .unwrap(),
+            ""
+        );
+        assert_eq!(scan_request(b"{}").unwrap(), "");
+        assert_eq!(scan_request(br#"{"profile": "Belege"}"#).unwrap(), "Belege");
+        assert!(scan_request(br#"{"profile": "a", "folder": "/tmp"}"#).is_err());
+        assert!(scan_request(b"[1]").is_err());
+        assert!(scan_request(b"{\"profile\": 7}").is_err());
     }
 
     #[test]

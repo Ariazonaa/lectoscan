@@ -171,7 +171,7 @@ pub fn subscribe_packet(id: u16, topics: &[String]) -> Result<Vec<u8>, String> {
 }
 
 /// Reads one packet: (fixed header byte, body).
-async fn read_packet<R: AsyncRead + Unpin>(r: &mut R) -> Result<(u8, Vec<u8>), String> {
+pub async fn read_packet<R: AsyncRead + Unpin>(r: &mut R) -> Result<(u8, Vec<u8>), String> {
     let first = r.read_u8().await.map_err(|e| format!("MQTT: {e}"))?;
     let mut len = 0usize;
     let mut shift = 0;
@@ -224,6 +224,15 @@ pub fn parse_publish(first: u8, body: &[u8]) -> Result<Incoming, String> {
         qos,
         id,
     })
+}
+
+/// What a packet read by [`read_packet`] is: a PUBLISH, read whole, or another packet by type.
+pub fn decode(first: u8, body: &[u8]) -> Result<Incoming, String> {
+    if first >> 4 == 3 {
+        parse_publish(first, body)
+    } else {
+        Ok(Incoming::Other(first >> 4))
+    }
 }
 
 /// Why the broker refused the connection (CONNACK return code).
@@ -342,8 +351,7 @@ impl Conn {
 async fn read_loop(mut read: ReadHalf<Stream>, tx: mpsc::Sender<Result<Incoming, String>>) {
     loop {
         let item = match read_packet(&mut read).await {
-            Ok((first, body)) if first >> 4 == 3 => parse_publish(first, &body),
-            Ok((first, _)) => Ok(Incoming::Other(first >> 4)),
+            Ok((first, body)) => decode(first, &body),
             Err(e) => Err(e),
         };
         let end = item.is_err();
