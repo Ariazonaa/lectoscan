@@ -2,7 +2,9 @@
 //! apart, their centres 12 mm from the paper's edge), American paper three (108 mm apart) or
 //! two (70 mm). In the scan a hole shows what lies behind the paper: the feeder's grey, a little
 //! darker and bluer than white paper, with the shadow of the hole's rim and sometimes torn fibres
-//! or a bent flap; on a scanner with a black background a black disc.
+//! or a bent flap; on a scanner with a black background a black disc. On the iX1600 the backing
+//! is white: the hole looks like the paper and only the shadow of its rim shows, a thin crescent
+//! along one side (see [`arcs`]).
 //!
 //! The page is looked at in squares of about 0.25 mm. Near each edge (centres within
 //! [`EDGE_MM`], as [`crate::blank`] lets holes be) every spot whose middle differs from the
@@ -19,6 +21,10 @@
 //!   the holes between were not found). A lone dark disc, a row of bullets or dots at other
 //!   distances stays. An edge with more than [`MAX_PER_EDGE`] such discs is print and stays
 //!   as it is.
+//!
+//! Holes seen only by their shadow are found as arcs instead ([`arcs`]): a thin dark mark near an
+//! edge that lies on a circle of hole size, spans a crescent's angle, has paper in the circle's
+//! middle and nothing else close around; the same row rule then applies.
 //!
 //! A hole is filled from the paper around it: each of its pixels takes the colours of the
 //! nearest paper to its left, right, top and bottom, weighted by how close they are, so the
@@ -78,6 +84,29 @@ pub const SPACINGS_MM: [f32; 3] = [70.0, 80.0, 108.0];
 const SPACING_TOLERANCE_MM: f32 = 3.0;
 /// An edge with more round discs than this is print (a row of bullets), not holes.
 const MAX_PER_EDGE: usize = 6;
+/// Shadows: a pixel this much darker (luminance) than the paper around it (the lightest within
+/// [`ARC_PAPER_MM`], averaged) belongs to a shadow. A hole's shadow on the iX1600 measured
+/// 50–150 darker than the paper, its soft edge less.
+const ARC_DARK: f32 = 25.0;
+/// The paper around a pixel is looked for within this window.
+const ARC_PAPER_MM: f32 = 3.0;
+/// A shadow is the arc of a circle of this radius (mm)…
+const ARC_RADIUS_MM: (f32, f32) = (2.0, 3.6);
+/// …whose pixels lie within this of it…
+const ARC_FIT_MM: f32 = 1.0;
+/// …at least this share of them…
+const ARC_ON_CIRCLE: f32 = 0.85;
+/// …spanning between these angles (degrees): a crescent along one side; a whole ring is a
+/// printed "o", a short piece a stroke.
+const ARC_SPAN_DEG: (f32, f32) = (90.0, 250.0);
+/// The hole's middle (within half its radius) is paper in at least this share…
+const ARC_MIDDLE_PAPER: f32 = 0.95;
+/// …and the ring around it (out to this far beyond the arc) has at most this share of other
+/// marks: a letter of a word has neighbours.
+const ARC_CLEAR_MM: f32 = 2.5;
+const ARC_CLEAR: f32 = 0.03;
+/// Dark specks this far beyond the arc's circle belong to the hole and are filled with it.
+const ARC_SPECKS_MM: f32 = 1.0;
 /// The filled area reaches this far beyond the hole (the soft edge of its rim).
 const GROW_MM: f32 = 0.4;
 /// Paper is looked for at most this far from a hole's pixel, each way.
@@ -141,10 +170,10 @@ fn search(img: &RgbImage, dpi: u16) -> Vec<Found> {
     }
     let apart = (APART_MM * work.px_mm).powi(2);
     let mut verified: Vec<Found> = Vec::new();
-    for (x, y) in candidates(&work) {
-        let Some(found) = verify(&work, x, y) else {
-            continue;
-        };
+    let discs = candidates(&work)
+        .into_iter()
+        .filter_map(|(x, y)| verify(&work, x, y));
+    for found in arcs(&work).into_iter().chain(discs) {
         // two spots of one hole (its shadow and its middle) give the same hole
         let f = work.f as f32;
         let same = verified.iter().any(|v| {
@@ -472,6 +501,213 @@ fn verify_at(work: &Work, cx: usize, cy: usize, min_contrast: f32) -> Option<Fou
     })
 }
 
+/// Holes seen only by the shadow of their rim: on a white backing the hole looks like the paper,
+/// and the rim's shadow is a thin crescent along one side (which side depends on how the page was
+/// fed and turned). Dark marks near the edges are fitted with a circle; a mark is a hole's shadow
+/// when it lies on a circle of hole size ([`ARC_RADIUS_MM`]), spans a crescent's angle
+/// ([`ARC_SPAN_DEG`]), the circle's middle is paper and nothing else is close around it.
+fn arcs(work: &Work) -> Vec<Found> {
+    let (w, h, k) = (work.w, work.h, work.px_mm);
+    let lum: Vec<f32> = work.px.iter().map(|&p| luma(p)).collect();
+    let win = ((ARC_PAPER_MM * k).round() as usize).max(3) | 1;
+    let paper = crate::blank::box_mean(
+        &crate::blank::max_filter(&lum, w, h, win),
+        w,
+        h,
+        win * 2 + 1,
+    );
+    let band = ((EDGE_MM + RING_MM.1 + ARC_CLEAR_MM) * k) as usize;
+    let dark: Vec<bool> = (0..w * h)
+        .map(|i| {
+            let (x, y) = (i % w, i / w);
+            let edge = x.min(w - 1 - x).min(y).min(h - 1 - y);
+            edge <= band && paper[i] >= MIN_PAPER && paper[i] - lum[i] >= ARC_DARK
+        })
+        .collect();
+
+    let mut seen = vec![false; w * h];
+    let mut out = Vec::new();
+    let (r_lo, r_hi) = (ARC_RADIUS_MM.0 * k, ARC_RADIUS_MM.1 * k);
+    let max_area = (std::f32::consts::PI * r_hi * r_hi) as usize;
+    for start in 0..w * h {
+        if seen[start] || !dark[start] {
+            continue;
+        }
+        // one mark (8-connected)
+        let mut px = Vec::new();
+        let mut stack = vec![start];
+        seen[start] = true;
+        while let Some(i) = stack.pop() {
+            px.push(i);
+            if px.len() > max_area {
+                continue;
+            }
+            let (x, y) = (i % w, i / w);
+            for ny in y.saturating_sub(1)..=(y + 1).min(h - 1) {
+                for nx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
+                    let j = ny * w + nx;
+                    if !seen[j] && dark[j] {
+                        seen[j] = true;
+                        stack.push(j);
+                    }
+                }
+            }
+        }
+        if px.len() < (r_lo * 2.0) as usize || px.len() > max_area {
+            continue;
+        }
+        if let Some(found) = arc(work, &px, &dark, &lum, &paper) {
+            out.push(found);
+        }
+    }
+    out
+}
+
+/// A circle through the points (least squares, Kasa's method): centre and radius.
+fn fit_circle(pts: &[(f32, f32)]) -> Option<(f32, f32, f32)> {
+    let n = pts.len() as f64;
+    let (mx, my) = pts.iter().fold((0.0f64, 0.0f64), |(a, b), &(x, y)| {
+        (a + f64::from(x) / n, b + f64::from(y) / n)
+    });
+    let (mut suu, mut svv, mut suv, mut suuu, mut svvv, mut suvv, mut svuu) =
+        (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    for &(x, y) in pts {
+        let (u, v) = (f64::from(x) - mx, f64::from(y) - my);
+        suu += u * u;
+        svv += v * v;
+        suv += u * v;
+        suuu += u * u * u;
+        svvv += v * v * v;
+        suvv += u * v * v;
+        svuu += v * u * u;
+    }
+    let det = suu * svv - suv * suv;
+    if det.abs() < 1e-9 {
+        return None;
+    }
+    let (b1, b2) = ((suuu + suvv) / 2.0, (svvv + svuu) / 2.0);
+    let uc = (b1 * svv - b2 * suv) / det;
+    let vc = (b2 * suu - b1 * suv) / det;
+    let r = (uc * uc + vc * vc + (suu + svv) / n).sqrt();
+    Some(((uc + mx) as f32, (vc + my) as f32, r as f32))
+}
+
+/// The mark `px` as a hole's shadow (see [`arcs`]).
+fn arc(work: &Work, px: &[usize], dark: &[bool], lum: &[f32], paper: &[f32]) -> Option<Found> {
+    let (w, h, k) = (work.w, work.h, work.px_mm);
+    let pts: Vec<(f32, f32)> = px
+        .iter()
+        .map(|&i| ((i % w) as f32, (i / w) as f32))
+        .collect();
+    let (cx, cy, r) = fit_circle(&pts)?;
+    if !(ARC_RADIUS_MM.0 * k..=ARC_RADIUS_MM.1 * k).contains(&r) {
+        return None;
+    }
+    let dist = |(x, y): (f32, f32)| ((x - cx).powi(2) + (y - cy).powi(2)).sqrt();
+    let on = pts
+        .iter()
+        .filter(|&&p| (dist(p) - r).abs() <= ARC_FIT_MM * k)
+        .count();
+    if (on as f32) < ARC_ON_CIRCLE * pts.len() as f32 {
+        return None;
+    }
+    // the angle it spans: all but the largest empty stretch of 10-degree steps
+    let mut bins = [false; 36];
+    for &(x, y) in &pts {
+        let a = (y - cy).atan2(x - cx).to_degrees().rem_euclid(360.0);
+        bins[(a / 10.0) as usize % 36] = true;
+    }
+    let mut gap = 0;
+    let mut run = 0;
+    for i in 0..72 {
+        if bins[i % 36] {
+            run = 0;
+        } else {
+            run += 1;
+            gap = gap.max(run.min(36));
+        }
+    }
+    let span = (36 - gap) as f32 * 10.0;
+    if !(ARC_SPAN_DEG.0..=ARC_SPAN_DEG.1).contains(&span) {
+        return None;
+    }
+    // the middle is paper, and nothing else lies close around
+    let outer = pts.iter().map(|&p| dist(p)).fold(0.0, f32::max);
+    let clear = outer + ARC_CLEAR_MM * k;
+    let (x0, y0) = (
+        (cx - clear).floor().max(0.0) as usize,
+        (cy - clear).floor().max(0.0) as usize,
+    );
+    let (x1, y1) = (
+        ((cx + clear).ceil() as usize).min(w - 1),
+        ((cy + clear).ceil() as usize).min(h - 1),
+    );
+    let mine: std::collections::HashSet<usize> = px.iter().copied().collect();
+    let (mut middle, mut middle_paper, mut ring, mut ring_marks) = (0usize, 0usize, 0usize, 0usize);
+    let mut ring_colours = Vec::new();
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let i = y * w + x;
+            let d = dist((x as f32, y as f32));
+            if d <= r * 0.5 {
+                middle += 1;
+                middle_paper += usize::from(!dark[i] && paper[i] - lum[i] < ARC_DARK);
+            } else if d > outer + 0.8 * k && d <= clear {
+                ring += 1;
+                ring_marks += usize::from(dark[i] && !mine.contains(&i));
+                ring_colours.push(work.px[i]);
+            }
+        }
+    }
+    if middle == 0
+        || ring == 0
+        || (middle_paper as f32) < ARC_MIDDLE_PAPER * middle as f32
+        || ring_marks as f32 > ARC_CLEAR * ring as f32
+    {
+        return None;
+    }
+
+    // to fill: the disc out to the arc's outer edge and the arc itself, grown a little, and dark
+    // specks at the hole's other rim (its faint far edge, a fibre)
+    let grow = (GROW_MM * k).ceil().max(1.0);
+    let specks = outer + ARC_SPECKS_MM * k;
+    let reach = specks.max(outer + grow);
+    let (wx0, wy0) = (
+        (cx - reach - 1.0).floor().max(0.0) as usize,
+        (cy - reach - 1.0).floor().max(0.0) as usize,
+    );
+    let (wx1, wy1) = (
+        ((cx + reach + 1.0).ceil() as usize).min(w - 1),
+        ((cy + reach + 1.0).ceil() as usize).min(h - 1),
+    );
+    let (ww, wh) = (wx1 - wx0 + 1, wy1 - wy0 + 1);
+    let mut mask = vec![false; ww * wh];
+    for y in wy0..=wy1 {
+        for x in wx0..=wx1 {
+            let near_arc = pts
+                .iter()
+                .any(|&(px_, py)| (px_ - x as f32).abs() <= grow && (py - y as f32).abs() <= grow);
+            let d = dist((x as f32, y as f32));
+            mask[(y - wy0) * ww + x - wx0] =
+                d <= outer + grow || near_arc || (dark[y * w + x] && d <= specks);
+        }
+    }
+    let f = work.f as f32;
+    Some(Found {
+        hole: Hole {
+            x: (cx + 0.5) * f,
+            y: (cy + 0.5) * f,
+            width_mm: 2.0 * outer / k,
+            length_mm: 2.0 * outer / k,
+        },
+        window: (wx0, wy0, ww, wh),
+        scale: work.f,
+        mask,
+        paper: median(ring_colours),
+        tolerance: ARC_DARK,
+    })
+}
+
 /// The holes that belong to a row along an edge (see the module notes).
 fn rows(work: &Work, found: Vec<Found>) -> Vec<Found> {
     let f = work.f as f32;
@@ -659,6 +895,19 @@ mod tests {
             }
         }
 
+        /// A hole on a scanner with a white backing: paper colour inside, only the shadow of its
+        /// rim shows, a crescent `d` mm wide and up to 1.5 mm thick on the side `towards` points to
+        /// ((0, -1) the top, (0, 1) the bottom, (-1, 0) the left).
+        fn shadow_hole(&mut self, (cx, cy): (f32, f32), d: f32, towards: (f32, f32), dark: f32) {
+            let r = d / 2.0;
+            let (ox, oy) = (-towards.0 * 1.5, -towards.1 * 1.5);
+            self.paint([60, 60, 66], dark, |u, v| {
+                let inside = (u - cx).powi(2) + (v - cy).powi(2) <= r * r;
+                let shifted = (u - cx - ox).powi(2) + (v - cy - oy).powi(2) <= r * r;
+                inside && !shifted
+            });
+        }
+
         /// A filled disc of print.
         fn dot(&mut self, (cx, cy): (f32, f32), d: f32) {
             self.paint([20, 20, 25], 1.0, |u, v| {
@@ -844,6 +1093,79 @@ mod tests {
             p[2] < 195 && p[0] > 230,
             "filled with the paper's yellow: {p:?}"
         );
+    }
+
+    /// Whether no pixel within `r` mm of (x, y) mm is darker than the paper's shading.
+    fn clean_around(s: &Scan, at: (f32, f32), r: f32) -> bool {
+        s.darkest(at, r) >= 226
+    }
+
+    #[test]
+    fn holes_seen_only_by_their_shadow_on_a_white_backing() {
+        // white paper, the backing behind the holes just as white: a thin crescent at the top
+        for (dpi, white) in [(300, true), (300, false), (150, true), (600, false)] {
+            let mut s = if white {
+                Scan::paper(dpi, 210.0, 297.0, Some([252, 252, 252]))
+            } else {
+                a4(dpi)
+            };
+            s.text((25.0, 30.0), 3.0, 160.0, 30);
+            for cy in [108.5, 188.5] {
+                s.shadow_hole((11.5, cy), 5.6, (0.0, -1.0), 0.55);
+            }
+            let holes = s.remove();
+            assert_at(&holes, dpi, &[(11.5, 108.5), (11.5, 188.5)]);
+            for cy in [108.5, 188.5] {
+                assert!(
+                    clean_around(&s, (11.5, cy), 3.5),
+                    "{dpi} dpi: {}",
+                    s.darkest((11.5, cy), 3.5)
+                );
+            }
+            assert!(s.darkest((40.0, 31.5), 1.5) < 80, "the text stays");
+        }
+    }
+
+    #[test]
+    fn shadow_holes_of_a_page_fed_the_other_way_or_turned() {
+        // the page turned half way: holes at the right edge, their shadow at the bottom
+        let mut s = a4(300);
+        for cy in [108.5, 188.5] {
+            s.shadow_hole((210.0 - 11.0, cy), 5.5, (0.0, 1.0), 0.5);
+        }
+        assert_at(&s.remove(), 300, &[(199.0, 108.5), (199.0, 188.5)]);
+
+        // turned a quarter: holes at the top edge, the shadow on their left
+        let mut s = Scan::paper(300, 297.0, 210.0, None);
+        for cx in [108.5, 188.5] {
+            s.shadow_hole((cx, 12.0), 5.8, (-1.0, 0.0), 0.5);
+        }
+        assert_at(&s.remove(), 300, &[(108.5, 12.0), (188.5, 12.0)]);
+    }
+
+    #[test]
+    fn arcs_that_are_print_stay() {
+        let mut s = a4(300);
+        // a lone shadow-like arc with no partner
+        s.shadow_hole((11.5, 60.0), 5.6, (0.0, -1.0), 0.55);
+        // two arcs 80 mm apart, but inside a word: letters right next to them
+        for cy in [120.0, 200.0] {
+            s.shadow_hole((12.0, cy), 5.6, (0.0, -1.0), 0.9);
+            s.text((15.5, cy - 2.5), 3.0, 20.0, 1);
+        }
+        // rings ("O") 80 mm apart near the other edge: whole circles, no arcs
+        s.ring((198.0, 100.0), 5.6, 0.6);
+        s.ring((198.0, 180.0), 5.6, 0.6);
+        // half-filled discs ("D" shapes) 80 mm apart
+        for cy in [40.0, 120.0] {
+            s.paint([20, 20, 25], 1.0, |u, v| {
+                (u - 198.0).powi(2) + (v - cy).powi(2) <= 2.8f32.powi(2) && v < cy
+            });
+        }
+        let before = s.scanned();
+        let holes = s.remove();
+        assert!(holes.is_empty(), "{holes:?}");
+        assert!(s.img == before);
     }
 
     #[test]
