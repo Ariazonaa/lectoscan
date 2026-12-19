@@ -104,6 +104,10 @@
           </div>
         </div>
 
+        <!-- pages with a hint (dark, askew, two sheets …): show only those -->
+        <div class="stripbar" id="stripBar" hidden>
+          <button type="button" class="pill ghost" id="checkMarked" aria-pressed="false"></button>
+        </div>
         <div class="strip" id="strip" hidden></div>
 
         <div class="bar">
@@ -117,6 +121,8 @@
           <span data-i18n="file.name"></span>
           <input class="input" type="text" id="name" spellcheck="false">
         </label>
+        <!-- what was read from the document, to correct before saving (fields.js) -->
+        <div class="review" id="reviewBox" hidden></div>
         <label class="field">
           <span data-i18n="file.folder"></span>
           <select class="input" id="folder"></select>
@@ -591,6 +597,7 @@
 <script src="i18n.js"></script>
 <script src="targets.js"></script>
 <script src="after.js"></script>
+<script src="fields.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

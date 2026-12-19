@@ -201,7 +201,13 @@ pub fn straighten(img: &RgbImage, dpi: u16, after_cut: bool) -> Option<RgbImage>
     if !skew.turns(after_cut) {
         return None;
     }
-    Some(rotate(img, skew.angle, paper_colour(img)))
+    Some(level(img, &skew))
+}
+
+/// The page turned back by the angle of its text lines measured as `skew` (as [`straighten`]
+/// does once it decided to turn it).
+pub fn level(img: &RgbImage, skew: &Skew) -> RgbImage {
+    rotate(img, skew.angle, paper_colour(img))
 }
 
 /// `img` turned back by `angle` degrees (clockwise on screen) around its middle, the same size,

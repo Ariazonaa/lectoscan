@@ -47,7 +47,11 @@ use crate::settings::Settings;
 use crate::split::{self, Mark, Part, Piece, ScanPage};
 
 mod edit;
+mod review;
 pub use edit::{Frame, FrameView, MAX_FILE_MB, can_add_pdf};
+pub use review::{
+    FIELD_KEYS, FieldView, MarkView, PageMark, PageMarks, ReviewView, parse_amount, parse_date,
+};
 
 /// Sheets after which a roller set (pick and brake roller) of the iX1600 is to be changed.
 pub const ROLLER_SET_SHEETS: u32 = 200_000;
@@ -345,6 +349,8 @@ struct StoredPage {
     raw: Option<Raw>,
     /// When it was scanned (the PDF's creation time).
     scanned: time::OffsetDateTime,
+    /// What the review needs: corrections, a business card read, another text language, hints.
+    review: review::Review,
 }
 
 /// A page as the scanner sent it, kept so it can be prepared again another way.
@@ -372,6 +378,10 @@ struct StoredScan {
     part_name: Option<Arc<str>>,
     kind: Option<DocKind>,
     raw: Option<Raw>,
+    /// The business card read from it (first page, profiles that write contacts).
+    card: Option<onyxscan_doc::card::Card>,
+    /// Hints about it.
+    marks: Vec<PageMark>,
 }
 
 /// How a scan was started: for the scanner (see [`Trigger`]) and the log.
@@ -1905,8 +1915,11 @@ impl Core {
         let today = now_local();
         // splitting is the scan's profile's choice: separator sheets are left out right away
         let splits = s.active().map_or(Split::Off, Profile::splits);
-        let doc_text = uses_doc_parts(&s.name_pattern)
+        let pattern_text = uses_doc_parts(&s.name_pattern)
             || s.profiles.iter().any(|p| uses_doc_parts(&p.name_pattern));
+        // the review shows what a receipt or business card says before saving
+        let cards = s.profiles.iter().any(|p| p.card_vcard);
+        let doc_text = pattern_text || cards || s.profiles.iter().any(|p| p.receipt_csv);
         let prep = Prep {
             upside_down: session.model().upside_down,
             dpi: settings.dpi,
@@ -1926,9 +1939,11 @@ impl Core {
             // profile looks for a till receipt's words on every page
             doc_text: doc_text || automatic,
             // each page may start a document of its own
-            every_text: (doc_text && splits != Split::Off) || automatic,
+            every_text: (pattern_text && splits != Split::Off) || automatic,
             separators: splits == Split::Separator,
             automatic,
+            cards,
+            text_profile: s.active().is_none_or(Profile::is_document),
             today: (today.year(), today.month().into(), today.day()),
         };
         let (tx, rx) = std::sync::mpsc::channel::<(usize, Page)>();
@@ -2000,6 +2015,7 @@ impl Core {
             self.log.info(tone_summary(&prepared));
         }
         let turns = final_turns(&prepared);
+        let hints = page_hints(&prepared, &turns, &prep);
         let marks = if prep.separators {
             let seen: Vec<ScanPage> = prepared
                 .iter()
@@ -2018,8 +2034,9 @@ impl Core {
         let pages = prepared
             .into_iter()
             .zip(turns)
+            .zip(hints)
             .zip(marks)
-            .filter_map(|((p, turn), mark)| match mark {
+            .filter_map(|(((p, turn), hints), mark)| match mark {
                 // the separator sheet is never saved
                 Mark::Separator => None,
                 Mark::Doc { nr, name } => Some(StoredScan {
@@ -2036,6 +2053,8 @@ impl Core {
                         made_with: prep.page_options(),
                         frame: None,
                     }),
+                    card: p.card,
+                    marks: hints,
                 }),
             })
             .collect();
@@ -2091,6 +2110,8 @@ impl Core {
                     part_name,
                     kind,
                     raw,
+                    card,
+                    marks,
                 } = kept;
                 current = match part {
                     0 => current,
@@ -2129,6 +2150,11 @@ impl Core {
                         kind,
                         raw,
                         scanned,
+                        review: review::Review {
+                            card: card.map(Arc::new),
+                            marks,
+                            ..Default::default()
+                        },
                     },
                 );
                 info
@@ -2213,27 +2239,14 @@ impl Core {
     }
 
     /// What the document of `pages` says about itself, the kind in the user's language: from
-    /// the first of them that holds it (the first page of a scan).
+    /// the first of them that holds it (the first page of a scan), with the user's corrections
+    /// (see [`Core::review_set`]).
     fn doc_parts(&self, pages: &[u64]) -> DocParts {
-        let fields = {
-            let map = self.pages.lock().unwrap_or_else(|p| p.into_inner());
-            pages
-                .iter()
-                .find_map(|id| map.get(id).and_then(|p| p.doc.clone()))
-        };
-        let Some(f) = fields else {
-            return DocParts::default();
-        };
-        DocParts {
-            date: f.date,
-            sender: f.sender.clone(),
-            doc_type: f.doc_type.map(doc_type_name),
-            subject: f.subject.clone(),
-            amount: f
-                .amount
-                .map(|a| onyxscan_doc::receipt::format_cents(a, i18n::language() == Lang::De)),
-            shop: f.shop.clone(),
+        let (mut doc, _, edits) = self.doc_review(pages);
+        if let Some(e) = edits {
+            e.apply_to_parts(&mut doc);
         }
+        doc
     }
 
     fn suggested_in(&self, target: &Target, doc: &DocParts) -> String {
@@ -2858,6 +2871,10 @@ impl Core {
     ) -> Result<Written, String> {
         let ids: Vec<u64> = order.iter().map(|(id, _)| *id).collect();
         let doc = self.doc_parts(&ids);
+        let shown = {
+            let (read, card, edits) = self.doc_review(&ids);
+            review::Shown { read, card, edits }
+        };
         let name = match name.map(str::trim).filter(|n| !n.is_empty()) {
             Some(n) => n.to_owned(),
             None => self.suggested_in(target, &doc),
@@ -2927,7 +2944,7 @@ impl Core {
                 .await
                 .map_err(|e| tf("error.pdf_failed", &[("error", &e.to_string())]))??;
                 let mut saved = self.deliver_pdf(folder, &name, &bytes, target).await?;
-                self.extract(&mut saved, target, &texts);
+                self.extract(&mut saved, target, &texts, &shown);
                 let files = saved.path.iter().cloned().collect();
                 Ok(Written { saved, files, name })
             }
@@ -2989,17 +3006,23 @@ impl Core {
                     target_errors: failed,
                     ..Saved::default()
                 };
-                self.extract(&mut saved, target, &texts);
+                self.extract(&mut saved, target, &texts, &shown);
                 Ok(Written { saved, files, name })
             }
         }
     }
 
     /// Reads the saved document's `texts` (one per page) as a receipt or business card, as
-    /// `target` asks, and writes the receipts list's line or the contact next to the saved file;
+    /// `target` asks, completed and corrected as the review `shown` it, and writes the receipts list's line or the contact next to the saved file;
     /// says what came of it in `saved`'s notes. A failure here never fails the save: the file is
     /// written already. Nothing happens for a PDF sent to Paperless-ngx only (no folder file).
-    fn extract(&self, saved: &mut Saved, target: &Target, texts: &[Vec<TextLine>]) {
+    fn extract(
+        &self,
+        saved: &mut Saved,
+        target: &Target,
+        texts: &[Vec<TextLine>],
+        shown: &review::Shown,
+    ) {
         if !target.extracts() {
             return;
         }
@@ -3017,7 +3040,9 @@ impl Core {
         let lang = i18n::language();
         if target.receipt_csv {
             let t = now_local();
-            let r = onyxscan_doc::receipt::read(texts, (t.year(), t.month().into(), t.day()));
+            let mut r = onyxscan_doc::receipt::read(texts, (t.year(), t.month().into(), t.day()));
+            // the date, shop and total as the review showed them
+            shown.receipt(&mut r);
             let list = extract::receipts_file(lang);
             // which parts were found, never their text
             let found = [
@@ -3059,7 +3084,8 @@ impl Core {
             }
         }
         if target.card_vcard {
-            let card = onyxscan_doc::card::read(texts);
+            let mut card = onyxscan_doc::card::read(texts);
+            shown.card(&mut card);
             if card.is_empty() {
                 self.log
                     .info("business card: no contact details recognised");
@@ -4314,7 +4340,12 @@ fn read_texts(pages: &[(StoredPage, u16)], log: &Log) -> Vec<Vec<TextLine>> {
             let jobs: Vec<_> = batch
                 .iter()
                 .map(|(p, rotate)| {
-                    scope.spawn(move || onyxscan_doc::read_text(&p.jpeg, *rotate, p.dpi))
+                    scope.spawn(move || {
+                        // the document may be read in another language (see `Core::read_again`)
+                        onyxscan_doc::ocr::with_languages(p.review.ocr_langs.as_deref(), || {
+                            onyxscan_doc::read_text(&p.jpeg, *rotate, p.dpi)
+                        })
+                    })
                 })
                 .collect();
             for job in jobs {
@@ -4371,6 +4402,12 @@ struct Prep {
     today: (i32, u8, u8),
     /// A scan with the automatic profile: tell what each page is (see `onyxscan_doc::kind`).
     automatic: bool,
+    /// With `doc_text`: also read the first page as a business card, for the review (a profile
+    /// writes contacts).
+    cards: bool,
+    /// The scan's profile is for documents: a page with very little text gets a hint (see
+    /// `onyxscan_doc::quality`).
+    text_profile: bool,
 }
 
 impl Prep {
@@ -4449,6 +4486,13 @@ struct Prepared {
     /// The page as scanned, to prepare it again for another profile (automatic profile) or to
     /// cut it by hand (see [`Core::recrop`]).
     raw: Option<Vec<u8>>,
+    /// The business card on it (first page, with [`Prep::cards`]).
+    card: Option<onyxscan_doc::card::Card>,
+    /// Words read on it, when it was read (for its turn or its text).
+    words: Option<usize>,
+    /// How light it is, and whether its text may stand askew (see `onyxscan_doc::quality`).
+    brightness: onyxscan_doc::quality::Brightness,
+    askew: bool,
 }
 
 /// Cuts a page to its paper, checks whether it is blank, cleans its background, converts it to
@@ -4465,17 +4509,31 @@ fn prepare(mut p: Page, opt: Prep, first: bool) -> Prepared {
     }
     let raw = Some(p.jpeg.clone());
     let done = onyxscan_doc::page::prepare(&p.jpeg, opt.page_options());
-    let (blank, tone, ccitt, size) = match done {
+    let (blank, tone, ccitt, size, brightness, askew) = match done {
         Ok(d) => {
             if let Some(jpeg) = d.jpeg {
                 p.jpeg = jpeg;
                 p.width = d.width;
                 p.height = d.height;
             }
-            (d.blank, d.tone, d.ccitt, (d.width, d.height))
+            (
+                d.blank,
+                d.tone,
+                d.ccitt,
+                (d.width, d.height),
+                d.brightness,
+                d.askew,
+            )
         }
         // stays as scanned: in colour
-        Err(_) => (false, Tone::Color, None, (p.width, p.height)),
+        Err(_) => (
+            false,
+            Tone::Color,
+            None,
+            (p.width, p.height),
+            Default::default(),
+            false,
+        ),
     };
     // a blank page has nothing to read
     let reading = if opt.orient && !blank {
@@ -4485,6 +4543,10 @@ fn prepare(mut p: Page, opt: Prep, first: bool) -> Prepared {
         onyxscan_doc::orient::Reading::default()
     };
     let mut text_read = None;
+    let read_words = reading
+        .lines
+        .as_ref()
+        .map(|l| l.iter().map(|line| line.words.len()).sum::<usize>());
     let lines = match reading.lines {
         Some(lines) if first => Some(lines),
         _ if first && opt.doc_text && !blank && !opt.orient => {
@@ -4505,6 +4567,10 @@ fn prepare(mut p: Page, opt: Prep, first: bool) -> Prepared {
     let words = lines
         .as_ref()
         .map(|l| l.iter().map(|line| line.words.len()).sum::<usize>());
+    let card = match &lines {
+        Some(l) if opt.cards => Some(onyxscan_doc::card::read(std::slice::from_ref(l))),
+        _ => None,
+    };
     let fields = lines.map(|l| onyxscan_doc::fields::suggest(&l, opt.today));
     let kind = (opt.automatic && !blank).then(|| {
         onyxscan_doc::kind::classify(&Look {
@@ -4533,6 +4599,10 @@ fn prepare(mut p: Page, opt: Prep, first: bool) -> Prepared {
         codes,
         kind,
         raw,
+        card,
+        words: words.or(read_words),
+        brightness,
+        askew,
     }
 }
 
@@ -4573,6 +4643,10 @@ fn prepare_all(
                                 codes: Vec::new(),
                                 kind: None,
                                 raw: None,
+                                card: None,
+                                words: None,
+                                brightness: Default::default(),
+                                askew: false,
                             }
                         });
                     if i == 0 && opt.doc_text {
@@ -4640,6 +4714,61 @@ fn doc_text_log(p: &Prepared) -> String {
         ),
         None => format!("file name from the document: {what}"),
     }
+}
+
+/// The hints about each of a scan's `pages` (see `onyxscan_doc::quality`), with their final
+/// `turns`. Blank pages get none here (the window marks those it keeps).
+fn page_hints(pages: &[Prepared], turns: &[u16], prep: &Prep) -> Vec<Vec<PageMark>> {
+    use onyxscan_doc::quality;
+    // each sheet's paper in millimetres (width, length), in scan order
+    let mm = |px: u32| px as f32 * 25.4 / f32::from(prep.dpi.max(1));
+    let mut sheets: Vec<(u32, (f32, f32))> = Vec::new();
+    for p in pages {
+        let size = (mm(p.page.width), mm(p.page.height));
+        match sheets.iter_mut().find(|(s, _)| *s == p.page.sheet) {
+            Some((_, s)) if size.1 > s.1 => *s = size,
+            Some(_) => {}
+            None => sheets.push((p.page.sheet, size)),
+        }
+    }
+    let long = quality::long_sheets(&sheets.iter().map(|(_, s)| *s).collect::<Vec<_>>());
+    pages
+        .iter()
+        .zip(turns)
+        .map(|(p, turn)| {
+            let mut out = Vec::new();
+            if p.blank {
+                return out;
+            }
+            if p.brightness.dark() {
+                out.push(PageMark::Dark);
+            } else if p.brightness.light() {
+                out.push(PageMark::Light);
+            }
+            if p.askew {
+                out.push(PageMark::Askew);
+            }
+            if *turn != 0 {
+                out.push(PageMark::Turned(*turn));
+            }
+            // cards and photos have little text anyway
+            let text_page = match p.kind {
+                Some(kind) => kind == DocKind::Document,
+                None => prep.text_profile,
+            };
+            if text_page && p.words.is_some_and(quality::little_text) {
+                out.push(PageMark::LittleText);
+            }
+            if sheets
+                .iter()
+                .zip(&long)
+                .any(|((s, _), l)| *l && *s == p.page.sheet)
+            {
+                out.push(PageMark::TwoSheets);
+            }
+            out
+        })
+        .collect()
 }
 
 /// The turn for each page: its own, and for a back side whose text tells nothing (and that is
@@ -4850,7 +4979,91 @@ mod tests {
             codes: Vec::new(),
             kind: None,
             raw: None,
+            card: None,
+            words: None,
+            brightness: onyxscan_doc::quality::Brightness { mean: 240, ink: 20 },
+            askew: false,
         }
+    }
+
+    #[test]
+    fn pages_get_hints_about_their_look_text_and_length() {
+        let prep = Prep {
+            dpi: 100,
+            crop: true,
+            straighten_text: true,
+            mode: onyxscan_doc::tone::Mode::Color,
+            clean: true,
+            holes: true,
+            sharpen: false,
+            quality: Default::default(),
+            orient: true,
+            doc_text: false,
+            every_text: false,
+            separators: false,
+            today: (2026, 12, 19),
+            automatic: false,
+            cards: false,
+            text_profile: true,
+        };
+        // A4 at 100 dpi: 827 x 1169 px
+        let a4 = |sheet: u32, side_: Side| Prepared {
+            page: Page {
+                width: 827,
+                height: 1169,
+                ..side(sheet, side_, false, None).page
+            },
+            words: Some(250),
+            ..side(sheet, side_, false, None)
+        };
+        let pages = vec![
+            a4(1, Side::Front),
+            Prepared {
+                blank: true,
+                words: Some(0),
+                ..a4(1, Side::Back)
+            },
+            Prepared {
+                brightness: onyxscan_doc::quality::Brightness { mean: 40, ink: 5 },
+                ..a4(2, Side::Front)
+            },
+            Prepared {
+                brightness: onyxscan_doc::quality::Brightness {
+                    mean: 248,
+                    ink: 200,
+                },
+                askew: true,
+                ..a4(3, Side::Front)
+            },
+            Prepared {
+                words: Some(3),
+                ..a4(4, Side::Front)
+            },
+            Prepared {
+                page: Page {
+                    height: 2100,
+                    ..a4(5, Side::Front).page
+                },
+                ..a4(5, Side::Front)
+            },
+        ];
+        let turns = [180, 0, 0, 90, 0, 0];
+        let hints = page_hints(&pages, &turns, &prep);
+        assert_eq!(hints[0], vec![PageMark::Turned(180)]);
+        assert!(hints[1].is_empty(), "blank pages are the window's");
+        assert_eq!(hints[2], vec![PageMark::Dark]);
+        assert_eq!(
+            hints[3],
+            vec![PageMark::Light, PageMark::Askew, PageMark::Turned(90)]
+        );
+        assert_eq!(hints[4], vec![PageMark::LittleText]);
+        assert_eq!(hints[5], vec![PageMark::TwoSheets]);
+        // a profile for photos: little text says nothing
+        let photos = Prep {
+            text_profile: false,
+            ..prep
+        };
+        assert!(page_hints(&pages, &turns, &photos)[4].is_empty());
     }
 
     #[test]

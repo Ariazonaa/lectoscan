@@ -26,6 +26,23 @@ let ticked = [];
 let collecting = false;
 let direct = false;
 let nameTouched = false;
+// the document's pages as saved ([id, turn]) and the name its corrected fields give (fields.js)
+let order = [];
+let fieldName = '';
+let fieldPages = '';
+let ocrLangs = [];
+const review = makeReview($('fieldsBox'), {
+  quick: true,
+  noTitle: true,
+  pages: () => order,
+  languages: () => ocrLangs,
+  onView: (view) => {
+    if (view.name) { fieldName = view.name; $('name').value = view.name; }
+  },
+  onDraw: (shown) => { $('fieldsWrap').hidden = !shown; },
+});
+const marks = makeMarks(() => showMarks());
+let markPages = [];
 
 function plural(n) { return n === 1 ? T('pages.one') : T('pages.many', { n }); }
 
@@ -131,6 +148,14 @@ async function load() {
   // the automatic profile lists its documents below instead
   $('parts').hidden = parts.length < 2 || automatic;
   $('parts').textContent = parts.length > 1 ? T('file.documents', { n: parts.length, sizes: parts.join(', ') }) : '';
+  order = pages.map((p) => [p.id, (p.rotate || 0) % 360]);
+  // another scan: the name comes from its own fields
+  const ids = JSON.stringify(order.map(([id]) => id));
+  if (ids !== fieldPages) { fieldPages = ids; fieldName = ''; }
+  review.refresh([q.profile, automatic, I18N.lang]);
+  markPages = all.map((p) => ({ ...p, kept: pages.includes(p) }));
+  marks.load(all.map((p) => p.id));
+  showMarks();
   const box = $('sheets');
   box.replaceChildren();
   for (const p of pages.slice(0, 3)) {
@@ -149,7 +174,7 @@ async function load() {
   }
   // several documents of the automatic profile need the room for their list
   box.hidden = !pages.length || (automatic && (q.docs || []).length > 1);
-  if (!(collecting && nameTouched)) $('name').value = q.name;
+  if (!(collecting && nameTouched)) $('name').value = fieldName || q.name;
   // saved at once on "Finish": named by the profile's pattern, into its own targets
   $('name').closest('label').hidden = automatic || (collecting && direct);
   $('collect').hidden = !collecting;
@@ -231,11 +256,32 @@ function drawTargets() {
   if (focused && $(focused)) $(focused).focus();
 }
 
+// How many pages have a hint, the reasons in the tooltip (page numbers as in the document).
+function showMarks() {
+  const lines = [];
+  let n = 0;
+  let count = 0;
+  for (const p of markPages) {
+    // pages left out are not looked at
+    if (!p.kept) continue;
+    n++;
+    const hints = marks.of(p, true);
+    if (!hints.length) continue;
+    count++;
+    lines.push(T('mark.page', { n }) + ': ' + hints.map((h) => h.text).join(', '));
+  }
+  $('marks').hidden = !count;
+  $('marks').textContent = count === 1 ? T('mark.quick_one') : T('mark.quick_many', { n: count });
+  $('marks').title = lines.join('\n');
+}
+
 async function save() {
   if (collecting && direct) {
     if (!$('save').disabled) await finish();
     return;
   }
+  // a field typed into just now goes into the name and the files first
+  await review.settle();
   const name = $('name').value.trim();
   // the automatic profile names each document by its own profile's pattern
   if ((!name && !automatic) || $('save').disabled) return;
@@ -287,6 +333,7 @@ $('openPdf').onclick = () => {
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('done').hidden) invoke('quick_close'); });
 
 loadTexts().then(() => {
+  invoke('ocr_languages').then((o) => { ocrLangs = (o && o.installed) || []; review.draw(); }, () => {});
   listen('quick-update', load);
   // continue scanning: no new paper in time, the document is saved as the Save button does
   listen('quick-finish', () => { if (!$('open').hidden) save(); });

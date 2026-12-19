@@ -66,7 +66,29 @@ const ui = {
   marked: new Set(),  // pages chosen besides the selected one (Ctrl+click), for joining
   editing: false,     // a page edit asks the app (join, add, move)
   editError: '',      // why the last page edit failed
+  onlyMarked: false,  // the strip shows only the pages with a hint ("Check marked pages")
+  ocrLangs: [],       // the installed text recognition languages, for reading again
 };
+
+// What was read from the document, to correct before saving, and the hints about its pages
+// (fields.js); made in start().
+let review = null;
+let marks = null;
+
+// The document's pages as saved now: [id, turn], blank ones left out as the switch says.
+function keptOrder() {
+  const gone = goneSet();
+  return ui.pages.filter((p) => !gone.has(p.id)).map((p) => [p.id, rot(p.rot)]);
+}
+
+// Asks for the fields again when the pages or what the profile takes from the document changed.
+function refreshReview() {
+  if (!review) return;
+  const p = activeProfile();
+  const s = ui.settings;
+  review.refresh([p && p.id, p && p.name_pattern, p && p.pdf_metadata, p && p.receipt_csv, p && p.card_vcard,
+    p && p.format, p && p.automatic, s && s.name_pattern, I18N.lang]);
+}
 
 // ---------- helpers ----------
 
@@ -341,6 +363,30 @@ function renderAutoDocs(box, docs, profiles, chosen, choose) {
   box.hidden = !docs.length;
 }
 
+// The hints about page `p`: its own (see page_marks) and, when it stays in, a blank one.
+function hintsOf(p, gone) {
+  return marks ? marks.of(p, !gone.has(p.id)) : [];
+}
+
+// "Check marked pages": shown when a page has a hint; on, the strip shows only those.
+function renderStripBar(gone) {
+  const n = ui.pages.filter((p) => hintsOf(p, gone).length).length;
+  if (!n) ui.onlyMarked = false;
+  $('stripBar').hidden = !n || !ui.pages.length;
+  $('checkMarked').textContent = ui.onlyMarked ? T('mark.all') : T('mark.check', { n });
+  $('checkMarked').setAttribute('aria-pressed', String(ui.onlyMarked));
+}
+
+function toggleMarked() {
+  const gone = goneSet();
+  ui.onlyMarked = !ui.onlyMarked;
+  if (ui.onlyMarked && !hintsOf(ui.pages[ui.sel] || {}, gone).length) {
+    const first = ui.pages.findIndex((p) => hintsOf(p, gone).length);
+    if (first >= 0) { ui.sel = first; ui.marked.clear(); }
+  }
+  render();
+}
+
 function renderStrip(gone) {
   const strip = $('strip');
   strip.replaceChildren();
@@ -349,16 +395,28 @@ function renderStrip(gone) {
   ui.pages.forEach((p, i) => {
     const out = gone.has(p.id);
     if (!out) n++;
+    const hints = hintsOf(p, gone);
+    // "Check marked pages": the others wait (their numbers stay)
+    if (ui.onlyMarked && !hints.length) return;
     const b = document.createElement('button');
     b.type = 'button';
     const marked = ui.marked.has(p.id);
     b.className = 'thumb' + (i === ui.sel ? ' on' : '') + (marked ? ' mark' : '') + (out ? ' gone' : '') + (cuts.has(p.id) ? ' cut' : '');
-    b.title = cuts.has(p.id) ? T('strip.new_document') + '\n' + T('strip.hint') : T('strip.hint');
+    const why = hints.map((h) => h.text).join('\n');
+    b.title = (why ? why + '\n' : '') + (cuts.has(p.id) ? T('strip.new_document') + '\n' + T('strip.hint') : T('strip.hint'));
     b.setAttribute('aria-pressed', String(marked));
     b.draggable = true;
-    b.setAttribute('aria-label', out ? T('strip.show_gone') : T('strip.show_page', { n }));
+    b.setAttribute('aria-label', (out ? T('strip.show_gone') : T('strip.show_page', { n }))
+      + (hints.length ? '. ' + hints.map((h) => h.text).join('. ') : ''));
     const paper = document.createElement('span');
     paper.className = 'paper';
+    if (hints.length) {
+      const flag = document.createElement('span');
+      flag.className = 'flag';
+      flag.setAttribute('aria-hidden', 'true');
+      flag.textContent = '!';
+      paper.append(flag);
+    }
     const img = document.createElement('img');
     img.src = pageUrl(p.id);
     img.alt = '';
@@ -419,6 +477,8 @@ function render() {
   const kept = ui.pages.length - gone.size;
   refreshParts(gone);
   refreshAutoDocs(gone);
+  refreshReview();
+  if (marks) marks.load(ui.pages.map((p) => p.id));
 
   for (const v of ['viewMain', 'viewSettings', 'viewSetup', 'viewRecent']) $(v).hidden = true;
   $({ main: 'viewMain', settings: 'viewSettings', setup: 'viewSetup', recent: 'viewRecent' }[ui.view]).hidden = false;
@@ -521,7 +581,9 @@ function render() {
   renderViewer();
 
   $('strip').hidden = !has;
+  renderStripBar(gone);
   if (has) renderStrip(gone);
+  if (review) review.draw();
   renderProfiles();
 
   const scanBtn = $('scanBtn');
@@ -686,6 +748,8 @@ async function doScan() {
 }
 
 async function save() {
+  // a field typed into just now goes into the name and the files first
+  if (review && !ui.saving) await review.settle();
   const name = $('name').value.trim();
   const gone = goneSet();
   const kept = ui.pages.filter((p) => !gone.has(p.id));
@@ -2994,6 +3058,7 @@ function wire() {
   $('joinSide').onclick = () => joinPages(true);
   $('joinStack').onclick = () => joinPages(false);
   $('splitPage').onclick = splitPage;
+  $('checkMarked').onclick = toggleMarked;
   $('moveTo').onchange = () => {
     const v = $('moveTo').value;
     $('moveTo').value = '';
@@ -3168,6 +3233,17 @@ function wire() {
 async function start() {
   await loadTexts();
   wire();
+  review = makeReview($('reviewBox'), {
+    pages: keptOrder,
+    languages: () => ui.ocrLangs,
+    // a corrected field or a new reading: the name follows the pattern again
+    onView: (view) => {
+      if (view.name) { $('name').value = view.name; ui.nameTouched = false; }
+      render();
+    },
+  });
+  marks = makeMarks(() => render());
+  invoke('ocr_languages').then((o) => { ui.ocrLangs = (o && o.installed) || []; render(); }, () => {});
   ui.settings = await invoke('settings_get');
   ui.conn = await invoke('status');
   if (!(await invoke('has_identity'))) {
