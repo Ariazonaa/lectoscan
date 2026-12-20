@@ -11,7 +11,7 @@ on:
     branches: [main]
   pull_request:
     paths:
-      - "crates/onyxscan-doc/**"
+      - "crates/lectoscan-doc/**"
       - ".github/workflows/pdfa.yml"
   workflow_dispatch:
 
@@ -31,8 +31,8 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
       - name: Write the sample PDFs
         run: |
-          cargo run --locked -p onyxscan-doc --example pdf_samples -- samples
-          cargo run --locked -p onyxscan-doc --example pdf_samples -- locked "Probe 4711"
+          cargo run --locked -p lectoscan-doc --example pdf_samples -- samples
+          cargo run --locked -p lectoscan-doc --example pdf_samples -- locked "Probe 4711"
           ls -la samples locked
       - name: veraPDF, PDF/A-2u
         run: |

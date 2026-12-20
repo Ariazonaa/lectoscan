@@ -1,6 +1,6 @@
 # ScanSnap, fi and Ricoh scanners over USB: research notes
 
-Research of 2026-12-13: can Onyxscan drive PFU/Fujitsu/Ricoh scanners over USB, which models, and what
+Research of 2026-12-13: can Lectoscan drive PFU/Fujitsu/Ricoh scanners over USB, which models, and what
 it would take. No code was written. Sources are listed at the end; every claim carries a certainty mark:
 
 | Mark | Meaning |
@@ -97,12 +97,12 @@ Home 4.x does the same over USB on an iX1600, or uses the D-set as on Wi-Fi, is 
 
 Columns: **USB ID** as `vendor:product` (0x04C5 = Fujitsu/PFU, 0x05CA = Ricoh). **SANE** = backend and
 status from the `.desc` files (complete > good > basic > minimal > untested > unsupported). **FW** =
-firmware upload needed. **Onyxscan path**: A = our Wi-Fi D-sequence over USB (needs a capture to confirm),
+firmware upload needed. **Lectoscan path**: A = our Wi-Fi D-sequence over USB (needs a capture to confirm),
 B = classic fi command set (as SANE), C = epjitsu-style (firmware + calibration), – = not realistic now.
 
 ### ScanSnap
 
-| Model | USB ID | SANE | FW | Onyxscan path | Notes |
+| Model | USB ID | SANE | FW | Lectoscan path | Notes |
 |---|---|---|---|---|---|
 | iX1600 | 04c5:1632 **[src][doc][local]**; Ricoh-branded units 05ca:03cb **[local]** | fujitsu, good **[src]** | no | A or B; we own one | Works with SANE over USB **[forum]** (issue 435); validated in holgerkrupp/Scan on firmware 0V00 **[doc]**. Over USB fails with sense 3/80/33 "WiFi control error" while connected over Wi-Fi; worked with Wi-Fi off **[forum]** (issue 494). The 05ca:03cb ID is not in SANE's conf. ScanSnap Home binds it to the iX1500 driver package **[local]**. |
 | iX1500 | 04c5:159f | fujitsu, good | no | A or B | Same driver package as iX1600 in ScanSnap Home **[local]**. Wi-Fi protocol documented by scansnack **[doc]**. |
@@ -184,7 +184,7 @@ The device needs a driver bound before any user-mode program can open it. Option
 | 5. WIA / TWAIN | – | – | ScanSnap: "does not support TWAIN drivers or ISIS drivers. ScanSnap Home must be installed as the driver" **[doc]** (PFU FAQ); no WIA scanning driver found **[forum]**. fi series: PaperStream IP (TWAIN/ISIS) and a WIA driver exist **[doc]**. A generic WIA backend would help fi users and other brands, but it is a separate feature and gives no low-level control. |
 
 **Recommendation [guess]:** implement one USB transport over `nusb` (Linux, plus Windows with WinUSB),
-plus a small Windows-only `usbscan` transport (option 1). At start, Onyxscan enumerates: an Imaging device
+plus a small Windows-only `usbscan` transport (option 1). At start, Lectoscan enumerates: an Imaging device
 with a known ID → option 1; a WinUSB device → nusb; a known ID without a driver → offer a guided WinUSB
 install, never automatic. On every platform, refuse to scan while ScanSnap Home runs, as today for Wi-Fi.
 
@@ -210,7 +210,7 @@ of 512 to avoid overflow errors **[guess]** (general USB rule).
   could be ported with attribution. Copied parts would then be Apache-2.0 only and need NOTICE handling
   in our MIT OR Apache-2.0 repo. Use them as references, as with scansnack **[guess]**.
 - MIT references: holgerkrupp/Scan (macOS, libusb, native Fujitsu) **[doc]**, scansnack (Wi-Fi).
-- epjitsu firmware (`.nal`) belongs to PFU and must not be shipped. Users would have to point Onyxscan
+- epjitsu firmware (`.nal`) belongs to PFU and must not be shipped. Users would have to point Lectoscan
   at their own copy, as SANE requires **[doc]**.
 - Do not copy ScanSnap Home files or their contents into the repo. The model/ID table above uses only
   facts from `RepairDevice.id` **[local]**.

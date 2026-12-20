@@ -1,12 +1,12 @@
 # cargo-about: generates THIRD_PARTY_NOTICES.md with tools/licenses/notices.sh (see CONTRIBUTING.md).
 # The licence policy itself (what may be used) lives in deny.toml.
 
-# the platforms Onyxscan ships for
+# the platforms Lectoscan ships for
 targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
 # only what ends up in the app: no test and no build-script-only crates
 ignore-dev-dependencies = true
 ignore-build-dependencies = true
-# our own crates (publish = false) are Onyxscan itself
+# our own crates (publish = false) are Lectoscan itself
 private = { ignore = true }
 # preferred order when a crate offers a choice of licences
 accepted = [

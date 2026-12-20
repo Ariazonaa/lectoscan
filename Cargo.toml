@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/onyxscan-proto", "crates/onyxscan-net", "crates/onyxscan-doc", "crates/onyxscan-app", "crates/onyxscan-escl", "crates/onyxscan-automation", "apps/onyxscan/src-tauri", "tools/onyxscan-cli", "tools/onyxscan-service"]
+members = ["crates/lectoscan-proto", "crates/lectoscan-net", "crates/lectoscan-doc", "crates/lectoscan-app", "crates/lectoscan-escl", "crates/lectoscan-automation", "apps/lectoscan/src-tauri", "tools/lectoscan-cli", "tools/lectoscan-service"]
 
 [workspace.package]
 version = "0.1.2"
@@ -20,9 +20,9 @@ tokio = { version = "1", features = ["net", "io-util", "time", "rt", "macros", "
 [profile.dev.package."*"]
 opt-level = 2
 
-[profile.dev.package.onyxscan-doc]
+[profile.dev.package.lectoscan-doc]
 opt-level = 2
 
-# the test page generator (tools/onyxscan-cli/examples/test-pages) draws pixel by pixel
-[profile.dev.package.onyxscan-cli]
+# the test page generator (tools/lectoscan-cli/examples/test-pages) draws pixel by pixel
+[profile.dev.package.lectoscan-cli]
 opt-level = 2

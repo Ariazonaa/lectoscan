@@ -1,0 +1,1117 @@
+//! `lectoscan`: scan with the ScanSnap iX1600 over Wi-Fi.
+
+use std::fmt;
+use std::net::Ipv4Addr;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+use lectoscan_net::Found;
+use lectoscan_net::{
+    DEFAULT_POLL, Endpoint, Error, Identity, Page, PairReport, PanelProfile, ScanSettings, Session,
+    Step, Trigger, pair, panel_prof_id, selected_profile, wait_for_button, write_profiles,
+};
+use lectoscan_proto::probe::{Discovery, ReplyFormat};
+use lectoscan_proto::scsi::Side;
+
+mod capture;
+
+#[derive(Parser)]
+#[command(
+    name = "lectoscan",
+    version,
+    about = "Use the ScanSnap iX1600 over Wi-Fi"
+)]
+struct Cli {
+    /// The scanner's IPv4 address (otherwise the remembered address or a search on the network)
+    #[arg(long)]
+    ip: Option<Ipv4Addr>,
+    /// File with Lectoscan's own identity (`pair` creates it if it is missing)
+    #[arg(long, default_value = "captures/lectoscan-identity.json")]
+    identity: PathBuf,
+    /// Folder for the JPEG files
+    #[arg(long, default_value = "captures/cli")]
+    out: PathBuf,
+    #[arg(long, default_value_t = 53219, hide = true)]
+    control_port: u16,
+    #[arg(long, default_value_t = 53218, hide = true)]
+    scan_port: u16,
+    #[arg(long, default_value_t = 52217, hide = true)]
+    discovery_port: u16,
+    #[command(subcommand)]
+    command: Command,
+}
+
+fn parse_dpi(s: &str) -> Result<u16, String> {
+    match s {
+        "150" => Ok(150),
+        "200" => Ok(200),
+        "300" => Ok(300),
+        "600" => Ok(600),
+        _ => Err("allowed are 150, 200, 300 or 600".into()),
+    }
+}
+
+#[derive(clap::Args, Clone, Copy)]
+struct ScanArgs {
+    /// Save in grayscale (default: color; the scanner sends color, the PC converts)
+    #[arg(long, alias = "grau")]
+    gray: bool,
+    /// Resolution in dpi
+    #[arg(long, default_value_t = 300, value_parser = parse_dpi)]
+    dpi: u16,
+    /// Keep the front sides only
+    #[arg(long, alias = "einseitig")]
+    front_only: bool,
+    /// Switch the scanner's double feed detection (ultrasonic) off for this scan
+    #[arg(long)]
+    no_double_feed: bool,
+}
+
+impl ScanArgs {
+    fn settings(self) -> ScanSettings {
+        ScanSettings {
+            color: !self.gray,
+            dpi: self.dpi,
+            duplex: !self.front_only,
+            double_feed: !self.no_double_feed,
+        }
+    }
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Scan once from the PC (default: color, 300 dpi, both sides)
+    Scan(ScanArgs),
+    /// Wait for the Scan button on the scanner and scan each time, until Ctrl+C
+    Listen(ScanArgs),
+    /// Show paper and button request
+    Status,
+    /// Show the scanner's model, firmware and page counters (never its serial number)
+    Info,
+    /// Add Lectoscan as a user of its own on the scanner (creates the identity if it is missing)
+    Pair,
+    /// Search for scanners on the network and list them
+    Find {
+        /// Print every reply of any ScanSnap model with dialect, ports and a redacted hex dump
+        /// (for reporting a model Lectoscan does not support yet)
+        #[arg(long)]
+        all: bool,
+    },
+    /// Show users and profiles on the scanner (read only)
+    #[command(alias = "liste")]
+    Users,
+    /// Lectoscan's profiles on the scanner's touch panel
+    #[command(subcommand)]
+    Panel(PanelCommand),
+    /// Analyse a packet capture, or make a copy that is safe to post (needs no scanner)
+    #[command(subcommand)]
+    Capture(CaptureCommand),
+}
+
+#[derive(Subcommand)]
+enum PanelCommand {
+    /// Write Lectoscan's profiles for the panel, in this order, in place of the ones written
+    /// before. Backs up the user list to --out first; Lectoscan must be the user selected on the
+    /// panel. Other users' profiles stay as they are.
+    Write {
+        /// A profile as NAME[:DPI[:color|gray[:both|front[:ICON]]]], e.g.
+        /// "Document:300:color:both:7" (defaults: 300 dpi, color, both sides, icon 7). ICON is the
+        /// panel's icon number, 1 to 30 (ScanSnap Home's: 7 document, 2 business card, 12 photo,
+        /// 24 receipt, 15 magazine). The first one keeps the identity's profile ID,
+        /// which scans started from the PC select.
+        #[arg(required = true, value_parser = parse_panel_spec)]
+        profiles: Vec<PanelSpec>,
+    },
+    /// Show the profile selected on the panel (read only)
+    Current,
+}
+
+/// One profile from the command line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PanelSpec {
+    name: String,
+    dpi: u16,
+    color: bool,
+    duplex: bool,
+    icon: u16,
+}
+
+/// The panel icon when the command line gives none (the document icon).
+const DEFAULT_PANEL_ICON: u16 = 7;
+/// The highest panel icon number accepted.
+const MAX_PANEL_ICON: u16 = 30;
+
+fn parse_panel_spec(s: &str) -> Result<PanelSpec, String> {
+    let mut parts = s.split(':');
+    let name = parts.next().unwrap_or_default().trim();
+    if name.is_empty() {
+        return Err("the profile needs a name".into());
+    }
+    let dpi = parts.next().map_or(Ok(300), parse_dpi)?;
+    let color = match parts.next() {
+        None | Some("color") => true,
+        Some("gray") => false,
+        Some(_) => return Err("color mode is color or gray".into()),
+    };
+    let duplex = match parts.next() {
+        None | Some("both") => true,
+        Some("front") => false,
+        Some(_) => return Err("sides are both or front".into()),
+    };
+    let icon = match parts.next() {
+        None => DEFAULT_PANEL_ICON,
+        Some(i) => match i.trim().parse::<u16>() {
+            Ok(n) if (1..=MAX_PANEL_ICON).contains(&n) => n,
+            _ => return Err(format!("the icon is a number from 1 to {MAX_PANEL_ICON}")),
+        },
+    };
+    if parts.next().is_some() {
+        return Err("too many parts: NAME[:DPI[:color|gray[:both|front[:ICON]]]]".into());
+    }
+    Ok(PanelSpec {
+        name: name.to_owned(),
+        dpi,
+        color,
+        duplex,
+        icon,
+    })
+}
+
+/// The panel profiles for `specs`: the first keeps the identity's profile ID, the others get one
+/// derived from their name, so writing the same names again replaces them.
+fn panel_profiles(id: &Identity, specs: &[PanelSpec]) -> Result<Vec<PanelProfile>, Failure> {
+    let mut out: Vec<PanelProfile> = Vec::new();
+    for (i, s) in specs.iter().enumerate() {
+        if specs[..i].iter().any(|o| o.name == s.name) {
+            return Err(Failure::Io(format!(
+                "profile name \"{}\" given twice; names must differ",
+                s.name
+            )));
+        }
+        let prof_id = if i == 0 {
+            id.prof_id.clone()
+        } else {
+            panel_prof_id(&id.prof_id, &format!("cli:{}", s.name))
+        };
+        out.push(PanelProfile {
+            icon_id: u32::from(s.icon),
+            ..PanelProfile::new(&prof_id, &s.name, s.dpi, s.color, s.duplex)
+        });
+    }
+    Ok(out)
+}
+
+#[derive(Subcommand)]
+enum CaptureCommand {
+    /// Summarise a capture: discovery, control calls, scan commands, status and images
+    #[command(alias = "analyze")]
+    Analyse {
+        /// The capture (.pcapng or .pcap)
+        file: PathBuf,
+        /// The scanner's address, if it is not found by its ports (can be given more than once)
+        #[arg(long)]
+        scanner: Vec<Ipv4Addr>,
+        /// Folder to save the scanned images in (scanN-sideXX.jpg)
+        #[arg(long)]
+        images: Option<PathBuf>,
+        /// File to save identifiers and raw blocks in (host MAC and ID, JSON calls); keep it private
+        #[arg(long)]
+        ids: Option<PathBuf>,
+    },
+    /// Write a copy without serial numbers, addresses, IDs, names and image content, to post
+    /// it in a public issue
+    Redact {
+        /// The capture (.pcapng or .pcap)
+        input: PathBuf,
+        /// The redacted copy (same format)
+        output: PathBuf,
+        /// The scanner's address, if it is not found by its ports (can be given more than once)
+        #[arg(long)]
+        scanner: Vec<Ipv4Addr>,
+    },
+}
+
+fn run_capture(c: &CaptureCommand) -> Result<(), Failure> {
+    match c {
+        CaptureCommand::Analyse {
+            file,
+            scanner,
+            images,
+            ids,
+        } => capture::run_analyse(file, scanner, images.as_deref(), ids.as_deref()),
+        CaptureCommand::Redact {
+            input,
+            output,
+            scanner,
+        } => capture::run_redact(input, output, scanner),
+    }
+    .map_err(Failure::Io)
+}
+
+#[derive(Debug)]
+enum Failure {
+    Net(Error),
+    Io(String),
+    NotFound,
+}
+
+impl From<Error> for Failure {
+    fn from(e: Error) -> Self {
+        Failure::Net(e)
+    }
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Failure::Net(e) => e.fmt(f),
+            Failure::Io(s) => f.write_str(s),
+            Failure::NotFound => f.write_str(
+                "scanner not found: switched on and on the same network? Otherwise give it with --ip",
+            ),
+        }
+    }
+}
+
+impl Failure {
+    fn exit_code(&self) -> u8 {
+        match self {
+            Failure::Net(Error::FeederEmpty) => 2,
+            Failure::Net(
+                Error::Busy | Error::NotSelected | Error::Unreachable(_) | Error::Timeout(_),
+            ) => 3,
+            Failure::NotFound => 3,
+            Failure::Net(_) | Failure::Io(_) => 4,
+        }
+    }
+}
+
+/// `YYYYMMDD-HHMMSS` in local time, UTC if the local offset is unknown.
+fn timestamp() -> String {
+    let t = time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
+    format!(
+        "{:04}{:02}{:02}-{:02}{:02}{:02}",
+        t.year(),
+        u8::from(t.month()),
+        t.day(),
+        t.hour(),
+        t.minute(),
+        t.second()
+    )
+}
+
+/// Writes the pages and returns the number of files.
+fn save(out: &Path, pages: &[Page]) -> Result<usize, Failure> {
+    let io = |e: std::io::Error| Failure::Io(format!("file error: {e}"));
+    std::fs::create_dir_all(out).map_err(io)?;
+    let stamp = timestamp();
+    for p in pages {
+        let side = match p.side {
+            Side::Front => "front",
+            Side::Back => "back",
+        };
+        // never overwrite: two scans in the same second get a counter
+        let path = create_unique(
+            out,
+            &format!("{stamp}-sheet{}-{side}", p.sheet),
+            "jpg",
+            &p.jpeg,
+        )
+        .map_err(io)?;
+        println!(
+            "Sheet {} {}: {} ({}x{}, {} KB)",
+            p.sheet,
+            if p.side == Side::Front {
+                "front"
+            } else {
+                "back"
+            },
+            path.display(),
+            p.width,
+            p.height,
+            p.jpeg.len() / 1000
+        );
+    }
+    Ok(pages.len())
+}
+
+fn summary(pages: usize) {
+    println!("Done: {pages} pages saved.");
+}
+
+fn warn_untested(settings: ScanSettings) {
+    if !settings.is_verified() {
+        eprintln!(
+            "Note: this setting is untested on the iX1600 (150, 200, 300 and 600 dpi are tested)."
+        );
+    }
+}
+
+/// Converts the pages to greyscale when the settings ask for grey: the scanner always sends
+/// colour. A page that cannot be converted stays in colour, with a note.
+fn to_gray(settings: ScanSettings, mut pages: Vec<Page>) -> Vec<Page> {
+    if !settings.needs_gray_conversion() {
+        return pages;
+    }
+    for p in &mut pages {
+        match lectoscan_doc::page::gray_jpeg(&p.jpeg) {
+            Ok(jpeg) => p.jpeg = jpeg,
+            Err(e) => eprintln!("Sheet {}: stays in color ({e})", p.sheet),
+        }
+    }
+    pages
+}
+
+async fn run(s: &mut Session, cli: &Cli) -> Result<(), Failure> {
+    match cli.command {
+        Command::Scan(args) => {
+            let settings = args.settings();
+            warn_untested(settings);
+            match s.scan(settings, Trigger::Pc).await {
+                Ok(pages) => summary(save(&cli.out, &to_gray(settings, pages))?),
+                Err(Error::Partial { pages, cause }) => {
+                    let n = save(&cli.out, &to_gray(settings, pages))?;
+                    println!("{n} pages saved before the scan stopped.");
+                    status_after_error(s, &cause).await;
+                    return Err(Failure::Net(*cause));
+                }
+                Err(e) => {
+                    status_after_error(s, &e).await;
+                    return Err(e.into());
+                }
+            }
+        }
+        Command::Listen(args) => {
+            let settings = args.settings();
+            warn_untested(settings);
+            println!("Waiting for the Scan button (Ctrl+C ends) ...");
+            let mut total = 0;
+            loop {
+                wait_for_button(s, DEFAULT_POLL).await?;
+                match s.scan(settings, Trigger::Button).await {
+                    Ok(pages) => total += save(&cli.out, &to_gray(settings, pages))?,
+                    Err(Error::FeederEmpty) => println!("No paper in the feeder."),
+                    Err(Error::Partial { pages, cause }) => {
+                        total += save(&cli.out, &to_gray(settings, pages))?;
+                        eprintln!("Error: {cause}");
+                        status_after_error(s, &cause).await;
+                    }
+                    // e.g. a jam on the first sheet: report it and keep waiting, like a partial batch
+                    Err(e @ Error::Scanner(_)) => {
+                        eprintln!("Error: {e}");
+                        status_after_error(s, &e).await;
+                    }
+                    Err(e) => return Err(e.into()),
+                }
+                println!("{total} pages in all. Waiting for the Scan button ...");
+            }
+        }
+        Command::Pair
+        | Command::Find { .. }
+        | Command::Users
+        | Command::Panel(_)
+        | Command::Capture(_) => {
+            unreachable!("handled before the session opens")
+        }
+        Command::Info => {
+            let (model, firmware) = s.device().map_or_else(
+                || ("not named".to_owned(), "not named".to_owned()),
+                |d| {
+                    (
+                        printable(&format!("{} {}", d.vendor, d.product)),
+                        printable(&d.revision),
+                    )
+                },
+            );
+            println!("Model: {model}");
+            println!("Firmware: {firmware}");
+            let c = s.read_counters().await?;
+            println!("Sheets in total: {}", c.total);
+            // which of the two is the roller set and which the cleaning counter is not known yet
+            println!("Counter 2: {}", c.counter_b);
+            println!("Counter 3: {}", c.counter_c);
+        }
+        Command::Status => {
+            let st = s.status().await?;
+            let yn = |b: bool| if b { "yes" } else { "no" };
+            println!("Paper in the feeder: {}", yn(st.paper_loaded()));
+            println!("Button press requested: {}", yn(st.button_requested()));
+            println!("Double feed reported: {}", yn(st.double_feed()));
+            println!("Error code: {:02x}", st.error_code());
+        }
+    }
+    Ok(())
+}
+
+/// After the scanner refused a scan: what its status says about a double feed, for the report
+/// (the status bits are read as the SANE backend does for the older Fujitsu scanners and were
+/// not seen on the iX1600 yet).
+async fn status_after_error(s: &mut Session, e: &Error) {
+    if !matches!(e, Error::Scanner(_)) {
+        return;
+    }
+    match s.status().await {
+        Ok(st) => eprintln!(
+            "Status after the error: double feed reported {}, error code {:02x}",
+            if st.double_feed() { "yes" } else { "no" },
+            st.error_code()
+        ),
+        Err(e) => eprintln!("Status after the error not read: {e}"),
+    }
+}
+
+/// Loads the identity, or creates and saves a new one if the file does not exist.
+fn own_identity(cli: &Cli, scanner_ip: Ipv4Addr) -> Result<Identity, Failure> {
+    if cli.identity.exists() {
+        return Ok(Identity::load(&cli.identity)?);
+    }
+    let mac = lectoscan_net::host::adapter_mac(scanner_ip)
+        .unwrap_or_else(lectoscan_net::host::random_mac);
+    let id = Identity::generate(mac);
+    if let Some(dir) = cli.identity.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(|e| Failure::Io(format!("file error: {e}")))?;
+    }
+    id.save_new(&cli.identity)?;
+    println!("New identity created: {}", cli.identity.display());
+    Ok(id)
+}
+
+/// Writes `data` to `<dir>/<stem>.<ext>`, or `<stem>-2.<ext>`, `-3`, … if that exists. Never overwrites.
+fn create_unique(dir: &Path, stem: &str, ext: &str, data: &[u8]) -> std::io::Result<PathBuf> {
+    create_unique_with(dir, stem, ext, |f| std::io::Write::write_all(f, data))
+}
+
+/// Like [`create_unique`], with the writing done by `write`; a failed write removes the
+/// partial file, so no half scan or backup is left behind.
+fn create_unique_with(
+    dir: &Path,
+    stem: &str,
+    ext: &str,
+    mut write: impl FnMut(&mut std::fs::File) -> std::io::Result<()>,
+) -> std::io::Result<PathBuf> {
+    for n in 1..1000 {
+        let name = if n == 1 {
+            format!("{stem}.{ext}")
+        } else {
+            format!("{stem}-{n}.{ext}")
+        };
+        let path = dir.join(name);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut f) => {
+                return match write(&mut f) {
+                    Ok(()) => Ok(path),
+                    Err(e) => {
+                        drop(f);
+                        let _ = std::fs::remove_file(&path);
+                        Err(e)
+                    }
+                };
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::other("too many files with the same name"))
+}
+
+fn save_backup(out: &Path, json: &str) -> Result<PathBuf, Error> {
+    let io = |e: std::io::Error| Error::Backup(e.to_string());
+    std::fs::create_dir_all(out).map_err(io)?;
+    create_unique(
+        out,
+        &format!("backup-users-{}", timestamp()),
+        "json",
+        json.as_bytes(),
+    )
+    .map_err(io)
+}
+
+/// Awaits `fut` to the end: Ctrl+C must not cut a write to the user list short, the scanner would
+/// stay on "Wird verarbeitet".
+async fn to_the_end<T>(fut: impl std::future::Future<Output = T>) -> T {
+    tokio::pin!(fut);
+    loop {
+        tokio::select! {
+            r = &mut fut => break r,
+            _ = tokio::signal::ctrl_c() => {
+                eprintln!("Please wait: pairing is being finished cleanly ...");
+            }
+        }
+    }
+}
+
+/// Runs pairing; the flag says whether pairing got as far as the backup (and so may have touched
+/// the scanner). Only when it did not is a retry at another address safe.
+async fn run_pair(ep: Endpoint, cli: &Cli) -> (Result<PairReport, Failure>, bool) {
+    let id = match own_identity(cli, ep.ip) {
+        Ok(id) => id,
+        Err(f) => return (Err(f), false),
+    };
+    let mut backup = None;
+    let report = to_the_end(pair(ep, &id, |json| {
+        backup = Some(save_backup(&cli.out, json)?);
+        Ok(())
+    }))
+    .await;
+    if let Some(path) = &backup {
+        println!("Backup of the user list: {}", path.display());
+    }
+    (report.map_err(Failure::from), backup.is_some())
+}
+
+fn print_pair(r: &PairReport) {
+    println!(
+        "Paired: {} users, {} profiles for the selected user.",
+        r.users, r.profiles
+    );
+    if !r.read_back {
+        println!(
+            "Note: the list was written but could not be read back afterwards; the numbers come from the list as written."
+        );
+    }
+    if r.profile_written {
+        println!(
+            "Profile \"Lectoscan\" written. Done: `lectoscan scan` and `lectoscan listen` work now."
+        );
+    } else {
+        println!(
+            "Next step: tap the user name at the top of the display, choose \"Lectoscan\", then run `lectoscan pair` again."
+        );
+    }
+}
+
+/// Writes the panel profiles after a backup of the user list.
+async fn run_panel_write(cli: &Cli, specs: &[PanelSpec]) -> Result<(), Failure> {
+    let id = Identity::load(&cli.identity)?;
+    let profiles = panel_profiles(&id, specs)?;
+    let (ip, _) = resolve_ip(cli).await?;
+    let mut backup = None;
+    let report = to_the_end(write_profiles(endpoint(cli, ip), &id, &profiles, |json| {
+        backup = Some(save_backup(&cli.out, json)?);
+        Ok(())
+    }))
+    .await;
+    if let Some(path) = &backup {
+        println!("Backup of the user list: {}", path.display());
+    }
+    let r = report?;
+    remember_ip(cli, ip);
+    println!(
+        "Written: {} Lectoscan profiles for the panel ({} profiles for the selected user in all).",
+        profiles.len(),
+        r.profiles
+    );
+    for p in &profiles {
+        println!(
+            "  {} ({} dpi, {}, {})",
+            p.name,
+            p.dpi,
+            if p.color { "color" } else { "gray" },
+            if p.duplex { "both sides" } else { "front only" }
+        );
+    }
+    if !r.read_back {
+        println!(
+            "Note: the list was written but could not be read back afterwards; the numbers come from the list as written."
+        );
+    }
+    Ok(())
+}
+
+/// Prints the profile selected on the panel. Reads only.
+async fn run_panel_current(cli: &Cli) -> Result<(), Failure> {
+    let id = Identity::load(&cli.identity)?;
+    let (ip, _) = resolve_ip(cli).await?;
+    match selected_profile(endpoint(cli, ip), &id).await? {
+        Some(p) => {
+            println!("Selected on the panel: {} ({})", p.name, p.prof_id);
+            if let Some(owner) = &p.user_id {
+                let whose = if *owner == id.user_id {
+                    "Lectoscan on this PC"
+                } else {
+                    "another user"
+                };
+                println!("Owner: {whose}");
+            }
+        }
+        None => println!("No profile selected on the panel."),
+    }
+    Ok(())
+}
+
+/// Folder for `scanner.json`: next to the identity file.
+fn state_file(cli: &Cli) -> PathBuf {
+    cli.identity
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+        .join("scanner.json")
+}
+
+fn remembered_ip(cli: &Cli) -> Option<Ipv4Addr> {
+    let text = std::fs::read_to_string(state_file(cli)).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    v.get("ip")?.as_str()?.parse().ok()
+}
+
+fn remember_ip(cli: &Cli, ip: Ipv4Addr) {
+    let _ = std::fs::write(
+        state_file(cli),
+        format!(
+            "{{\"ip\":\"{ip}\"}}
+"
+        ),
+    );
+}
+
+/// Where the probes go: `--ip` alone if given, else the broadcast addresses.
+fn discovery_targets(cli: &Cli) -> Vec<std::net::SocketAddr> {
+    match cli.ip {
+        Some(ip) => vec![std::net::SocketAddr::from((ip, cli.discovery_port))],
+        None => lectoscan_net::host::discovery_targets(cli.discovery_port),
+    }
+}
+
+/// How long a search listens for replies.
+const SEARCH_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Scanners on the network, supported ones (`ssNR` ScanSnaps) first.
+async fn discover(cli: &Cli) -> Vec<Found> {
+    lectoscan_net::find_scanners(&discovery_targets(cli), SEARCH_WAIT).await
+}
+
+/// The addresses of the scanners Lectoscan can connect to.
+async fn discover_supported(cli: &Cli) -> Vec<Ipv4Addr> {
+    discover(cli)
+        .await
+        .into_iter()
+        .filter(Found::supported)
+        .map(|f| f.ip)
+        .collect()
+}
+
+/// `--ip`, else the remembered address, else the first scanner found. The flag says whether the
+/// address came from memory (then a failed connect is retried with a fresh search).
+async fn resolve_ip(cli: &Cli) -> Result<(Ipv4Addr, bool), Failure> {
+    if let Some(ip) = cli.ip {
+        return Ok((ip, false));
+    }
+    if let Some(ip) = remembered_ip(cli) {
+        return Ok((ip, true));
+    }
+    discover_supported(cli)
+        .await
+        .first()
+        .map(|ip| (*ip, false))
+        .ok_or(Failure::NotFound)
+}
+
+fn endpoint(cli: &Cli, ip: Ipv4Addr) -> Endpoint {
+    Endpoint {
+        ip,
+        control_port: cli.control_port,
+        scan_port: cli.scan_port,
+        discovery_port: cli.discovery_port,
+    }
+}
+
+/// Opens a session; if a remembered address does not answer, searches once and retries.
+async fn open_session(cli: &Cli, id: Identity) -> Result<Session, Failure> {
+    let (ip, from_memory) = resolve_ip(cli).await?;
+    match Session::open(endpoint(cli, ip), id.clone()).await {
+        Ok(s) => {
+            remember_ip(cli, ip);
+            Ok(s)
+        }
+        Err(e @ (Error::Unreachable(_) | Error::Timeout(_))) if from_memory => {
+            let found = discover_supported(cli).await;
+            // Nothing new found: the remembered scanner is probably just busy; report that.
+            let Some(new_ip) = found.into_iter().find(|f| *f != ip) else {
+                return Err(e.into());
+            };
+            let s = Session::open(endpoint(cli, new_ip), id).await?;
+            remember_ip(cli, new_ip);
+            Ok(s)
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// A name from the scanner fit for the terminal: control and direction characters (escape
+/// sequences, line breaks, right-to-left overrides) become `?`; letters such as umlauts stay.
+fn printable(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            let bidi = matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+            if c.is_control() || bidi { '?' } else { c }
+        })
+        .collect()
+}
+
+/// Prints users and the selected user's profiles; marks this PC's entry. Reads only.
+async fn run_list(cli: &Cli) -> Result<(), Failure> {
+    let id = Identity::load(&cli.identity)?;
+    let (ip, _) = resolve_ip(cli).await?;
+    let text = lectoscan_net::read_users(endpoint(cli, ip), &id).await?;
+    let v: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| Failure::Io(format!("list unreadable: {e}")))?;
+    let me = id.host_id_hex();
+    let selected = v["conn_user"]["select"]["id"].as_str().unwrap_or("");
+    println!("Users:");
+    for u in v["conn_user"]["users"].as_array().into_iter().flatten() {
+        let host = u["host_id"].as_str().unwrap_or("");
+        let mut marks = Vec::new();
+        if host == selected {
+            marks.push("selected");
+        }
+        if host == me {
+            marks.push("this PC");
+        }
+        let name = printable(u["name"].as_str().unwrap_or("?"));
+        if marks.is_empty() {
+            println!("  {name}");
+        } else {
+            println!("  {name} ({})", marks.join(", "));
+        }
+    }
+    let profiles = v["profiles"].as_array().map_or(0, Vec::len);
+    println!("Profiles of the selected user: {profiles}");
+    for p in v["profiles"].as_array().into_iter().flatten() {
+        println!("  {}", printable(p["prof_name"].as_str().unwrap_or("?")));
+    }
+    Ok(())
+}
+
+/// Where owners of other models report what `find --all` prints.
+const REPORT_URL: &str = "https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner.yml";
+
+/// Model and dialect of a reply in words, e.g. `ScanSnap iX500 (VENS, 132-byte reply)`.
+fn describe(r: &Discovery) -> String {
+    let model = r.model.clone().unwrap_or_else(|| "unknown ScanSnap".into());
+    let kind = match r.format {
+        ReplyFormat::Ssnr => "ssNR".to_owned(),
+        ReplyFormat::Vens144 => "VENS, 144-byte reply".to_owned(),
+        ReplyFormat::Vens132 => "VENS, 132-byte reply".to_owned(),
+        ReplyFormat::V2ss => "V2ss, layout unverified".to_owned(),
+        ReplyFormat::Unknown => format!("tag {}, {} bytes", r.tag_text(), r.raw.len()),
+    };
+    format!("{model} ({kind})")
+}
+
+/// Hex dump, 16 bytes per line with the offset in front.
+fn hex_dump(b: &[u8]) -> String {
+    b.chunks(16)
+        .enumerate()
+        .map(|(i, c)| {
+            let hex: Vec<String> = c.iter().map(|x| format!("{x:02x}")).collect();
+            let text: String = c
+                .iter()
+                .map(|&x| {
+                    if x.is_ascii_graphic() || x == b' ' {
+                        char::from(x)
+                    } else {
+                        '.'
+                    }
+                })
+                .collect();
+            format!("    {:04x}  {:<47}  {text}\n", i * 16, hex.join(" "))
+        })
+        .collect()
+}
+
+/// `find --all`: every reply, redacted, and how to report it.
+async fn run_find_all(cli: &Cli) -> Result<(), Failure> {
+    let replies = lectoscan_net::discover(&discovery_targets(cli), SEARCH_WAIT).await;
+    if replies.is_empty() {
+        return Err(Failure::NotFound);
+    }
+    println!("Probes sent: VENS, ssNR, V2ss. Replies: {}", replies.len());
+    for (ip, r) in &replies {
+        println!();
+        println!("{ip}  {}", describe(r));
+        let port = |p: Option<u16>| p.map_or("?".to_owned(), |p| p.to_string());
+        if r.format != ReplyFormat::Unknown {
+            println!(
+                "  scan port {}, control port {}",
+                port(r.scan_port),
+                port(r.control_port)
+            );
+        }
+        if let Some(v) = r.interface_version {
+            println!("  interface version {v}");
+        }
+        if let Some(p) = r.password {
+            println!("  password set: {}", if p { "yes" } else { "no" });
+        }
+        let support = match r.known_model() {
+            Some(m) if m.tested => "supported",
+            Some(_) => "supported, not tested on a real device yet (please report how it works)",
+            None => "not supported yet",
+        };
+        println!("  Lectoscan: {support}");
+        println!(
+            "  reply ({} bytes; addresses, MAC, host ID and serial number replaced):",
+            r.raw.len()
+        );
+        print!(
+            "{}",
+            hex_dump(&capture::redact::redact_discovery(&r.raw, *ip))
+        );
+    }
+    println!();
+    println!(
+        "Another model than the iX1600 or the iX1500? Please report it with the form \"Support my scanner\": {REPORT_URL}"
+    );
+    println!(
+        "Paste everything from \"Probes sent\" on; you may leave out the address at the start of each reply."
+    );
+    Ok(())
+}
+
+async fn run_find(cli: &Cli, all: bool) -> Result<(), Failure> {
+    if all {
+        return run_find_all(cli).await;
+    }
+    let found = discover(cli).await;
+    for f in &found {
+        if f.supported() {
+            println!("{}  {}", f.ip, f.reply.model.as_deref().unwrap_or_default());
+        } else {
+            println!("{}  {}: not supported yet", f.ip, describe(&f.reply));
+        }
+    }
+    let Some(first) = found.iter().find(|f| f.supported()) else {
+        if !found.is_empty() {
+            println!("Details for a report: lectoscan find --all");
+        }
+        return Err(Failure::NotFound);
+    };
+    remember_ip(cli, first.ip);
+    Ok(())
+}
+
+async fn real_main(cli: &Cli) -> u8 {
+    let fail = |f: Failure| {
+        eprintln!("Error: {f}");
+        let code = f.exit_code();
+        if code == 3 && !matches!(f, Failure::Net(Error::NotSelected)) {
+            eprintln!("Note: is ScanSnap Home running? Then quit it and try again.");
+        }
+        code
+    };
+    if let Command::Capture(c) = &cli.command {
+        return match run_capture(c) {
+            Ok(()) => 0,
+            Err(f) => fail(f),
+        };
+    }
+    if let Command::Find { all } = cli.command {
+        return match run_find(cli, all).await {
+            Ok(()) => 0,
+            Err(f) => fail(f),
+        };
+    }
+    if let Command::Panel(p) = &cli.command {
+        let r = match p {
+            PanelCommand::Write { profiles } => run_panel_write(cli, profiles).await,
+            PanelCommand::Current => run_panel_current(cli).await,
+        };
+        return match r {
+            Ok(()) => 0,
+            Err(f) => fail(f),
+        };
+    }
+    if matches!(cli.command, Command::Users) {
+        return match run_list(cli).await {
+            Ok(()) => 0,
+            Err(f) => fail(f),
+        };
+    }
+    if matches!(cli.command, Command::Pair) {
+        let (ip, from_memory) = match resolve_ip(cli).await {
+            Ok(x) => x,
+            Err(f) => return fail(f),
+        };
+        let mut ep = endpoint(cli, ip);
+        let (mut result, started) = run_pair(ep, cli).await;
+        // A remembered address that never answered (pairing did not start): search once and retry
+        // there. Once pairing started, the scanner did answer, so never switch to another one.
+        if from_memory
+            && !started
+            && matches!(
+                result,
+                Err(Failure::Net(Error::Unreachable(_) | Error::Timeout(_)))
+            )
+            && let Some(new_ip) = discover_supported(cli).await.into_iter().find(|f| *f != ip)
+        {
+            ep = endpoint(cli, new_ip);
+            result = run_pair(ep, cli).await.0;
+        }
+        return match result {
+            Ok(r) => {
+                remember_ip(cli, ep.ip);
+                print_pair(&r);
+                0
+            }
+            Err(f) => fail(f),
+        };
+    }
+    let id = match Identity::load(&cli.identity) {
+        Ok(id) => id,
+        Err(e) => return fail(e.into()),
+    };
+    let mut session = tokio::select! {
+        r = open_session(cli, id) => match r {
+            Ok(s) => s,
+            Err(f) => return fail(f),
+        },
+        _ = tokio::signal::ctrl_c() => return 130,
+    };
+    let result = tokio::select! {
+        r = run(&mut session, cli) => Some(r),
+        _ = tokio::signal::ctrl_c() => None,
+    };
+    // Closing is bounded: a second Ctrl+C or 15 s without an answer ends the program anyway.
+    let closed = tokio::select! {
+        r = tokio::time::timeout(std::time::Duration::from_secs(15), session.close()) => {
+            r.unwrap_or(Err(Error::Timeout(Step::CloseSession)))
+        }
+        _ = tokio::signal::ctrl_c() => {
+            eprintln!("Cancelled, session not closed.");
+            return 130;
+        }
+    };
+    match result {
+        None => {
+            eprintln!("Cancelled.");
+            130
+        }
+        Some(Err(f)) => fail(f),
+        Some(Ok(())) => closed.map_or_else(|e| fail(e.into()), |()| 0),
+    }
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> ExitCode {
+    let cli = Cli::parse();
+    ExitCode::from(real_main(&cli).await)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_from_the_scanner_lose_control_characters() {
+        assert_eq!(printable("Büro\x1b[2J\r\nX\u{202e}"), "Büro?[2J??X?");
+        assert_eq!(printable("PC-A"), "PC-A");
+    }
+
+    #[test]
+    fn the_older_german_names_still_work() {
+        let cli = Cli::try_parse_from(["lectoscan", "scan", "--grau", "--einseitig"]).unwrap();
+        let Command::Scan(args) = cli.command else {
+            panic!("not scan")
+        };
+        assert!(args.gray && args.front_only);
+        let cli = Cli::try_parse_from(["lectoscan", "liste"]).unwrap();
+        assert!(matches!(cli.command, Command::Users));
+    }
+
+    #[test]
+    fn panel_specs_parse_with_defaults() {
+        let p = |s: &str| parse_panel_spec(s);
+        assert_eq!(
+            p("Dokument"),
+            Ok(PanelSpec {
+                name: "Dokument".into(),
+                dpi: 300,
+                color: true,
+                duplex: true,
+                icon: 7
+            })
+        );
+        assert_eq!(
+            p("Grau:200:gray:front"),
+            Ok(PanelSpec {
+                name: "Grau".into(),
+                dpi: 200,
+                color: false,
+                duplex: false,
+                icon: 7
+            })
+        );
+        assert_eq!(p("Beleg:300:color:front:24").map(|s| s.icon), Ok(24));
+        assert_eq!(p("A:300:color:both:1").map(|s| s.icon), Ok(1));
+        assert_eq!(p("A:300:color:both:30").map(|s| s.icon), Ok(30));
+        assert!(p("A:300:color:both:31").is_err());
+        for bad in ["0", "100", "x", "", "-1"] {
+            assert!(p(&format!("A:300:color:both:{bad}")).is_err(), "{bad:?}");
+        }
+        assert_eq!(p("Foto:600").map(|s| (s.dpi, s.color)), Ok((600, true)));
+        assert!(p("").is_err());
+        assert!(p("A:400").is_err());
+        assert!(p("A:300:blue").is_err());
+        assert!(p("A:300:color:back").is_err());
+        assert!(p("A:300:color:both:7:x").is_err());
+        let cli = Cli::try_parse_from(["lectoscan", "panel", "write", "A", "B:150"]).unwrap();
+        let Command::Panel(PanelCommand::Write { profiles }) = cli.command else {
+            panic!("not panel write")
+        };
+        assert_eq!(profiles.len(), 2);
+        assert!(Cli::try_parse_from(["lectoscan", "panel", "write"]).is_err());
+    }
+
+    #[test]
+    fn panel_profile_ids_first_keeps_the_identity() {
+        let id = Identity {
+            host_id: [1; 8],
+            host_mac: [2; 6],
+            host_port: 55265,
+            user_id: "u".into(),
+            prof_id: "0123456789abcdef0123456789abcdef".into(),
+        };
+        let spec = |n: &str| parse_panel_spec(n).unwrap();
+        let a = panel_profiles(&id, &[spec("A"), spec("B")]).unwrap();
+        assert_eq!(a[0].prof_id, id.prof_id);
+        assert_eq!(a[1].prof_id, panel_prof_id(&id.prof_id, "cli:B"));
+        let again = panel_profiles(&id, &[spec("A"), spec("C"), spec("B")]).unwrap();
+        assert_eq!(again[2].prof_id, a[1].prof_id, "same name, same ID");
+        assert!(panel_profiles(&id, &[spec("A"), spec("A:150")]).is_err());
+        let icons = panel_profiles(&id, &[spec("A"), spec("B:300:color:both:12")]).unwrap();
+        assert_eq!((icons[0].icon_id, icons[1].icon_id), (7, 12));
+        assert!(icons.iter().all(|p| p.color_id == 2));
+    }
+
+    #[test]
+    fn unique_file_never_overwrites() {
+        let dir = std::env::temp_dir().join(format!("lectoscan-unique-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = create_unique(&dir, "backup-users-x", "json", b"one").unwrap();
+        let b = create_unique(&dir, "backup-users-x", "json", b"two").unwrap();
+        assert_ne!(a, b);
+        assert_eq!(std::fs::read(&a).unwrap(), b"one");
+        assert_eq!(std::fs::read(&b).unwrap(), b"two");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_write_leaves_no_half_file() {
+        let dir = std::env::temp_dir().join(format!("lectoscan-half-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let r = create_unique_with(&dir, "scan", "jpg", |f| {
+            std::io::Write::write_all(f, b"half")?;
+            Err(std::io::Error::other("disk full"))
+        });
+        assert!(r.is_err());
+        assert!(!dir.join("scan.jpg").exists(), "partial file removed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

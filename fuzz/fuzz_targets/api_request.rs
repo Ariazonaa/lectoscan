@@ -1,13 +1,13 @@
-//! What a request to the local HTTP API carries before Onyxscan acts on it: the token in the
+//! What a request to the local HTTP API carries before Lectoscan acts on it: the token in the
 //! `Authorization` header and the JSON body of `POST /api/v1/scan`. The first byte says where the
 //! header ends and the body begins.
 
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use onyxscan_automation::api::{bearer, scan_request};
-use onyxscan_automation::{same_token, token_ok};
-use onyxscan_fuzz::split;
+use lectoscan_automation::api::{bearer, scan_request};
+use lectoscan_automation::{same_token, token_ok};
+use lectoscan_fuzz::split;
 
 const TOKEN: &[u8] = b"0123456789abcdefghijKLMNOP";
 

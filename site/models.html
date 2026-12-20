@@ -5,17 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<title>Supported ScanSnap scanners – Onyxscan (iX1600, iX1500, iX1300, iX500, iX100, iX2500)</title>
-<meta name="description" content="Which ScanSnap Wi-Fi scanners work with Onyxscan on Linux and Windows: the iX1600 is supported, the iX1500 supported but untested; iX2500, iX1300, iX500 and iX100 are planned, help wanted.">
-<link rel="canonical" href="https://ariazonaa.github.io/onyxscan/models.html">
+<title>Supported ScanSnap scanners – Lectoscan (iX1600, iX1500, iX1300, iX500, iX100, iX2500)</title>
+<meta name="description" content="Which ScanSnap Wi-Fi scanners work with Lectoscan on Linux and Windows: the iX1600 is supported, the iX1500 supported but untested; iX2500, iX1300, iX500 and iX100 are planned, help wanted.">
+<link rel="canonical" href="https://ariazonaa.github.io/lectoscan/models.html">
 <meta name="theme-color" content="#000000">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="Onyxscan">
-<meta property="og:title" content="Supported ScanSnap scanners – Onyxscan">
+<meta property="og:site_name" content="Lectoscan">
+<meta property="og:title" content="Supported ScanSnap scanners – Lectoscan">
 <meta property="og:description" content="The ScanSnap iX1600 works over Wi-Fi on Linux and Windows. Other models are planned: help wanted.">
-<meta property="og:url" content="https://ariazonaa.github.io/onyxscan/models.html">
-<meta property="og:image" content="https://ariazonaa.github.io/onyxscan/screenshots/main-en.png">
+<meta property="og:url" content="https://ariazonaa.github.io/lectoscan/models.html">
+<meta property="og:image" content="https://ariazonaa.github.io/lectoscan/og-image.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="Lectoscan: ScanSnap iX1600 over Wi-Fi, without ScanSnap Home">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://ariazonaa.github.io/lectoscan/og-image.png">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="style.css">
@@ -25,13 +30,13 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="./"><img src="favicon-32.png" alt="" width="30" height="30">Onyxscan</a>
+    <a class="brand" href="./"><img src="favicon.svg" alt="" width="30" height="30">Lectoscan</a>
     <nav class="nav" aria-label="Main">
       <a href="models.html" aria-current="page">Scanners</a>
       <a href="guide.html">Guide</a>
       <a href="scansnap-ix1600-linux.html">iX1600 on Linux</a>
       <a href="./#download">Download</a>
-      <a href="https://github.com/Ariazonaa/onyxscan">GitHub</a>
+      <a href="https://github.com/Ariazonaa/lectoscan">GitHub</a>
     </nav>
   </div>
 </header>
@@ -39,10 +44,10 @@
 <main id="main" class="doc">
   <div class="wrap">
     <h1>Supported ScanSnap scanners</h1>
-    <p class="lead">Onyxscan talks to the scanner directly over Wi-Fi. The <strong>ScanSnap iX1600</strong>
+    <p class="lead">Lectoscan talks to the scanner directly over Wi-Fi. The <strong>ScanSnap iX1600</strong>
       works today and is tested on the device. The <strong>ScanSnap iX1500</strong> is supported but
       untested on a real device: if you own one, please
-      <a href="https://github.com/Ariazonaa/onyxscan/issues/new?template=scanner-report.yml">tell us how it
+      <a href="https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml">tell us how it
       went</a>. The other Wi-Fi models are planned: each one speaks a slightly different dialect, and an
       owner with the scanner at hand can make it work.</p>
 
@@ -53,7 +58,7 @@
       <tbody id="model-rows">
         <tr><td class="model">ScanSnap iX1600</td><td class="status"><span class="badge supported">Works</span></td>
           <td class="dialect">ssNR</td><td class="notes">The full list needs JavaScript; it is also in the
-          <a href="https://github.com/Ariazonaa/onyxscan#supported-scanners">README on GitHub</a>.</td></tr>
+          <a href="https://github.com/Ariazonaa/lectoscan#supported-scanners">README on GitHub</a>.</td></tr>
         <tr><td class="model">ScanSnap iX1500</td><td class="status"><span class="badge supported">Supported, untested</span></td>
           <td class="dialect">ssNR</td><td class="notes">Untested on a real device. Reports welcome.</td></tr>
       </tbody>
@@ -63,28 +68,28 @@
     <p>You can help make it work, and it needs no programming:</p>
     <ol>
       <li>Record a short network capture of ScanSnap Home scanning one blank page.</li>
-      <li>Remove your private data with <code>onyxscan capture redact</code> (part of the command line tool).</li>
-      <li>Open a <a href="https://github.com/Ariazonaa/onyxscan/issues/new?template=scanner.yml">scanner support
+      <li>Remove your private data with <code>lectoscan capture redact</code> (part of the command line tool).</li>
+      <li>Open a <a href="https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner.yml">scanner support
         issue</a> on GitHub and attach it, or send the original privately by e-mail.</li>
     </ol>
     <p>The issue form explains each step. What each model is known to speak, and what still has to be
       found out, is written down in
-      <a href="https://github.com/Ariazonaa/onyxscan/blob/main/docs/scanners-scansnap-wifi.md">the scanner notes</a>.</p>
+      <a href="https://github.com/Ariazonaa/lectoscan/blob/main/docs/scanners-scansnap-wifi.md">the scanner notes</a>.</p>
 
     <h2>USB-only models</h2>
     <p>The iX1400, iX2400, S1300i, S1100i and SV600 have no Wi-Fi. They need a USB transport, which
-      Onyxscan does not have yet. On Linux, SANE already drives most of them over USB.</p>
+      Lectoscan does not have yet. On Linux, SANE already drives most of them over USB.</p>
   </div>
 </main>
 
 <footer class="foot">
   <div class="wrap">
-    <p><a href="https://github.com/Ariazonaa/onyxscan">Source code on GitHub</a> ·
-      <a href="https://github.com/Ariazonaa/onyxscan/blob/main/CHANGELOG.md">Changelog</a> ·
-      <a href="https://github.com/Ariazonaa/onyxscan/issues">Issues</a> ·
+    <p><a href="https://github.com/Ariazonaa/lectoscan">Source code on GitHub</a> ·
+      <a href="https://github.com/Ariazonaa/lectoscan/blob/main/CHANGELOG.md">Changelog</a> ·
+      <a href="https://github.com/Ariazonaa/lectoscan/issues">Issues</a> ·
       MIT or Apache-2.0 · No cookies, no tracking.</p>
-    <p>Onyxscan is an independent project, not affiliated with or endorsed by PFU or Ricoh. ScanSnap and
-      ScanSnap Home are trademarks of PFU Limited; they are named here only to say what Onyxscan works with.</p>
+    <p>Lectoscan is an independent project, not affiliated with or endorsed by PFU or Ricoh. ScanSnap and
+      ScanSnap Home are trademarks of PFU Limited; they are named here only to say what Lectoscan works with.</p>
   </div>
 </footer>
 </body>

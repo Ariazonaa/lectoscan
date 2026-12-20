@@ -1,14 +1,14 @@
 # What ScanSnap users hate and wish for
 
 Research notes from 2026-12-13. The question: what do real ScanSnap owners complain about, what do they
-ask for, and what would make them switch to Onyxscan? Short quotes with links, grouped into themes,
+ask for, and what would make them switch to Lectoscan? Short quotes with links, grouped into themes,
 ranked at the end. A second pass the same day used a real browser for the sites that had blocked plain
 fetching (Reddit, Amazon, Best Buy, the Evernote forum, MacRumors, ifun.de, US/UK App Store). Its
 results are merged into the themes below; what was read where is listed in
 [Sources added with a browser](#sources-added-with-a-browser-2026-12-13).
 
 Related notes: what ScanSnap Home can do is in [`scansnap-home-features.md`](scansnap-home-features.md),
-and which other models Onyxscan could drive is in [`scanners-scansnap-wifi.md`](scanners-scansnap-wifi.md).
+and which other models Lectoscan could drive is in [`scanners-scansnap-wifi.md`](scanners-scansnap-wifi.md).
 
 ## Method and limits
 
@@ -115,7 +115,7 @@ snaphatch), and two native macOS apps revive S1300/S1500 over USB (holgerkrupp/S
 
 **What wins them:** support for the abandoned Wi-Fi models (iX500, iX1500, iX100, iX1300) with the
 same app, and a public promise that a model is never dropped. One app that drives old and new models
-side by side, because ScanSnap Home and ScanSnap Manager can't be installed together. Onyxscan's
+side by side, because ScanSnap Home and ScanSnap Manager can't be installed together. Lectoscan's
 backend plan in the roadmap covers exactly this.
 
 ### 2. Linux (and "no vendor software at all")
@@ -205,7 +205,7 @@ to the ScanSnap Takes Time/the ScanSnap Is Cut Off Frequently").
 **What wins them:** connection that heals itself after scanner sleep, PC standby and router restarts
 without user action; a fixed IP option and a "test connection" that says *why* it fails (wrong
 subnet, multicast blocked, scanner busy with another PC, other user selected on the panel); no USB
-cable needed. Onyxscan already remembers the last address and takes `--ip`. The open TODO tests
+cable needed. Lectoscan already remembers the last address and takes `--ip`. The open TODO tests
 (standby, router restart, scanner off/on) are exactly the ones users fail at.
 
 ### 4. Bloat, clutter, "it wants to manage my files"
@@ -258,7 +258,7 @@ cable needed. Onyxscan already remembers the last address and takes `--ip`. The 
 
 **What wins them:** a small app that saves plain files into the user's folders and then gets out of
 the way; no library database that breaks when files move; a scan in one click or one button press.
-Onyxscan's 4.2 MiB per-user installer, tray mode and "save to folder" design hit this directly; keep
+Lectoscan's 4.2 MiB per-user installer, tray mode and "save to folder" design hit this directly; keep
 the "recent scans list" lean, never a database. "Works like the old ScanSnap Manager: sits in the
 tray, asks only where to save" is a pitch these users understand at once.
 
@@ -288,7 +288,7 @@ The distrust is still there.
   ([App Store US](https://apps.apple.com/us/app/scansnap-home-scan-pdf-ocr/id6447339688?see-all=reviews))
 
 **What wins them:** "no account, ever, no internet needed" stated on the first screen, and
-painless multi-PC use (several PCs paired, the panel picks who gets the scan). Onyxscan already has
+painless multi-PC use (several PCs paired, the panel picks who gets the scan). Lectoscan already has
 no account and a backup/restore for moving to a new PC. Using several PCs at once means one panel
 user per PC. Make that a feature, not a footnote.
 
@@ -337,7 +337,7 @@ For good output a PC with ScanSnap Home still has to run. The iX500 and iX1500 c
 or a Paperless consume folder, from an always-on machine (Linux service, Raspberry Pi, NAS container),
 so no desktop PC has to run. Everything that works for a local folder must work for the share too:
 one PDF per sheet, blank pages out, double-feed detection, file names. Write atomically (temp file,
-then rename) so Paperless never reads a half file. Onyxscan keeps pages when the NAS is gone and lets you save again; say so loudly.
+then rename) so Paperless never reads a half file. Lectoscan keeps pages when the NAS is gone and lets you save again; say so loudly.
 
 ### 7. Paperless-ngx integration
 
@@ -366,7 +366,7 @@ ScanSnap and buy a scanner that writes to a share by itself.
 
 **What wins them:** a built-in "Paperless-ngx" target (API upload with token, or consume folder),
 with an upload result shown in the app, tags/correspondent preset per profile, and QR/barcode
-separator sheets. Hand Paperless clean, rotated, deskewed PDFs. Whether Onyxscan or Paperless runs OCR
+separator sheets. Hand Paperless clean, rotated, deskewed PDFs. Whether Lectoscan or Paperless runs OCR
 should be the user's choice, so Paperless doesn't redo the work.
 
 ### 8. ScanSnap Manager to ScanSnap Home migration
@@ -401,7 +401,7 @@ ScanSnap Manager and Organizer installers (Mega links, the Internet Archive) to 
 - Counter-voice: Evernote forum regulars call Home "really not bad" once the profiles are set up
   ([Evernote forum](https://discussion.evernote.com/forums/topic/146585-scansnap-manager-support-ends-october-2024/)).
 
-**What wins them:** import of existing ScanSnap Home profiles (Onyxscan has a proposal in
+**What wins them:** import of existing ScanSnap Home profiles (Lectoscan has a proposal in
 `docs/scansnap-home-profiles.md`), fast profile switching from the tray and the panel, per-profile
 target folder, and "send by e-mail" / "print" after the scan. Above all the Manager feel: quick, few
 steps, no library in the way.
@@ -446,7 +446,7 @@ several 2025-2026 threads with 30-50 comments each, many from IT staff.
 and the option to turn checking off (matches the updater plan in the roadmap). A user-level install
 without admin rights. Never touch scanner firmware without asking, and keep the previous version
 downloadable so users can go back. Test against new macOS and Windows betas before release; for
-Onyxscan, "it still worked the day the new OS came out" would be news in this crowd.
+Lectoscan, "it still worked the day the new OS came out" would be news in this crowd.
 
 ### 10. Cloud and privacy
 
@@ -476,7 +476,7 @@ the German App Store set alone).**
   They want the PC-free workflow, not the vendor cloud.
 
 **What wins them:** "nothing leaves your network" as a checkable promise (open source, no telemetry,
-local OCR), plus targets the user owns: folder, SMB, WebDAV/Nextcloud, Paperless. Onyxscan's README
+local OCR), plus targets the user owns: folder, SMB, WebDAV/Nextcloud, Paperless. Lectoscan's README
 already says scans never go to AI or cloud services; put it on the website's first line.
 
 ### 11. Reliability: crashes, stuck scans, lost data
@@ -499,7 +499,7 @@ already says scans never go to AI or cloud services; put it on the website's fir
 - "Half the time after "scan to folder", the document is not even visible in the "recent scans"."
   ([r/ScanSnap](https://www.reddit.com/r/ScanSnap/comments/122sy7g/scansnap_on_linux/))
 
-**What wins them:** never lose a page: keep finished pages on a jam or a network drop (Onyxscan does
+**What wins them:** never lose a page: keep finished pages on a jam or a network drop (Lectoscan does
 this), write files atomically, show double feeds clearly, keep raw pages until the PDF is safely
 written, and save a diagnostic log without personal data. When the scanner has no screen to show
 an error (headless, panel scans), report failures somewhere the user sees them: the panel, a
@@ -527,7 +527,7 @@ notification, a `_FAILED` file next to the output.
   over ScanSnap Home's temp files while its OCR step hung ([r/ScanSnap](https://www.reddit.com/r/ScanSnap/comments/1u6vzaj/scansnap_home/)).
 
 **What wins them:** local OCR that is fast enough not to notice, with a text layer that lines up when
-you select text, multiple languages per document, and re-running OCR later. Onyxscan measured 59-146 ms
+you select text, multiple languages per document, and re-running OCR later. Lectoscan measured 59-146 ms
 per A4 page on Windows and ~1 s on Linux with Tesseract. That speed is worth advertising.
 
 ### 13. File names and sorting
@@ -572,7 +572,7 @@ editable name field right after the scan, and simple rules ("if text contains X,
   ([MPU post 62](https://talk.macpowerusers.com/t/does-anyone-use-scansnap-home-software/8582?page=4)).
 
 **What wins them:** automatic paper length for long receipts, crop to the slip, a receipt profile
-with date/vendor/amount to CSV, and business cards to vCard. Onyxscan's crop and the TODO items for
+with date/vendor/amount to CSV, and business cards to vCard. Lectoscan's crop and the TODO items for
 receipts and cards match.
 
 ### 15. Image quality and file size (the bar a replacement must meet)
@@ -590,7 +590,7 @@ deliver (theme 12).
 
 **What wins them:** small PDFs (auto colour/grey/BW per page, later MRC), crop and deskew that are
 as good as ScanSnap's, and no slowdown versus the vendor app. Both auto colour and MRC are on
-Onyxscan's TODO.
+Lectoscan's TODO.
 
 ### 16. Price and UX of the alternatives
 
@@ -637,7 +637,7 @@ more models) and finished output (OCR, names, targets), not just "it can scan".
 - **TWAIN missing** for scanning into other apps (same page; also [paperless-ngx #5042](https://github.com/paperless-ngx/paperless-ngx/discussions/5042):
   "lack of twain drivers"). An eSCL/AirScan bridge (as scansnack and AirScap do) would answer this.
 - **Mobile app:** iPad portrait-only was the top complaint in 2023-2024 (4 German, 2 Canadian
-  reviews). Out of scope for Onyxscan, but it shows how basic the vendor's priorities feel to users.
+  reviews). Out of scope for Lectoscan, but it shows how basic the vendor's priorities feel to users.
 - **Straight-through feeder** (iX1300) not selectable in NAPS2 ([#707](https://github.com/cyanfish/naps2/issues/707)):
   model-specific paper paths matter.
 
@@ -665,9 +665,9 @@ After the browser pass; the old position is in brackets.
 10. (9 + 10) Small, clean PDFs (auto colour/grey/BW, crop/deskew, long receipts kept whole), fast
     profile switching, profile import from ScanSnap Home, e-mail/print after scan.
 
-## Ranked: what would make users switch to Onyxscan
+## Ranked: what would make users switch to Lectoscan
 
-Ranked by how often the pain comes up, multiplied by how directly Onyxscan can answer it.
+Ranked by how often the pain comes up, multiplied by how directly Lectoscan can answer it.
 
 1. **"Your old ScanSnap works again, over Wi-Fi, with the button."** Supporting the iX500 and iX1500
    (then iX1300/iX100) is the single biggest pull. Those owners are angry, numerous and have no vendor

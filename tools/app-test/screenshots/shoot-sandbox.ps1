@@ -1,14 +1,14 @@
 # Takes the README screenshots (docs/screenshots) in Windows Sandbox, so no test window opens on
 # the PC's desktop (shoot.sh does the same with the debug port on a free PC). Copies the test
 # build, the test pages and this folder into a staging folder, starts one sandbox with it mapped
-# as C:\onyx (networking off), lets sandbox-shots.ps1 run there, waits for it, and copies the
+# as C:\lecto (networking off), lets sandbox-shots.ps1 run there, waits for it, and copies the
 # pictures and shots.log to <Out>. The sandbox shuts itself down at the end.
 #
-#   pwsh -File shoot-sandbox.ps1 -Exe <onyxscan-app.exe> -Pages <jpeg folder> -Out <folder>
+#   pwsh -File shoot-sandbox.ps1 -Exe <lectoscan-app.exe> -Pages <jpeg folder> -Out <folder>
 #       [-Langs de,en] [-Stage <folder>] [-TimeoutMinutes 20] [-Demo]
 #
-# <onyxscan-app.exe>: test build with `--features fake` and its own identifier (see ../README.md);
-# <jpeg folder>: p01.jpg .. p08.jpg from `cargo run -p onyxscan-cli --example test-pages -- scans`.
+# <lectoscan-app.exe>: test build with `--features fake` and its own identifier (see ../README.md);
+# <jpeg folder>: p01.jpg .. p08.jpg from `cargo run -p lectoscan-cli --example test-pages -- scans`.
 #
 # -Demo records the frames of the demo animation instead (demo-frames.ps1, in English): <Out>
 # then gets frames\ (PNG, frames.csv, marks.csv), demo.log, demo.pdf and app.log; the PC's
@@ -19,7 +19,7 @@ param(
     [Parameter(Mandatory)][string]$Pages,
     [Parameter(Mandatory)][string]$Out,
     [string[]]$Langs = @('de', 'en'),
-    [string]$Stage = (Join-Path ([System.IO.Path]::GetTempPath()) 'onyx-shots-sandbox'),
+    [string]$Stage = (Join-Path ([System.IO.Path]::GetTempPath()) 'lecto-shots-sandbox'),
     [int]$TimeoutMinutes = 20,
     [switch]$Demo
 )
@@ -34,19 +34,19 @@ if (Get-Process -Name $sandboxNames -ErrorAction SilentlyContinue) {
 
 Remove-Item -Recurse -Force $Stage -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path "$Stage\app", "$Stage\pages", "$Stage\tools", "$Stage\out" | Out-Null
-Copy-Item $Exe "$Stage\app\onyxscan-app.exe"
+Copy-Item $Exe "$Stage\app\lectoscan-app.exe"
 Copy-Item (Join-Path $Pages '*.jpg') "$Stage\pages"
 Copy-Item (Join-Path $here '*') "$Stage\tools"
 $langList = ($Langs | ForEach-Object { "'$_'" }) -join ','
 $maps = ''
-$run = "C:\onyx\tools\sandbox-shots.ps1 -Exe C:\onyx\app\onyxscan-app.exe -Pages C:\onyx\pages -Out C:\onyx\out -Langs $langList -Shutdown"
+$run = "C:\lecto\tools\sandbox-shots.ps1 -Exe C:\lecto\app\lectoscan-app.exe -Pages C:\lecto\pages -Out C:\lecto\out -Langs $langList -Shutdown"
 if ($Demo) {
     foreach ($orp in Get-ChildItem "$env:WINDIR\OCR\*\MsOcrRes.orp" -ErrorAction SilentlyContinue) {
         $lang = Split-Path -Leaf (Split-Path -Parent $orp.FullName)
         New-Item -ItemType Directory -Force -Path "$Stage\ocr\$lang" | Out-Null
         Copy-Item $orp.FullName "$Stage\ocr\$lang\"
     }
-    $run = 'C:\onyx\tools\demo-frames.ps1 -Exe C:\onyx\app\onyxscan-app.exe -Pages C:\onyx\pages -Out C:\onyx\out -Ocr C:\onyx\ocr -Shutdown'
+    $run = 'C:\lecto\tools\demo-frames.ps1 -Exe C:\lecto\app\lectoscan-app.exe -Pages C:\lecto\pages -Out C:\lecto\out -Ocr C:\lecto\ocr -Shutdown'
     # the PDF is shown in Edge, which the sandbox may lack: the PC's Edge program folder goes
     # along read-only as C:\edge (newer Edge keeps msedge.exe in EdgeCore\<version>)
     $edgeExe = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe") +
@@ -70,7 +70,7 @@ $wsb = @"
   <MappedFolders>
     <MappedFolder>
       <HostFolder>$Stage</HostFolder>
-      <SandboxFolder>C:\onyx</SandboxFolder>
+      <SandboxFolder>C:\lecto</SandboxFolder>
       <ReadOnly>false</ReadOnly>
     </MappedFolder>
 $maps  </MappedFolders>

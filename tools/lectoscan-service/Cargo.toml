@@ -1,0 +1,30 @@
+[package]
+name = "lectoscan-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+description = "Lectoscan without a window: waits for the scanner's Scan button and saves each scan"
+
+[[bin]]
+name = "lectoscan-service"
+path = "src/main.rs"
+
+[features]
+# the built-in test scanner (LECTOSCAN_FAKE=1), for the container smoke test; never in a release
+fake = ["lectoscan-net/fake"]
+
+[dependencies]
+clap = { version = "4", features = ["derive", "env"] }
+lectoscan-app = { path = "../../crates/lectoscan-app" }
+lectoscan-automation = { path = "../../crates/lectoscan-automation" }
+lectoscan-escl = { path = "../../crates/lectoscan-escl" }
+lectoscan-net = { path = "../../crates/lectoscan-net" }
+lectoscan-proto = { path = "../../crates/lectoscan-proto" }
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["signal", "sync"] }
+
+[dev-dependencies]
+lectoscan-net = { path = "../../crates/lectoscan-net", features = ["fake"] }

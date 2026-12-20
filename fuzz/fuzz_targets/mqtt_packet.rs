@@ -1,17 +1,17 @@
 //! Packets from an MQTT broker (any server the user enters, or one on the network that answers
 //! in its place): reading packets off the stream with their length, and PUBLISH bodies. Also
-//! builds the packets Onyxscan sends with made-up fields and reads them back.
+//! builds the packets Lectoscan sends with made-up fields and reads them back.
 
 #![no_main]
 
 use std::time::Duration;
 
 use libfuzzer_sys::fuzz_target;
-use onyxscan_automation::mqtt::client::{
+use lectoscan_automation::mqtt::client::{
     Incoming, MAX_PACKET, Options, connect_packet, decode, publish_packet, read_packet,
     subscribe_packet,
 };
-use onyxscan_fuzz::{block_on, split};
+use lectoscan_fuzz::{block_on, split};
 
 fuzz_target!(|data: &[u8]| {
     // the stream as the broker sends it: packet after packet until one is broken or cut
@@ -31,7 +31,7 @@ fuzz_target!(|data: &[u8]| {
         assert!(qos <= 3);
         assert_eq!(id.is_some(), qos > 0);
         assert!(topic.len() + payload.len() + 2 <= body.len());
-        // what was read is written the same way again (QoS 0 and 1, the ones Onyxscan sends)
+        // what was read is written the same way again (QoS 0 and 1, the ones Lectoscan sends)
         if qos <= 1 {
             let again = publish_packet(&topic, &payload, retain, id).expect("fits");
             let mut r = &again[..];
@@ -50,7 +50,7 @@ fuzz_target!(|data: &[u8]| {
         }
     }
 
-    // the packets Onyxscan writes, with any text in their fields
+    // the packets Lectoscan writes, with any text in their fields
     let (head, tail) = split(data, 64);
     let tail = &tail[..tail.len().min(60_000)];
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();

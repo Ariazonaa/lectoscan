@@ -3,7 +3,7 @@
 
 #![allow(dead_code, unused_imports, clippy::all)]
 
-#[path = "../../tools/onyxscan-cli/src/capture/mod.rs"]
+#[path = "../../tools/lectoscan-cli/src/capture/mod.rs"]
 pub mod capture;
 
 /// Splits `data` at the first `n` bytes (fewer if it is shorter).

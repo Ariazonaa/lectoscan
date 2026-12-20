@@ -3,7 +3,7 @@ wait Einrichten|60
 sleep 1000
 shot s1-start.png
 click Mit dem Scanner koppeln
-wait Jetzt am Display des Scanners oben auf den Benutzernamen tippen und „Onyxscan“ wählen. Onyxscan wartet darauf.|30
+wait Jetzt am Display des Scanners oben auf den Benutzernamen tippen und „Lectoscan“ wählen. Lectoscan wartet darauf.|30
 shot s2-select.png
 wait Fertig|40
 shot s3-done.png
@@ -20,4 +20,4 @@ click Als PDF speichern
 wait Gespeichert|20
 shot s6-saved.png
 files %USERPROFILE%\Documents\Scans
-files %APPDATA%\Onyxscan
+files %APPDATA%\Lectoscan

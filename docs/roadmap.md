@@ -1,4 +1,4 @@
-# Onyxscan roadmap
+# Lectoscan roadmap
 
 ## Vision
 
@@ -19,7 +19,7 @@ a small tray tool that only asked where to save the file.
 
 1. **Local only.** Scans and text never leave the user's machine unless the user chose a
    destination. No account, no cloud, no telemetry. OCR runs locally.
-2. **Plain files.** Onyxscan writes PDFs into folders. No library database to migrate or lose.
+2. **Plain files.** Lectoscan writes PDFs into folders. No library database to migrate or lose.
 3. **Reliable before clever.** The connection heals after sleep, standby and router restarts;
    errors are honest and say what to do. Never lose a scanned page.
 4. **Small and fast.** A few MB, starts instantly, no admin rights, quiet updates.
@@ -51,19 +51,19 @@ the phone apps need store accounts.
 
 ### Daily driver (now)
 
-The owner uses Onyxscan every day instead of ScanSnap Home.
+The owner uses Lectoscan every day instead of ScanSnap Home.
 
 - Install on the owner's PC, take over the identity, autostart; work through the real-device test
   list (sleep, router restart, long stacks, receipts, NAS offline).
 - Self-healing connection after scanner standby, PC sleep and Wi-Fi drops; honest status and a
   "save diagnostics" button (no identity or addresses inside).
 - English user interface: done (one JSON language file per language in
-  `crates/onyxscan-app/locales/`, shared by Rust and the windows), German stays.
+  `crates/lectoscan-app/locales/`, shared by Rust and the windows), German stays.
 - Quick wins: Tesseract gets the real DPI; missing Windows OCR language packs are shown.
 
 ### Public release
 
-Onyxscan on GitHub, installable and updatable by anyone.
+Lectoscan on GitHub, installable and updatable by anyone.
 
 - New public repository without the private history; release pipeline on GitHub Actions
   (Windows, Linux), SBOM, `cargo-deny`, signed updates via the Tauri updater and GitHub Releases.
@@ -93,7 +93,7 @@ From the scanner's button straight into the archive, also without a PC running a
 - Several own profiles on the scanner's touch panel (icon, colour), separator sheets (blank page,
   QR, Paperless PATCHT/ASN).
 - Offer the iX1600 to the network as an eSCL scanner, so phones, Macs and Linux machines scan
-  through Onyxscan without any vendor software (scansnack already offers such an AirScan bridge
+  through Lectoscan without any vendor software (scansnack already offers such an AirScan bridge
   for the iX1500/iX500; ScanSnap Home cannot).
 - Scanner information and wear counters (roller set), power settings (needs captures).
 

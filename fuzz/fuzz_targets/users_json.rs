@@ -1,5 +1,5 @@
 //! The scanner's user and profile list (0x0100) and the profile selected on the panel (0x0200):
-//! reading them and building the list Onyxscan writes back. Whatever the scanner sends, a list
+//! reading them and building the list Lectoscan writes back. Whatever the scanner sends, a list
 //! that is written keeps every other user unchanged and in place.
 
 #![no_main]
@@ -7,7 +7,7 @@
 use std::net::Ipv4Addr;
 
 use libfuzzer_sys::fuzz_target;
-use onyxscan_proto::users::{
+use lectoscan_proto::users::{
     OwnUser, PanelProfile, build_list, build_panel_list, panel_prof_id, parse_selected_profile,
     selected_host,
 };
@@ -51,7 +51,7 @@ fuzz_target!(|data: &[u8]| {
             check(&v, &s);
         }
         let profiles = [
-            PanelProfile::new(PROF, "Onyxscan", 300, true, true),
+            PanelProfile::new(PROF, "Lectoscan", 300, true, true),
             PanelProfile::new(&panel_prof_id(PROF, "b"), "Grau", 600, false, false),
         ];
         if let Ok(s) = build_panel_list(&v, &me, &profiles, template) {

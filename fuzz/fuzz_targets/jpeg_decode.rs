@@ -5,7 +5,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use onyxscan_doc::page::decode;
+use lectoscan_doc::page::decode;
 
 fuzz_target!(|data: &[u8]| {
     if let Ok(img) = decode(data) {

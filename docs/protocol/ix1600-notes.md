@@ -1,7 +1,7 @@
 # ScanSnap iX1600 Wi-Fi: capture notes
 
 Working notes from Phase 0. Source: captures of ScanSnap Home 4.1.0.5 talking to an iX1600 over Wi-Fi
-(2026-12-01 and 2026-12-12), analysed with what is now `onyxscan capture analyse`. Raw captures, images and
+(2026-12-01 and 2026-12-12), analysed with what is now `lectoscan capture analyse`. Raw captures, images and
 identifiers are not in the repository. Framing, ports and the SCSI tunnel follow the iX1500 write-up
 of scansnack (MIT, `docs/protocol-ix1500.md`); this file lists what was observed on the iX1600 and
 where it differs.
@@ -115,12 +115,12 @@ port field `0x00ff`, unicast to the scanner's known address; the iX1600 answered
 three tags (`V2ss` flag `0x1000`) sent three times, 0.3 s apart, at ScanSnap Home's start, without
 saying the order within a round.
 
-What Onyxscan sends since then (search in the app and `onyxscan find`): per round `VENS`, `ssNR`,
+What Lectoscan sends since then (search in the app and `lectoscan find`): per round `VENS`, `ssNR`,
 `V2ss` (same 32-byte layout, only tag and flag differ, everything else byte-identical to ScanSnap
 Home's `ssNR` probe), to every broadcast address (or to `--ip` / the test scanner), three rounds
 0.3 s apart, then it listens until the search time (2 s) is over.
 
-What is parsed (`onyxscan_proto::probe::parse_discovery_reply`): the tag, then
+What is parsed (`lectoscan_proto::probe::parse_discovery_reply`): the tag, then
 
 | Reply | Read | Source |
 | --- | --- | --- |
@@ -131,10 +131,10 @@ What is parsed (`onyxscan_proto::probe::parse_discovery_reply`): the tag, then
 | anything else | kept as "unknown ScanSnap" with its raw tag and bytes | – |
 
 One scanner answering several probes is listed once, with its most useful reply (`ssNR` ScanSnap
-first). Onyxscan connects only to `ssNR` scanners whose product name starts with `ScanSnap`, as
-before; the others are listed as "not supported yet" (settings, `onyxscan find`).
-`onyxscan find --all` prints every reply with a hex dump in which addresses, MAC, host ID and texts
-such as serial numbers and device names are replaced (same rules as `onyxscan capture redact`).
+first). Lectoscan connects only to `ssNR` scanners whose product name starts with `ScanSnap`, as
+before; the others are listed as "not supported yet" (settings, `lectoscan find`).
+`lectoscan find --all` prints every reply with a hex dump in which addresses, MAC, host ID and texts
+such as serial numbers and device names are replaced (same rules as `lectoscan capture redact`).
 
 Tested on the iX1600 (2026-12-14): it answers only `ssNR` (one 144-byte reply, as before) and
 ignores `VENS` and `V2ss`. The quiet time after a session is unchanged: no reply for about 90 s after
@@ -157,10 +157,10 @@ Learnt from a capture of ScanSnap Home saving a profile and from failed attempts
   `conn_user{select, users}`, `profiles`, `version`) → 0x0100 → 0x12 → 0x11 flag 0. Pairing is always
   finished, also after errors.
 - **Users:** our entry is appended to the user list; `select` must stay unchanged (only the panel
-  changes it). The user then picks "Onyxscan" on the panel (tap the user name at the top).
+  changes it). The user then picks "Lectoscan" on the panel (tap the user name at the top).
 - **Profiles are stored per selected user.** A profile written while another user is selected lands
-  in that user's list. After switching to Onyxscan the list was empty (panel showed no profiles and
-  "Das Gerät antwortet nicht" on Scan); writing our profile again with Onyxscan selected fixed it.
+  in that user's list. After switching to Lectoscan the list was empty (panel showed no profiles and
+  "Das Gerät antwortet nicht" on Scan); writing our profile again with Lectoscan selected fixed it.
 - **Result:** PC-started scan and panel-button scan both work with our own host ID, user ID and
   profile, ScanSnap Home quit.
 - 0x0810 (seen from ScanSnap Home while a profile is edited) sends one profile's scan settings
@@ -173,14 +173,14 @@ Learnt from a capture of ScanSnap Home saving a profile and from failed attempts
   business card.
 - **At 600 dpi the JPEG frame header (SOF0) carries the maximum page height** (8912) instead of the
   real one; the real height comes in the image info (READ `28 00 80 …`). Viewers show a gray area
-  below the page unless the SOF height is patched; Onyxscan writes the image-info height into it.
+  below the page unless the SOF height is patched; Lectoscan writes the image-info height into it.
 - **Gray: clearing D4 byte 14 still gives a color image** (blue ink stayed blue). Gray is therefore
-  not sent to the scanner; Onyxscan converts the colour JPEG on the PC into an 8-bit grey JPEG.
+  not sent to the scanner; Lectoscan converts the colour JPEG on the PC into an 8-bit grey JPEG.
 - **Reads alternate between sides chunk by chunk** (front 0, back 0, front 1, …), as on the iX1500;
   a side's image info is read right after its end-of-medium sense.
 - **Killed client mid-scan:** the next scan works normally; the scanner does not stay stuck.
-- **Panel selection decides who may connect:** with Onyxscan selected, ScanSnap Home gets no
-  session; with another user selected, Onyxscan's registration returns `fffffff9`.
+- **Panel selection decides who may connect:** with Lectoscan selected, ScanSnap Home gets no
+  session; with another user selected, Lectoscan's registration returns `fffffff9`.
 - Discovery by broadcast finds the scanner in about 2.5 s when no other host holds a session.
 - **Paper jam** (sheet held while feeding): `E0` → CHECK CONDITION, sense 3/80/01; after D6 the
   scanner answers again at once. A crumpled sheet and two stacked sheets were fed without error
@@ -189,7 +189,7 @@ Learnt from a capture of ScanSnap Home saving a profile and from failed attempts
 ## Double feed (2026-12-19, from sources; not seen on the iX1600 yet)
 
 The live test above could not provoke one (the scanner separated two stacked sheets). What
-Onyxscan does, and where each value comes from:
+Lectoscan does, and where each value comes from:
 
 | What | Value | Source |
 |---|---|---|
@@ -202,7 +202,7 @@ For comparison, SANE switches detection with MODE SELECT page `0x38` (byte 2: bi
 continue, bit 5 skew, bit 4 thickness = ultrasonic, bit 3 length, bits 0..1 length difference);
 read with that layout, `0xD0` would be enable, continue and thickness. The iX1300 write-up
 (ix1300-wifi, see `docs/scanners-scansnap-wifi.md`) has `0x88` there, which would read enable and
-length. Whether D4 byte 4 really follows that layout is not known: Onyxscan sends only `0xD0` or
+length. Whether D4 byte 4 really follows that layout is not known: Lectoscan sends only `0xD0` or
 `0`.
 
 - **On (profile option "Detect double feeds", the default):** D4 exactly as ScanSnap Home sends
@@ -223,10 +223,10 @@ length. Whether D4 byte 4 really follows that layout is not known: Onyxscan send
   3/80/07: double feed bit …, error code …`. With detection off the glued pair should go through
   as one sheet. Another sense than 3/80/07 or no error at all goes into this table.
 
-## Several Onyxscan profiles on the panel (2026-12-13, verified on the device)
+## Several Lectoscan profiles on the panel (2026-12-13, verified on the device)
 
-From a ScanSnap Home capture (read with `onyxscan capture analyse`) and built into the protocol
-crates and the CLI (`onyxscan panel write`, `onyxscan panel current`); the fake scanner follows
+From a ScanSnap Home capture (read with `lectoscan capture analyse`) and built into the protocol
+crates and the CLI (`lectoscan panel write`, `lectoscan panel current`); the fake scanner follows
 this, the iX1600 has not been asked yet.
 
 - **Panel Scan button under ScanSnap Home:** C2 shows the button request (data bytes 3..4 `0001` in
@@ -234,34 +234,34 @@ this, the iX1600 has not been asked yet.
   the settings of the profile in the reply.
 - **0x0200 reply:** JSON `{"profiles":[ … ], "version": …}` holding the profile **selected on the
   panel**, with `prof_id`, `prof_name`, `user_id`, `scan_info` (`resolution`, `color_mode`,
-  `paper_handling`, …) like an entry of the 0x0100 list. Onyxscan reads the first entry; an empty
+  `paper_handling`, …) like an entry of the 0x0100 list. Lectoscan reads the first entry; an empty
   list means no profile.
 - **0x0610** (`{"prof_id", "version"}`) comes before a PC-started scan only; noted, not needed for
   the button.
-- **Several profiles of one user:** profiles live in the user list per user, so Onyxscan writes all
+- **Several profiles of one user:** profiles live in the user list per user, so Lectoscan writes all
   its profiles with its own `user_id`, appended after the other profiles' `disp_order`, with the
   same pairing-state write as pairing (backup, 0x11 flag 5, 0x0110, always finished). Profiles that
-  are not Onyxscan's stay unchanged and in place; Onyxscan's old profiles that are not in the new
-  set are removed. Written only while Onyxscan is the user selected on the panel.
+  are not Lectoscan's stay unchanged and in place; Lectoscan's old profiles that are not in the new
+  set are removed. Written only while Lectoscan is the user selected on the panel.
 - **Profile IDs:** the first (default) profile keeps the identity's `prof_id`, which PC scans
   select with 0x0610. Every other profile gets 32 hex digits: the identity's first 16 followed by
   a fixed hash (FNV-1a 64) of the app profile's id, so the ID survives renaming and reordering and
-  a profile is recognised as Onyxscan's by its prefix. A profile with Onyxscan's `user_id` but
+  a profile is recognised as Lectoscan's by its prefix. A profile with Lectoscan's `user_id` but
   another ID, or one of these IDs owned by someone else, makes the write refuse.
 - **Scan settings in a profile:** `resolution` `normal` 150, `fine` 200, `superfine` 300,
   `excellent` 600 dpi; `color_mode` `color` or `gray`; `paper_handling` `both` or `single`. The
-  rest of the profile comes from Onyxscan's existing profile with that ID, else from another
+  rest of the profile comes from Lectoscan's existing profile with that ID, else from another
   profile on the scanner, else from a built-in template (as pairing does). `icon_id` is the app
   profile's own icon (`panel_icon`, 1 to 30, default 7 = document); `color_id` stays 2 (the value
-  Onyxscan's single profile already used).
+  Lectoscan's single profile already used).
 - **Icons:** `icon_id` is the same number as `ProfileIcon` in ScanSnap Home's `PfuSsHome.xml`
   (checked on five profiles: 7 document, 2 business card, 12 photo, 24 receipt, 15 magazine).
   `color_id` was 1 for all ScanSnap Home profiles, so it is not a colour chosen per profile.
-  The icon pictures are PFU's: Onyxscan names the numbers but never ships the images.
-- **Verified on the iX1600 (2026-12-13):** five Onyxscan profiles written with `onyxscan panel
+  The icon pictures are PFU's: Lectoscan names the numbers but never ships the images.
+- **Verified on the iX1600 (2026-12-13):** five Lectoscan profiles written with `lectoscan panel
   write` appear on the panel in the written order (`disp_order`); other users' profiles stayed
   unchanged. 0x0200 answers for our user, also from a separate control connection without a
-  registered session (0x13 then 0x0200) while another Onyxscan session waits for the button.
+  registered session (0x13 then 0x0200) while another Lectoscan session waits for the button.
 - **The selection is taken over when Scan is pressed:** browsing or tapping a profile on the panel
   does not change what 0x0200 reports; it keeps the profile of the last Scan press (here still the
   one from an earlier press). Right after the Scan button, 0x0200 reports the profile shown on the
@@ -284,11 +284,11 @@ of them is the total page count; the other two are most likely the counters of t
 last cleaning (both never reset on this device), which only a reset on the panel or in ScanSnap Home can tell
 apart. ScanSnap Home 4.1 shows only the total for the iX1600. No reset command seen yet.
 
-In the code: `cdb::counters` and `parse_counters` in `crates/onyxscan-proto/src/scsi.rs`,
-`Session::read_counters` in `crates/onyxscan-net/src/session.rs`.
+In the code: `cdb::counters` and `parse_counters` in `crates/lectoscan-proto/src/scsi.rs`,
+`Session::read_counters` in `crates/lectoscan-net/src/session.rs`.
 
 ## Open for Phase 1
 
 - Is 0x0610 needed for a PC-started scan? (A button scan works without it.) Is `F1 0F 01` required?
 - Gray and 150/600 dpi blocks (not captured: he did not want to change ScanSnap Home settings).
-- Own registration as a new host (flag 5) and the "Onyxscan" profile on the panel.
+- Own registration as a new host (flag 5) and the "Lectoscan" profile on the panel.

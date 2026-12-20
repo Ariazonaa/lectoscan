@@ -3,7 +3,7 @@
 # and preparing the pages, naming and saving the PDF, then the PDF in Edge with a word found in
 # its text layer. Started by shoot-sandbox.ps1 -Demo on the PC; runs in Windows PowerShell 5.1.
 #
-#   powershell -ExecutionPolicy Bypass -File demo-frames.ps1 -Exe <onyxscan-app.exe>
+#   powershell -ExecutionPolicy Bypass -File demo-frames.ps1 -Exe <lectoscan-app.exe>
 #       -Pages <jpeg folder> -Out <folder> [-Fps 10] [-Ocr <folder>] [-Edge <msedge.exe>]
 #       [-Name <file name>] [-Find <word>] [-Shutdown]
 #
@@ -41,7 +41,7 @@ function Log([string]$t) {
 }
 
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
-Add-Type -Namespace OnyxDemo -Name Win -MemberDefinition @'
+Add-Type -Namespace LectoDemo -Name Win -MemberDefinition @'
 public delegate bool EnumProc(System.IntPtr hwnd, System.IntPtr lparam);
 [System.Runtime.InteropServices.DllImport("user32.dll")]
 public static extern bool SetProcessDPIAware();
@@ -73,7 +73,7 @@ public static extern bool SystemParametersInfo(uint action, uint param, string v
 public static extern bool SetSysColors(int n, int[] elements, int[] colors);
 public struct RECT { public int L, T, R, B; }
 '@
-[void][OnyxDemo.Win]::SetProcessDPIAware()
+[void][LectoDemo.Win]::SetProcessDPIAware()
 
 # Windows Sandbox: WebView2 is there only as a folder, not registered
 if (-not $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER) {
@@ -86,8 +86,8 @@ if (-not $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER) {
 # ---------- the sandbox's desktop ----------
 
 # a black desktop (it shows at the windows' rounded corners)
-[void][OnyxDemo.Win]::SystemParametersInfo(0x0014, 0, '', 3)
-[void][OnyxDemo.Win]::SetSysColors(1, [int[]]@(1), [int[]]@(0))
+[void][LectoDemo.Win]::SystemParametersInfo(0x0014, 0, '', 3)
+[void][LectoDemo.Win]::SetSysColors(1, [int[]]@(1), [int[]]@(0))
 
 # text recognition: the PC's language files (the sandbox has none and cannot download them)
 Log 'setting up the sandbox'
@@ -168,25 +168,25 @@ function Wait-Js([string]$window, [string]$js, [int]$ms) {
 
 function Get-TopWindows([int[]]$ids) {
     $found = New-Object System.Collections.Generic.List[object]
-    $cb = [OnyxDemo.Win+EnumProc] {
+    $cb = [LectoDemo.Win+EnumProc] {
         param($h, $l)
         $owner = [uint32]0
-        [void][OnyxDemo.Win]::GetWindowThreadProcessId($h, [ref]$owner)
-        if ($ids -contains [int]$owner -and [OnyxDemo.Win]::IsWindowVisible($h)) {
-            $c = New-Object OnyxDemo.Win+RECT
-            [void][OnyxDemo.Win]::GetClientRect($h, [ref]$c)
+        [void][LectoDemo.Win]::GetWindowThreadProcessId($h, [ref]$owner)
+        if ($ids -contains [int]$owner -and [LectoDemo.Win]::IsWindowVisible($h)) {
+            $c = New-Object LectoDemo.Win+RECT
+            [void][LectoDemo.Win]::GetClientRect($h, [ref]$c)
             $sb = New-Object System.Text.StringBuilder 256
-            [void][OnyxDemo.Win]::GetWindowText($h, $sb, 256)
+            [void][LectoDemo.Win]::GetWindowText($h, $sb, 256)
             if ($c.R -gt 200 -and $c.B -gt 200) { $found.Add([pscustomobject]@{ Handle = $h; W = $c.R; H = $c.B; Title = $sb.ToString() }) }
         }
         $true
     }.GetNewClosure()
-    [void][OnyxDemo.Win]::EnumWindows($cb, [System.IntPtr]::Zero)
+    [void][LectoDemo.Win]::EnumWindows($cb, [System.IntPtr]::Zero)
     , $found
 }
 
 function Get-AppWindow([string]$label) {
-    $ids = @(Get-Process onyxscan-app -ErrorAction SilentlyContinue | Where-Object Path -eq $script:exePath | ForEach-Object { $_.Id })
+    $ids = @(Get-Process lectoscan-app -ErrorAction SilentlyContinue | Where-Object Path -eq $script:exePath | ForEach-Object { $_.Id })
     foreach ($w in (Get-TopWindows $ids)) {
         if (($label -eq 'quick') -eq ($w.W -lt 700)) { return $w.Handle }
     }
@@ -195,16 +195,16 @@ function Get-AppWindow([string]$label) {
 
 # the window as it shows: without the invisible resize borders (DWMWA_EXTENDED_FRAME_BOUNDS)
 function Get-Frame($h) {
-    $r = New-Object OnyxDemo.Win+RECT
-    [void][OnyxDemo.Win]::DwmGetWindowAttribute($h, 9, [ref]$r, 16)
+    $r = New-Object LectoDemo.Win+RECT
+    [void][LectoDemo.Win]::DwmGetWindowAttribute($h, 9, [ref]$r, 16)
     $r
 }
 
 function Set-Foreground($h) {
     # a hidden process may not take the foreground; a key press lets it (VK_MENU down, up)
-    [OnyxDemo.Win]::keybd_event(0x12, 0, 0, [System.UIntPtr]::Zero)
-    [OnyxDemo.Win]::keybd_event(0x12, 0, 2, [System.UIntPtr]::Zero)
-    [void][OnyxDemo.Win]::SetForegroundWindow($h)
+    [LectoDemo.Win]::keybd_event(0x12, 0, 0, [System.UIntPtr]::Zero)
+    [LectoDemo.Win]::keybd_event(0x12, 0, 2, [System.UIntPtr]::Zero)
+    [void][LectoDemo.Win]::SetForegroundWindow($h)
 }
 
 # ---------- recorder ----------
@@ -256,9 +256,9 @@ function Start-Recorder([int]$x, [int]$y, [int]$w, [int]$h, [string]$dir) {
 # ---------- run ----------
 
 $script:exePath = (Resolve-Path $Exe).Path
-$work = Join-Path $env:TEMP 'onyx-demo'
+$work = Join-Path $env:TEMP 'lecto-demo'
 Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
-$dir = Join-Path $work 'Onyxscan'
+$dir = Join-Path $work 'Lectoscan'
 $script:ctl = Join-Path $Out 'control'
 Remove-Item -Recurse -Force $script:ctl -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $dir, $script:ctl, 'C:\Scans\Documents', 'C:\Scans\Receipts', 'C:\Scans\Business cards', 'C:\Scans\Photos' | Out-Null
@@ -298,15 +298,15 @@ foreach ($f in Get-ChildItem (Join-Path $Pages 'p0[1-4].jpg')) {
 }
 
 $env:APPDATA = $work
-$env:ONYXSCAN_FAKE = '1'
-$env:ONYXSCAN_FAKE_PAIRED = '1'
-$env:ONYXSCAN_FAKE_IMAGES = $pagesDir
-$env:ONYXSCAN_FAKE_CONTROL = $script:ctl
-$env:ONYXSCAN_FAKE_OCR_MISSING = ','
+$env:LECTOSCAN_FAKE = '1'
+$env:LECTOSCAN_FAKE_PAIRED = '1'
+$env:LECTOSCAN_FAKE_IMAGES = $pagesDir
+$env:LECTOSCAN_FAKE_CONTROL = $script:ctl
+$env:LECTOSCAN_FAKE_OCR_MISSING = ','
 $proc = Start-Process -FilePath $script:exePath -PassThru
 Log ("screen {0}, app pid {1}" -f [System.Windows.Forms.Screen]::PrimaryScreen.Bounds, $proc.Id)
 $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-[void][OnyxDemo.Win]::SetCursorPos($screen.Right - 1, $screen.Bottom - 1)
+[void][LectoDemo.Win]::SetCursorPos($screen.Right - 1, $screen.Bottom - 1)
 
 [void](Wait-Js 'main' "document.readyState === 'complete'" 60000)
 Log ("select: {0}" -f (Invoke-Js 'main' "window.__TAURI__.core.invoke('dev_fake', {action: 'select', n: 0, text: ''}).then(() => 'ok')"))
@@ -324,7 +324,7 @@ if ($frame.L -lt 0 -or $frame.T -lt 0 -or $frame.R -gt $screen.Right -or $frame.
     Log 'the main window is not fully on the screen'
     $script:failed = $true
 }
-$frames = Join-Path $env:TEMP 'onyx-demo-frames'
+$frames = Join-Path $env:TEMP 'lecto-demo-frames'
 Remove-Item -Recurse -Force $frames -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $frames | Out-Null
 $rec = Start-Recorder $frame.L $frame.T $fw $fh $frames
@@ -386,7 +386,7 @@ if ($pdf -and (Test-Path -LiteralPath $pdf)) {
     $url = ([System.Uri]$pdf).AbsoluteUri
     $before = @(Get-Process msedge -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
     Start-Process -FilePath $edgeExe -ArgumentList @("--app=$url", '--no-first-run', '--no-default-browser-check', '--lang=en-US', '--force-dark-mode',
-        "--user-data-dir=$env:TEMP\onyx-demo-edge", "--window-position=$($frame.L),$($frame.T)", "--window-size=$fw,$fh")
+        "--user-data-dir=$env:TEMP\lecto-demo-edge", "--window-position=$($frame.L),$($frame.T)", "--window-size=$fw,$fh")
     $edgeWin = $null
     $end = (Get-Date).AddSeconds(40)
     while (-not $edgeWin -and (Get-Date) -lt $end) {
@@ -397,11 +397,11 @@ if ($pdf -and (Test-Path -LiteralPath $pdf)) {
     if ($edgeWin) {
         # same place and size as the main window's visible frame (the invisible borders differ)
         $e = Get-Frame $edgeWin
-        $r = New-Object OnyxDemo.Win+RECT
-        [void][OnyxDemo.Win]::GetWindowRect($edgeWin, [ref]$r)
+        $r = New-Object LectoDemo.Win+RECT
+        [void][LectoDemo.Win]::GetWindowRect($edgeWin, [ref]$r)
         $x = $frame.L - ($e.L - $r.L); $y = $frame.T - ($e.T - $r.T)
         $w = $fw + ($e.L - $r.L) + ($r.R - $e.R); $h = $fh + ($e.T - $r.T) + ($r.B - $e.B)
-        [void][OnyxDemo.Win]::SetWindowPos($edgeWin, [System.IntPtr]::Zero, $x, $y, $w, $h, 0x0040)
+        [void][LectoDemo.Win]::SetWindowPos($edgeWin, [System.IntPtr]::Zero, $x, $y, $w, $h, 0x0040)
         Set-Foreground $edgeWin
         Mark 'edge'
         Start-Sleep -Seconds 4
@@ -426,9 +426,9 @@ $n = $rec.ps.EndInvoke($rec.handle)
 Log "frames: $n"
 [System.IO.File]::WriteAllText((Join-Path $frames 'marks.csv'), $marks.ToString(), $utf8)
 Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-Get-Process onyxscan-app -ErrorAction SilentlyContinue | Where-Object Path -eq $script:exePath | Stop-Process -Force -ErrorAction SilentlyContinue
+Get-Process lectoscan-app -ErrorAction SilentlyContinue | Where-Object Path -eq $script:exePath | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 1
-Copy-Item (Join-Path $dir 'logs\onyxscan.log') (Join-Path $Out 'app.log') -ErrorAction SilentlyContinue
+Copy-Item (Join-Path $dir 'logs\lectoscan.log') (Join-Path $Out 'app.log') -ErrorAction SilentlyContinue
 if ($pdf -and (Test-Path -LiteralPath $pdf)) { Copy-Item -LiteralPath $pdf (Join-Path $Out 'demo.pdf') }
 # the frames were written on the sandbox's own disk (steadier than the mapped folder)
 Copy-Item -Recurse $frames (Join-Path $Out 'frames')

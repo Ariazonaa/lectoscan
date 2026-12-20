@@ -1,8 +1,8 @@
 # Supporting scanners of other brands
 
-Research note, 2026-12-13. Question: how can Onyxscan, which today speaks the private ScanSnap iX1600
+Research note, 2026-12-13. Question: how can Lectoscan, which today speaks the private ScanSnap iX1600
 protocol, also drive scanners of other brands and generic scanners? Which routes exist, how far do
-they reach, how much work are they, and what may we use given that Onyxscan is `MIT OR Apache-2.0`?
+they reach, how much work are they, and what may we use given that Lectoscan is `MIT OR Apache-2.0`?
 
 Certainty marks after a claim:
 **[H]** read in a primary source (spec, vendor doc, source code, licence file);
@@ -42,10 +42,10 @@ and only a new "page source" is added. Estimates are mine **[L]**.
 
 ## Architecture prerequisite
 
-Today the iX1600 code (`onyxscan-net`) is the only page source. Before any second route, split out a
+Today the iX1600 code (`lectoscan-net`) is the only page source. Before any second route, split out a
 small backend trait, roughly: `discover()`, `capabilities()`, `scan(settings) -> stream of pages`,
 `events() -> stream of button/paper events`, plus a capability flag "has button". The iX1600 becomes one
-implementation, each route below another. The document pipeline (`onyxscan-doc`) stays as it is; it
+implementation, each route below another. The document pipeline (`lectoscan-doc`) stays as it is; it
 already takes JPEG pages. Settings that a backend cannot do (for example gray on the iX1600) stay as
 PC-side conversions, as now.
 
@@ -82,7 +82,7 @@ PC-side conversions, as now.
   redistribution, no derivative works, treated as confidential, no patent licence, no use of the
   Mopria name or logo without certification** **[H]** <https://mopria.org/spec-download>.
   Consequence for us: we may implement from it, but must not commit the PDF or long excerpts to the
-  (later public) repo, and must not call Onyxscan "Mopria" anything.
+  (later public) repo, and must not call Lectoscan "Mopria" anything.
 - Apple publishes no separate AirScan spec; Apple keeps a list of AirPrint devices which also
   contains pure printers **[M]** (as stated by sane-airscan) <https://support.apple.com/en-us/HT201311>.
 - ChromeOS's "Compatible Scanner" spec is a public summary of what a good eSCL scanner must do
@@ -152,7 +152,7 @@ From the fields that NAPS2's eSCL client models (a good proxy for what devices r
 | [NAPS2.Escl](https://github.com/cyanfish/naps2/tree/master/NAPS2.Escl) (+ `.Server`, `.Usb`) | C# | LGPL-2.1-or-later **[H]** | Read for behaviour only, do not port code. NAPS2.Escl.Server shares any scanner as eSCL, useful as a test target. |
 | [sane-airscan](https://github.com/alexpevzner/sane-airscan) | C | GPL-2.0-or-later with a linking exception for the library **[H]** (LICENSE) | Read for quirks, do not copy. Usable at runtime on Linux through libsane. |
 | [escl-scan](https://docs.rs/escl-scan) crate | Rust | GPL-3.0 **[M]** | Do not use. |
-| [AirSane](https://github.com/SimulPiscator/AirSane) | C++ | GPL-3.0 **[H]** | Runs separately: exposes any SANE scanner as eSCL. A user could run it on a Linux box/Pi and Onyxscan's eSCL client then reaches that scanner. |
+| [AirSane](https://github.com/SimulPiscator/AirSane) | C++ | GPL-3.0 **[H]** | Runs separately: exposes any SANE scanner as eSCL. A user could run it on a Linux box/Pi and Lectoscan's eSCL client then reaches that scanner. |
 
 ### Effort
 
@@ -312,7 +312,7 @@ helper process. Another week for button polling for a few well-known backends.
 - Rust access: `windows` crate module `Win32::Devices::ImageAcquisition` has `IWiaDevMgr2`,
   `IWiaItem2`, etc. **[H]**
   <https://microsoft.github.io/windows-docs-rs/doc/windows/Win32/Devices/ImageAcquisition/index.html>.
-  Onyxscan already depends on `windows` 0.62 **[H]** (workspace).
+  Lectoscan already depends on `windows` 0.62 **[H]** (workspace).
 - Buttons: `IWiaDevMgr2::RegisterEventCallbackInterface` delivers events to a running app;
   `WIA_EVENT_SCAN_IMAGE` (and `_IMAGE2.._IMAGE4` for multi-button scanners), plus
   `WIA_EVENT_FEEDER_LOADED`, `WIA_EVENT_DEVICE_CONNECTED` etc. **[H]**
@@ -384,7 +384,7 @@ helper process. Another week for button polling for a few well-known backends.
 
 ## Recommended order
 
-1. **Backend trait** in `onyxscan-net`/`onyxscan-app` (iX1600 becomes one backend). Small.
+1. **Backend trait** in `lectoscan-net`/`lectoscan-app` (iX1600 becomes one backend). Small.
 2. **eSCL client** (Rust, own code, escl-rs / stapelberg / go-mfp as references), Windows + Linux.
    Include ADF polling ("start when paper is inserted") as the button replacement and
    `ScannerAdfMultipickDetected` for double feeds. Test against go-mfp's simulator, NAPS2's eSCL server

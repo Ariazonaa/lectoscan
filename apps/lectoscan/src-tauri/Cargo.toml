@@ -1,0 +1,46 @@
+[package]
+name = "lectoscan-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+description = "Lectoscan: Windows app for the ScanSnap iX1600 over Wi-Fi"
+
+[[bin]]
+name = "lectoscan-app"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+lectoscan-app = { path = "../../../crates/lectoscan-app" }
+lectoscan-automation = { path = "../../../crates/lectoscan-automation" }
+lectoscan-net = { path = "../../../crates/lectoscan-net" }
+lectoscan-proto = { path = "../../../crates/lectoscan-proto" }
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-autostart = "2"
+# autostart entries by name: the current user only on Windows (the plugin may pick the
+# machine-wide Run key), the old name's entry to remove
+auto-launch = "0.6"
+# the "Scan" shortcut that works while the window is hidden
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-updater = "2"
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# asks the session bus whether a tray host runs (already used by tauri-plugin-single-instance)
+zbus = "5"
+
+[target.'cfg(windows)'.dependencies]
+# message box when the WebView2 runtime is missing; the toast after saving
+windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[features]
+# Built-in test scanner for trying the app without hardware: LECTOSCAN_FAKE=1
+fake = ["lectoscan-net/fake"]

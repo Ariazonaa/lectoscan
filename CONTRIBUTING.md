@@ -1,6 +1,6 @@
-# Contributing to Onyxscan
+# Contributing to Lectoscan
 
-Thanks for wanting to help. Onyxscan is a hobby project: answers can take a while, and there is
+Thanks for wanting to help. Lectoscan is a hobby project: answers can take a while, and there is
 no guarantee that every idea gets built. Good, small, tested changes have the best chance.
 
 Issues and pull requests can be written in **English or German**; we answer in the language you
@@ -9,7 +9,7 @@ used.
 ## Ways to help
 
 - **Report a bug**: open an issue with what you did, what you expected, what happened, your
-  scanner model and firmware, Onyxscan version and operating system. Attach the diagnostics file
+  scanner model and firmware, Lectoscan version and operating system. Attach the diagnostics file
   (Settings, "Save diagnostics"): it holds these and the app's log, without private data.
 - **Test with your scanner**: especially models other than the iX1600 (see below).
 - **Translate** the user interface, one language file per language, sent as a pull request.
@@ -29,10 +29,10 @@ cargo build
 cargo test --workspace --all-features
 ```
 
-The app: `cd apps/onyxscan && npm install && npx tauri dev` (Windows needs WebView2; Linux needs
+The app: `cd apps/lectoscan && npm install && npx tauri dev` (Windows needs WebView2; Linux needs
 WebKitGTK, see `packaging/linux/Dockerfile` for the package list). No scanner at hand? Build with
-the built-in test scanner: `cargo build -p onyxscan-desktop --features fake` and start it with
-`ONYXSCAN_FAKE=1`, details in `tools/app-test/README.md`.
+the built-in test scanner: `cargo build -p lectoscan-desktop --features fake` and start it with
+`LECTOSCAN_FAKE=1`, details in `tools/app-test/README.md`.
 
 Where things live is described in [AGENTS.md](AGENTS.md#layout); protocol knowledge is in
 `docs/protocol/ix1600-notes.md`.
@@ -69,7 +69,7 @@ different settings, the scan button, paper jam, empty feeder).
 Captures contain your scanner's serial number, MAC and IP addresses, your computer's and user
 names and the scanned images. Two ways to share them:
 
-- **Redacted, in the issue**: with `onyxscan capture redact`, see below.
+- **Redacted, in the issue**: with `lectoscan capture redact`, see below.
 - **Privately by e-mail** to **gh-contact@ariazonaa.net**. Captures sent this way are only used
   to add support for your model and are not published.
 
@@ -77,7 +77,7 @@ names and the scanned images. Two ways to share them:
 
 When a model is added or its status changes, update both the table under "Supported scanners" in
 `README.md` and `site/models.json` (the website's list). `cargo test` fails while the two disagree
-(`crates/onyxscan-app/tests/site_models.rs`).
+(`crates/lectoscan-app/tests/site_models.rs`).
 
 ### Recording and redacting a capture
 
@@ -88,13 +88,13 @@ When a model is added or its status changes, update both the table under "Suppor
      `captures/<date>-<model>/scan.pcapng`; create an empty file `stop` in that folder to end it.
    - Any system: [Wireshark](https://www.wireshark.org/) on the network card the PC uses, saved as
      `.pcapng` (or `tcpdump -w scan.pcap` on macOS and Linux).
-2. **Redact.** `onyxscan capture redact scan.pcapng scan-redacted.pcapng` (from a source checkout:
-   `cargo run --release -p onyxscan-cli -- capture redact …`). It writes a copy in which MAC and IP
+2. **Redact.** `lectoscan capture redact scan.pcapng scan-redacted.pcapng` (from a source checkout:
+   `cargo run --release -p lectoscan-cli -- capture redact …`). It writes a copy in which MAC and IP
    addresses, host, user and profile IDs, user, computer and profile names, descriptions, Wi-Fi
    names, serial numbers and device names are replaced by placeholders, and every scanned image is
    blanked (the JPEG headers stay). Traffic that is not with the scanner is left out. The same
    value always gets the same placeholder, so the copy can still be analysed
-   (`onyxscan capture analyse scan-redacted.pcapng` shows the same calls as for the original). If
+   (`lectoscan capture analyse scan-redacted.pcapng` shows the same calls as for the original). If
    it reports that no scanner traffic was found, add `--scanner <scanner-ip>`.
 3. **Check before posting.** Open the copy in Wireshark and search the packet bytes
    (Edit > Find Packet, "String") for your scanner's serial number (on the label underneath), your
@@ -106,17 +106,17 @@ When a model is added or its status changes, update both the table under "Suppor
 
 ## Translations
 
-The user interface uses one language file per language: `crates/onyxscan-app/locales/de.json`
+The user interface uses one language file per language: `crates/lectoscan-app/locales/de.json`
 and `en.json`, flat objects of dotted keys (`"settings.updates.title": "Updates"`). Placeholders
 in braces (`{version}`) stay as they are. A new language: copy `en.json`, translate the texts, add
-the language in `crates/onyxscan-app/src/i18n.rs` and to the language choice in the settings, and
+the language in `crates/lectoscan-app/src/i18n.rs` and to the language choice in the settings, and
 send a pull request; `cargo test` checks that every file has the same keys and placeholders.
 Someone who speaks the language should have read it. AI-assisted translations are fine when
 disclosed and reviewed.
 
 ## Licence
 
-Onyxscan is licensed under MIT OR Apache-2.0. By contributing you agree that your contribution
+Lectoscan is licensed under MIT OR Apache-2.0. By contributing you agree that your contribution
 is licensed the same way, no extra agreement needed.
 
 Dependencies must have a licence allowed in `deny.toml` (permissive licences; no GPL, LGPL or

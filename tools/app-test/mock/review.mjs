@@ -3,7 +3,7 @@
 // again" in another language, the hints on the thumbnails and "Check marked pages", in the main
 // and the small window. Nothing is read or saved, only the calls are recorded.
 //
-// In the Playwright container (any system, no Onyxscan needed):
+// In the Playwright container (any system, no Lectoscan needed):
 //   docker run --rm -v "$PWD:/src" -w /src/tools/app-test/mock mcr.microsoft.com/playwright:v1.66.1-noble \
 //     sh -c 'npm i --no-save --no-audit --no-fund playwright@1.66.1 >/dev/null && node review.mjs /tmp/shots'
 // Screenshots go to the folder given (none without one). Exit code 1 when a check fails.
@@ -15,11 +15,11 @@ import { chromium } from 'playwright';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, '../../..');
-const ui = join(repo, 'apps/onyxscan/ui');
+const ui = join(repo, 'apps/lectoscan/ui');
 const shots = process.argv[2] || '';
 if (shots) mkdirSync(shots, { recursive: true });
 const settings = JSON.parse(readFileSync(join(here, 'settings.json'), 'utf8'));
-const texts = (lang) => JSON.parse(readFileSync(join(repo, `crates/onyxscan-app/locales/${lang}.json`), 'utf8'));
+const texts = (lang) => JSON.parse(readFileSync(join(repo, `crates/lectoscan-app/locales/${lang}.json`), 'utf8'));
 
 let failed = 0;
 function check(ok, what) {

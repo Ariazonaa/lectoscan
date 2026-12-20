@@ -4,7 +4,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use onyxscan_escl::xml::{RESOLUTIONS, parse_settings, resolution};
+use lectoscan_escl::xml::{RESOLUTIONS, parse_settings, resolution};
 
 fuzz_target!(|data: &[u8]| {
     if let Some(n) = data.get(..4) {

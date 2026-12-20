@@ -3,7 +3,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use onyxscan_proto::frame::{FrameReader, MAX_FRAME, SERVER_HEADER, client_frame, frame_spans};
+use lectoscan_proto::frame::{FrameReader, MAX_FRAME, SERVER_HEADER, client_frame, frame_spans};
 
 fuzz_target!(|data: &[u8]| {
     let (spans, end) = frame_spans(data);

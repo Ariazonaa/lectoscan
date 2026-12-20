@@ -4,7 +4,7 @@ target-*/
 captures/
 dist/
 _site/
-apps/onyxscan/node_modules/
+apps/lectoscan/node_modules/
 *.pcapng
 *.etl
 .git

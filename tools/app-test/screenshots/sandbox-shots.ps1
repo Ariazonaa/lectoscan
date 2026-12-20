@@ -1,9 +1,9 @@
 # Takes the README screenshots inside Windows Sandbox, where the WebView2 debug port stays closed:
 # the same steps files as shoot.sh (steps-de.json, steps-en.json), carried out through the test
-# build's control folder (ONYXSCAN_FAKE_CONTROL, see ../README.md) instead of cdp.mjs. Started by
+# build's control folder (LECTOSCAN_FAKE_CONTROL, see ../README.md) instead of cdp.mjs. Started by
 # shoot-sandbox.ps1 on the PC; runs in Windows PowerShell 5.1 (the sandbox has no pwsh).
 #
-#   powershell -ExecutionPolicy Bypass -File sandbox-shots.ps1 -Exe <onyxscan-app.exe>
+#   powershell -ExecutionPolicy Bypass -File sandbox-shots.ps1 -Exe <lectoscan-app.exe>
 #       -Pages <jpeg folder> -Out <folder> [-Langs de,en] [-Shutdown]
 #
 # Per language: a fresh app folder below %TEMP% (made-up identity, settings-<lang>.json), the
@@ -33,7 +33,7 @@ function Log([string]$t) {
 }
 
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
-Add-Type -Namespace OnyxShots -Name Win -MemberDefinition @'
+Add-Type -Namespace LectoShots -Name Win -MemberDefinition @'
 public delegate bool EnumProc(System.IntPtr hwnd, System.IntPtr lparam);
 [System.Runtime.InteropServices.DllImport("user32.dll")]
 public static extern bool SetProcessDPIAware();
@@ -59,7 +59,7 @@ public struct RECT { public int L, T, R, B; }
 public struct POINT { public int X, Y; }
 '@
 # real pixels, whatever the scaling
-[void][OnyxShots.Win]::SetProcessDPIAware()
+[void][LectoShots.Win]::SetProcessDPIAware()
 
 # Windows Sandbox: WebView2 is there only as a folder, not registered
 if (-not $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER) {
@@ -92,7 +92,7 @@ function Send-Control([string]$line, [int]$ms = 8000) {
     }
     # not picked up (the app hangs) or the page never answered (a script error, page loading)
     $cmd = Join-Path $script:ctl "$id.cmd"
-    $alive = @(Get-Process onyxscan-app -ErrorAction SilentlyContinue | ForEach-Object { "pid $($_.Id) responding $($_.Responding)" }) -join ', '
+    $alive = @(Get-Process lectoscan-app -ErrorAction SilentlyContinue | ForEach-Object { "pid $($_.Id) responding $($_.Responding)" }) -join ', '
     if (Test-Path $cmd) { Remove-Item $cmd -ErrorAction SilentlyContinue; Log "$id not picked up ($alive): $line" }
     else { Log "$id no answer ($alive): $line" }
     $null
@@ -111,24 +111,24 @@ function Test-Truthy($a) {
 
 # the visible top-level windows of the test app, with their client size
 function Get-AppWindows {
-    $ids = @(Get-Process onyxscan-app -ErrorAction SilentlyContinue | Where-Object Path -eq $script:exePath | ForEach-Object { [uint32]$_.Id })
+    $ids = @(Get-Process lectoscan-app -ErrorAction SilentlyContinue | Where-Object Path -eq $script:exePath | ForEach-Object { [uint32]$_.Id })
     $found = New-Object System.Collections.Generic.List[object]
-    $cb = [OnyxShots.Win+EnumProc] {
+    $cb = [LectoShots.Win+EnumProc] {
         param($h, $l)
         $owner = [uint32]0
-        [void][OnyxShots.Win]::GetWindowThreadProcessId($h, [ref]$owner)
-        if ($ids -contains $owner -and [OnyxShots.Win]::IsWindowVisible($h)) {
-            $c = New-Object OnyxShots.Win+RECT
-            [void][OnyxShots.Win]::GetClientRect($h, [ref]$c)
+        [void][LectoShots.Win]::GetWindowThreadProcessId($h, [ref]$owner)
+        if ($ids -contains $owner -and [LectoShots.Win]::IsWindowVisible($h)) {
+            $c = New-Object LectoShots.Win+RECT
+            [void][LectoShots.Win]::GetClientRect($h, [ref]$c)
             if ($c.R -gt 0 -and $c.B -gt 0) { $found.Add([pscustomobject]@{ Handle = $h; W = $c.R; H = $c.B }) }
         }
         $true
     }.GetNewClosure()
-    [void][OnyxShots.Win]::EnumWindows($cb, [System.IntPtr]::Zero)
+    [void][LectoShots.Win]::EnumWindows($cb, [System.IntPtr]::Zero)
     , $found
 }
 
-# both windows are titled "Onyxscan": the small one is the quick window
+# both windows are titled "Lectoscan": the small one is the quick window
 function Get-WindowHandle([string]$label) {
     # (a plain loop: the list comes back as one object, not unrolled)
     $best = $null
@@ -147,16 +147,16 @@ function Get-WindowHandle([string]$label) {
 function Save-Shot([string]$file) {
     $h = Get-WindowHandle $script:window
     if (-not $h) { Log "shot ${file}: no $($script:window) window"; $script:failed = $true; return }
-    if ([OnyxShots.Win]::IsHungAppWindow($h)) { Log "shot ${file}: the window does not respond"; $script:failed = $true; return }
+    if ([LectoShots.Win]::IsHungAppWindow($h)) { Log "shot ${file}: the window does not respond"; $script:failed = $true; return }
     # HWND_TOPMOST, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS
-    [void][OnyxShots.Win]::SetWindowPos($h, [System.IntPtr](-1), 0, 0, 0, 0, 0x4013)
+    [void][LectoShots.Win]::SetWindowPos($h, [System.IntPtr](-1), 0, 0, 0, 0, 0x4013)
     $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-    [void][OnyxShots.Win]::SetCursorPos($screen.Right - 1, $screen.Bottom - 1)
+    [void][LectoShots.Win]::SetCursorPos($screen.Right - 1, $screen.Bottom - 1)
     Start-Sleep -Milliseconds 600
-    $c = New-Object OnyxShots.Win+RECT
-    [void][OnyxShots.Win]::GetClientRect($h, [ref]$c)
-    $p = New-Object OnyxShots.Win+POINT
-    [void][OnyxShots.Win]::ClientToScreen($h, [ref]$p)
+    $c = New-Object LectoShots.Win+RECT
+    [void][LectoShots.Win]::GetClientRect($h, [ref]$c)
+    $p = New-Object LectoShots.Win+POINT
+    [void][LectoShots.Win]::ClientToScreen($h, [ref]$p)
     $rect = New-Object System.Drawing.Rectangle $p.X, $p.Y, $c.R, $c.B
     if (-not $screen.Contains($rect)) { Log "shot ${file}: the window $rect is not fully on the screen $screen"; $script:failed = $true }
     $bmp = New-Object System.Drawing.Bitmap $c.R, $c.B, ([System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
@@ -176,27 +176,27 @@ function Save-Shot([string]$file) {
     $bmp.Save((Join-Path $Out $file), [System.Drawing.Imaging.ImageFormat]::Png)
     $bmp.Dispose()
     # HWND_NOTOPMOST again, so a window opening later comes in front
-    [void][OnyxShots.Win]::SetWindowPos($h, [System.IntPtr](-2), 0, 0, 0, 0, 0x4013)
+    [void][LectoShots.Win]::SetWindowPos($h, [System.IntPtr](-2), 0, 0, 0, 0, 0x4013)
     Log ("shot {0}: {1} x {2}" -f $file, $c.R, $c.B)
 }
 
 # ---------- run ----------
 
 function Stop-TestApp {
-    Get-Process onyxscan-app -ErrorAction SilentlyContinue | Where-Object Path -eq $script:exePath |
+    Get-Process lectoscan-app -ErrorAction SilentlyContinue | Where-Object Path -eq $script:exePath |
         Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 1
 }
 
 $script:exePath = (Resolve-Path $Exe).Path
 $script:failed = $false
-$work = Join-Path $env:TEMP 'onyx-shots'
+$work = Join-Path $env:TEMP 'lecto-shots'
 Log ("screen {0}, exe {1}" -f [System.Windows.Forms.Screen]::PrimaryScreen.Bounds, $script:exePath)
 foreach ($lang in $Langs) {
     Stop-TestApp
     $base = Join-Path $work $lang
     Remove-Item -Recurse -Force $base -ErrorAction SilentlyContinue
-    $dir = Join-Path $base 'Onyxscan'
+    $dir = Join-Path $base 'Lectoscan'
     # in -Out, so control.log (what the app received and answered) stays after the run
     $script:ctl = Join-Path $Out "control-$lang"
     Remove-Item -Recurse -Force $script:ctl -ErrorAction SilentlyContinue
@@ -217,13 +217,13 @@ foreach ($lang in $Langs) {
     [System.IO.File]::WriteAllText((Join-Path $dir 'identity.json'), $identity, $utf8)
 
     $env:APPDATA = $base
-    $env:ONYXSCAN_FAKE = '1'
-    $env:ONYXSCAN_FAKE_PAIRED = '1'
-    $env:ONYXSCAN_FAKE_IMAGES = (Resolve-Path $Pages).Path
-    $env:ONYXSCAN_FAKE_SSHOME_PROFILES = Join-Path $here 'PfuSsHome.xml'
-    $env:ONYXSCAN_FAKE_CONTROL = $script:ctl
+    $env:LECTOSCAN_FAKE = '1'
+    $env:LECTOSCAN_FAKE_PAIRED = '1'
+    $env:LECTOSCAN_FAKE_IMAGES = (Resolve-Path $Pages).Path
+    $env:LECTOSCAN_FAKE_SSHOME_PROFILES = Join-Path $here 'PfuSsHome.xml'
+    $env:LECTOSCAN_FAKE_CONTROL = $script:ctl
     # the sandbox has no text recognition languages: no hint about them in the settings
-    $env:ONYXSCAN_FAKE_OCR_MISSING = ','
+    $env:LECTOSCAN_FAKE_OCR_MISSING = ','
     $proc = Start-Process -FilePath $script:exePath -PassThru
     Log "$lang`: started (pid $($proc.Id))"
 
@@ -265,11 +265,11 @@ foreach ($lang in $Langs) {
         }
     }
     Stop-TestApp
-    Copy-Item (Join-Path $dir 'logs\onyxscan.log') (Join-Path $Out "app-$lang.log") -ErrorAction SilentlyContinue
+    Copy-Item (Join-Path $dir 'logs\lectoscan.log') (Join-Path $Out "app-$lang.log") -ErrorAction SilentlyContinue
 }
 # crash reports of the test app, if any
 Get-ChildItem 'C:\ProgramData\Microsoft\Windows\WER\ReportArchive', 'C:\ProgramData\Microsoft\Windows\WER\ReportQueue' -Directory -ErrorAction SilentlyContinue |
-    Where-Object Name -Match 'onyxscan' | ForEach-Object { Log "crash report: $($_.Name)"; $script:failed = $true }
+    Where-Object Name -Match 'lectoscan' | ForEach-Object { Log "crash report: $($_.Name)"; $script:failed = $true }
 Log $(if ($script:failed) { 'RESULT FAILED' } else { 'RESULT ok' })
 [System.IO.File]::WriteAllText((Join-Path $Out 'done.txt'), $(if ($script:failed) { 'failed' } else { 'ok' }), $utf8)
 if ($Shutdown) { shutdown.exe /s /t 5 }

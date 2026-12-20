@@ -1,9 +1,9 @@
-//! `onyxscan capture analyse` and `capture redact`: pcap and pcapng files from anywhere.
+//! `lectoscan capture analyse` and `capture redact`: pcap and pcapng files from anywhere.
 
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use onyxscan_fuzz::capture::{analyse, net, pcap, redact};
+use lectoscan_fuzz::capture::{analyse, net, pcap, redact};
 
 fuzz_target!(|data: &[u8]| {
     let Ok(mut cap) = pcap::parse(data) else {

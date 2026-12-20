@@ -3,7 +3,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use onyxscan_proto::image::{fix_jpeg_height, jpeg_size};
+use lectoscan_proto::image::{fix_jpeg_height, jpeg_size};
 
 fuzz_target!(|data: &[u8]| {
     // first four bytes: the height from the image info; the rest: the JPEG

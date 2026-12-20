@@ -1,6 +1,6 @@
 # AI policy
 
-Onyxscan was built with the help of AI (Anthropic's Claude) and every change was reviewed and
+Lectoscan was built with the help of AI (Anthropic's Claude) and every change was reviewed and
 tested, the scanner parts on a real ScanSnap iX1600. Contributions made with AI tools are welcome
 under the same idea: a human understands, tests and stands behind every change.
 
@@ -28,7 +28,7 @@ and made-up test pages.
 
 ## The app itself
 
-Onyxscan never sends scans or document text to AI or cloud services. Text recognition runs
+Lectoscan never sends scans or document text to AI or cloud services. Text recognition runs
 locally (Windows' built-in OCR, Tesseract on Linux). There is no telemetry.
 
 ## Security

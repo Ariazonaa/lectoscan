@@ -2,7 +2,7 @@
 
 ## Our pledge
 
-We want Onyxscan to be a friendly, welcoming project for everyone, regardless of age, body
+We want Lectoscan to be a friendly, welcoming project for everyone, regardless of age, body
 size, visible or invisible disability, ethnicity, sex characteristics, gender identity and
 expression, level of experience, education, socio-economic status, nationality, personal
 appearance, race, religion, or sexual identity and orientation.

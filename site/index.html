@@ -5,20 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; media-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<title>Onyxscan – ScanSnap iX1600 on Linux and Windows, a ScanSnap Home alternative</title>
-<meta name="description" content="Onyxscan is a free, open-source ScanSnap Home alternative: scan with the ScanSnap iX1600 over Wi-Fi on Linux and Windows, without ScanSnap Home, without an account, without a cloud. Searchable PDFs, ready for Paperless-ngx.">
-<link rel="canonical" href="https://ariazonaa.github.io/onyxscan/">
+<title>Lectoscan – ScanSnap iX1600 on Linux and Windows, a ScanSnap Home alternative</title>
+<meta name="description" content="Lectoscan is a free, open-source ScanSnap Home alternative: scan with the ScanSnap iX1600 over Wi-Fi on Linux and Windows, without ScanSnap Home, without an account, without a cloud. Searchable PDFs, ready for Paperless-ngx.">
+<link rel="canonical" href="https://ariazonaa.github.io/lectoscan/">
 <meta name="theme-color" content="#000000">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="Onyxscan">
-<meta property="og:title" content="Onyxscan – ScanSnap iX1600 without ScanSnap Home">
+<meta property="og:site_name" content="Lectoscan">
+<meta property="og:title" content="Lectoscan – ScanSnap iX1600 without ScanSnap Home">
 <meta property="og:description" content="Scan with the ScanSnap iX1600 over Wi-Fi on Linux and Windows. No account, no cloud. Free and open source.">
-<meta property="og:url" content="https://ariazonaa.github.io/onyxscan/">
-<meta property="og:image" content="https://ariazonaa.github.io/onyxscan/screenshots/main-en.png">
+<meta property="og:url" content="https://ariazonaa.github.io/lectoscan/">
+<meta property="og:image" content="https://ariazonaa.github.io/lectoscan/og-image.png">
 <meta property="og:image:width" content="1280">
-<meta property="og:image:height" content="840">
-<meta property="og:image:alt" content="Onyxscan's main window with a scanned invoice, receipt and business card">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="Lectoscan: ScanSnap iX1600 over Wi-Fi, without ScanSnap Home">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://ariazonaa.github.io/lectoscan/og-image.png">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="style.css">
@@ -29,13 +31,13 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="./"><img src="favicon-32.png" alt="" width="30" height="30">Onyxscan</a>
+    <a class="brand" href="./"><img src="favicon.svg" alt="" width="30" height="30">Lectoscan</a>
     <nav class="nav" aria-label="Main">
       <a href="models.html">Scanners</a>
       <a href="guide.html">Guide</a>
       <a href="scansnap-ix1600-linux.html">iX1600 on Linux</a>
       <a href="#download">Download</a>
-      <a href="https://github.com/Ariazonaa/onyxscan">GitHub</a>
+      <a href="https://github.com/Ariazonaa/lectoscan">GitHub</a>
     </nav>
   </div>
 </header>
@@ -45,8 +47,8 @@
     <div class="wrap">
       <p class="eyebrow">Works with the ScanSnap iX1600</p>
       <h1>ScanSnap without <span class="blue">ScanSnap Home</span></h1>
-      <p class="lead">No account, no cloud, also on Linux. Onyxscan is a free, open-source ScanSnap Home
-        alternative: press Scan on the touch panel and a cropped, searchable PDF lands in your folder.</p>
+      <p class="lead">No account, no cloud, also on Linux. Lectoscan is a free, open-source ScanSnap Home
+        alternative: press Scan on the touch panel and a cropped, searchable PDF lands in your folder. Formerly called Onyxscan.</p>
       <div class="actions">
         <a class="btn primary" href="#download">Download</a>
         <a class="btn outline" href="guide.html">How it works</a>
@@ -57,9 +59,9 @@
         <li>Free, MIT or Apache-2.0</li>
       </ul>
       <figure class="shot">
-        <video id="demo" width="960" height="708" autoplay muted loop playsinline aria-label="Demo: the Scan button is pressed on the scanner, Onyxscan's small window shows the scan and the pages, cut to the paper, turned upright, blank backs left out; the PDF is named and saved, then a word is found in it in a PDF viewer">
+        <video id="demo" width="960" height="708" autoplay muted loop playsinline aria-label="Demo: the Scan button is pressed on the scanner, Lectoscan's small window shows the scan and the pages, cut to the paper, turned upright, blank backs left out; the PDF is named and saved, then a word is found in it in a PDF viewer">
           <source src="media/demo.mp4" type="video/mp4">
-          <img src="media/demo.webp" width="960" height="708" alt="Demo: the Scan button is pressed on the scanner, Onyxscan's small window shows the scan and the pages; the PDF is named, saved and searched">
+          <img src="media/demo.webp" width="960" height="708" alt="Demo: the Scan button is pressed on the scanner, Lectoscan's small window shows the scan and the pages; the PDF is named, saved and searched">
         </video>
         <figcaption>From the Scan button on the scanner to a searchable PDF, with made-up pages.</figcaption>
       </figure>
@@ -69,7 +71,7 @@
   <section id="features">
     <div class="wrap">
       <h2>Everything you scanned for, nothing else</h2>
-      <p class="sub">Onyxscan registers as its own user on the scanner. Choose it on the touch panel, press
+      <p class="sub">Lectoscan registers as its own user on the scanner. Choose it on the touch panel, press
         Scan, and the pages arrive on your PC.</p>
       <div class="grid">
         <div class="card"><span class="tag"></span><h3>The Scan button just works</h3>
@@ -110,13 +112,13 @@
       <p class="sub">The app speaks English and German and follows your system language; these screenshots
         show the English interface with made-up pages and profiles.</p>
       <div class="gallery">
-        <figure><img src="screenshots/main-en.png" width="1280" height="840" loading="lazy" alt="Onyxscan's main window: an invoice, a receipt and a business card scanned in one go, each cut to the paper and straightened; profiles at the bottom, file name, folder and Save as PDF on the right">
+        <figure><img src="screenshots/main-en.png" width="1280" height="840" loading="lazy" alt="Lectoscan's main window: an invoice, a receipt and a business card scanned in one go, each cut to the paper and straightened; profiles at the bottom, file name, folder and Save as PDF on the right">
           <figcaption>The main window after one scan: pages cut to the paper, turned upright, blank backs left out.</figcaption></figure>
         <figure><img src="screenshots/settings-en.png" width="1280" height="840" loading="lazy" alt="Settings: scanner address, what the Scan button does, the list of profiles and whether they show on the scanner's panel">
           <figcaption>Settings: the scanner, the Scan button, your profiles.</figcaption></figure>
         <figure><img src="screenshots/profile-editor-en.png" width="1280" height="840" loading="lazy" alt="Editing a profile: name, folder, file name with placeholders from the document's text, icon on the panel, resolution, colour mode, sides, format, splitting into documents and PDF protection">
           <figcaption>A profile: folder, file name, resolution, colour, sides, format.</figcaption></figure>
-        <figure><img src="screenshots/import-en.png" width="1280" height="840" loading="lazy" alt="Taking over ScanSnap Home's profiles: what was found and where Onyxscan differs">
+        <figure><img src="screenshots/import-en.png" width="1280" height="840" loading="lazy" alt="Taking over ScanSnap Home's profiles: what was found and where Lectoscan differs">
           <figcaption>Taking over ScanSnap Home's profiles, with every difference shown first.</figcaption></figure>
         <figure><img src="screenshots/quick-scanning-en.png" width="460" height="540" loading="lazy" alt="The small window right after pressing the Scan button on the scanner, while the scanner is still feeding the paper">
           <figcaption>The Scan button pressed: the small window opens at once.</figcaption></figure>
@@ -135,7 +137,7 @@
         <div class="fallback">
           <p>All installers and packages (Windows installer, .deb, .rpm, AppImage and the command line tool)
             are on the releases page on GitHub.</p>
-          <a class="btn primary" href="https://github.com/Ariazonaa/onyxscan/releases">Go to the releases</a>
+          <a class="btn primary" href="https://github.com/Ariazonaa/lectoscan/releases">Go to the releases</a>
         </div>
       </div>
     </div>
@@ -144,7 +146,7 @@
   <section id="scanners">
     <div class="wrap">
       <h2>Which scanners?</h2>
-      <p class="sub">Onyxscan works with the <strong>ScanSnap iX1600</strong> today, tested on the device.
+      <p class="sub">Lectoscan works with the <strong>ScanSnap iX1600</strong> today, tested on the device.
         The iX1500, iX2500, iX1300, iX500 and iX100 are planned, and an owner with a short network capture
         can make it happen.</p>
       <div class="actions left">
@@ -156,12 +158,12 @@
 
 <footer class="foot">
   <div class="wrap">
-    <p><a href="https://github.com/Ariazonaa/onyxscan">Source code on GitHub</a> ·
-      <a href="https://github.com/Ariazonaa/onyxscan/blob/main/CHANGELOG.md">Changelog</a> ·
-      <a href="https://github.com/Ariazonaa/onyxscan/issues">Issues</a> ·
+    <p><a href="https://github.com/Ariazonaa/lectoscan">Source code on GitHub</a> ·
+      <a href="https://github.com/Ariazonaa/lectoscan/blob/main/CHANGELOG.md">Changelog</a> ·
+      <a href="https://github.com/Ariazonaa/lectoscan/issues">Issues</a> ·
       MIT or Apache-2.0 · No cookies, no tracking.</p>
-    <p>Onyxscan is an independent project, not affiliated with or endorsed by PFU or Ricoh. ScanSnap and
-      ScanSnap Home are trademarks of PFU Limited; they are named here only to say what Onyxscan works with.</p>
+    <p>Lectoscan is an independent project, not affiliated with or endorsed by PFU or Ricoh. ScanSnap and
+      ScanSnap Home are trademarks of PFU Limited; they are named here only to say what Lectoscan works with.</p>
   </div>
 </footer>
 </body>

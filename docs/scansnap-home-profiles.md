@@ -10,7 +10,7 @@ never the user's real folders, names or IDs.
 | --- | --- | --- |
 | `%APPDATA%\PFU\ScanSnap Home\Managed\Profiles\PfuSsHome.xml` | All profiles: name, save folder, file name rule, resolution, colour, sides, … | yes |
 | `HKCU\Software\PFU\ScanSnap Home\Config`, value `HomeFolder` (REG_SZ) | Root folder for saved files; relative profile folders are below it | yes |
-| Scanner's user list (control call `0x0100`, saved by Onyxscan's pairing as `backups/benutzerliste-*.json`) | Per user and profile: name and the scan settings the panel uses (`scan_info`) | optional, cross-check |
+| Scanner's user list (control call `0x0100`, saved by Lectoscan's pairing as `backups/benutzerliste-*.json`) | Per user and profile: name and the scan settings the panel uses (`scan_info`) | optional, cross-check |
 | `%APPDATA%\PFU\ScanSnap Home\Managed\ScanSnapHome.db` (SQLite, Entity Framework) | The library: `Folder`, `Content`, `ContentFiles` (scanned documents) | no |
 | `%APPDATA%\PFU\ScanSnap Home\Configs\*.config`, `*.ini` | Window sizes, options, account and Wi-Fi connection data | no (do not read: holds account fields) |
 
@@ -114,12 +114,12 @@ Found by comparing the five profiles on this PC with each other and with the sca
 | `Crop`, `PaperSize` (32769), `CropComplex` | paper size detection and cutting | – | unclear |
 
 Automatic names (`TypFN = 0`) look like `yyyyMMdd_<title>`: the date and the title ScanSnap Home
-read from the page (or just `yyyyMMdd` when it found no title). Onyxscan cannot do that yet.
+read from the page (or just `yyyyMMdd` when it found no title). Lectoscan cannot do that yet.
 
 ## The scanner's user list
 
 The scanner keeps a list of users (PCs) and, per user, its profiles. ScanSnap Home writes it when
-profiles change; Onyxscan reads it before pairing and stores it as a backup. Shape:
+profiles change; Lectoscan reads it before pairing and stores it as a backup. Shape:
 
 ```json
 {
@@ -149,21 +149,21 @@ profiles change; Onyxscan reads it before pairing and stores it as a backup. Sha
 ```
 
 `profiles` only lists the profiles of the user selected on the panel at that moment (empty while
-Onyxscan is selected). The list has no folders and no file names: those exist only on the PC.
+Lectoscan is selected). The list has no folders and no file names: those exist only on the PC.
 
 **Link between both:** `ProfileID` = `prof_id`, `UserID` = `user_id`, `ProfileName` = `prof_name`
 (checked for all five profiles). `resolution` names: `normal` 150, `fine` 200, `superfine` 300,
 `excellent` 600 dpi (ScanSnap's colour/gray levels; only `auto`, `superfine`, `excellent` were seen
 here, consistent with `Reso` 0/300/600).
 
-## Mapping to Onyxscan's settings
+## Mapping to Lectoscan's settings
 
-| Onyxscan (`settings.json`) | From ScanSnap Home | Rule |
+| Lectoscan (`settings.json`) | From ScanSnap Home | Rule |
 | --- | --- | --- |
 | `folder` | `Destination/Folder` (+ `HomeFolder`) | only when `Destination/Type` = 0; relative → `HomeFolder\<Folder>` |
-| `name_pattern` | `TypFN*` | `TypFN = 1`: text + `{datum}` / `{zeit}` / `{nr}` as switched on, once the order is verified; `TypFN = 0`: keep Onyxscan's pattern and say so |
-| `dpi` | `resolution` (scanner) or `Reso` | 150 → 150, 200 → 300 (Onyxscan has no 200), 300 → 300, 600 → 600, automatic → 300 |
-| `color` | `Config/ColMode` | 0 → `auto` (Onyxscan decides per page), 1 → `color`, 2 → `gray` and 3 → `black_white` (both guessed, with a note); anything else → `color` with a note |
+| `name_pattern` | `TypFN*` | `TypFN = 1`: text + `{datum}` / `{zeit}` / `{nr}` as switched on, once the order is verified; `TypFN = 0`: keep Lectoscan's pattern and say so |
+| `dpi` | `resolution` (scanner) or `Reso` | 150 → 150, 200 → 300 (Lectoscan has no 200), 300 → 300, 600 → 600, automatic → 300 |
+| `color` | `Config/ColMode` | 0 → `auto` (Lectoscan decides per page), 1 → `color`, 2 → `gray` and 3 → `black_white` (both guessed, with a note); anything else → `color` with a note |
 | `duplex` | `paper_handling` (scanner) or `ScanBtnSet` | `both` / 0 → true, `single` / 1 → false |
 | `auto_rotate` | `Config/Rotate` | 1 → true (likely meaning) |
 | `file_size` (per profile) | `Config/Qtbl` | 90 and up → highest, 75-89 → high, 60-74 → normal, 45-59 → small, below → smallest |
@@ -173,7 +173,7 @@ here, consistent with `Reso` 0/300/600).
 Not taken over: blank page removal, document types (card, receipt, photo), JPEG output, OCR and
 Office export, cloud destinations, passwords.
 
-## Proposal for an import in Onyxscan
+## Proposal for an import in Lectoscan
 
 1. Windows only (ScanSnap Home for Mac was not examined; there is none for Linux).
 2. Read `PfuSsHome.xml` read-only and shared (ScanSnap Home may run), parse it with a small XML
@@ -182,10 +182,10 @@ Office export, cloud destinations, passwords.
    from the newest one by `prof_id` (the scanner's own words), else the XML codes.
 4. Show the profiles (name, folder, dpi, sides); the user picks one; then the same confirmation as
    for a backup ("Jetzige Einstellungen ersetzen") and `set_settings`.
-5. Later, if Onyxscan gets several profiles, take all of them; the quick choices in the main window
+5. Later, if Lectoscan gets several profiles, take all of them; the quick choices in the main window
    (Dokument, Foto, Einseitig) could then come from the ScanSnap Home profiles.
 
 Not built yet because the order of the parts in own file name rules is unverified, the XML key
 for the sides rests on a single single-sided profile, and ScanSnap Home has several profiles while
-Onyxscan has one set of settings, so a picker is needed first. One test profile with an own name
+Lectoscan has one set of settings, so a picker is needed first. One test profile with an own name
 rule (scanned once) and one more single-sided profile would settle the open codes.

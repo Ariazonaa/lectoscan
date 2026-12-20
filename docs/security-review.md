@@ -48,7 +48,7 @@ existing folders, or of existing `.pdf` / `.jpg` / `.jpeg` files, are opened.
 
 - The signature check cannot be skipped: the plugin verifies the minisign signature against the
   public key compiled in from `tauri.conf.json` after downloading and again in `install`; the app
-  never calls anything else. A test build's `ONYXSCAN_UPDATE_URL` exists only with the `fake`
+  never calls anything else. A test build's `LECTOSCAN_UPDATE_URL` exists only with the `fake`
   feature (never in releases); plain http needs a debug build or a `--config` override.
 - The endpoint is https only (the plugin rejects other endpoints when reading the config; a test
   asserts the endpoint, the key, and that no `dangerous…` option or `allowDowngrades` is set).
@@ -58,10 +58,10 @@ existing folders, or of existing `.pdf` / `.jpg` / `.jpeg` files, are opened.
   release notes from it are shown with `textContent`, never as HTML.
 - The quiet NSIS install: the installer is written to a new random folder in the user's `%TEMP%`
   only after verification and started with arguments from the config and the app's own command
-  line (`/S /UPDATE …`); nothing from `latest.json` reaches the command line. Onyxscan installs
+  line (`/S /UPDATE …`); nothing from `latest.json` reaches the command line. Lectoscan installs
   per user, so the short window between writing and starting the file is no privilege boundary.
 - The backup before an update (`update_backup.rs`) copies `settings.json`, `identity.json` and
-  `scanner.json` into `%APPDATA%\Onyxscan\backups\vor-update-<time>-<version>`; the version is
+  `scanner.json` into `%APPDATA%\Lectoscan\backups\vor-update-<time>-<version>`; the version is
   the running app's, not taken from `latest.json`; the folder inherits the user's AppData
   permissions; the newest three are kept.
 - The WebView2 step in `windows/hooks.nsh` downloads Microsoft's bootstrapper exactly as Tauri's
@@ -98,7 +98,7 @@ existing folders, or of existing `.pdf` / `.jpg` / `.jpeg` files, are opened.
 **Password store** (`secrets.rs`, keyring)
 
 - PDF passwords live in the system's credential store (Windows Credential Manager, Secret
-  Service), service `Onyxscan`, account `pdf-password:<profile id>`. The window sends a new
+  Service), service `Lectoscan`, account `pdf-password:<profile id>`. The window sends a new
   password only with `profile_save`; no command returns it (`profile_has_password` answers yes or
   no). It is not in `settings.json`, the log, the backup file or the diagnostics ("Diagnose
   speichern" writes only "PDF with password" per profile); `tests/pdf_password.rs` checks all of
@@ -203,18 +203,18 @@ rustls-platform-verifier 0.7; tested against Paperless-ngx in a throwaway contai
 
 ## Network: data from the network and capture files
 
-Review of everything Onyxscan reads from the local network (a malicious device can answer instead
+Review of everything Lectoscan reads from the local network (a malicious device can answer instead
 of the scanner) and of the command-line tool's capture reader (pcap files from anywhere).
 December 2026, branch `secnet`. The updater, PDF encryption, the password store and save paths
 were reviewed separately.
 
 ### Scope
 
-- `crates/onyxscan-proto`: frames, SCSI replies and sense data, INQUIRY, status (C2), reply
+- `crates/lectoscan-proto`: frames, SCSI replies and sense data, INQUIRY, status (C2), reply
   codes, the user and profile list (JSON), discovery replies, the JPEG header patch.
-- `crates/onyxscan-net`: transport, session (scan loop), search, pairing, button wait.
-- The path of a received JPEG into `onyxscan-doc` (decode, size limits).
-- `onyxscan capture analyse` and `capture redact` (`tools/onyxscan-cli/src/capture`).
+- `crates/lectoscan-net`: transport, session (scan loop), search, pairing, button wait.
+- The path of a received JPEG into `lectoscan-doc` (decode, size limits).
+- `lectoscan capture analyse` and `capture redact` (`tools/lectoscan-cli/src/capture`).
 
 ### Findings and fixes
 
@@ -223,14 +223,14 @@ were reviewed separately.
 | Medium | A device could send a page side of up to 256 chunks of 64 MiB (16 GiB) per side. | At most 128 MiB per side (`MAX_PAGE_BYTES`); the scan stops with an error, earlier sheets are kept. |
 | Medium | A device that never reports an empty feeder made the scan loop run forever, every sheet kept in memory (a scan cannot be cancelled). | At most 1000 sheets per scan (`MAX_SHEETS`; the feeder holds 50). |
 | Low | A search kept every different discovery reply: a flood of datagrams grew the list without bound (and the duplicate check quadratically). | At most 256 replies per search (`MAX_REPLIES`). |
-| Low | Model names from discovery replies were taken as they came (lossy UTF-8): escape sequences and line breaks reached the terminal (`onyxscan find`) and the window. | Only printable ASCII, everything else `?`. User and profile names printed by `onyxscan list` lose control and direction characters. |
-| Low | Found by fuzzing: a long number in another user's entry of the scanner's list (e.g. `5.5e49` with many digits) was written back slightly changed (`serde_json` parsed it to the nearest but one float). Onyxscan promises to leave other entries unchanged. | `serde_json` with `float_roundtrip`: numbers are written back as read. |
+| Low | Model names from discovery replies were taken as they came (lossy UTF-8): escape sequences and line breaks reached the terminal (`lectoscan find`) and the window. | Only printable ASCII, everything else `?`. User and profile names printed by `lectoscan list` lose control and direction characters. |
+| Low | Found by fuzzing: a long number in another user's entry of the scanner's list (e.g. `5.5e49` with many digits) was written back slightly changed (`serde_json` parsed it to the nearest but one float). Lectoscan promises to leave other entries unchanged. | `serde_json` with `float_roundtrip`: numbers are written back as read. |
 | Low | `capture analyse/redact`: a pcapng simple packet block of 12 bytes panicked (slice out of range). | Skipped as metadata. |
 | Low | `capture analyse/redact`: TCP sequence numbers far apart were filled with zeros, up to 2 GiB per gap and direction. | Gaps are filled only up to four times the data seen; the stream ends at a larger gap. |
 | Low | `capture redact` panicked on payload placed past a stream's end (reachable with the gap limit). | Such payload is blanked. |
 | Info | `json_reply`: `36 + length` could overflow on 32-bit targets. | Saturating addition. |
 
-Every fix has a regression test (`onyxscan-proto`, `onyxscan-net` session/find tests, CLI capture
+Every fix has a regression test (`lectoscan-proto`, `lectoscan-net` session/find tests, CLI capture
 tests).
 
 ### Judged safe, and why
@@ -246,15 +246,15 @@ tests).
   JSON sent to the scanner is built with `serde_json` escaping.
 - **JPEG**: the height patch only lowers the header height and changes two bytes; decoding uses
   the `image` crate's default limit (512 MiB per image), so a header claiming 60000 x 60000 px is
-  refused before allocating (test in `onyxscan-doc`). A width and height from the image info are
+  refused before allocating (test in `lectoscan-doc`). A width and height from the image info are
   used for the PDF only when the JPEG cannot be decoded; wrong values give a distorted page, nothing
   more.
 - **Names and paths**: nothing the device sends reaches a file name (names come from the
   settings, date and profile). Log lines are flattened to one line and redacted; the window shows
   device texts with `textContent`, never as HTML.
-- **Ports**: the ports announced in a discovery reply are not used; Onyxscan connects to the
+- **Ports**: the ports announced in a discovery reply are not used; Lectoscan connects to the
   standard ports of the answering address.
-- No `unsafe` in `onyxscan-proto`, `onyxscan-net` and the capture reader.
+- No `unsafe` in `lectoscan-proto`, `lectoscan-net` and the capture reader.
 
 ### Fuzzing
 
@@ -286,11 +286,11 @@ Added in version 0.1.2, run the same way (11 minutes each, one process per targe
 
 - **No authentication in the protocol.** Any device on the network can answer a search or take over
   the remembered address. It then receives what a registration carries (host ID, user and profile
-  ID, the network card's MAC, the PC's address and time zone), enough to register as Onyxscan at the
+  ID, the network card's MAC, the PC's address and time zone), enough to register as Lectoscan at the
   real scanner, which anyone on the network can do anyway. It can deliver pages of its choosing
   into a scan (they are saved and read by the text recognition) and refuse or answer pairing. It
   cannot choose file names or folders, run code or, after the fixes above, exhaust the memory.
-  Its address is remembered until a connection to it fails. Onyxscan has no way to tell the real
+  Its address is remembered until a connection to it fails. Lectoscan has no way to tell the real
   scanner from a copy (the INQUIRY data and serial number can be copied too): use it in a network
   you trust (see `SECURITY.md`).
 - **Memory while preparing pages**: up to 8 pages are prepared side by side (2 at 600 dpi), each
@@ -301,7 +301,7 @@ Added in version 0.1.2, run the same way (11 minutes each, one process per targe
 
 ## AirScan (eSCL) server in the service
 
-`onyxscan-service` offers the scanner as an eSCL scanner (`crates/onyxscan-escl`): an HTTP server
+`lectoscan-service` offers the scanner as an eSCL scanner (`crates/lectoscan-escl`): an HTTP server
 (hyper 1, HTTP/1.1, no TLS) and a multicast DNS responder (`mdns-sd`). December 2026, branch `escl`.
 
 ### By design
@@ -333,7 +333,7 @@ Added in version 0.1.2, run the same way (11 minutes each, one process per targe
   5 minutes.
 - **No fight for the scanner**: jobs use the core's scan lock, so the Scan button, the app's own
   scans and eSCL never run at once; the button waits while an eSCL job scans.
-- No `unsafe`. Tests: `crates/onyxscan-escl/tests/escl.rs` (job life cycle, busy, cancel, Origin,
+- No `unsafe`. Tests: `crates/lectoscan-escl/tests/escl.rs` (job life cycle, busy, cancel, Origin,
   Host), `src/server.rs` (source addresses, Host names).
 
 ### Residual risks
@@ -347,14 +347,14 @@ Added in version 0.1.2, run the same way (11 minutes each, one process per targe
 
 ## Local API and MQTT (scripts and Home Assistant)
 
-`crates/onyxscan-automation`: a local HTTP API (hyper 1, HTTP/1.1, no TLS) and an MQTT 3.1.1 client
+`crates/lectoscan-automation`: a local HTTP API (hyper 1, HTTP/1.1, no TLS) and an MQTT 3.1.1 client
 of our own (`src/mqtt/client.rs`; TLS with rustls and ring through tokio-rustls, certificates
 checked against the system's store by `rustls-platform-verifier`) with Home Assistant discovery. In
 the service and in the desktop app, both off by default. December 2026, branch `homeauto`.
 
 The MQTT client is our own because the pure-Rust client crates (`rumqttc` 0.25) bring
 `rustls-webpki` 0.102 with five open advisories (RUSTSEC-2026-0049, -0098, -0099, -0104, -0382),
-even when TLS is set up from outside. It speaks only what Onyxscan needs: CONNECT with clean
+even when TLS is set up from outside. It speaks only what Lectoscan needs: CONNECT with clean
 session, last will and login, PUBLISH (QoS 1, acknowledgements not waited for; the state is
 published anew at every connect), SUBSCRIBE (QoS 1), PUBACK for incoming QoS 1, PINGREQ and
 DISCONNECT. Incoming packets larger than 1 MiB end the connection; lengths are checked before
@@ -376,7 +376,7 @@ anything is read into memory.
 
 - **Token**: 32 bytes from the system's random source (`getrandom`), 64 hex digits. The desktop
   app keeps it in the credential store (`api-token:automation`) and shows it once, when it is made;
-  *New token* replaces it at once. The service takes `ONYXSCAN_API_TOKEN` or `api_token` from
+  *New token* replaces it at once. The service takes `LECTOSCAN_API_TOKEN` or `api_token` from
   `secrets.json` and writes a new one there at its first start (through a temporary file with mode
   600; the file is refused when others may read it). Compared in constant time for equal lengths
   (every byte looked at); kept out of the log (redacted like an id).
@@ -388,7 +388,7 @@ anything is read into memory.
   (DNS rebinding; its GET requests are same-origin and carry no `Origin`) still lacks the token:
   the browser never adds an `Authorization: Bearer` header by itself.
 - **Listening**: 127.0.0.1 in the desktop app, always. The service listens on 127.0.0.1 unless
-  `ONYXSCAN_API_BIND` says otherwise (the guide warns that the token then crosses the network in
+  `LECTOSCAN_API_BIND` says otherwise (the guide warns that the token then crosses the network in
   plain HTTP).
 - **Limits**: request header and body within 10 s each, scan request at most 4 KiB (413 above),
   unknown fields refused (a typo is no scan with the active profile), at most 16 connections at a
@@ -397,14 +397,14 @@ anything is read into memory.
   so a client that hangs up does not cut the scan or its saving short.
 - **MQTT**: the password comes from the credential store or `secrets.json`/the environment and is
   kept out of the log; the broker address must not carry credentials. Commands are only taken from
-  `onyxscan/<id>/scan/<profile>`, only as `PRESS` and only when not retained (a retained message
+  `lectoscan/<id>/scan/<profile>`, only as `PRESS` and only when not retained (a retained message
   would scan at every connect; the empty message that clears one does not scan either). A last will makes the broker set `offline`; discovery of deleted profiles' buttons is
   removed (also stale ones left at the broker from an earlier run).
-- No `unsafe`. Tests: `crates/onyxscan-automation/tests/api.rs` (token, Origin, status, scan,
+- No `unsafe`. Tests: `crates/lectoscan-automation/tests/api.rs` (token, Origin, status, scan,
   events, refusals), `tests/mqtt_payloads.rs` (snapshots of every message), `src/mqtt/client.rs`
   (packet encoding, lengths, size limit), `tests/mqtt_broker.rs` (a real Mosquitto: discovery,
   button scan, retained command ignored, button removal, clean stop, last will),
-  `tools/onyxscan-service/tests/service.rs` (the command line against the API); by hand the
+  `tools/lectoscan-service/tests/service.rs` (the command line against the API); by hand the
   service against Mosquitto with `mosquitto_sub`/`mosquitto_pub` and `kill -9` (last will).
 
 ### Residual risks

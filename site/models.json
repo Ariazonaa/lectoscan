@@ -40,30 +40,30 @@
     "model": "iX1400",
     "status": "later",
     "dialect": "USB",
-    "note": "USB only, no Wi-Fi. Needs a USB transport, which Onyxscan does not have yet."
+    "note": "USB only, no Wi-Fi. Needs a USB transport, which Lectoscan does not have yet."
   },
   {
     "model": "iX2400",
     "status": "later",
     "dialect": "USB",
-    "note": "USB only, no Wi-Fi. Needs a USB transport, which Onyxscan does not have yet."
+    "note": "USB only, no Wi-Fi. Needs a USB transport, which Lectoscan does not have yet."
   },
   {
     "model": "S1300i",
     "status": "later",
     "dialect": "USB",
-    "note": "USB only. Needs a USB transport, which Onyxscan does not have yet."
+    "note": "USB only. Needs a USB transport, which Lectoscan does not have yet."
   },
   {
     "model": "S1100i",
     "status": "later",
     "dialect": "USB",
-    "note": "USB only. Needs a USB transport, which Onyxscan does not have yet."
+    "note": "USB only. Needs a USB transport, which Lectoscan does not have yet."
   },
   {
     "model": "SV600",
     "status": "later",
     "dialect": "USB",
-    "note": "USB only (overhead scanner). Needs a USB transport, which Onyxscan does not have yet."
+    "note": "USB only (overhead scanner). Needs a USB transport, which Lectoscan does not have yet."
   }
 ]

@@ -73,11 +73,11 @@ jobs:
         run: |
           mkdir sbom
           for platform in windows-x86_64:x86_64-pc-windows-msvc linux-x86_64:x86_64-unknown-linux-gnu; do
-            name="onyxscan-$VERSION-${platform%%:*}.cdx"
-            cargo cyclonedx --manifest-path apps/onyxscan/src-tauri/Cargo.toml --format json \
+            name="lectoscan-$VERSION-${platform%%:*}.cdx"
+            cargo cyclonedx --manifest-path apps/lectoscan/src-tauri/Cargo.toml --format json \
               --spec-version 1.5 --no-build-deps --target "${platform#*:}" --override-filename "$name"
             # cargo-cyclonedx writes one file per workspace crate; the app's is the one shipped
-            mv "apps/onyxscan/src-tauri/$name.json" sbom/
+            mv "apps/lectoscan/src-tauri/$name.json" sbom/
           done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -100,10 +100,10 @@ jobs:
       - name: Install cargo-auditable
         run: cargo install --locked cargo-auditable@${{ env.CARGO_AUDITABLE_VERSION }}
       - name: Install the Tauri CLI
-        working-directory: apps/onyxscan
+        working-directory: apps/lectoscan
         run: npm ci --no-audit --no-fund
       - name: Build and sign
-        working-directory: apps/onyxscan
+        working-directory: apps/lectoscan
         shell: bash
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -116,15 +116,15 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          cargo auditable build --release --locked -p onyxscan-cli
-          mkdir -p cli && cp target/release/onyxscan.exe "cli/onyxscan-cli-$VERSION-windows-x86_64.exe"
+          cargo auditable build --release --locked -p lectoscan-cli
+          mkdir -p cli && cp target/release/lectoscan.exe "cli/lectoscan-cli-$VERSION-windows-x86_64.exe"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows
           path: |
             target/release/bundle/nsis/*-setup.exe
             target/release/bundle/nsis/*-setup.exe.sig
-            cli/onyxscan-cli-*
+            cli/lectoscan-cli-*
           if-no-files-found: error
 
   linux:
@@ -157,10 +157,10 @@ jobs:
       - name: Install cargo-auditable
         run: cargo install --locked cargo-auditable@${{ env.CARGO_AUDITABLE_VERSION }}
       - name: Install the Tauri CLI
-        working-directory: apps/onyxscan
+        working-directory: apps/lectoscan
         run: npm ci --no-audit --no-fund
       - name: Build and sign
-        working-directory: apps/onyxscan
+        working-directory: apps/lectoscan
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
@@ -171,18 +171,18 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          cargo auditable build --release --locked -p onyxscan-cli
-          mkdir -p cli && cp target/release/onyxscan "cli/onyxscan-cli-$VERSION-linux-x86_64"
+          cargo auditable build --release --locked -p lectoscan-cli
+          mkdir -p cli && cp target/release/lectoscan "cli/lectoscan-cli-$VERSION-linux-x86_64"
       - name: Headless service for x86_64 and 64-bit ARM (Raspberry Pi, NAS)
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          cargo auditable build --release --locked -p onyxscan-service
-          cp target/release/onyxscan-service "cli/onyxscan-service-$VERSION-linux-x86_64"
+          cargo auditable build --release --locked -p lectoscan-service
+          cp target/release/lectoscan-service "cli/lectoscan-service-$VERSION-linux-x86_64"
           apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross
           rustup target add aarch64-unknown-linux-gnu
-          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc             cargo auditable build --release --locked -p onyxscan-service --target aarch64-unknown-linux-gnu
-          cp target/aarch64-unknown-linux-gnu/release/onyxscan-service "cli/onyxscan-service-$VERSION-linux-arm64"
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc             cargo auditable build --release --locked -p lectoscan-service --target aarch64-unknown-linux-gnu
+          cp target/aarch64-unknown-linux-gnu/release/lectoscan-service "cli/lectoscan-service-$VERSION-linux-arm64"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux
@@ -193,8 +193,8 @@ jobs:
             target/release/bundle/rpm/*.rpm.sig
             target/release/bundle/appimage/*.AppImage
             target/release/bundle/appimage/*.AppImage.sig
-            cli/onyxscan-cli-*
-            cli/onyxscan-service-*
+            cli/lectoscan-cli-*
+            cli/lectoscan-service-*
           if-no-files-found: error
 
   release:
@@ -257,6 +257,6 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           cd dist
-          gh release create "v$VERSION" --draft --title "Onyxscan $VERSION" --notes-file notes.md \
-            ./*-setup.exe ./*.AppImage ./*.deb ./*.rpm ./*.sig ./*.cdx.json ./onyxscan-cli-* ./onyxscan-service-* THIRD_PARTY_NOTICES.md \
+          gh release create "v$VERSION" --draft --title "Lectoscan $VERSION" --notes-file notes.md \
+            ./*-setup.exe ./*.AppImage ./*.deb ./*.rpm ./*.sig ./*.cdx.json ./lectoscan-cli-* ./lectoscan-service-* THIRD_PARTY_NOTICES.md \
             latest.json

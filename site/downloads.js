@@ -4,7 +4,7 @@
 (function () {
   "use strict";
 
-  var API = "https://api.github.com/repos/Ariazonaa/onyxscan/releases/latest";
+  var API = "https://api.github.com/repos/Ariazonaa/lectoscan/releases/latest";
   var box = document.getElementById("downloads");
   if (!box || !window.fetch) return;
 
@@ -18,10 +18,10 @@
       test: function (n) { return /\.rpm$/i.test(n); } },
     { id: "appimage", title: "Any Linux", what: "AppImage", os: "linux",
       test: function (n) { return /\.AppImage$/i.test(n); } },
-    { id: "cli-win", title: "Command line, Windows", what: "onyxscan command", os: "",
-      test: function (n) { return /^onyxscan-cli-.*windows.*\.exe$/i.test(n); } },
-    { id: "cli-linux", title: "Command line, Linux", what: "onyxscan command", os: "",
-      test: function (n) { return /^onyxscan-cli-.*linux[^.]*$/i.test(n); } }
+    { id: "cli-win", title: "Command line, Windows", what: "lectoscan command", os: "",
+      test: function (n) { return /^lectoscan-cli-.*windows.*\.exe$/i.test(n); } },
+    { id: "cli-linux", title: "Command line, Linux", what: "lectoscan command", os: "",
+      test: function (n) { return /^lectoscan-cli-.*linux[^.]*$/i.test(n); } }
   ];
 
   function el(tag, cls, text) {
@@ -77,7 +77,7 @@
     var version = String(release.tag_name || "").replace(/^v/, "");
     var head = el("p", "dl-head");
     head.appendChild(document.createTextNode("Newest version: "));
-    head.appendChild(el("strong", "", "Onyxscan " + version));
+    head.appendChild(el("strong", "", "Lectoscan " + version));
     var date = day(release.published_at);
     if (date) head.appendChild(document.createTextNode(", released " + date));
     head.appendChild(document.createTextNode("."));
@@ -85,7 +85,7 @@
     var foot = el("p", "dl-foot");
     var notes = el("a", "", "Release notes and older versions");
     notes.href = typeof release.html_url === "string" && /^https:\/\/github\.com\//.test(release.html_url)
-      ? release.html_url : "https://github.com/Ariazonaa/onyxscan/releases";
+      ? release.html_url : "https://github.com/Ariazonaa/lectoscan/releases";
     foot.appendChild(notes);
     foot.appendChild(document.createTextNode(" · Signature files (.sig) and the software bill of materials are on the release page."));
 

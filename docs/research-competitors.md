@@ -1,9 +1,9 @@
 # Competitor deep-dive: scan software
 
-Research notes (2026-12-13) for planning Onyxscan. The goal is to know what the best scan software on the market
-does, where it falls short, and which ideas Onyxscan should copy or beat. Companion documents:
+Research notes (2026-12-13) for planning Lectoscan. The goal is to know what the best scan software on the market
+does, where it falls short, and which ideas Lectoscan should copy or beat. Companion documents:
 `scansnap-home-features.md` (ScanSnap Home inventory from its installed files),
-`scanners-*.md` (which scanners Onyxscan could support) and the feature plan in `roadmap.md`.
+`scanners-*.md` (which scanners Lectoscan could support) and the feature plan in `roadmap.md`.
 
 Method: official product pages, manuals, changelogs and help pages first, then reputable reviews (TechRadar,
 Windows Central, ITPro, Fstoppers), then forums and user reviews for weaknesses. Every claim carries a source URL.
@@ -11,11 +11,11 @@ Windows Central, ITPro, Fstoppers), then forums and user reviews for weaknesses.
 or that were not confirmed. **(snippet)** means the URL was seen in search results but the page itself could not
 be opened (403 or redirect). Prices were seen on 2026-12-13 unless stated otherwise and change often.
 
-"Onyxscan today" means Onyxscan as of 2026-12-13: scan from the PC and from the scanner's Scan button over Wi-Fi
-(iX1600), one Onyxscan profile on the touch panel, presets Document / Photo / Simplex / Grey in the app, crop
+"Lectoscan today" means Lectoscan as of 2026-12-13: scan from the PC and from the scanner's Scan button over Wi-Fi
+(iX1600), one Lectoscan profile on the touch panel, presets Document / Photo / Simplex / Grey in the app, crop
 and deskew to the paper edge, auto-rotation by OCR, searchable PDF (Windows OCR or Tesseract, locally), 8-bit
 grey, blank page removal with review, folder choice with the last five folders, file name template
-(`{datum}`, `{zeit}`, `{nr}`), backup/restore, Windows installer, Linux packages, command line (`onyxscan`).
+(`{datum}`, `{zeit}`, `{nr}`), backup/restore, Windows installer, Linux packages, command line (`lectoscan`).
 
 ## Contents
 
@@ -35,7 +35,7 @@ grey, blank page removal with review, folder choice with the last five folders, 
      open-source ScanSnap Wi-Fi projects
 3. Feature matrix
 4. Best-in-class ideas worth copying or beating
-5. Where Onyxscan can be unique
+5. Where Lectoscan can be unique
 6. Best sources
 
 ---
@@ -548,7 +548,7 @@ Legend: **Y** yes, **P** partly / with limits / paid tier, **N** no, **?** not f
 Columns: SSH ScanSnap Home · PSC PaperStream Capture + IP · EPS Epson ScanSmart + Document Capture Pro ·
 BRO Brother iPrint&Scan · DOX Doxie · NAPS NAPS2 · VUE VueScan · EXS ExactScan Pro · ABY ABBYY FineReader PDF ·
 RIR Readiris · GSC gscan2pdf/scantpaper · SSC GNOME Simple Scan · SKP Skanpage · ADB Adobe Scan + Acrobat ·
-APL Apple Image Capture / Continuity · PNG Paperless-ngx (capture) · GEN Genius Scan · **ONX Onyxscan today**
+APL Apple Image Capture / Continuity · PNG Paperless-ngx (capture) · GEN Genius Scan · **ONX Lectoscan today**
 
 | Capability | SSH | PSC | EPS | BRO | DOX | NAPS | VUE | EXS | ABY | RIR | GSC | SSC | SKP | ADB | APL | PNG | GEN | **ONX** |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -598,7 +598,7 @@ APL Apple Image Capture / Continuity · PNG Paperless-ngx (capture) · GEN Geniu
 Notes on the matrix:
 
 - ScanSnap Home's "Device Scan button" and "panel profiles" work only with ScanSnap Home or ScanSnap Cloud;
-  Onyxscan is the only third-party software that uses them (one profile so far).
+  Lectoscan is the only third-party software that uses them (one profile so far).
 - PaperStream's "PSC" column needs fi/SP scanners; it can never drive a ScanSnap.
 - Mobile apps (Adobe Scan, Genius Scan) use the phone camera; their "scanner" column entries are about the
   capture flow, not document scanners.
@@ -607,24 +607,24 @@ Notes on the matrix:
 
 ## 4. Best-in-class ideas worth copying or beating
 
-Ordered roughly by value for Onyxscan's users (letters, receipts, business cards into a folder or NAS).
-"Onyxscan angle" says how to match or beat it.
+Ordered roughly by value for Lectoscan's users (letters, receipts, business cards into a folder or NAS).
+"Lectoscan angle" says how to match or beat it.
 
-| # | Idea | Best at it | Source | Onyxscan angle |
+| # | Idea | Best at it | Source | Lectoscan angle |
 | --- | --- | --- | --- | --- |
 | 1 | Automatic document type (document, receipt, business card, photo), each with its own settings and destination, from one button press | ScanSnap Home / ScanSnap Cloud | http://www.pfu.ricoh.com/global/scanners/scansnap/sshome/ | Do it locally with paper size + OCR text; show the detected type with a one-click override before saving |
 | 2 | Content-based file name (document date + title), learning from corrections | ScanSnap Home; Genius Scan "Smart Document Renaming"; Scanner Pro "Auto Name"; Epson ScanSmart | https://thegrizzlylabs.com/genius-scan/pricing | Show the suggestion in the name field, editable; learn sender/keyword → name rules locally; use PFU's failure list as test cases |
-| 3 | Separator sheets: Patch-T, blank page, barcode/QR that splits a stack and sets name, tags or folder | PaperStream Capture; Paperless-ngx (ASN and tag barcodes); ExactScan Pro | https://raw.githubusercontent.com/paperless-ngx/paperless-ngx/main/docs/advanced_usage.md | Print-your-own QR separator sheets from Onyxscan that carry a profile, folder or name; keep Paperless-compatible PATCHT/ASN |
+| 3 | Separator sheets: Patch-T, blank page, barcode/QR that splits a stack and sets name, tags or folder | PaperStream Capture; Paperless-ngx (ASN and tag barcodes); ExactScan Pro | https://raw.githubusercontent.com/paperless-ngx/paperless-ngx/main/docs/advanced_usage.md | Print-your-own QR separator sheets from Lectoscan that carry a profile, folder or name; keep Paperless-compatible PATCHT/ASN |
 | 4 | Small searchable colour PDFs with MRC, sharp text when zoomed | ABBYY FineReader (MRC + PreciseScan); Readiris iHQC; Acrobat Adaptive Compression | http://help.abbyy.com/en-us/finereader/16/user_guide/pdf_settings/ | First open-source scanner app with MRC (text mask JBIG2/CCITT + low-res JPEG background); default for documents |
 | 5 | PDF/A in all common levels, plus password | NAPS2 (1b-3u, passwords, free); ABBYY (adds 1a/2a/3a, PDF/UA) | https://www.naps2.com/doc/settings | PDF/A-2b default for archive; ScanSnap Home only has 1b on Windows |
 | 6 | Adaptive binarisation and cleanup with few, understandable controls | PaperStream IP (iDTC, hole punch, background pattern removal) | https://origin.pfultd.com/downloads/IMAGE/catalog/fi_7700S_Datasheet_202501.pdf | Auto colour/grey/B&W per page, bleed-through removal, hole-punch removal on the PC |
 | 7 | "Assisted Scan": show processed variants side by side, user picks | PaperStream Capture | https://www.pfu.ricoh.com/global/scanners/fi/paperstreamcapture/index.html | In the review, offer 2-3 variants (colour / grey / B&W-MRC) with file size per variant |
 | 8 | Quality flags per page in the review grid (multifeed, blank, image problem) | PaperStream Capture AIQC; Scanbot quality analyzer | https://apryse.com/products/document-scanner-sdk | Extend the existing blank-page marking: multifeed (scanner sensor), skew, cut-off edge, too dark |
 | 9 | Hot folder with several outputs per job | ABBYY Hot Folder | http://help.abbyy.com/en-us/finereader/16/user_guide/hotfolder/ | "Fan-out": one scan to folder + Paperless + NAS at once (ScanSnap users miss this) |
-| 10 | Native Paperless-ngx upload with metadata and task tracking | Paperless-ngx API (no scanner app does it well) | https://raw.githubusercontent.com/paperless-ngx/paperless-ngx/main/docs/api.md | Destination "Paperless-ngx" with title, date, tags, document type from Onyxscan's own recognition |
+| 10 | Native Paperless-ngx upload with metadata and task tracking | Paperless-ngx API (no scanner app does it well) | https://raw.githubusercontent.com/paperless-ngx/paperless-ngx/main/docs/api.md | Destination "Paperless-ngx" with title, date, tags, document type from Lectoscan's own recognition |
 | 11 | Many destinations incl. WebDAV, Nextcloud, Synology, rule-based auto-export | Genius Scan; Epson Document Capture Pro (WebDAV, monitored folders) | https://epson.eu/dcp | WebDAV/Nextcloud, SMB, email, ntfy/Pushover notification; no vendor cloud |
 | 12 | Choose the destination after scanning (Quick Menu, "Scan First") | ScanSnap Home Quick Menu; Canon CaptureOnTouch | https://manualsdir.com/manuals/69351/canon-dr-2510m.html?page=46 | Already close (review window); add destination buttons next to Save |
-| 13 | Profiles on the scanner's own panel with icons, privacy mode | ScanSnap iX1600/iX2500 | https://www.pfu.ricoh.com/global/scanners/scansnap/ix2500/ | Write several profiles to the iX1600 panel (protocol work); delete them when Onyxscan unpairs |
+| 13 | Profiles on the scanner's own panel with icons, privacy mode | ScanSnap iX1600/iX2500 | https://www.pfu.ricoh.com/global/scanners/scansnap/ix2500/ | Write several profiles to the iX1600 panel (protocol work); delete them when Lectoscan unpairs |
 | 14 | Staple / unstaple, interleave fronts and backs, merge folded A3 | Doxie; ScanSnap Home 4.0 front/back merge; Paperless collate | https://getdoxie.com/apps | Staple/split in the page strip; merge two pages into one |
 | 15 | Business card → vCard/CSV, receipt → CSV | ScanSnap Home; Microsoft Lens (retired) | https://www.pfu.ricoh.com/imaging/downloads/manual/scansnap_help/en/pc/topic/ope_basic_features.html | Local extraction, export vCard/CSV; corrections in the review |
 | 16 | Zonal OCR templates: draw a field once per layout, auto-fill on every scan | Paperless-ngx 3.6 OCR Templates; PaperStream Capture | https://raw.githubusercontent.com/paperless-ngx/paperless-ngx/main/docs/usage.md | Optional later: templates for recurring letters (insurer, employer) feeding the file name |
@@ -640,7 +640,7 @@ Ordered roughly by value for Onyxscan's users (letters, receipts, business cards
 
 ---
 
-## 5. Where Onyxscan can be unique
+## 5. Where Lectoscan can be unique
 
 - **The only iX1600 app on Linux, and the only Wi-Fi one besides ScanSnap Home.** VueScan is USB-only; no
   other app reaches the scanner. With the iX1500/iX1300/iX500 dialects (see `scanners-scansnap-wifi.md`) this
@@ -657,7 +657,7 @@ Ordered roughly by value for Onyxscan's users (letters, receipts, business cards
   sheets compatible with Paperless (PATCHT, ASN, TAG), WebDAV/Nextcloud, ntfy/Pushover, Home Assistant/MQTT.
   The Paperless related-projects list has no desktop scanner app that drives a ScanSnap over Wi-Fi.
 - **iX1600 as a network scanner for everyone (eSCL server)**: phones, Macs and Linux PCs could scan through
-  Onyxscan with their built-in AirScan support, something even ScanSnap Home cannot do.
+  Lectoscan with their built-in AirScan support, something even ScanSnap Home cannot do.
 - **Design**: reviewers call ScanSnap Home "ugly and awkward", VueScan "dated", ABBYY users ask for dark
   mode. A fast, modern AMOLED UI is a visible differentiator.
 

@@ -1,6 +1,6 @@
-# Other ScanSnap models over Wi-Fi: what Onyxscan could support
+# Other ScanSnap models over Wi-Fi: what Lectoscan could support
 
-Research notes from 2026-12-13. The question: which ScanSnap models besides the iX1600 could Onyxscan
+Research notes from 2026-12-13. The question: which ScanSnap models besides the iX1600 could Lectoscan
 drive over the network, and what is known about how each one talks. Sources are open-source
 reverse-engineering projects, vendor (PFU/Ricoh) pages and our own iX1600 work
 ([`protocol/ix1600-notes.md`](protocol/ix1600-notes.md)). No code was copied from anywhere, and none
@@ -20,9 +20,9 @@ Numbers in square brackets point to the [References](#references).
 
 ## Summary
 
-| Model | Wi-Fi | PC software | Touch panel, users on the scanner | Dialect on the wire | Public work | Chance for Onyxscan |
+| Model | Wi-Fi | PC software | Touch panel, users on the scanner | Dialect on the wire | Public work | Chance for Lectoscan |
 | --- | --- | --- | --- | --- | --- | --- |
-| iX1600 | yes, 802.11a/b/g/n/ac [8] | ScanSnap Home | yes, 4.3", user list + profiles | `ssNR` | Onyxscan; panelbeater #23 [4] | supported |
+| iX1600 | yes, 802.11a/b/g/n/ac [8] | ScanSnap Home | yes, 4.3", user list + profiles | `ssNR` | Lectoscan; panelbeater #23 [4] | supported |
 | iX1500 | yes, 802.11a/b/g/n/ac [9] | ScanSnap Home | yes, 4.3", user list + profiles | `ssNR` [1] | scansnack [1], panelbeater [4] | **high** |
 | iX2500 | yes, 802.11a/b/g/n/ac/ax, WPA3, "TLS 1.3" [10] | ScanSnap Home | yes, 5", same user selection as iX1500/iX1600 [11] | unknown (`ssNR` or `V2ss`, guess) | none found | **medium** |
 | iX1300 | yes, 802.11a/b/g/n/ac [12] | ScanSnap Home (earlier also ScanSnap Manager [14]) | no, one Scan button | `VENS`, newer layout [5] | ix1300-wifi [5], scansnap-vens [6], panelbeater fork [7] | **high** |
@@ -36,7 +36,7 @@ Numbers in square brackets point to the [References](#references).
 | fi-7300NX, fi-8xxx, SP-11xxN | Wi-Fi and/or Ethernet [25] | PaperStream IP, PaperStream NX Manager | fi-7300NX: yes | PaperStream network protocol, unrelated | none found [26] | low, out of scope |
 | ScanSnap Cloud (direct mode) | scanner to vendor cloud | – | – | HTTPS to PFU servers | – | not applicable |
 
-"USB only" models could only be reached with a USB transport, which Onyxscan does not have. SANE
+"USB only" models could only be reached with a USB transport, which Lectoscan does not have. SANE
 already drives most of them over USB (`fujitsu` backend: iX1300/iX1400/iX1500/iX1600/iX2400 listed,
 iX1400 and iX2400 "untested"; `epjitsu`: S1300i, S1100i; SV600 "unsupported") [27].
 
@@ -53,10 +53,10 @@ ScanSnap Home's start with an iX1600 (2026-12-12) show `VENS` then `ssNR` in the
 unicast, and no `V2ss` (**capture**). The iX500 answers only `VENS` [2] (**capture**). Which model
 answers `V2ss` is not known; the iX2500 is the obvious candidate (**guess**).
 
-Since 2026-12-14 Onyxscan's search sends all three probes (`VENS`, `ssNR`, `V2ss`, three rounds 0.3 s
+Since 2026-12-14 Lectoscan's search sends all three probes (`VENS`, `ssNR`, `V2ss`, three rounds 0.3 s
 apart) and reads the `ssNR` reply, both `VENS` layouts and, by guess, a `V2ss` reply in the same
 layout; other replies are kept as "unknown ScanSnap". Only `ssNR` scanners are connected to; the
-others show as "not supported yet". `onyxscan find --all` prints every reply with a redacted hex dump
+others show as "not supported yet". `lectoscan find --all` prints every reply with a redacted hex dump
 for a report. Details: [`protocol/ix1600-notes.md`](protocol/ix1600-notes.md#discovery-with-all-three-probes-2026-12-14).
 Not yet tested against any real `VENS` or `V2ss` scanner.
 
@@ -82,18 +82,18 @@ offset 76 (= frame 108). So one registration builder with per-dialect fields is 
 
 **derived:** the `ssNR` scan-channel header (32 B header with host IP in the extra field, then
 `cdb_len | in_len | out_len | 0 | cdb[16]`) gives exactly the 64-byte request layout described for the
-iX1300 [5]. Onyxscan's SCSI tunnel code should work for `VENS` models with only the magic and the IP
+iX1300 [5]. Lectoscan's SCSI tunnel code should work for `VENS` models with only the magic and the IP
 field changed.
 
 ## Per-model notes
 
 ### iX1600 (supported)
 
-What Onyxscan does today. An independent capture of ScanSnap Home with an iX1600, posted in
+What Lectoscan does today. An independent capture of ScanSnap Home with an iX1600, posted in
 panelbeater issue #23, shows the same order as our notes (0x11, 0x13, 0x41 session write, user read,
 0x12, 0x11 flag 5, user write, 0x12, 0x11, 0x30) and the same keep-alive datagram [4] (**capture**).
 That issue also reports that the panel button did not work for panelbeater on the iX1600 while
-host-started scans did; Onyxscan solved this (C2 byte 14).
+host-started scans did; Lectoscan solved this (C2 byte 14).
 
 ### iX1500: high
 
@@ -107,10 +107,10 @@ host-started scans did; Onyxscan solved this (C2 byte 14).
   a gray D4 block exists, but the JPEG still has three channels [1] (**code**).
 - panelbeater issue #24: an iX1500 can answer 0x0100 without `conn_user` [4]; issue #21: on a scanner
   set up only with ScanSnap Cloud, the session must be opened as the selected profile's `user_id` [4]
-  (**code**, user reports). Onyxscan's user-list code must tolerate both.
+  (**code**, user reports). Lectoscan's user-list code must tolerate both.
 - Code changes: make `F1` optional, accept 0x90 VPD, per-model E9/D4 heights, listen for the UDP button
   datagram in `watch.rs` in addition to C2.
-- **Built (2026-12-19), untested on a real device:** `onyxscan_proto::model::IX1500` holds every
+- **Built (2026-12-19), untested on a real device:** `lectoscan_proto::model::IX1500` holds every
   difference with its place in scansnack (`docs/protocol-ix1500.md` and `src/scansnap/adapters/ix1500/`
   at commit `cf3464f`): connect sequence (scan channel A with INQUIRY, VPD 0x90, `E7`, `C2`;
   `0x13`, `0x0100`, `0x0210`, `0x11`; then channel B with `C2` only; keep-alive flag `0x1000` with its
@@ -124,7 +124,7 @@ host-started scans did; Onyxscan solved this (C2 byte 14).
   the discovery reply, else the model seen last, else the `0x13` device name. The fake scanner has an
   iX1500 mode (`FakeModel::Ix1500`) that checks the exact length, refuses `F1` and a `D5` without
   `0x0610`, and sends the button notice.
-- **What a tester with an iX1500 should try**: search and pair (does "Onyxscan" appear on the panel,
+- **What a tester with an iX1500 should try**: search and pair (does "Lectoscan" appear on the panel,
   does the panel leave "Processing"?), a scan from the PC, a scan with the panel's Scan button (does
   the panel stop waiting?), both sides, whether the pages come upright, gray and 150/600 dpi, several
   profiles on the panel, and a second scan right after the first. The diagnostics file tells the
@@ -234,35 +234,35 @@ to implement.
 
 - ScanSnap Cloud lets iX1600, iX1500, iX1300, iX100 and iX500 upload directly to the vendor's cloud;
   2025/2026 firmware updates were required for a server security change [34] (**doc**). This is HTTPS to
-  PFU servers, not a LAN protocol: nothing for Onyxscan to talk to. A scanner set up only for the cloud
+  PFU servers, not a LAN protocol: nothing for Lectoscan to talk to. A scanner set up only for the cloud
   still answers the PC protocol (panelbeater #21 [4]).
 - "Ricoh-branded successors" are the iX2500 and iX2400 (PFU is a Ricoh company); iX110 is the newest
   iX100. Of these only the iX2500 and iX110 have Wi-Fi.
 
-## What Onyxscan's code would need
+## What Lectoscan's code would need
 
 A model capability table (`Model` → dialect, duplex yes/no, dpi list, page sizes, panel yes/no, sources)
 is the centre of it. Places to change:
 
 | Area | File | Change |
 | --- | --- | --- |
-| Magic | `onyxscan-proto/src/frame.rs` | `MAGIC` is a constant `ssNR`; make it a `Dialect` (`Ssnr`, `Vens`, later `V2ss`) for client frames and `FrameReader` |
-| Discovery | `onyxscan-proto/src/probe.rs`, `onyxscan-net/src/find.rs` | done 2026-12-14: all three probes, both `VENS` reply layouts parsed (model, ports, password flag, interface version); still open: registered host ID (124) for the `VENS` registration |
-| Registration | `onyxscan-proto/src/control.rs` | VENS 0x11 body (96 B: trigger port, encoded password, time, host ID, UTC offset); negative statuses −1..−9 [5] |
-| Identity | `onyxscan-net/src/identity.rs`, `pair.rs`, `onyxscan-proto/src/users.rs` | no user list on VENS models: adopt the host ID the scanner already has (discovery 124 or C2 0x20); keep our own identity only for `ssNR`; hide `pair` |
-| Button | `onyxscan-net/src/watch.rs` | UDP listener on the trigger port (48-byte notices, three copies, de-duplicate by sequence) for iX1300/iX500 and the iX1500 panel datagram; power-on notice on 53220 → register again |
-| Keep-alive | `onyxscan-net/src/session.rs` | probe with seq 1 every 15 s (iX1300 drops the reservation otherwise) |
-| Status | `onyxscan-proto/src/status.rs` | C2 length 0x20 or 0x30; bit meanings per model (iX1300: feed sensor byte 2, long press byte 4 bit 5) |
-| Scan blocks | `onyxscan-proto/src/mode.rs`, `scsi.rs` | per-model E9/D4 (widths 0x28d0 / 0x2880, heights, multifeed byte), page sizes, `F1` only on iX1600, return slot (iX1300), long-page mutual READ, retry on 3/80/13, sense texts (3/80/07 double feed, 3/80/20 iX100 abort) |
-| Images | `onyxscan-proto/src/image.rs` | patch SOF height always (iX1300 pads every page), rotate 180° where the model needs it, simplex models without back side |
-| Tests | `onyxscan-net/src/fake.rs` | fake scanner per dialect, driven by the byte tables of each write-up |
-| Tools | `onyxscan-proto/src/frame.rs`, `tools/onyxscan-cli/src/capture/`, `tools/capture/capture.ps1` | `onyxscan capture analyse` and `redact` already read `ssNR`, `VENS` and `V2ss` frames; `capture.ps1` defaults to the address in `captures/scanner.json`, which `onyxscan find` writes only for supported (`ssNR`) scanners, so owners of other models pass `-Scanner <ip>` |
+| Magic | `lectoscan-proto/src/frame.rs` | `MAGIC` is a constant `ssNR`; make it a `Dialect` (`Ssnr`, `Vens`, later `V2ss`) for client frames and `FrameReader` |
+| Discovery | `lectoscan-proto/src/probe.rs`, `lectoscan-net/src/find.rs` | done 2026-12-14: all three probes, both `VENS` reply layouts parsed (model, ports, password flag, interface version); still open: registered host ID (124) for the `VENS` registration |
+| Registration | `lectoscan-proto/src/control.rs` | VENS 0x11 body (96 B: trigger port, encoded password, time, host ID, UTC offset); negative statuses −1..−9 [5] |
+| Identity | `lectoscan-net/src/identity.rs`, `pair.rs`, `lectoscan-proto/src/users.rs` | no user list on VENS models: adopt the host ID the scanner already has (discovery 124 or C2 0x20); keep our own identity only for `ssNR`; hide `pair` |
+| Button | `lectoscan-net/src/watch.rs` | UDP listener on the trigger port (48-byte notices, three copies, de-duplicate by sequence) for iX1300/iX500 and the iX1500 panel datagram; power-on notice on 53220 → register again |
+| Keep-alive | `lectoscan-net/src/session.rs` | probe with seq 1 every 15 s (iX1300 drops the reservation otherwise) |
+| Status | `lectoscan-proto/src/status.rs` | C2 length 0x20 or 0x30; bit meanings per model (iX1300: feed sensor byte 2, long press byte 4 bit 5) |
+| Scan blocks | `lectoscan-proto/src/mode.rs`, `scsi.rs` | per-model E9/D4 (widths 0x28d0 / 0x2880, heights, multifeed byte), page sizes, `F1` only on iX1600, return slot (iX1300), long-page mutual READ, retry on 3/80/13, sense texts (3/80/07 double feed, 3/80/20 iX100 abort) |
+| Images | `lectoscan-proto/src/image.rs` | patch SOF height always (iX1300 pads every page), rotate 180° where the model needs it, simplex models without back side |
+| Tests | `lectoscan-net/src/fake.rs` | fake scanner per dialect, driven by the byte tables of each write-up |
+| Tools | `lectoscan-proto/src/frame.rs`, `tools/lectoscan-cli/src/capture/`, `tools/capture/capture.ps1` | `lectoscan capture analyse` and `redact` already read `ssNR`, `VENS` and `V2ss` frames; `capture.ps1` defaults to the address in `captures/scanner.json`, which `lectoscan find` writes only for supported (`ssNR`) scanners, so owners of other models pass `-Scanner <ip>` |
 
 ## What an owner would need to do
 
 Cheapest first:
 
-1. **Probe only** (no capture, no ScanSnap Home): `onyxscan find --all` sends the three discovery
+1. **Probe only** (no capture, no ScanSnap Home): `lectoscan find --all` sends the three discovery
    tags and prints every answer (model, ports, dialect) with a redacted hex dump, and where to report
    it. This alone tells us the iX2500's dialect.
 2. **Capture of ScanSnap Home** with `tools/capture/capture.ps1 -Scanner <scanner-ip> -Name <model>-<what>`
@@ -282,12 +282,12 @@ Cheapest first:
 4. **Live test** of a branch build against their scanner, after 2.
 
 Privacy: captures contain the scanned pages, serial number, MAC addresses and the host ID. Owners should
-scan a blank or test sheet, and either attach only the copy that `onyxscan capture redact` writes to a
+scan a blank or test sheet, and either attach only the copy that `lectoscan capture redact` writes to a
 public issue, or send the original privately (scansnack asks for private captures too [22]).
 
 ## Licenses of the sources
 
-| Project | License | Use for Onyxscan (MIT OR Apache-2.0) |
+| Project | License | Use for Lectoscan (MIT OR Apache-2.0) |
 | --- | --- | --- |
 | elte0/scansnack [1][2][3] | MIT | facts from the write-ups |
 | zer0pwned/ix1300-wifi [5] | MIT (LICENSE file; GitHub shows "other") | facts from PROTOCOL.md |

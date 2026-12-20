@@ -1,6 +1,6 @@
 # Contributors
 
-Everyone who helped Onyxscan, with code, packet captures of their scanner, tests on real
+Everyone who helped Lectoscan, with code, packet captures of their scanner, tests on real
 hardware, translations, documentation or good bug reports. Add yourself in your pull request,
 or ask us to add you.
 

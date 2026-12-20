@@ -1,7 +1,7 @@
-# Fuzz targets for everything Onyxscan reads from the network or from capture files.
+# Fuzz targets for everything Lectoscan reads from the network or from capture files.
 # Not part of the workspace: needs nightly and cargo-fuzz (see README.md).
 [package]
-name = "onyxscan-fuzz"
+name = "lectoscan-fuzz"
 version = "0.0.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
@@ -12,11 +12,11 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-onyxscan-proto = { path = "../crates/onyxscan-proto" }
-onyxscan-net = { path = "../crates/onyxscan-net" }
-onyxscan-doc = { path = "../crates/onyxscan-doc" }
-onyxscan-automation = { path = "../crates/onyxscan-automation" }
-onyxscan-escl = { path = "../crates/onyxscan-escl" }
+lectoscan-proto = { path = "../crates/lectoscan-proto" }
+lectoscan-net = { path = "../crates/lectoscan-net" }
+lectoscan-doc = { path = "../crates/lectoscan-doc" }
+lectoscan-automation = { path = "../crates/lectoscan-automation" }
+lectoscan-escl = { path = "../crates/lectoscan-escl" }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 
 # its own workspace: the main build never compiles the fuzz targets

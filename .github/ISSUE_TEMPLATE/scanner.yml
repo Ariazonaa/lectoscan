@@ -9,7 +9,7 @@ body:
 
         How to share a capture (details in CONTRIBUTING.md, "Recording and redacting a capture"):
         1. Record ScanSnap Home scanning one blank page: `tools/capture/capture.ps1` on Windows, or Wireshark.
-        2. Redact it: `onyxscan capture redact scan.pcapng scan-redacted.pcapng`.
+        2. Redact it: `lectoscan capture redact scan.pcapng scan-redacted.pcapng`.
         3. Check the copy in Wireshark: search for your serial number, computer name, user name and Wi-Fi name; nothing may be found.
         4. Attach only the redacted copy here, or send the original privately to gh-contact@ariazonaa.net.
   - type: input
@@ -35,7 +35,7 @@ body:
     attributes:
       label: I can help with
       options:
-        - label: a packet capture (redacted with `onyxscan capture redact`, or by e-mail)
+        - label: a packet capture (redacted with `lectoscan capture redact`, or by e-mail)
         - label: testing development versions on my scanner
   - type: checkboxes
     id: checked

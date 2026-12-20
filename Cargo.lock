@@ -2194,6 +2194,165 @@ dependencies = [
 ]
 
 [[package]]
+name = "lectoscan-app"
+version = "0.1.2"
+dependencies = [
+ "ab_glyph",
+ "dirs 6.0.0",
+ "image",
+ "keyring",
+ "lectoscan-doc",
+ "lectoscan-net",
+ "lectoscan-proto",
+ "qrcode",
+ "reqwest",
+ "roxmltree",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sys-locale",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "lectoscan-automation"
+version = "0.1.2"
+dependencies = [
+ "getrandom 0.4.4",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "lectoscan-app",
+ "lectoscan-net",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "uuid",
+]
+
+[[package]]
+name = "lectoscan-cli"
+version = "0.1.2"
+dependencies = [
+ "ab_glyph",
+ "clap",
+ "image",
+ "lectoscan-doc",
+ "lectoscan-net",
+ "lectoscan-proto",
+ "qrcode",
+ "serde_json",
+ "time",
+ "tokio",
+]
+
+[[package]]
+name = "lectoscan-desktop"
+version = "0.1.2"
+dependencies = [
+ "auto-launch",
+ "lectoscan-app",
+ "lectoscan-automation",
+ "lectoscan-net",
+ "lectoscan-proto",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-autostart",
+ "tauri-plugin-dialog",
+ "tauri-plugin-global-shortcut",
+ "tauri-plugin-single-instance",
+ "tauri-plugin-updater",
+ "tokio",
+ "windows",
+ "zbus",
+]
+
+[[package]]
+name = "lectoscan-doc"
+version = "0.1.2"
+dependencies = [
+ "ab_glyph",
+ "aes",
+ "cbc",
+ "fax",
+ "getrandom 0.3.4",
+ "image",
+ "miniz_oxide 0.9.1",
+ "png",
+ "qrcode",
+ "rqrr",
+ "sha2",
+ "thiserror 2.0.21",
+ "windows",
+]
+
+[[package]]
+name = "lectoscan-escl"
+version = "0.1.2"
+dependencies = [
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "if-addrs",
+ "lectoscan-app",
+ "lectoscan-net",
+ "mdns-sd",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "socket2",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "lectoscan-net"
+version = "0.1.2"
+dependencies = [
+ "if-addrs",
+ "lectoscan-net",
+ "lectoscan-proto",
+ "mac_address",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+]
+
+[[package]]
+name = "lectoscan-proto"
+version = "0.1.2"
+dependencies = [
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "lectoscan-service"
+version = "0.1.2"
+dependencies = [
+ "clap",
+ "lectoscan-app",
+ "lectoscan-automation",
+ "lectoscan-escl",
+ "lectoscan-net",
+ "lectoscan-proto",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "libappindicator"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2841,165 +3000,6 @@ name = "once_cell_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
-
-[[package]]
-name = "onyxscan-app"
-version = "0.1.2"
-dependencies = [
- "ab_glyph",
- "dirs 6.0.0",
- "image",
- "keyring",
- "onyxscan-doc",
- "onyxscan-net",
- "onyxscan-proto",
- "qrcode",
- "reqwest",
- "roxmltree",
- "rustls",
- "serde",
- "serde_json",
- "sys-locale",
- "thiserror 2.0.21",
- "time",
- "tokio",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "onyxscan-automation"
-version = "0.1.2"
-dependencies = [
- "getrandom 0.4.4",
- "http-body-util",
- "hyper",
- "hyper-util",
- "onyxscan-app",
- "onyxscan-net",
- "rustls",
- "rustls-platform-verifier",
- "serde",
- "serde_json",
- "time",
- "tokio",
- "tokio-rustls",
- "uuid",
-]
-
-[[package]]
-name = "onyxscan-cli"
-version = "0.1.2"
-dependencies = [
- "ab_glyph",
- "clap",
- "image",
- "onyxscan-doc",
- "onyxscan-net",
- "onyxscan-proto",
- "qrcode",
- "serde_json",
- "time",
- "tokio",
-]
-
-[[package]]
-name = "onyxscan-desktop"
-version = "0.1.2"
-dependencies = [
- "auto-launch",
- "onyxscan-app",
- "onyxscan-automation",
- "onyxscan-net",
- "onyxscan-proto",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-autostart",
- "tauri-plugin-dialog",
- "tauri-plugin-global-shortcut",
- "tauri-plugin-single-instance",
- "tauri-plugin-updater",
- "tokio",
- "windows",
- "zbus",
-]
-
-[[package]]
-name = "onyxscan-doc"
-version = "0.1.2"
-dependencies = [
- "ab_glyph",
- "aes",
- "cbc",
- "fax",
- "getrandom 0.3.4",
- "image",
- "miniz_oxide 0.9.1",
- "png",
- "qrcode",
- "rqrr",
- "sha2",
- "thiserror 2.0.21",
- "windows",
-]
-
-[[package]]
-name = "onyxscan-escl"
-version = "0.1.2"
-dependencies = [
- "http-body-util",
- "hyper",
- "hyper-util",
- "if-addrs",
- "mdns-sd",
- "onyxscan-app",
- "onyxscan-net",
- "roxmltree",
- "serde",
- "serde_json",
- "socket2",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "onyxscan-net"
-version = "0.1.2"
-dependencies = [
- "if-addrs",
- "mac_address",
- "onyxscan-net",
- "onyxscan-proto",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "time",
- "tokio",
-]
-
-[[package]]
-name = "onyxscan-proto"
-version = "0.1.2"
-dependencies = [
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "onyxscan-service"
-version = "0.1.2"
-dependencies = [
- "clap",
- "onyxscan-app",
- "onyxscan-automation",
- "onyxscan-escl",
- "onyxscan-net",
- "onyxscan-proto",
- "serde",
- "serde_json",
- "tokio",
-]
 
 [[package]]
 name = "openssl-probe"
@@ -4233,6 +4233,7 @@ dependencies = [
  "gtk",
  "heck",
  "http",
+ "image",
  "jni 0.21.1",
  "libc",
  "log",

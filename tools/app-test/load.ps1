@@ -1,12 +1,12 @@
 # Load test of a test build without the debug port (e.g. in Windows Sandbox, see README.md): drives
 # the main window through UI Automation. Each cycle scans the next sheet count from the test scanner
-# (ONYXSCAN_FAKE_REFILL) and saves the pages as PDF; every -Reopen cycles the main window is closed
+# (LECTOSCAN_FAKE_REFILL) and saves the pages as PDF; every -Reopen cycles the main window is closed
 # (as with its X button) and opened again by starting the program a second time (single instance);
 # every -Measure cycles the private memory of the app and its WebView2 processes goes into
 # memory.csv. Afterwards the window is closed and, after -IdleSeconds in the tray, measured once
 # more; then the pages in the PDFs (/Count) are checked against the pages scanned.
 #
-#   powershell -ExecutionPolicy Bypass -File load.ps1 -Exe <onyxscan-app.exe> -Pages <jpeg folder>
+#   powershell -ExecutionPolicy Bypass -File load.ps1 -Exe <lectoscan-app.exe> -Pages <jpeg folder>
 #       -Work <folder> [-Cycles 200] [-Reopen 5] [-Measure 20] [-Sheets 1,2,3,4,5]
 #       [-IdleSeconds 120] [-NoOcr] [-ThenOcrOff] [-Stop]
 #
@@ -64,7 +64,7 @@ function Log([string]$t) {
 
 # ---------- app folder and environment ----------
 
-$dir = Join-Path $appData 'Onyxscan'
+$dir = Join-Path $appData 'Lectoscan'
 New-Item -ItemType Directory -Force -Path $dir, $pdfDir | Out-Null
 # a made-up identity (locally administered MAC), so the app starts paired
 @'
@@ -90,10 +90,10 @@ New-Item -ItemType Directory -Force -Path $dir, $pdfDir | Out-Null
 }
 
 $env:APPDATA = $appData
-$env:ONYXSCAN_FAKE = '1'
-$env:ONYXSCAN_FAKE_PAIRED = '1'
-$env:ONYXSCAN_FAKE_IMAGES = $Pages
-$env:ONYXSCAN_FAKE_REFILL = ($Sheets -join ',')
+$env:LECTOSCAN_FAKE = '1'
+$env:LECTOSCAN_FAKE_PAIRED = '1'
+$env:LECTOSCAN_FAKE_IMAGES = $Pages
+$env:LECTOSCAN_FAKE_REFILL = ($Sheets -join ',')
 if (-not $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER) {
     # Windows Sandbox: WebView2 is there only as a folder, not registered
     $wv = Get-ChildItem 'C:\Program Files (x86)\Microsoft\EdgeWebView\Application' -Directory -ErrorAction SilentlyContinue |
@@ -105,7 +105,7 @@ if (-not $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER) {
 # ---------- Windows and UI Automation ----------
 
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing
-Add-Type -Namespace OnyxLoad -Name Win -MemberDefinition @'
+Add-Type -Namespace LectoLoad -Name Win -MemberDefinition @'
 public delegate bool EnumProc(System.IntPtr hwnd, System.IntPtr lparam);
 [System.Runtime.InteropServices.DllImport("user32.dll")]
 public static extern bool EnumWindows(EnumProc cb, System.IntPtr lparam);
@@ -126,21 +126,21 @@ public struct RECT { public int L, T, R, B; }
 $A = [System.Windows.Automation.AutomationElement]
 $Scope = [System.Windows.Automation.TreeScope]
 
-# the app's visible top-level windows titled "Onyxscan" (the main window)
+# the app's visible top-level windows titled "Lectoscan" (the main window)
 function Get-MainHandles([int]$id) {
     $found = New-Object System.Collections.Generic.List[System.IntPtr]
-    $cb = [OnyxLoad.Win+EnumProc] {
+    $cb = [LectoLoad.Win+EnumProc] {
         param($h, $l)
         $owner = [uint32]0
-        [void][OnyxLoad.Win]::GetWindowThreadProcessId($h, [ref]$owner)
-        if ($owner -eq $id -and [OnyxLoad.Win]::IsWindowVisible($h)) {
+        [void][LectoLoad.Win]::GetWindowThreadProcessId($h, [ref]$owner)
+        if ($owner -eq $id -and [LectoLoad.Win]::IsWindowVisible($h)) {
             $sb = New-Object System.Text.StringBuilder 256
-            [void][OnyxLoad.Win]::GetWindowText($h, $sb, 256)
-            if ($sb.ToString() -eq 'Onyxscan') { $found.Add($h) }
+            [void][LectoLoad.Win]::GetWindowText($h, $sb, 256)
+            if ($sb.ToString() -eq 'Lectoscan') { $found.Add($h) }
         }
         $true
     }.GetNewClosure()
-    [void][OnyxLoad.Win]::EnumWindows($cb, [System.IntPtr]::Zero)
+    [void][LectoLoad.Win]::EnumWindows($cb, [System.IntPtr]::Zero)
     , $found
 }
 
@@ -171,13 +171,13 @@ function Count-Thumbs($root) {
 
 function Shot([int]$id, [string]$file) {
     foreach ($h in (Get-MainHandles $id)) {
-        $r = New-Object OnyxLoad.Win+RECT
-        [void][OnyxLoad.Win]::GetWindowRect($h, [ref]$r)
+        $r = New-Object LectoLoad.Win+RECT
+        [void][LectoLoad.Win]::GetWindowRect($h, [ref]$r)
         $wd = $r.R - $r.L; $ht = $r.B - $r.T
         if ($wd -le 0 -or $ht -le 0) { continue }
         $bmp = New-Object System.Drawing.Bitmap $wd, $ht
         $g = [System.Drawing.Graphics]::FromImage($bmp); $dc = $g.GetHdc()
-        [void][OnyxLoad.Win]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc)
+        [void][LectoLoad.Win]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc)
         $bmp.Save((Join-Path $Work $file)); $g.Dispose(); $bmp.Dispose()
         Log "screenshot $file"
         return
@@ -242,7 +242,7 @@ function Write-Memory([string]$at) {
 function Close-Main {
     foreach ($h in (Get-MainHandles $script:appId)) {
         # WM_CLOSE, as the X button sends it
-        [void][OnyxLoad.Win]::PostMessage($h, 0x10, [System.IntPtr]::Zero, [System.IntPtr]::Zero)
+        [void][LectoLoad.Win]::PostMessage($h, 0x10, [System.IntPtr]::Zero, [System.IntPtr]::Zero)
     }
     [void](Wait-For 'main window closed' 20 { (Get-MainHandles $script:appId).Count -eq 0 })
 }
@@ -256,7 +256,7 @@ function Open-Main {
 
 # ---------- run ----------
 
-if (Get-Process onyxscan-app -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Resolve-Path $Exe).Path }) {
+if (Get-Process lectoscan-app -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Resolve-Path $Exe).Path }) {
     throw "$Exe is already running"
 }
 'cycle,sheets,expected,shown,pdf' | Set-Content $cycCsv -Encoding utf8

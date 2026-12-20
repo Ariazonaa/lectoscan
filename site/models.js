@@ -1,5 +1,5 @@
 // Renders site/models.json (the one list of models, checked against README.md by
-// crates/onyxscan-app/tests/site_models.rs) into the table on the models page.
+// crates/lectoscan-app/tests/site_models.rs) into the table on the models page.
 (function () {
   "use strict";
 

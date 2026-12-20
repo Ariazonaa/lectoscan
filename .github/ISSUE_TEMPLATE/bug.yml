@@ -18,8 +18,8 @@ body:
     attributes:
       label: Diagnostics / Diagnose
       description: |
-        In Onyxscan open Settings > Report a problem > Save diagnostics (Einstellungen > Fehler melden > Diagnose speichern) right after the problem, then drag the file into this field. It holds the version, system, scanner model, settings and the log, with addresses, IDs, names and folders already replaced.
-      placeholder: Drag onyxscan-diagnostics-....txt / onyxscan-diagnose-....txt here
+        In Lectoscan open Settings > Report a problem > Save diagnostics (Einstellungen > Fehler melden > Diagnose speichern) right after the problem, then drag the file into this field. It holds the version, system, scanner model, settings and the log, with addresses, IDs, names and folders already replaced.
+      placeholder: Drag lectoscan-diagnostics-....txt / lectoscan-diagnose-....txt here
   - type: input
     id: scanner
     attributes:
@@ -30,7 +30,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: Onyxscan version and operating system
+      label: Lectoscan version and operating system
       placeholder: e.g. 0.1.0, Windows 11 / Ubuntu 26.04
     validations:
       required: true

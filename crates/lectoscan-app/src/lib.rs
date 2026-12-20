@@ -1,0 +1,24 @@
+//! What the Lectoscan app does, without any window: settings, scanner connection, scanning,
+//! page handling and saving PDFs. The Tauri app only calls into this crate.
+
+pub mod after_save;
+pub mod backup;
+pub mod core;
+pub mod diag;
+pub mod extract;
+pub mod feeder;
+pub mod files;
+pub mod history;
+pub mod hotkey;
+pub mod i18n;
+pub mod legacy;
+pub mod messages;
+pub mod panel;
+pub mod paperless;
+pub mod profiles;
+pub mod scansnap_home;
+pub mod scansnap_profiles;
+pub mod secrets;
+pub mod settings;
+pub mod split;
+pub mod update_backup;

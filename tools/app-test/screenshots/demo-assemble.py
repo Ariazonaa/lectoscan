@@ -6,7 +6,7 @@ an animated WebP for the README and an MP4 (H.264) for the website, both looping
 
 <frames folder>: f00001.png ..., frames.csv (number, milliseconds) and marks.csv (event,
 milliseconds, details) from demo-frames.ps1. <fonts folder>: the Go fonts of the test page
-generator (tools/onyxscan-cli/examples/test-pages/fonts). Needs Pillow and ffmpeg (with
+generator (tools/lectoscan-cli/examples/test-pages/fonts). Needs Pillow and ffmpeg (with
 libx264); run it in a throwaway container, see ../README.md.
 
 The recording runs in real time; here the waits are shortened, the view zooms in on the small

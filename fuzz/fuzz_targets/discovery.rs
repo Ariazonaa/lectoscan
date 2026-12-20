@@ -5,8 +5,8 @@
 use std::net::Ipv4Addr;
 
 use libfuzzer_sys::fuzz_target;
-use onyxscan_net::merge;
-use onyxscan_proto::probe::{parse_discovery_reply, parse_probe_reply};
+use lectoscan_net::merge;
+use lectoscan_proto::probe::{parse_discovery_reply, parse_probe_reply};
 
 fn printable(s: &str) -> bool {
     s.bytes().all(|b| b.is_ascii_graphic() || b == b' ')

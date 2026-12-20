@@ -1,5 +1,5 @@
-param([string]$Steps = 'C:\onyx\steps.txt', [string]$OutDir = 'C:\onyx\results')
-# Drives Onyxscan through UI Automation: click <name>, wait <name> <seconds>, shot <file>, type <name>|<text>
+param([string]$Steps = 'C:\lecto\steps.txt', [string]$OutDir = 'C:\lecto\results')
+# Drives Lectoscan through UI Automation: click <name>, wait <name> <seconds>, shot <file>, type <name>|<text>
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
 Add-Type @"
 using System; using System.Runtime.InteropServices;
@@ -14,7 +14,7 @@ $log = Join-Path $OutDir 'ui-log.txt'
 function Log($t) { Add-Content -Path $log -Value $t -Encoding utf8 }
 
 function Get-Wins {
-  $ids = (Get-Process onyxscan-app -ErrorAction SilentlyContinue).Id
+  $ids = (Get-Process lectoscan-app -ErrorAction SilentlyContinue).Id
   $out = @()
   foreach ($id in $ids) {
     $c = New-Object Windows.Automation.PropertyCondition($A::ProcessIdProperty, $id)

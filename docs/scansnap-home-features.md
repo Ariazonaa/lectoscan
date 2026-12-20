@@ -1,7 +1,7 @@
 # ScanSnap Home: feature inventory
 
-Research notes (2026-12-13) for planning Onyxscan. Goal: everything ScanSnap Home (Windows, current
-version on this PC) can do with an iX1600, so we can choose what Onyxscan should get.
+Research notes (2026-12-13) for planning Lectoscan. Goal: everything ScanSnap Home (Windows, current
+version on this PC) can do with an iX1600, so we can choose what Lectoscan should get.
 
 Everything local was read only: UI string tables of the installed program, element names of
 `PfuSsHome.xml`, key names (not values) of the option files. Nothing was run, changed or sent.
@@ -43,12 +43,12 @@ Official web documentation (PFU/Ricoh):
 | W-Users | https://scansnap-faq.pfu.ricoh.com/hc/en-us/articles/13240492967449-How-can-I-use-Display-of-profiles-on-the-touch-panel-of-the-ScanSnap-iX1600-iX1500 |
 | W-Spec | https://www.pfu-us.ricoh.com/scansnap/scansnap-ix1600 |
 
-"Onyxscan today" refers to Onyxscan as of 2026-12-13: **yes** = present, **partly** =
+"Lectoscan today" refers to Lectoscan as of 2026-12-13: **yes** = present, **partly** =
 present in a smaller form, **no** = missing, **n/a** = does not apply (other model, PFU service).
 
 ## 1. Scanning and feeding (settings sent to the scanner or chosen per scan)
 
-| Feature | What it does | Source | Onyxscan today |
+| Feature | What it does | Source | Lectoscan today |
 | --- | --- | --- | --- |
 | Image quality | Automatic, Normal 150, Better 200, Best 300, Excellent 600 dpi (B&W doubles: 300/400/600/1200) | L-Main `DisplayName_ImageQuality_*` | partly (150/300/600, no automatic, no 200) |
 | Colour mode | Automatic, Color, Gray, B & W; "Auto: depends on the document type" | L-Sub `TextColorType*`, `TextMixedMode` | yes (always scanned in colour; grey, B&W and the automatic choice per page made on the PC; B&W only in PDFs, JPEG files get grey) |
@@ -74,7 +74,7 @@ present in a smaller form, **no** = missing, **n/a** = does not apply (other mod
 
 ## 2. Image processing (on the PC)
 
-| Feature | What it does | Source | Onyxscan today |
+| Feature | What it does | Source | Lectoscan today |
 | --- | --- | --- | --- |
 | Deskew (paper) | Corrects a skewed document | L-Sub `CorrectPaperSkew`, L-XML `PaperDeskew` | yes |
 | Deskew by text | Straighten by the text lines | L-Sub `TextScanModeOptionAutomaticallyCorrect`, L-XML `Config/Deskew` | yes (with "Straighten", documents only, up to ±5°) |
@@ -91,7 +91,7 @@ present in a smaller form, **no** = missing, **n/a** = does not apply (other mod
 
 ## 3. Document types and recognition
 
-| Feature | What it does | Source | Onyxscan today |
+| Feature | What it does | Source | Lectoscan today |
 | --- | --- | --- | --- |
 | Document type detection | Automatic: Documents / Business cards / Receipts(/Invoices) / Photos, or fixed type, or "Do not detect" | L-Sub `ListView*`, `ComboUnclassified`, L-XML `DocType` | no |
 | Settings per document type | Own colour, quality, format, destination per detected type | L-Sub `TextSettingForEachDocumentType`, `CheckSaveSettingDocumentType` | no |
@@ -107,7 +107,7 @@ present in a smaller form, **no** = missing, **n/a** = does not apply (other mod
 
 ## 4. File names and titles
 
-| Feature | What it does | Source | Onyxscan today |
+| Feature | What it does | Source | Lectoscan today |
 | --- | --- | --- | --- |
 | Automatic name | `(Date)_(Title)` from the page; scanned date when no date is found | L-Sub `TextTitleTemplate`, `TextTitleFormatAutoGenerate*` | no |
 | Name from card/receipt fields | Pick and order fields (e.g. company + name, receipt date + vendor) with a delimiter `% _ - & { }` | L-Sub `TextTitleOption*`, L-XML `TypFNUseItem` | no |
@@ -117,7 +117,7 @@ present in a smaller form, **no** = missing, **n/a** = does not apply (other mod
 
 ## 5. Output formats
 
-| Feature | What it does | Source | Onyxscan today |
+| Feature | What it does | Source | Lectoscan today |
 | --- | --- | --- | --- |
 | PDF single / multiple | One PDF for all sheets, or a PDF per n sheets / per page / per sheet (max. 1000 pages) | L-Sub `TextFileFormatPdf*`, `TextExplationMaxPageNum` | partly (one PDF; no split) |
 | JPEG | One JPEG per page | L-Sub `TextFileFormatJpeg` | partly (CLI saves JPEGs, app saves PDF) |
@@ -130,7 +130,7 @@ present in a smaller form, **no** = missing, **n/a** = does not apply (other mod
 
 ## 6. Destinations and linked applications
 
-| Feature | What it does | Source | Onyxscan today |
+| Feature | What it does | Source | Lectoscan today |
 | --- | --- | --- | --- |
 | Save to PC folder | "PC (Scan to file)" or "PC (Manage in ScanSnap Home)" | L-Sub `SaveToFile`, `SaveToHome` | yes (folder, recent five folders) |
 | Folder per document type | Different folders for documents/cards/receipts/photos | L-Sub `CheckSaveSettingDocumentType` | no |
@@ -152,7 +152,7 @@ present in a smaller form, **no** = missing, **n/a** = does not apply (other mod
 
 ## 7. Library (document management)
 
-| Feature | What it does | Source | Onyxscan today |
+| Feature | What it does | Source | Lectoscan today |
 | --- | --- | --- | --- |
 | Library database | Every scan is a "content data record" in a SQLite library with thumbnails | L-XML/`Managed\ScanSnapHome.db` | no |
 | Views | Thumbnails, summary list, detailed list per document type | L-Main `MenuThumbnailList`, `MenuSummaryList`, `MenuDetailList` | no |
@@ -172,7 +172,7 @@ present in a smaller form, **no** = missing, **n/a** = does not apply (other mod
 
 ## 8. Viewer (page editing)
 
-| Feature | What it does | Source | Onyxscan today |
+| Feature | What it does | Source | Lectoscan today |
 | --- | --- | --- | --- |
 | Rotate pages | 90° left/right, 180° | L-View `ID_MENUITEM_*90` | yes |
 | Delete pages | Delete selected pages | L-View `ID_MENUITEM_DELETE` | yes |
@@ -191,29 +191,29 @@ present in a smaller form, **no** = missing, **n/a** = does not apply (other mod
 
 ## 9. Profiles
 
-| Feature | What it does | Source | Onyxscan today |
+| Feature | What it does | Source | Lectoscan today |
 | --- | --- | --- | --- |
 | Profiles | Named sets of all settings, shown in the scan window and on the panel; up to 30 per scanner | L-Sub `ContextMenu*Profile`; W-Users | partly (one setting set + four quick choices; one panel profile) |
 | Templates | Start a new profile from templates (personal, business, cloud, receipts, …) | L-Sub `TemplateTitle*` | no |
 | Icons and colours | Icon and colour per profile, shown on the panel | L-Sub `SelectProfileIconWindowTitle`, L-XML `ProfileIcon` | no |
 | Copy/delete/reorder | Manage profiles; panel order per scanner | L-Sub `ContextMenuCopyProfile`, L-XML `Devices/Device/Profiles` | no |
-| Import/export | Export profiles to a file (`.sswp`) and import; convert profiles from another scanner | L-Sub `TextImportExport*`, `PopupMenuImportFrom*` | partly (Onyxscan backup holds its settings; ScanSnap Home import planned, see `scansnap-home-profiles.md`) |
+| Import/export | Export profiles to a file (`.sswp`) and import; convert profiles from another scanner | L-Sub `TextImportExport*`, `PopupMenuImportFrom*` | partly (Lectoscan backup holds its settings; ScanSnap Home import planned, see `scansnap-home-profiles.md`) |
 | Sync between scanners | Synchronise profiles between several scanners | L-Sub `EnvironmentSettingSynchronizeCheckBox` | n/a |
 
 ## 10. Touch panel, users, several PCs
 
-| Feature | What it does | Source | Onyxscan today |
+| Feature | What it does | Source | Lectoscan today |
 | --- | --- | --- | --- |
-| Several PCs per scanner | Each PC is a user on the panel; select the user to get its profiles | L-Sub `TextReadingAnotherPC`; W-Feat | yes (Onyxscan is its own user) |
-| User name and colour | Name and colour on the panel and the [Scan] button; warning on duplicates | L-Sub `EnvironmentSettingUser*`, `NotifyDuplicateUserName`, L-Cfg `UserSetting` | partly (fixed name "Onyxscan") |
+| Several PCs per scanner | Each PC is a user on the panel; select the user to get its profiles | L-Sub `TextReadingAnotherPC`; W-Feat | yes (Lectoscan is its own user) |
+| User name and colour | Name and colour on the panel and the [Scan] button; warning on duplicates | L-Sub `EnvironmentSettingUser*`, `NotifyDuplicateUserName`, L-Cfg `UserSetting` | partly (fixed name "Lectoscan") |
 | Device name | Computer name shown on the panel | L-Sub `TextEnvironmentDeviceSettingDescriptionNew` | no |
-| Display of profiles | Normal mode (all users' profiles) or privacy mode/"Connected user" (only while connected) | L-Sub `SettingAllUserProfileDisplayMode*`, `SettingPrivacyProfileDisplayMode*`; W-Users | no (read only: Onyxscan reads the user list) |
+| Display of profiles | Normal mode (all users' profiles) or privacy mode/"Connected user" (only while connected) | L-Sub `SettingAllUserProfileDisplayMode*`, `SettingPrivacyProfileDisplayMode*`; W-Users | no (read only: Lectoscan reads the user list) |
 | Auto-open scan window | Show the scan window when the scanner is turned on; toast "ready to scan with profile …" | L-Sub `TextCheckAutoOpenScanWindow`, L-Main `ToastMessageScannerPowerOn` | partly (tray app waits for the button) |
 | Panel settings (on the device) | Wi-Fi, power, sounds, brightness, language, maintenance menu | W-Notice, W-Power | n/a (done on the panel) |
 
 ## 11. Scanner management
 
-| Feature | What it does | Source | Onyxscan today |
+| Feature | What it does | Source | Lectoscan today |
 | --- | --- | --- | --- |
 | Find and add scanners | Search on the network, add/remove, several scanners | L-Sub `EnvironmentSettingScannerInfoScannerAdd` | yes (discovery, remembered address) |
 | Connect via IP address | Manual IP | L-Sub `SpecifyIPAddressView*` | yes (`--ip`, settings) |
@@ -231,7 +231,7 @@ present in a smaller form, **no** = missing, **n/a** = does not apply (other mod
 
 ## 12. Notifications and behaviour
 
-| Feature | What it does | Source | Onyxscan today |
+| Feature | What it does | Source | Lectoscan today |
 | --- | --- | --- | --- |
 | Saved notice | Toast "Business cards are saved to …", "sent to …" | L-Sub `EnvironmentSettingGeneralConservationCompleteCheck`, L-Main `ToastNotification*` | partly (small window shows the result) |
 | Progress window | Progress while scanning/recognising/saving | L-Sub `EnvironmentSettingGeneralShowScanProgress`, L-Main `StatusBar*` | yes |
@@ -240,13 +240,13 @@ present in a smaller form, **no** = missing, **n/a** = does not apply (other mod
 | Autostart | Start with Windows | L-Cfg `AutoStartScannerUI` | yes |
 | Online update | ScanSnap Online Update for the software | L-Main `MenuOnlineUpdate` | no |
 | Logs and support | Collect logs, system info, cleaner, checker | L-Main `MenuLogCollect`, L-Dir `SupportTools` | no |
-| Usage data | Improvement programme (anonymous usage) | L-Sub `EnvironmentSetingAccountScanSnapCloudScanSnapImprovement*` | n/a (Onyxscan sends nothing) |
+| Usage data | Improvement programme (anonymous usage) | L-Sub `EnvironmentSetingAccountScanSnapCloudScanSnapImprovement*` | n/a (Lectoscan sends nothing) |
 | Proxy | Proxy server with authentication | L-Sub `ProxyServerSetting*` | n/a |
 | PDF temp backup | Keep PDF copies when overwriting (size limit) | L-Sub `EnvironmentSettingBackup*` | no |
 
 ## 13. Accounts, licence, cloud
 
-| Feature | What it does | Source | Onyxscan today |
+| Feature | What it does | Source | Lectoscan today |
 | --- | --- | --- | --- |
 | ScanSnap account | Sign-in (e-mail, Apple, Google, Microsoft, 2FA) | L-Sub `TextSocialLogin*`, `TextMfa*` | n/a |
 | Licence activation | Activation within 14 days, tied to a scanner | L-Sub `EnvironmentSettingAccount*` | n/a (not needed) |
@@ -273,7 +273,7 @@ present in a smaller form, **no** = missing, **n/a** = does not apply (other mod
 
 ## Protocol questions these features raise
 
-Onyxscan only knows the scan path and the user/profile list. These need captures of ScanSnap Home
+Lectoscan only knows the scan path and the user/profile list. These need captures of ScanSnap Home
 (only the user can make them, see `tools/capture/`):
 
 - **Scanner details, consumables, power settings, firmware version:** ScanSnap Home reads and writes

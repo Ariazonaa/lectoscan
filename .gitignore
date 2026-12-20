@@ -4,7 +4,7 @@
 *.pcapng
 *.etl
 __pycache__/
-/apps/onyxscan/node_modules/
-/apps/onyxscan/src-tauri/gen/
+/apps/lectoscan/node_modules/
+/apps/lectoscan/src-tauri/gen/
 /dist/
 /_site/

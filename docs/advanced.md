@@ -1,50 +1,67 @@
-# Onyxscan: advanced use
+# Lectoscan: advanced use
 
 For scripts, servers and going back. The everyday use is in the [README](../README.md) and the
-[guide](https://ariazonaa.github.io/onyxscan/guide.html).
+[guide](https://ariazonaa.github.io/lectoscan/guide.html).
+
+## Formerly Onyxscan
+
+Up to 0.1.1 the app was called Onyxscan. On its first start Lectoscan takes over what Onyxscan
+left behind and changes none of it:
+
+- The app folder (`%APPDATA%\Onyxscan`, `~/.config/onyxscan`) is copied to Lectoscan's when
+  Lectoscan has none yet; an existing Lectoscan folder is never overwritten. The service does the
+  same for `/var/lib/onyxscan` next to `/var/lib/lectoscan`; if its user cannot read the old folder,
+  copy it as root: `cp -a /var/lib/onyxscan/. /var/lib/lectoscan/ && chown -R lectoscan:lectoscan /var/lib/lectoscan`.
+- PDF passwords, Paperless-ngx tokens, the API token and the MQTT password are copied in the
+  credential store; Onyxscan's autostart entry is removed (Lectoscan adds its own if autostart is on).
+- `ONYXSCAN_*` environment variables are read when the `LECTOSCAN_*` one is not set, and separator
+  sheets with `ONYXSCAN-SPLIT` still split.
+- The scanner shows Lectoscan as "Onyxscan" until *Show as Lectoscan on the scanner* in the
+  Scanner card; Home Assistant gets a new device "Lectoscan" (the old one can be deleted there).
+- Going back to Onyxscan 0.1.1 means installing it again; it uses its own, old folder.
 
 ## Going back to an older version
 
-Updates never touch your settings, and before each update Onyxscan copies its files
+Updates never touch your settings, and before each update Lectoscan copies its files
 (`settings.json`, `identity.json`, `scanner.json`) to `backups/vor-update-<time>-<version>/` in its
-folder (`%APPDATA%\Onyxscan` on Windows, `~/.config/onyxscan` on Linux). To go back:
+folder (`%APPDATA%\Lectoscan` on Windows, `~/.config/lectoscan` on Linux). To go back:
 
 1. Download the older installer or package from the
-   [Releases](https://github.com/Ariazonaa/onyxscan/releases) page and install it over the current
+   [Releases](https://github.com/Ariazonaa/lectoscan/releases) page and install it over the current
    one (on Windows, start it normally; it asks what to do with the newer version).
-2. If the older version should also have the older settings, quit Onyxscan and copy the files from
-   the newest `backups/vor-update-…` folder back into the Onyxscan folder.
+2. If the older version should also have the older settings, quit Lectoscan and copy the files from
+   the newest `backups/vor-update-…` folder back into the Lectoscan folder.
 
 Settings are read value by value: an older version keeps everything it understands, and what a
 newer version stored survives when the older one saves.
 
 ## Command line
 
-For scripts and for working on the protocol there is also the `onyxscan` command (built from
-`tools/onyxscan-cli`):
+For scripts and for working on the protocol there is also the `lectoscan` command (built from
+`tools/lectoscan-cli`):
 
 ```
-onyxscan pair                 # add Onyxscan as a user on the scanner (see "First use")
-onyxscan scan                 # once, started from the PC (color, 300 dpi, both sides)
-onyxscan listen               # wait for the Scan button on the panel, scan, repeat (Ctrl+C ends)
-onyxscan status               # paper loaded? button pressed?
-onyxscan info                 # model, firmware and page counters (never the serial number)
-onyxscan find                 # search the network for scanners
-onyxscan find --all           # every reply of any ScanSnap model, redacted, to report a new model
-onyxscan users                # users and profiles on the scanner (read only)
-onyxscan capture analyse <file.pcapng>          # summary of a packet capture (needs no scanner)
-onyxscan capture redact <in.pcapng> <out.pcapng> # copy without private data, to post in an issue
+lectoscan pair                 # add Lectoscan as a user on the scanner (see "First use")
+lectoscan scan                 # once, started from the PC (color, 300 dpi, both sides)
+lectoscan listen               # wait for the Scan button on the panel, scan, repeat (Ctrl+C ends)
+lectoscan status               # paper loaded? button pressed?
+lectoscan info                 # model, firmware and page counters (never the serial number)
+lectoscan find                 # search the network for scanners
+lectoscan find --all           # every reply of any ScanSnap model, redacted, to report a new model
+lectoscan users                # users and profiles on the scanner (read only)
+lectoscan capture analyse <file.pcapng>          # summary of a packet capture (needs no scanner)
+lectoscan capture redact <in.pcapng> <out.pcapng> # copy without private data, to post in an issue
 ```
 
 Options for `scan` and `listen`: `--dpi 150|200|300|600`, `--front-only`, `--gray` (the scanner
 sends color, the PC converts). Common options go **before** the command, e.g.
-`onyxscan --ip 192.0.2.41 scan`: `--out <dir>`, `--identity <file>`, `--ip <address>`. Exit codes:
-0 ok, 2 no paper, 3 scanner not found, not reachable, busy or Onyxscan not selected, 4 other errors,
+`lectoscan --ip 192.0.2.41 scan`: `--out <dir>`, `--identity <file>`, `--ip <address>`. Exit codes:
+0 ok, 2 no paper, 3 scanner not found, not reachable, busy or Lectoscan not selected, 4 other errors,
 130 cancelled with Ctrl+C.
 
 ## Headless (Raspberry Pi, NAS, Docker)
 
-`onyxscan-service` (built from `tools/onyxscan-service`) runs Onyxscan without a window on Linux
+`lectoscan-service` (built from `tools/lectoscan-service`) runs Lectoscan without a window on Linux
 (x86_64 and ARM64), so the Scan button works with no PC switched on: each scan is prepared like in
 the app and saved right away with the profile chosen on the panel, into the profile's folder (a
 mounted network share works) or to Paperless-ngx. It reconnects on its own, logs to standard output
@@ -53,10 +70,10 @@ finish first. A scan that cannot be saved where its profile says goes into `unsa
 configuration folder.
 
 ```
-onyxscan-service --config /var/lib/onyxscan import backup.json --folder /srv/scans
-onyxscan-service --config /var/lib/onyxscan pair     # then choose "Onyxscan" on the panel, pair again
-onyxscan-service --config /var/lib/onyxscan check    # settings, profiles, secrets; no scanner needed
-onyxscan-service --config /var/lib/onyxscan run      # the service itself
+lectoscan-service --config /var/lib/lectoscan import backup.json --folder /srv/scans
+lectoscan-service --config /var/lib/lectoscan pair     # then choose "Lectoscan" on the panel, pair again
+lectoscan-service --config /var/lib/lectoscan check    # settings, profiles, secrets; no scanner needed
+lectoscan-service --config /var/lib/lectoscan run      # the service itself
 ```
 
 - **Settings**: `import` takes them from a backup of the desktop app (*Back up* in its settings);
@@ -65,15 +82,15 @@ onyxscan-service --config /var/lib/onyxscan run      # the service itself
   by hand: `{"folder": "/srv/scans", "language": "de"}` is enough for the four standard profiles.
 - **Secrets** (Paperless-ngx token, PDF password) never go into `settings.json`: put them into
   `secrets.json` next to it, readable by its owner only (`chmod 600`, the service refuses it
-  otherwise), or into the environment as `ONYXSCAN_PAPERLESS_TOKEN` and `ONYXSCAN_PDF_PASSWORD`.
+  otherwise), or into the environment as `LECTOSCAN_PAPERLESS_TOKEN` and `LECTOSCAN_PDF_PASSWORD`.
   A profile's own entry (by name) wins over the environment, which wins over the file's value for
   all profiles:
 
   ```json
   { "paperless_token": "...", "profiles": { "Invoices": { "paperless_token": "..." } } }
   ```
-- **systemd**: [`packaging/linux/onyxscan.service`](../packaging/linux/onyxscan.service) runs it as
-  its own user with `/var/lib/onyxscan` as the configuration folder (install steps at its top).
+- **systemd**: [`packaging/linux/lectoscan.service`](../packaging/linux/lectoscan.service) runs it as
+  its own user with `/var/lib/lectoscan` as the configuration folder (install steps at its top).
 - **Docker**: [`packaging/docker/Dockerfile`](../packaging/docker/Dockerfile) builds a small image with
   Tesseract (German, English), running as a non-root user (uid 10001), volumes `/config` and
   `/scans`. It needs the host's network (`--network host`): the scanner is found by a UDP
@@ -81,16 +98,16 @@ onyxscan-service --config /var/lib/onyxscan run      # the service itself
 
 Without `--ip` the service searches the network and remembers the address it found. Exit code 2
 means the configuration is wrong (the message says what); systemd does not restart it then. More
-in the [guide](https://ariazonaa.github.io/onyxscan/guide.html#headless).
+in the [guide](https://ariazonaa.github.io/lectoscan/guide.html#headless).
 
 ### Scan from phone, Mac and Linux (AirScan/eSCL)
 
 The service also offers the scanner on the local network as an **AirScan (eSCL) scanner**, so
-devices without ScanSnap software scan through Onyxscan: macOS Image Capture and Preview
+devices without ScanSnap software scan through Lectoscan: macOS Image Capture and Preview
 (*Import from scanner*), Linux with SANE's `airscan` backend (`sane-airscan`: `scanimage -L`,
 Simple Scan, Skanlite, NAPS2), phones and tablets with an eSCL scan app (on Android Mopria Scan),
 and Windows 11 (*Add device* in *Printers & scanners*, best effort). They find it by multicast DNS
-(`_uscan._tcp`) under the name "ScanSnap iX1600 (Onyxscan)".
+(`_uscan._tcp`) under the name "ScanSnap iX1600 (Lectoscan)".
 
 - The feeder single or double sided, 150 / 200 / 300 / 600 dpi, colour, grey or black and white,
   JPEG (one per page) or PDF (one for the stack, searchable where Tesseract is installed). Pages are
@@ -104,7 +121,7 @@ and Windows 11 (*Add device* in *Printers & scanners*, best effort). They find i
 - **No password**: eSCL has none. Anyone on the local network can scan (with paper in the feeder)
   and fetch that scan. Nothing else is reachable: no saved files, no settings. Connections from
   outside the local network are refused, as are requests from web pages.
-- Options (also as environment variables): `--escl off` (`ONYXSCAN_ESCL=off`) switches it off;
+- Options (also as environment variables): `--escl off` (`LECTOSCAN_ESCL=off`) switches it off;
   `--escl-port` (default 8080, or a free port when 8080 is taken), `--escl-bind <address>` (only
   that address, e.g. the LAN side of a machine with several networks), `--escl-name <name>`,
   `--escl-any-source` (let in clients outside the local network, e.g. over a VPN). The UUID
@@ -120,8 +137,8 @@ Home Assistant what the scanner does, scan with a profile when asked, and say wh
 Only names, page counts, times and profiles go out, never a document's text or a file's content.
 
 - **Local API** on `127.0.0.1:8765` with a bearer token (the app shows it once; the service writes
-  it as `api_token` into `secrets.json` at its first start with `ONYXSCAN_API=on`, or takes
-  `ONYXSCAN_API_TOKEN`). Requests from web pages (with an `Origin` header) are refused.
+  it as `api_token` into `secrets.json` at its first start with `LECTOSCAN_API=on`, or takes
+  `LECTOSCAN_API_TOKEN`). Requests from web pages (with an `Origin` header) are refused.
 
   ```
   curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8765/api/v1/status
@@ -132,15 +149,15 @@ Only names, page counts, times and profiles go out, never a document's text or a
   `GET /api/v1/status`, `/profiles`, `/recent`; `POST /api/v1/scan` scans and saves with the profile
   (as the Scan button does) and answers with the files once they are saved; `/events` streams
   `scan_started`, `page`, `saved`, `scan_failed` and `scan_finished` as server-sent events. On the
-  service's machine `onyxscan-service scan --profile Documents` and `onyxscan-service status` do
+  service's machine `lectoscan-service scan --profile Documents` and `lectoscan-service status` do
   the same from a shell script or a cron job. The desktop app has the API only (no command line).
-- **MQTT with Home Assistant discovery** (`ONYXSCAN_MQTT=mqtt://broker:1883` or `mqtts://` for TLS,
-  `ONYXSCAN_MQTT_USER`, `ONYXSCAN_MQTT_PASSWORD` or `mqtt_password` in `secrets.json`): a device
-  *Onyxscan* with *Scanning*, *Paper in the feeder*, *Connected*, *Last saved*, an event entity
+- **MQTT with Home Assistant discovery** (`LECTOSCAN_MQTT=mqtt://broker:1883` or `mqtts://` for TLS,
+  `LECTOSCAN_MQTT_USER`, `LECTOSCAN_MQTT_PASSWORD` or `mqtt_password` in `secrets.json`): a device
+  *Lectoscan* with *Scanning*, *Paper in the feeder*, *Connected*, *Last saved*, an event entity
   (`scan_saved`, `scan_failed`) and a button per profile ("Scan: Documents") that scans with it.
   The state topic also carries `pages_total`, the pages scanned since the scanner was new.
-  Topics are `onyxscan/<id>/...` with the start of the installation's UUID, never a serial number;
-  `onyxscan/<id>/availability` turns `offline` when Onyxscan stops or goes away (last will).
+  Topics are `lectoscan/<id>/...` with the start of the installation's UUID, never a serial number;
+  `lectoscan/<id>/availability` turns `offline` when Lectoscan stops or goes away (last will).
 
 An automation that notifies when a scan is saved, and more, is in the
-[guide](https://ariazonaa.github.io/onyxscan/guide.html#automation).
+[guide](https://ariazonaa.github.io/lectoscan/guide.html#automation).

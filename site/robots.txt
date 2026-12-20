@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://ariazonaa.github.io/onyxscan/sitemap.xml
+Sitemap: https://ariazonaa.github.io/lectoscan/sitemap.xml

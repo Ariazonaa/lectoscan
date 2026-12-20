@@ -5,6 +5,9 @@ release notes, which the app also shows in its update note.
 
 ## 0.1.2
 
+Onyxscan is now Lectoscan, with a new logo. The first start takes over Onyxscan's settings,
+pairing, history and saved passwords; old separator sheets and `ONYXSCAN_*` variables keep working.
+
 ### New
 - Scanner info in the settings: model, firmware, sheets scanned, roller set wear (change at 200,000).
 - Save one scan to several places at once (folders and Paperless-ngx), or pick them after the scan.
@@ -23,11 +26,11 @@ release notes, which the app also shows in its update note.
 ### Better
 - Grey documents get a grey colour profile.
 - The profile bar fits six profiles.
-- `onyxscan info` shows model, firmware and the sheet counter.
+- `lectoscan info` shows model, firmware and the sheet counter.
 
 ### Fixed
 - Sheets fed without the paper guides were left uncut or cut into the paper.
-- When ScanSnap Home had taken the scanner, Onyxscan did not offer to quit it.
+- When ScanSnap Home had taken the scanner, Lectoscan did not offer to quit it.
 - The small window no longer flashes black when it opens.
 - The large page view counted the blank pages that are left out.
 - Windows: the app could crash while reading the text of a scan, for example after the OCR languages were shown in the settings.

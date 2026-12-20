@@ -1,29 +1,29 @@
 # App test without a scanner
 
-Build with the built-in test scanner: `cargo build -p onyxscan-desktop --features fake`.
+Build with the built-in test scanner: `cargo build -p lectoscan-desktop --features fake`.
 
-Environment for `onyxscan-app.exe`:
+Environment for `lectoscan-app.exe`:
 
-- `ONYXSCAN_FAKE=1` – talk to the in-process test scanner instead of the iX1600
-- `ONYXSCAN_FAKE_MODEL=ix1500` – the test scanner plays an iX1500 (Scan button as a UDP notice;
-  the app turns an iX1500's pages by 180°, so `ONYXSCAN_FAKE_IMAGES` pages show upside down; see
-  `onyxscan_net::fake::FakeModel`)
-- `ONYXSCAN_FAKE_IMAGES=<folder>` – JPEGs delivered as pages (`cargo run -p onyxscan-cli
+- `LECTOSCAN_FAKE=1` – talk to the in-process test scanner instead of the iX1600
+- `LECTOSCAN_FAKE_MODEL=ix1500` – the test scanner plays an iX1500 (Scan button as a UDP notice;
+  the app turns an iX1500's pages by 180°, so `LECTOSCAN_FAKE_IMAGES` pages show upside down; see
+  `lectoscan_net::fake::FakeModel`)
+- `LECTOSCAN_FAKE_IMAGES=<folder>` – JPEGs delivered as pages (`cargo run -p lectoscan-cli
   --example test-pages -- simple <folder>` makes six numbered ones, `scans` eight made-up scans)
-- `ONYXSCAN_FAKE_REFILL=1,2,3,4,5` – the feeder holds the first count of sheets and, after every
+- `LECTOSCAN_FAKE_REFILL=1,2,3,4,5` – the feeder holds the first count of sheets and, after every
   scan, the next one, cycling (for load tests that cannot call `dev_fake`, e.g. `load.ps1`)
-- `ONYXSCAN_FAKE_PAIRED=1` – Onyxscan is already selected on the "panel"
-- `ONYXSCAN_FAKE_AUTOSELECT=1` – the "person at the scanner" selects Onyxscan 3 s after pairing
+- `LECTOSCAN_FAKE_PAIRED=1` – Lectoscan is already selected on the "panel"
+- `LECTOSCAN_FAKE_AUTOSELECT=1` – the "person at the scanner" selects Lectoscan 3 s after pairing
 - `APPDATA=<folder>` – keep settings and identity away from the real ones
-- `ONYXSCAN_FAKE_OCR_MISSING=<tag>,<tag>` – the settings report these languages (e.g. `fr-FR`) as
+- `LECTOSCAN_FAKE_OCR_MISSING=<tag>,<tag>` – the settings report these languages (e.g. `fr-FR`) as
   without text recognition, to see the hint on a machine that has them all
-- `ONYXSCAN_FAKE_SSHOME_DIR=<folder>` – programs whose file lies directly in this folder count as
+- `LECTOSCAN_FAKE_SSHOME_DIR=<folder>` – programs whose file lies directly in this folder count as
   ScanSnap Home (start e.g. a copy of `ping.exe` named `PfuSshMain.exe` there); never the real one
-- PDF passwords of profiles stay in memory with `ONYXSCAN_FAKE` (never in the system's credential
-  store); `ONYXSCAN_FAKE_KEYRING_BROKEN=1` makes the store unreachable, to see its messages
-- `ONYXSCAN_FAKE_SSHOME_PROFILES=<file>` – "Aus ScanSnap Home übernehmen" reads this
+- PDF passwords of profiles stay in memory with `LECTOSCAN_FAKE` (never in the system's credential
+  store); `LECTOSCAN_FAKE_KEYRING_BROKEN=1` makes the store unreachable, to see its messages
+- `LECTOSCAN_FAKE_SSHOME_PROFILES=<file>` – "Aus ScanSnap Home übernehmen" reads this
   `PfuSsHome.xml` (made-up profiles) instead of the installed ScanSnap Home's
-- `ONYXSCAN_FAKE_CONTROL=<folder>` – steering without the debug port (Windows Sandbox): the app
+- `LECTOSCAN_FAKE_CONTROL=<folder>` – steering without the debug port (Windows Sandbox): the app
   reads every `<id>.cmd` file appearing there (one line; `<id>` of letters, digits, `-`, `_`),
   deletes it and writes the answer to `<id>.done`. `fake <action> [n] [text]` is `dev_fake`
   (answer `ok` or `error: ...`); `eval <window> <expression>` evaluates a JavaScript expression in
@@ -31,10 +31,10 @@ Environment for `onyxscan-app.exe`:
   (`error: no window quick` while that window is not open). Write the file under another name
   first and rename it, so the app never reads half a line
 
-A running Onyxscan (the installed one) takes over every further start (single instance, by the
+A running Lectoscan (the installed one) takes over every further start (single instance, by the
 app identifier). To test next to it, build the test app with its own identifier and target folder:
-`TAURI_CONFIG='{"identifier":"app.onyxscan.test"}' CARGO_TARGET_DIR=target/app-test cargo build
--p onyxscan-desktop --features fake`; its WebView2 data then lands in `%LOCALAPPDATA%\app.onyxscan.test`
+`TAURI_CONFIG='{"identifier":"app.lectoscan.test"}' CARGO_TARGET_DIR=target/app-test cargo build
+-p lectoscan-desktop --features fake`; its WebView2 data then lands in `%LOCALAPPDATA%\app.lectoscan.test`
 (delete it afterwards).
 
 Language: the windows follow the system language unless `settings.json` says `"language": "de"`
@@ -59,7 +59,7 @@ Driving the window:
 - Never run window-opening test apps (load tests, repeated open/close) on someone's working desktop:
   the windows pop up and take the focus. Use Windows Sandbox or a Linux VM with Xvfb.
 - In Windows Sandbox the debug port stays closed; `ui.ps1` clicks through UI Automation instead
-  (`steps.txt`), and `ONYXSCAN_FAKE_CONTROL` runs JavaScript in the windows (as
+  (`steps.txt`), and `LECTOSCAN_FAKE_CONTROL` runs JavaScript in the windows (as
   `screenshots/sandbox-shots.ps1` does). The sandbox has WebView2 only as a folder, not
   registered: `start-app.cmd` points `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` at it.
 - Screenshots in the sandbox: copy the window from the screen (`Graphics.CopyFromScreen`).
@@ -82,31 +82,31 @@ or taken shortcut) and the profile editor's *Detect double feeds* switch the sam
 
 README screenshots (`docs/screenshots`), all from `screenshots/`:
 
-1. Pages: `cargo run -p onyxscan-cli --example test-pages -- scans <pages>` writes eight made-up
+1. Pages: `cargo run -p lectoscan-cli --example test-pages -- scans <pages>` writes eight made-up
    scans (invoice with blank backs, receipt, business card; 150 dpi, slightly askew on the grey
-   feeder). Its fonts are bundled (`tools/onyxscan-cli/examples/test-pages/fonts`), so it runs
+   feeder). Its fonts are bundled (`tools/lectoscan-cli/examples/test-pages/fonts`), so it runs
    on the PC as it is.
-2. Test build with its own identifier (another test app may be running with `app.onyxscan.test`):
-   `TAURI_CONFIG='{"identifier":"app.onyxscan.shots"}' CARGO_TARGET_DIR=target/app-test cargo
-   build -p onyxscan-desktop --features fake`.
+2. Test build with its own identifier (another test app may be running with `app.lectoscan.test`):
+   `TAURI_CONFIG='{"identifier":"app.lectoscan.shots"}' CARGO_TARGET_DIR=target/app-test cargo
+   build -p lectoscan-desktop --features fake`.
 3. Take them, in either way (both run `steps-de.json` and `steps-en.json`, each in a fresh
    temporary app folder holding a made-up identity, `settings-de.json` / `settings-en.json`
    (folders like `D:\Scans\Dokumente`, nothing is saved there) and the ScanSnap Home file
    `PfuSsHome.xml`):
    - In Windows Sandbox, so no window opens on the PC (Windows PowerShell or pwsh):
-     `tools/app-test/screenshots/shoot-sandbox.ps1 -Exe target/app-test/release/onyxscan-app.exe
+     `tools/app-test/screenshots/shoot-sandbox.ps1 -Exe target/app-test/release/lectoscan-app.exe
      -Pages <pages> -Out <out>` (a release build scans faster). It copies the build, the pages and
-     `screenshots/` into a staging folder (`-Stage`, default `%TEMP%\onyx-shots-sandbox`), starts
-     one sandbox with it as `C:\onyx` (networking off; refuses when a sandbox already runs) and
+     `screenshots/` into a staging folder (`-Stage`, default `%TEMP%\lecto-shots-sandbox`), starts
+     one sandbox with it as `C:\lecto` (networking off; refuses when a sandbox already runs) and
      waits up to `-TimeoutMinutes` (20) for `sandbox-shots.ps1` there. That one carries out the
-     steps through `ONYXSCAN_FAKE_CONTROL` (`cdp` steps are skipped: the windows open at 1280 x 840
+     steps through `LECTOSCAN_FAKE_CONTROL` (`cdp` steps are skipped: the windows open at 1280 x 840
      and 460 x 540, the sandbox runs at 100 % scaling), copies the client area of the main or small
      window from the screen and shuts the sandbox down. `<out>` gets the pictures, `shots.log`
      (`RESULT ok` at the end), `control-<lang>/control.log` (what the app received and answered)
      and `app-<lang>.log`. Do not open files in the staging folder while it runs (the sandbox
      writes them through the mapped folder). About two minutes.
    - On a PC nobody works at, in Git Bash: `bash tools/app-test/screenshots/shoot.sh
-     target/app-test/release/onyxscan-app.exe <pages> <out>` drives the windows through the
+     target/app-test/release/lectoscan-app.exe <pages> <out>` drives the windows through the
      WebView2 debug port with `cdp.mjs`; the last step quits the app. `PORT` changes the debug port
      (default 9347). The windows pop up on that desktop.
    Per language: the main window after a scan (German the two-page invoice, English invoice,
@@ -116,14 +116,14 @@ README screenshots (`docs/screenshots`), all from `screenshots/`:
 4. Look at every picture (nothing cut off, no test texts), shrink them losslessly in a container
    (`optipng -o5 -strip all`; each stays under about 300 KB; `pngquant` shifts the colours) and
    copy them to `docs/screenshots` (`*-de.png`, `*-en.png`). After `shoot.sh` delete
-   `%LOCALAPPDATA%\app.onyxscan.shots` (WebView2 data of the test app); the sandbox leaves nothing.
+   `%LOCALAPPDATA%\app.lectoscan.shots` (WebView2 data of the test app); the sandbox leaves nothing.
 
 Demo animation (`docs/media`: `demo.webp` in the README, `demo.mp4` on the website, with the WebP
 as fallback), about 20 seconds in English, looping:
 
 1. Pages and test build as for the screenshots (steps 1 and 2).
 2. Record in Windows Sandbox: `tools/app-test/screenshots/shoot-sandbox.ps1 -Demo -Exe
-   target/app-test/release/onyxscan-app.exe -Pages <pages> -Out <out>`. The sandbox runs
+   target/app-test/release/lectoscan-app.exe -Pages <pages> -Out <out>`. The sandbox runs
    `demo-frames.ps1`: a made-up identity, `settings-en.json` with the folders below `C:\Scans`, the
    invoice (`p01`-`p04`) at twice the size (300 dpi, as the profile says, so the pages take as long
    to prepare as real ones) with its second page upside down. The main window waits; the Scan
@@ -138,7 +138,7 @@ as fallback), about 20 seconds in English, looping:
    `C:\edge` (newer Edge keeps `msedge.exe` in `EdgeCore\<version>`). About two minutes;
    `demo.log` ends with `RESULT ok`.
 3. Assemble in a throwaway container, e.g. on a Linux VM, with a folder holding `frames/`,
-   `demo-assemble.py` and `fonts/` (from `tools/onyxscan-cli/examples/test-pages/fonts`):
+   `demo-assemble.py` and `fonts/` (from `tools/lectoscan-cli/examples/test-pages/fonts`):
    `docker run --rm -v <folder>:/w python:3.13-slim sh -c 'apt-get update -qq && apt-get install
    -y -qq --no-install-recommends ffmpeg >/dev/null && pip install -q pillow && python
    /w/demo-assemble.py /w/frames /w/out /w/fonts'`, then remove the image. It leaves out Edge's
@@ -150,19 +150,19 @@ as fallback), about 20 seconds in English, looping:
 
 Stress tests:
 
-- Core (`crates/onyxscan-app/tests/stress.rs`): many scans of one to five sheets with blank backs,
+- Core (`crates/lectoscan-app/tests/stress.rs`): many scans of one to five sheets with blank backs,
   saved as PDF or JPEG or discarded, profile switches, paper jams, a connection dropping in the
   middle of a sheet, button scans while a PC scan runs, several tasks scanning at once. The test
   scanner tags every page (`FakeHandle::tag_pages`), so each one is found again in the saved
   files: every delivered page is saved once in the right file and order or still held, and after
   saving and discarding `Core::held_pages()` is 0. The short variants run with `cargo test`; the
   long ones (600 scans, about a minute) with
-  `cargo test -p onyxscan-app --test stress -- --ignored --nocapture`.
+  `cargo test -p lectoscan-app --test stress -- --ignored --nocapture`.
 - App under load (`load.mjs`, `proc.ps1`): a release test build with its own identifier (not
-  `app.onyxscan.test` when someone else may test at the same time) and its own `APPDATA` holding
-  `Onyxscan\settings.json` with `"folder"` (else the PDFs land in the real `Documents\Scans`),
+  `app.lectoscan.test` when someone else may test at the same time) and its own `APPDATA` holding
+  `Lectoscan\settings.json` with `"folder"` (else the PDFs land in the real `Documents\Scans`),
   `"autostart": false` and `"update_check": false`, plus an `identity.json`. Start it with
-  `ONYXSCAN_FAKE=1`, `ONYXSCAN_FAKE_PAIRED=1`, `ONYXSCAN_FAKE_IMAGES` and the debug port, then,
+  `LECTOSCAN_FAKE=1`, `LECTOSCAN_FAKE_PAIRED=1`, `LECTOSCAN_FAKE_IMAGES` and the debug port, then,
   in the same environment (the driver starts the program again to reopen the window, and that
   start must see the test `APPDATA`):
   `node load.mjs <port> <pid> <exe> --cycles 200 --reopen 5 --measure 20`. Each cycle scans one
@@ -171,7 +171,7 @@ Stress tests:
   printed. `--close-while-scanning` closes the window in the middle of a slow scan and expects the
   pages in the reopened window; `--no-scan` only opens and closes the window. Count the pages in
   the PDFs afterwards (`/Count`). Don't call `settings_set` from a test build: it switches the
-  autostart entry, which has the same name as the installed Onyxscan's. The test windows pop up
+  autostart entry, which has the same name as the installed Lectoscan's. The test windows pop up
   and take the focus: run it only on a PC nobody works at. Measured 2026-12 (release build, six
   pages per cycle at most, window reopened every 5 cycles): WebView2 stays at 240-265 MB while the
   window is open; the app process grows to about 35-40 MB with text recognition and levels off
@@ -180,17 +180,17 @@ Stress tests:
   cycles through UI Automation, so no window opens on the PC. It makes its own app folder below
   `-Work` (made-up identity; `settings.json` with the PDFs in `<Work>\pdfs`, no autostart, no update
   check, German texts, `-NoOcr` for text recognition off), starts the program with the test scanner
-  and `ONYXSCAN_FAKE_REFILL` (`-Sheets`, default 1-5 sheets in turn), and per cycle clicks
+  and `LECTOSCAN_FAKE_REFILL` (`-Sheets`, default 1-5 sheets in turn), and per cycle clicks
   "Scannen", waits for the thumbnails and "Als PDF speichern", then for "Gespeichert". It writes
   `memory.csv` (every `-Measure` cycles, after closing the window and after `-IdleSeconds` in the
   tray), `cycles.csv` (sheets, pages shown, PDF) and `load.log`, and at the end counts `/Count`
   and the text layers (`BT 3 Tr`) in the PDFs against the pages scanned. `-ThenOcrOff` afterwards
   switches text recognition off in the window of the same process and measures the tray again.
   Setup: a mapped folder holding a release test build with its own identifier
-  (`TAURI_CONFIG='{"identifier":"app.onyxscan.load"}' CARGO_TARGET_DIR=target/app-load cargo build
-  --release -p onyxscan-desktop --features fake`), the test pages and `load.ps1`; the `.wsb`
-  `LogonCommand` runs it (`powershell -ExecutionPolicy Bypass -File C:\onyx\load.ps1 -Exe ...
-  -Pages ... -Work C:\onyx\results\...`), networking can stay off. Do not read the result files
+  (`TAURI_CONFIG='{"identifier":"app.lectoscan.load"}' CARGO_TARGET_DIR=target/app-load cargo build
+  --release -p lectoscan-desktop --features fake`), the test pages and `load.ps1`; the `.wsb`
+  `LogonCommand` runs it (`powershell -ExecutionPolicy Bypass -File C:\lecto\load.ps1 -Exe ...
+  -Pages ... -Work C:\lecto\results\...`), networking can stay off. Do not read the result files
   from the PC with `tail -f` while it runs (it locks them; the script retries for 10 s). The sandbox
   has no text recognition (`OcrEngine.AvailableRecognizerLanguages` is empty and
   `Add-WindowsCapability` fails with 0x80072ee6): copy the PC's `C:\Windows\OCR\de-de\MsOcrRes.orp`
@@ -211,7 +211,7 @@ Installer in Windows Sandbox:
 - Without `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` the app shows its "WebView2 fehlt" message: the way to
   see it. The sandbox is the "WebView2 missing" case: the installer asks first
   (`src-tauri/windows/hooks.nsh`); with No, or with Yes and networking disabled, it still installs
-  Onyxscan. Silent (`/S`) it asks nothing and tries the download.
+  Lectoscan. Silent (`/S`) it asks nothing and tries the download.
 - With networking the WebView2 bootstrapper downloads, but Microsoft's installer then fails
   ("Could not create temporary path", `C:\Windows\SystemTemp\msedge_installer.log`): the sandbox's
   `EdgeWebView` folder is write-protected. To test the rest, register the existing folder as System

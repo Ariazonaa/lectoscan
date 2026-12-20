@@ -8,8 +8,8 @@ Include what you found, how to reproduce it and which version you used. Leave ou
 (scans, identity files, addresses). Findings from automated or AI scanners: please check them
 yourself before reporting.
 
-Onyxscan talks to the scanner over the local network without encryption, because the scanner's
+Lectoscan talks to the scanner over the local network without encryption, because the scanner's
 protocol has none; use it in a network you trust.
 
-What a device on the network can and cannot make Onyxscan do, and how the code that reads its
+What a device on the network can and cannot make Lectoscan do, and how the code that reads its
 data was reviewed and fuzzed: [docs/security-review.md](docs/security-review.md).

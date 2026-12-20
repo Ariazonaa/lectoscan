@@ -1,7 +1,7 @@
 # Helper for load.mjs: the private memory of a process and all its descendants (the WebView2
 # processes hang below the app), or a close request to its main window, as the X button sends it.
 #   pwsh -File proc.ps1 mem <pid>     -> {"app":MB,"webview":MB,"total":MB,"processes":n}
-#   pwsh -File proc.ps1 close <pid>   -> closes the visible top-level window titled "Onyxscan"
+#   pwsh -File proc.ps1 close <pid>   -> closes the visible top-level window titled "Lectoscan"
 param(
     [Parameter(Mandatory)][ValidateSet('mem', 'close')][string]$Action,
     [Parameter(Mandatory)][int]$Id
@@ -33,7 +33,7 @@ if ($Action -eq 'mem') {
     exit 0
 }
 
-Add-Type -Namespace OnyxTest -Name Win -MemberDefinition @'
+Add-Type -Namespace LectoTest -Name Win -MemberDefinition @'
 public delegate bool EnumProc(System.IntPtr hwnd, System.IntPtr lparam);
 [System.Runtime.InteropServices.DllImport("user32.dll")]
 public static extern bool EnumWindows(EnumProc cb, System.IntPtr lparam);
@@ -47,20 +47,20 @@ public static extern int GetWindowText(System.IntPtr hwnd, System.Text.StringBui
 public static extern bool PostMessage(System.IntPtr hwnd, uint msg, System.IntPtr w, System.IntPtr l);
 '@
 $found = [System.Collections.Generic.List[System.IntPtr]]::new()
-$cb = [OnyxTest.Win+EnumProc] {
+$cb = [LectoTest.Win+EnumProc] {
     param($h, $l)
     $owner = [uint32]0
-    [void][OnyxTest.Win]::GetWindowThreadProcessId($h, [ref]$owner)
-    if ($owner -eq $Id -and [OnyxTest.Win]::IsWindowVisible($h)) {
+    [void][LectoTest.Win]::GetWindowThreadProcessId($h, [ref]$owner)
+    if ($owner -eq $Id -and [LectoTest.Win]::IsWindowVisible($h)) {
         $sb = [System.Text.StringBuilder]::new(256)
-        [void][OnyxTest.Win]::GetWindowText($h, $sb, 256)
-        if ($sb.ToString() -eq 'Onyxscan') { $found.Add($h) }
+        [void][LectoTest.Win]::GetWindowText($h, $sb, 256)
+        if ($sb.ToString() -eq 'Lectoscan') { $found.Add($h) }
     }
     $true
 }
-[void][OnyxTest.Win]::EnumWindows($cb, [System.IntPtr]::Zero)
+[void][LectoTest.Win]::EnumWindows($cb, [System.IntPtr]::Zero)
 foreach ($h in $found) {
     # WM_CLOSE
-    [void][OnyxTest.Win]::PostMessage($h, 0x10, [System.IntPtr]::Zero, [System.IntPtr]::Zero)
+    [void][LectoTest.Win]::PostMessage($h, 0x10, [System.IntPtr]::Zero, [System.IntPtr]::Zero)
 }
 "closed $($found.Count)"

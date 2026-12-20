@@ -5,7 +5,7 @@
 param(
     [string]$Name = 'mitschnitt',
     [int]$Minutes = 20,
-    # Scanner address: parameter, else captures/scanner.json (written by `onyxscan find`)
+    # Scanner address: parameter, else captures/scanner.json (written by `lectoscan find`)
     [string]$Scanner = (Get-Content (Join-Path $PSScriptRoot '..\..\captures\scanner.json') -ErrorAction Stop | ConvertFrom-Json).ip
 )
 $ErrorActionPreference = 'Stop'
@@ -23,11 +23,11 @@ $filterSet = $false
 try {
     $existing = pktmon filter list | Out-String
     if ($existing -match '(?m)^\s*\d+\s') { throw 'Es gibt schon pktmon-Filter, nichts angefasst.' }
-    pktmon filter add Onyxscan -i $Scanner | Out-Null
+    pktmon filter add Lectoscan -i $Scanner | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "pktmon filter add: Fehler $LASTEXITCODE" }
     $filterSet = $true
     # Alle Komponenten: Mit --comp nics sieht pktmon hier nur die VPN-Tunnel, nicht die Ethernet-Karte.
-    # Doppelte Pakete entfernt die Auswertung (onyxscan capture analyse).
+    # Doppelte Pakete entfernt die Auswertung (lectoscan capture analyse).
     pktmon start --capture --pkt-size 0 --file-name $etl --file-size 1024 | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "pktmon start: Fehler $LASTEXITCODE" }
     $started = $true

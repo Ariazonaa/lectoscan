@@ -4,9 +4,9 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use onyxscan_proto::Status;
-use onyxscan_proto::control::{json_reply, registration_error, registration_ok, reply_error};
-use onyxscan_proto::scsi::{parse_inquiry, parse_scsi_reply, parse_sense};
+use lectoscan_proto::Status;
+use lectoscan_proto::control::{json_reply, registration_error, registration_ok, reply_error};
+use lectoscan_proto::scsi::{parse_inquiry, parse_scsi_reply, parse_sense};
 
 fuzz_target!(|data: &[u8]| {
     let r = parse_scsi_reply(data);

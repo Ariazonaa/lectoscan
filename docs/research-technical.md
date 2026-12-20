@@ -1,7 +1,7 @@
-# Technical best practice for Onyxscan: quality, small files, distribution
+# Technical best practice for Lectoscan: quality, small files, distribution
 
 Research of 2026-12-13. Question: what do the best scan tools do to get top image quality, small
-files and wide distribution, and which of it should Onyxscan (Rust/Tauri, MIT OR Apache-2.0) build?
+files and wide distribution, and which of it should Lectoscan (Rust/Tauri, MIT OR Apache-2.0) build?
 
 Sources are linked inline and listed again at the end. Licences were checked against the GitHub
 API or the crates.io registry on 2026-12-13. Where a statement rests on one source or on a
@@ -16,7 +16,7 @@ Apache-2.0 code we copy or link keeps its NOTICE.
 
 ---
 
-## 0. Where Onyxscan stands (from the code, `crates/onyxscan-doc`)
+## 0. Where Lectoscan stands (from the code, `crates/lectoscan-doc`)
 
 | Area | Today | Notes |
 |---|---|---|
@@ -64,7 +64,7 @@ export (S), local crash reports (S, §6.2), tagged PDF / PDF/UA (M–L, §4.5).
 | **unpaper** | GPL-2.0-only core (some files MIT/Apache/0BSD) | Fixed processing order: pre-rotate → noise filter → blur filter → black filter (dark scanner borders) → grey filter → mask detection → deskew per mask. Defaults: deskew scan range ±5°, black filter scan threshold 0.95, grey filter size 50×50, blur filter 100×100 at intensity 0.01. Read the docs, do not copy code. | [Debian man page](https://manpages.debian.org/experimental/unpaper/unpaper.1.en.html), [image-processing.md](https://sources.debian.org/src/unpaper/7.0.0-5/doc/image-processing.md), [GitHub](https://github.com/unpaper/unpaper) |
 | **ScanTailor Advanced** | GPL-3.0 | Interactive pipeline: fix orientation → split pages → deskew → select content → margins → output (B&W/colour/mixed, despeckle, dewarp, "picture shape" detection to keep photos in colour while text goes 1-bit). The "mixed" output is the idea behind MRC. | [GitHub](https://github.com/ScanTailor-Advanced/scantailor-advanced), [Flathub](https://flathub.org/apps/com.github._4lex4.ScanTailor-Advanced) |
 | **OCRmyPDF** | MPL-2.0 (file-level copyleft) | `--clean` runs unpaper on the OCR copy only; `--clean-final` also on the output (unpaper can move text). Tesseract page timeout 180 s, large images downsampled for OCR only. Lossy JBIG2 removed in v17 because of character substitution risk. v17.14 added RapidOCR (PP-OCR models on ONNX Runtime) as an optional engine. | [Advanced features](https://ocrmypdf.readthedocs.io/en/latest/advanced.html), [v17 notes](https://ocrmypdf.readthedocs.io/en/stable/releasenotes/version17.html), [optimizer](https://ocrmypdf.readthedocs.io/en/latest/optimizer.html) |
-| **NAPS2** | GPL-2.0-or-later | Architecture: WIA/TWAIN/SANE/eSCL backends, helper processes for 32-bit drivers; same output pipeline for every backend (Onyxscan's TODO already follows this). | [GitHub](https://github.com/cyanfish/naps2) |
+| **NAPS2** | GPL-2.0-or-later | Architecture: WIA/TWAIN/SANE/eSCL backends, helper processes for 32-bit drivers; same output pipeline for every backend (Lectoscan's TODO already follows this). | [GitHub](https://github.com/cyanfish/naps2) |
 | **Leptonica** | BSD-2-style | Reference implementations of skew detection (Postl's differential square sum, coarse sweep then binary search to ~0.01°), background normalisation, binarisation, morphology. Permissive: algorithms and code may be studied and ported with attribution. | [skew.c docs](https://tpgit.github.io/Leptonica/skew_8c.html), [skew measurement notes](https://tpgit.github.io/UnOfficialLeptDocs/leptonica/skew-measurement.html), [GitHub](https://github.com/DanBloomberg/leptonica) |
 | **archive-pdf-tools** (Internet Archive) | AGPL-3.0 | MRC: mask (Sauvola), heavily compressed foreground, downsampled background (`--bg-downsample 3`), mask in JBIG2/CCITT, background JPEG2000 or JPEG; claims 3–15× smaller than the input. Ideas only. | [docs](https://archive-pdf-tools.readthedocs.io/), [GitHub](https://github.com/internetarchive/archive-pdf-tools) |
 
@@ -250,7 +250,7 @@ installer size plus models per language. Decide after the benchmark (§3.7).
   language has one. Microsoft documents listing/installing them with `Get-WindowsCapability` /
   `Add-WindowsCapability` in Windows PowerShell as administrator
   ([PowerToys Text Extractor docs](https://learn.microsoft.com/en-us/windows/powertoys/text-extractor)).
-  Onyxscan should list `OcrEngine.AvailableRecognizerLanguages`, show which document languages are
+  Lectoscan should list `OcrEngine.AvailableRecognizerLanguages`, show which document languages are
   missing and offer the command (with UAC), instead of silently producing no text layer.
 - `MaxImageDimension` limits the image size (value not documented on the API page; our code reads it
   and scales down, which is right) ([OcrEngine](https://learn.microsoft.com/en-us/uwp/api/windows.media.ocr.ocrengine)).
@@ -312,7 +312,7 @@ engine + model + version in the PDF's XMP (`xmp:CreatorTool` / custom) for later
 
 **Status (done):** every PDF without password is written as PDF/A-2u (2b until 0.1.0): header `%PDF-1.7`, trailer
 `/ID`, `/OutputIntents` with `/S /GTS_PDFA1` and sRGB-v2-micro.icc (CC0, vendored in
-`crates/onyxscan-doc/assets/`), uncompressed XMP with `pdfaid:part=2`, `pdfaid:conformance=U`,
+`crates/lectoscan-doc/assets/`), uncompressed XMP with `pdfaid:part=2`, `pdfaid:conformance=U`,
 `dc:title`, `xmp:CreateDate`/`ModifyDate`, `xmp:CreatorTool`, `pdf:Producer`, and an `/Info`
 dictionary with the same values. The alternative per profile is a PDF with a password (standard
 security handler, AES-256, `/V 5 /R 6`, Algorithm 2.B), without any PDF/A objects; the password
@@ -355,7 +355,7 @@ data through unchanged).
 
 ### 4.2 Text layer: Helvetica + `Tz` vs. glyphless font
 
-**Status (done):** the text layer uses our own glyphless font (`crates/onyxscan-doc/src/glyphless.rs`,
+**Status (done):** the text layer uses our own glyphless font (`crates/lectoscan-doc/src/glyphless.rs`,
 648 bytes, built in code, no third-party font data): Type0 + CIDFontType2, Identity-H, one code
 per distinct character of the document, a CIDToGIDMap sending every code to glyph 1 and a
 ToUnicode map (ligatures map to their letters). Glyph 1 is a zero-area line across its cell, so it
@@ -364,7 +364,7 @@ found no text at all on turned pages. Placement is unchanged (word boxes in `pdf
 within 0.01 pt of the Helvetica layer). Checked with veraPDF (2u and 2b), Poppler, MuPDF, PDFium,
 PDF.js and qpdf, also encrypted. Cost: about 2 KB per file with text (font, CMap, two-byte codes).
 
-| | Onyxscan now: Helvetica, WinAnsi, not embedded, `Tz` per word | Tesseract / OCRmyPDF: "GlyphLessFont" |
+| | Lectoscan now: Helvetica, WinAnsi, not embedded, `Tz` per word | Tesseract / OCRmyPDF: "GlyphLessFont" |
 |---|---|---|
 | Font | Standard 14 font, nothing embedded | Tiny embedded TrueType CIDFont whose glyphs are empty; Type0, Identity-H, CIDToGIDMap, ToUnicode ([pdfrenderer.cpp](https://github.com/tesseract-ocr/tesseract/blob/main/src/api/pdfrenderer.cpp)) |
 | Characters | Windows-1252 only; ł → l, Greek/Cyrillic/CJK lost | Any Unicode via ToUnicode; OCRmyPDF 17's "Occulta" font also handles zero-width marks and double-width CJK, and its fpdf2 renderer supports RTL ([OCRmyPDF advanced](https://ocrmypdf.readthedocs.io/en/latest/advanced.html)) |
@@ -443,7 +443,7 @@ than a home-user one; `krilla` supports PDF/UA-1 if we ever need it. archive-pdf
 ### 4.6 Metadata
 
 Fill XMP and `/Info`: title (from the content-based file name, TODO ★), `CreateDate` (scan time),
-`CreatorTool` = "Onyxscan x.y (ScanSnap iX1600, 300 dpi)", `Producer`, language, keywords. Search
+`CreatorTool` = "Lectoscan x.y (ScanSnap iX1600, 300 dpi)", `Producer`, language, keywords. Search
 tools (Windows Search, Paperless-ngx, Spotlight) read these.
 
 ---
@@ -488,8 +488,8 @@ Tauri's signing guide covers custom sign commands for both ([Tauri: Windows sign
 | **Microsoft Store** | M | High, trusted | EXE/MSI listing: offline WebView2 installer, silent install (`/S`, `/quiet`), code signed, publisher ≠ product name; or MSIX (Store signs) | [Tauri](https://v2.tauri.app/distribute/microsoft-store/) |
 | Chocolatey | S–M | Med | community moderation + VirusTotal scan; package downloads from GitHub Releases | [moderation](https://docs.chocolatey.org/en-us/community-repository/moderation/) |
 | Scoop (extras bucket) | S | Low–Med | portable zip preferred; popularity criteria for main/extras | [Scoop criteria](https://github.com/ScoopInstaller/Scoop/wiki/Criteria-for-including-apps-in-the-main-bucket) |
-| **Flathub** | M | High on Linux desktops | build **from source** offline (`flatpak-cargo-generator`, `flatpak-node-generator`), no prebuilt binaries in the PR, minimal static permissions, portals mandatory where they exist, valid MetaInfo, ID `io.github.<user>.Onyxscan` | [Flathub requirements](https://docs.flathub.org/docs/for-app-authors/requirements), [Tauri Flatpak](https://v2.tauri.app/distribute/flatpak/) |
-| **AUR** | S | Med (Arch, Manjaro, EndeavourOS) | `onyxscan-bin` (repackages the .deb) and/or `onyxscan` (builds from source) | [Tauri AUR](https://v2.tauri.app/distribute/aur/), [AUR guidelines](https://wiki.archlinux.org/title/AUR_submission_guidelines) |
+| **Flathub** | M | High on Linux desktops | build **from source** offline (`flatpak-cargo-generator`, `flatpak-node-generator`), no prebuilt binaries in the PR, minimal static permissions, portals mandatory where they exist, valid MetaInfo, ID `io.github.<user>.Lectoscan` | [Flathub requirements](https://docs.flathub.org/docs/for-app-authors/requirements), [Tauri Flatpak](https://v2.tauri.app/distribute/flatpak/) |
+| **AUR** | S | Med (Arch, Manjaro, EndeavourOS) | `lectoscan-bin` (repackages the .deb) and/or `lectoscan` (builds from source) | [Tauri AUR](https://v2.tauri.app/distribute/aur/), [AUR guidelines](https://wiki.archlinux.org/title/AUR_submission_guidelines) |
 | Fedora COPR / openSUSE OBS | S–M | Med | own repos with automatic builds; OBS builds for Fedora, openSUSE, Debian, Ubuntu from one spec | [COPR](https://copr.fedorainfracloud.org/), [OBS](https://openbuildservice.org/) |
 | Ubuntu PPA | M | Med | Launchpad builds without network: all crates vendored | [Launchpad PPA](https://help.launchpad.net/Packaging/PPA) |
 | Debian/Fedora official | L | High but slow | every crate must be packaged in the distribution | [Debian Rust team](https://wiki.debian.org/Teams/RustPackaging) |
@@ -497,7 +497,7 @@ Tauri's signing guide covers custom sign commands for both ([Tauri: Windows sign
 
 Order: GitHub Releases → winget → AUR → Flathub → Store → the rest on demand.
 
-### 5.3 Flatpak permissions for Onyxscan
+### 5.3 Flatpak permissions for Lectoscan
 
 - `--share=network`: TCP 53218/53219 and the UDP 52217 broadcast discovery work with it; no portal
   exists for raw sockets. If mDNS/DNS-SD (eSCL scanners) is added, talk to Avahi over D-Bus
@@ -557,7 +557,7 @@ The TODO already plans `tauri-plugin-updater` with signed `latest.json`. Additio
 | Image pipeline | **Golden images**: a corpus of real scans (private, not in the public repo; personal data) plus synthetic pages (rendered text + generated skew, shading, holes, bleed-through, noise) that can be public. Assert geometry exactly (crop box ± 2 px, angle ± 0.1°) and pixels with tolerance (SSIM or RMS via [`image-compare`](https://crates.io/crates/image-compare), MIT; not `dssim-core`, AGPL) | `insta` (Apache-2.0) for snapshots of numbers/JSON | M |
 | OCR | **Character error rate** against ground-truth text per corpus page (Levenshtein distance / length); track per engine and preprocessing; fail CI on regressions above a margin | own ~50 lines | S–M |
 | PDF | veraPDF on every generated test PDF; text extraction round trip (extracted text = OCR text, order preserved) with `pdftotext` (Poppler, GPL, external tool only) or `lopdf` | external CLIs | S |
-| Scanner | fake scanner in `onyxscan-net` (exists); record/replay of real captures | – | – |
+| Scanner | fake scanner in `lectoscan-net` (exists); record/replay of real captures | – | – |
 | UI | smoke test of the Tauri app with WebDriver (`tauri-driver`) on Windows and Linux | Tauri docs | M |
 
 Blank-page and orientation decisions are classification problems: keep a labelled set and report
@@ -610,7 +610,7 @@ in a benchmark test, `criterion` or simple timing in CI with a margin):
 | MessageFormat 2 (`messageformat` v4) | MIT | Unicode standard, stable since CLDR 47 (March 2025) ([Unicode blog](https://blog.unicode.org/2025/03/unicode-cldr-47-release-messageformat-2.html)) | no first-class Rust runtime yet; tooling young |
 | i18next | MIT | huge ecosystem | JSON with ICU plugin; Rust side would need a second system |
 
-Recommendation: **Fluent**, files `locales/{de,en}/onyxscan.ftl` shared by `crates/onyxscan-app` and
+Recommendation: **Fluent**, files `locales/{de,en}/lectoscan.ftl` shared by `crates/lectoscan-app` and
 the UI; use the built-in `Intl.DateTimeFormat`/`Intl.NumberFormat` for dates and sizes (decimal
 units). Translations via [Hosted Weblate](https://hosted.weblate.org/hosting/) (free for libre
 projects). Note: error messages in Rust crates are German today (`#[error("Bild nicht lesbar")]`);
@@ -620,7 +620,7 @@ move user-facing texts to Fluent IDs and keep `Display` for logs in English.
 
 ## 7. Licence pitfalls
 
-| Project | Licence | Allowed use for Onyxscan |
+| Project | Licence | Allowed use for Lectoscan |
 |---|---|---|
 | unpaper | GPL-2.0-only (some files MIT/Apache/0BSD) | read docs/defaults; no code |
 | ScanTailor Advanced | GPL-3.0 | ideas only |

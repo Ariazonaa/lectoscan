@@ -1,0 +1,47 @@
+[package]
+name = "lectoscan-doc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+description = "Documents from ScanSnap pages: PDF without re-encoding"
+
+[dependencies]
+thiserror.workspace = true
+# PNG: pages added from image files (the png crate is in the tree already, through Tauri)
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+# PDF with a password (AES-256, standard security handler revision 6) and the file ID
+aes = "0.9"
+cbc = { version = "0.2", features = ["alloc"] }
+sha2 = "0.11"
+getrandom = "0.3"
+# black and white pages as CCITT Group 4 in the PDF (MIT)
+fax = "0.3"
+# QR codes on separator sheets (pure Rust; MIT OR Apache-2.0, with ISC parts)
+rqrr = { version = "0.11", default-features = false }
+# the layers of high compression as Flate where that is smaller than JPEG (MIT OR Zlib OR
+# Apache-2.0; already in the app through png)
+miniz_oxide = "0.9"
+
+[dev-dependencies]
+# the QR tests draw their codes (MIT OR Apache-2.0)
+qrcode = { version = "0.15", default-features = false }
+# the orientation tests draw made-up pages with the test page generator's fonts
+ab_glyph = "0.2"
+# the image file tests write a PNG with a resolution (already in the tree through image)
+png = "0.18"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Data_Pdf",
+    "Foundation",
+    "Foundation_Collections",
+    "Globalization",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Security_Cryptography",
+    "Storage_Streams",
+    "System_UserProfile",
+    "Win32_System_Com",
+] }
