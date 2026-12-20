@@ -9,7 +9,7 @@ use clap::{Parser, Subcommand};
 use lectoscan_net::Found;
 use lectoscan_net::{
     DEFAULT_POLL, Endpoint, Error, Identity, Page, PairReport, PanelProfile, ScanSettings, Session,
-    Step, Trigger, pair, panel_prof_id, selected_profile, wait_for_button, write_profiles,
+    Step, Trigger, Trust, pair, panel_prof_id, selected_profile, wait_for_button, write_profiles,
 };
 use lectoscan_proto::probe::{Discovery, ReplyFormat};
 use lectoscan_proto::scsi::Side;
@@ -38,6 +38,8 @@ struct Cli {
     scan_port: u16,
     #[arg(long, default_value_t = 52217, hide = true)]
     discovery_port: u16,
+    #[arg(long, default_value_t = 443, hide = true)]
+    https_port: u16,
     #[command(subcommand)]
     command: Command,
 }
@@ -590,6 +592,7 @@ async fn run_panel_write(cli: &Cli, specs: &[PanelSpec]) -> Result<(), Failure> 
     let id = Identity::load(&cli.identity)?;
     let profiles = panel_profiles(&id, specs)?;
     let (ip, _) = resolve_ip(cli).await?;
+    refuse_on_ix2500(cli, ip, &id, "profiles on the panel").await?;
     let mut backup = None;
     let report = to_the_end(write_profiles(endpoint(cli, ip), &id, &profiles, |json| {
         backup = Some(save_backup(&cli.out, json)?);
@@ -627,6 +630,7 @@ async fn run_panel_write(cli: &Cli, specs: &[PanelSpec]) -> Result<(), Failure> 
 async fn run_panel_current(cli: &Cli) -> Result<(), Failure> {
     let id = Identity::load(&cli.identity)?;
     let (ip, _) = resolve_ip(cli).await?;
+    refuse_on_ix2500(cli, ip, &id, "the profile chosen on the panel").await?;
     match selected_profile(endpoint(cli, ip), &id).await? {
         Some(p) => {
             println!("Selected on the panel: {} ({})", p.name, p.prof_id);
@@ -717,13 +721,75 @@ fn endpoint(cli: &Cli, ip: Ipv4Addr) -> Endpoint {
         control_port: cli.control_port,
         scan_port: cli.scan_port,
         discovery_port: cli.discovery_port,
+        https_port: cli.https_port,
     }
+}
+
+/// The user list and the panel profiles of the `ssNR` models have no counterpart on the iX2500
+/// yet: says so instead of a connection error.
+async fn refuse_on_ix2500(
+    cli: &Cli,
+    ip: Ipv4Addr,
+    id: &Identity,
+    what: &'static str,
+) -> Result<(), Failure> {
+    match lectoscan_net::model_at(endpoint(cli, ip), id.host_mac, None).await {
+        Ok(m) if m.api == lectoscan_proto::model::Api::Https => {
+            Err(Failure::Net(Error::NotSupported {
+                model: m.name,
+                what,
+            }))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The iX2500 scanners this tool knows (pinned key, approval), next to the identity file.
+fn trust(cli: &Cli) -> Trust {
+    Trust::file(cli.identity.with_file_name("lectoscan-ix2500.json"))
+}
+
+/// Pairs with an iX2500: pins its key on first use, asks for the approval on the touch panel,
+/// registers this computer and installs the profile that lists it on the panel.
+async fn run_pair_ix2500(ep: Endpoint, cli: &Cli) -> Result<(), Failure> {
+    let id = own_identity(cli, ep.ip)?;
+    let t = trust(cli);
+    if t.serials().is_ok_and(|s| s.is_empty()) {
+        println!(
+            "Pinning the scanner's certificate on first use ({}).",
+            t.path()
+                .map_or_else(String::new, |p| p.display().to_string())
+        );
+    }
+    println!(
+        "Confirm on the scanner's touch panel that this computer may connect (up to 2 minutes) ..."
+    );
+    let p = to_the_end(lectoscan_net::ix2500::pair(ep, &id, &t)).await?;
+    remember_ip(cli, ep.ip);
+    println!(
+        "Paired with the {}{}; certificate key SHA-256 {}.",
+        lectoscan_proto::model::IX2500.name,
+        if p.approved_now {
+            ", approved on the touch panel"
+        } else {
+            ""
+        },
+        p.spki_sha256
+    );
+    if p.selected {
+        println!("Done: `lectoscan scan` and `lectoscan listen` work now.");
+    } else {
+        println!(
+            "Next step: choose \"Lectoscan\" on the scanner's touch panel (another computer is selected there)."
+        );
+    }
+    Ok(())
 }
 
 /// Opens a session; if a remembered address does not answer, searches once and retries.
 async fn open_session(cli: &Cli, id: Identity) -> Result<Session, Failure> {
     let (ip, from_memory) = resolve_ip(cli).await?;
-    match Session::open(endpoint(cli, ip), id.clone()).await {
+    match Session::open_with(endpoint(cli, ip), id.clone(), None, &trust(cli)).await {
         Ok(s) => {
             remember_ip(cli, ip);
             Ok(s)
@@ -734,7 +800,7 @@ async fn open_session(cli: &Cli, id: Identity) -> Result<Session, Failure> {
             let Some(new_ip) = found.into_iter().find(|f| *f != ip) else {
                 return Err(e.into());
             };
-            let s = Session::open(endpoint(cli, new_ip), id).await?;
+            let s = Session::open_with(endpoint(cli, new_ip), id, None, &trust(cli)).await?;
             remember_ip(cli, new_ip);
             Ok(s)
         }
@@ -757,6 +823,7 @@ fn printable(s: &str) -> String {
 async fn run_list(cli: &Cli) -> Result<(), Failure> {
     let id = Identity::load(&cli.identity)?;
     let (ip, _) = resolve_ip(cli).await?;
+    refuse_on_ix2500(cli, ip, &id, "the user list").await?;
     let text = lectoscan_net::read_users(endpoint(cli, ip), &id).await?;
     let v: serde_json::Value =
         serde_json::from_str(&text).map_err(|e| Failure::Io(format!("list unreadable: {e}")))?;
@@ -801,6 +868,25 @@ fn describe(r: &Discovery) -> String {
         ReplyFormat::Unknown => format!("tag {}, {} bytes", r.tag_text(), r.raw.len()),
     };
     format!("{model} ({kind})")
+}
+
+/// What `find` adds after a supported model: whether it is untested, and for the iX2500 whether a
+/// computer uses it now.
+fn status_note(r: &Discovery) -> String {
+    let mut notes = Vec::new();
+    if r.known_model().is_some_and(|m| !m.tested) {
+        notes.push("supported, not tested on a real device yet");
+    }
+    match r.occupied() {
+        Some(true) => notes.push("in use by a computer"),
+        Some(false) => notes.push("free"),
+        None => {}
+    }
+    if notes.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", notes.join(", "))
+    }
 }
 
 /// Hex dump, 16 bytes per line with the offset in front.
@@ -848,6 +934,9 @@ async fn run_find_all(cli: &Cli) -> Result<(), Failure> {
         if let Some(p) = r.password {
             println!("  password set: {}", if p { "yes" } else { "no" });
         }
+        if let Some(o) = r.occupied() {
+            println!("  in use by a computer: {}", if o { "yes" } else { "no" });
+        }
         let support = match r.known_model() {
             Some(m) if m.tested => "supported",
             Some(_) => "supported, not tested on a real device yet (please report how it works)",
@@ -865,7 +954,7 @@ async fn run_find_all(cli: &Cli) -> Result<(), Failure> {
     }
     println!();
     println!(
-        "Another model than the iX1600 or the iX1500? Please report it with the form \"Support my scanner\": {REPORT_URL}"
+        "Another model than the iX1600, iX1500 or iX2500? Please report it with the form \"Support my scanner\": {REPORT_URL}"
     );
     println!(
         "Paste everything from \"Probes sent\" on; you may leave out the address at the start of each reply."
@@ -880,7 +969,12 @@ async fn run_find(cli: &Cli, all: bool) -> Result<(), Failure> {
     let found = discover(cli).await;
     for f in &found {
         if f.supported() {
-            println!("{}  {}", f.ip, f.reply.model.as_deref().unwrap_or_default());
+            println!(
+                "{}  {}{}",
+                f.ip,
+                f.reply.model.as_deref().unwrap_or_default(),
+                status_note(&f.reply)
+            );
         } else {
             println!("{}  {}: not supported yet", f.ip, describe(&f.reply));
         }
@@ -937,6 +1031,15 @@ async fn real_main(cli: &Cli) -> u8 {
             Ok(x) => x,
             Err(f) => return fail(f),
         };
+        let mac = Identity::load(&cli.identity).map_or([0; 6], |id| id.host_mac);
+        if let Ok(m) = lectoscan_net::model_at(endpoint(cli, ip), mac, None).await
+            && m.api == lectoscan_proto::model::Api::Https
+        {
+            return match run_pair_ix2500(endpoint(cli, ip), cli).await {
+                Ok(()) => 0,
+                Err(f) => fail(f),
+            };
+        }
         let mut ep = endpoint(cli, ip);
         let (mut result, started) = run_pair(ep, cli).await;
         // A remembered address that never answered (pairing did not start): search once and retry

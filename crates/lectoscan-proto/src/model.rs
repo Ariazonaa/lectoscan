@@ -10,6 +10,12 @@
 //! and `src/scansnap/adapters/ix1500/`, read at commit `cf3464f`); every iX1500 value below names
 //! its place there. The iX1500 has not been tried with Lectoscan on a real device yet.
 //!
+//! iX2500: it answers the same `ssNR` search, but speaks a JSON API over HTTPS instead of the SCSI
+//! tunnel ([`Api::Https`], see [`crate::ix2500`]). Its facts come from snapctl (MIT,
+//! <https://github.com/thecodinglab/snapctl>, `docs/protocol.md`, read at commit `5153f31`); every
+//! iX2500 value below names its section there. The iX2500 has not been tried with Lectoscan on a
+//! real device yet.
+//!
 //! The shape is meant to take the `VENS` models (iX1300, iX500, iX100) and `V2ss` later: their
 //! [`Dialect`] is known, the rest is not built yet, so [`Model::by_name`] knows none of them and
 //! they stay "not supported yet".
@@ -24,6 +30,16 @@ pub enum ButtonSignal {
     /// As a 48-byte UDP datagram to the host port announced in the registration (iX1500; see
     /// [`crate::status::parse_button_notice`]).
     Udp,
+}
+
+/// How the PC talks to the scanner once it is found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Api {
+    /// Control calls on TCP 53219 and the SCSI tunnel on TCP 53218 (iX1500, iX1600).
+    Ssnr,
+    /// A JSON API over HTTPS on TCP 443 with a pinned certificate and approval on the touch
+    /// panel (iX2500; snapctl `docs/protocol.md` sections 1, 3 and 4).
+    Https,
 }
 
 /// The order of calls that opens a session.
@@ -79,8 +95,10 @@ pub struct Model {
     pub name: &'static str,
     /// The short name found in every name the scanner gives (discovery, `0x13`, INQUIRY).
     pub short: &'static str,
-    /// The network dialect.
+    /// The network dialect of the search.
     pub dialect: Dialect,
+    /// How the PC talks to it after the search.
+    pub api: Api,
     /// Whether Lectoscan was tried on a real device of this model.
     pub tested: bool,
     /// How a session is opened.
@@ -135,6 +153,7 @@ pub const IX1600: Model = Model {
     name: "ScanSnap iX1600",
     short: "iX1600",
     dialect: Dialect::Ssnr,
+    api: Api::Ssnr,
     tested: true,
     connect: Connect::Ix1600,
     pairing: Pairing::Ix1600,
@@ -165,6 +184,7 @@ pub const IX1500: Model = Model {
     name: "ScanSnap iX1500",
     short: "iX1500",
     dialect: Dialect::Ssnr,
+    api: Api::Ssnr,
     tested: false,
     connect: Connect::Ix1500,
     pairing: Pairing::Ix1500,
@@ -201,8 +221,51 @@ pub const IX1500: Model = Model {
     counters: false,
 };
 
+/// The ScanSnap iX2500, from snapctl's protocol description (untested with Lectoscan). The fields
+/// of the `ssNR` tunnel (connect, pairing, blocks, heights, keep-alive) do not apply to it: its
+/// sessions, pairing and scans run through [`crate::ix2500`].
+pub const IX2500: Model = Model {
+    name: "ScanSnap iX2500",
+    short: "iX2500",
+    // protocol.md section 2: the `ssNR` probe is answered (164 bytes), `VENS` is not
+    dialect: Dialect::Ssnr,
+    // protocol.md sections 1 and 3: HTTPS on 443 only, 53218/53219 refuse connections
+    api: Api::Https,
+    tested: false,
+    connect: Connect::Ix1600,
+    pairing: Pairing::Ix1600,
+    json_length: JsonLength::PlusHeader,
+    vpd_len: 0x8B,
+    vpd_first: false,
+    second_status: false,
+    has_f1: false,
+    second_open: false,
+    sense_after_mode: false,
+    select_every_scan: false,
+    // protocol.md section 15: whether the scanner applies the profile chosen on the panel is
+    // open; `profiles/scan-profile` names it, but Lectoscan does not follow it yet
+    panel_choice: false,
+    info_per_side: true,
+    blocks: Blocks::Ix1600,
+    // protocol.md section 10.1: the window is fixed (10368 x 24240 in 1/1200 inch)
+    scan_height: 24240,
+    scan_width: 10368,
+    // protocol.md section 13.2: a rising byte 4 bit 0x01 (or 0x20) of the hardware status
+    button: ButtonSignal::Status,
+    heartbeat_flag: 0x0100,
+    heartbeat_port: false,
+    // protocol.md section 10.5: `resolution` 150, 200, 300, 400
+    dpis: &[150, 200, 300, 400],
+    duplex: true,
+    // protocol.md section 11.3: pages come as fed, `rotate` is always 0
+    upside_down: false,
+    // protocol.md section 5.1: the parsed EEPROM holds the page counters, in a layout not
+    // described yet
+    counters: false,
+};
+
 /// Every model Lectoscan can connect to.
-pub const KNOWN: [&Model; 2] = [&IX1600, &IX1500];
+pub const KNOWN: [&Model; 3] = [&IX1600, &IX1500, &IX2500];
 
 impl Model {
     /// The known model named in `text` (a product name such as `ScanSnap iX1500`, a device name
@@ -226,6 +289,19 @@ impl Model {
     /// Highest resolution in dpi.
     pub fn max_dpi(&self) -> u16 {
         self.dpis.iter().copied().max().unwrap_or(300)
+    }
+
+    /// `dpi` if the model takes it, else the closest resolution it takes (the higher one of
+    /// two equally close): 600 dpi becomes 400 on the iX2500.
+    pub fn nearest_dpi(&self, dpi: u16) -> u16 {
+        if self.takes_dpi(dpi) {
+            return dpi;
+        }
+        self.dpis
+            .iter()
+            .copied()
+            .min_by_key(|&d| (d.abs_diff(dpi), std::cmp::Reverse(d)))
+            .unwrap_or(dpi)
     }
 }
 
@@ -254,7 +330,7 @@ mod tests {
             "",
             "ScanSnap iX1300",
             "ScanSnap iX500",
-            "ScanSnap iX2500",
+            "ScanSnap iX25000",
             "ScanSnap iX15000",
             "ScanSnap iX150",
             "XiX1500",
@@ -264,12 +340,38 @@ mod tests {
     }
 
     #[test]
-    fn known_models_speak_ssnr() {
+    fn known_models_answer_the_ssnr_search() {
         for m in KNOWN {
             assert_eq!(m.dialect, Dialect::Ssnr);
             assert!(m.name.ends_with(m.short));
-            assert_eq!(m.max_dpi(), 600);
             assert!(m.takes_dpi(300) && !m.takes_dpi(250));
+        }
+        assert_eq!((IX1600.max_dpi(), IX1500.max_dpi()), (600, 600));
+        assert_eq!((IX1600.api, IX1500.api), (Api::Ssnr, Api::Ssnr));
+    }
+
+    #[test]
+    fn the_ix2500_is_known_and_speaks_https() {
+        for text in ["ScanSnap iX2500", "ScanSnap iX2500 ", "iX2500-TEST000002"] {
+            assert_eq!(Model::by_name(text), Some(&IX2500), "{text}");
+        }
+        assert_eq!(IX2500.api, Api::Https);
+        assert_eq!(
+            (IX2500.tested, IX2500.counters, IX2500.panel_choice),
+            (false, false, false)
+        );
+        assert_eq!(IX2500.max_dpi(), 400);
+        assert_eq!(IX2500.button, ButtonSignal::Status);
+    }
+
+    #[test]
+    fn resolutions_are_brought_to_what_the_model_takes() {
+        assert_eq!(IX2500.nearest_dpi(600), 400);
+        assert_eq!(IX2500.nearest_dpi(300), 300);
+        assert_eq!(IX2500.nearest_dpi(100), 150);
+        assert_eq!(IX2500.nearest_dpi(250), 300);
+        for d in [150, 200, 300, 600] {
+            assert_eq!(IX1600.nearest_dpi(d), d);
         }
     }
 

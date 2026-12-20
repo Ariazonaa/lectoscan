@@ -145,6 +145,7 @@ async fn short_scan_reply_is_protocol_error() {
         control_port: 0,
         scan_port: port,
         discovery_port: 0,
+        https_port: 0,
     };
     let mut c = chan(&ep).await;
     let e = c.cmd(&cdb::feed(), 0, &[], T).await.unwrap_err();

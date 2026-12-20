@@ -243,6 +243,7 @@ fn futures_are_send_for_the_app() {
         control_port: 1,
         scan_port: 2,
         discovery_port: 3,
+        https_port: 4,
     };
     let id = identity();
     let profiles = set();

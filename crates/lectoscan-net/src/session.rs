@@ -12,7 +12,7 @@ use lectoscan_proto::control::{
     select_profile_json,
 };
 use lectoscan_proto::frame::client_frame;
-use lectoscan_proto::model::{ButtonSignal, Connect, IX1600};
+use lectoscan_proto::model::{Api, ButtonSignal, Connect, IX1600, IX2500};
 use lectoscan_proto::probe::{Discovery, parse_discovery_reply, probe, probe_with};
 use lectoscan_proto::scsi::{
     COUNTERS_LEN, Counters, Inquiry, Sense, Side, cdb, parse_counters, parse_inquiry, parse_sense,
@@ -22,6 +22,7 @@ use lectoscan_proto::{Model, ScanSettings, Status};
 use tokio::net::UdpSocket;
 use tokio::task::JoinHandle;
 
+use crate::ix2500::{Ix2500, Trust};
 use crate::{Endpoint, Error, Identity, ScanChannel, control};
 
 /// Limit for every control call and ordinary SCSI command.
@@ -140,12 +141,12 @@ impl ButtonListener {
     }
 }
 
-/// A registered connection to the scanner.
+/// A registered connection to an `ssNR` scanner (iX1500, iX1600) over the SCSI tunnel.
 ///
-/// Dropping a `Session` without [`close`](Session::close) sends no `D6`: an open scan job
-/// stays unreleased on the scanner. Always call `close()`.
+/// Dropping it without [`close`](Ssnr::close) sends no `D6`: an open scan job stays unreleased
+/// on the scanner. Always call `close()`.
 #[derive(Debug)]
-pub struct Session {
+pub(crate) struct Ssnr {
     ep: Endpoint,
     id: Identity,
     host_ip: Ipv4Addr,
@@ -256,12 +257,36 @@ async fn choose_model(
         return &IX1600; // an answer naming another model: tried like the iX1600, as before
     }
     let named = ctl(ep, mac, CMD_NAME, &[], [0; 4]).await.ok().flatten();
-    named
+    if let Some(m) = named
         .as_deref()
         .and_then(device_name)
         .and_then(|n| Model::by_name(&n))
-        .unwrap_or(&IX1600)
+    {
+        return m;
+    }
+    // no answer on the control port: an iX2500 refuses it but listens on HTTPS (snapctl
+    // docs/protocol.md section 1)
+    if named.is_none() && crate::reachable(ep.ip, ep.https_port, HTTPS_PROBE).await {
+        return &IX2500;
+    }
+    &IX1600
 }
+
+/// The model of the scanner at `ep`, chosen as [`Session::open_with`] chooses it (discovery, then
+/// `hint`, the `0x13` device name, the HTTPS port), without opening a session: for pairing,
+/// which differs per model.
+pub async fn model_at(
+    ep: Endpoint,
+    mac: [u8; 6],
+    hint: Option<&'static Model>,
+) -> Result<&'static Model, Error> {
+    let host_ip = local_ip(&ep)?;
+    let found = discover(&ep, mac, host_ip).await;
+    Ok(choose_model(&ep, mac, found.as_ref(), hint).await)
+}
+
+/// How long the HTTPS port is tried when a silent scanner's model is guessed.
+const HTTPS_PROBE: Duration = Duration::from_secs(2);
 
 /// One control call; `None` means the scanner sent no reply.
 pub(crate) async fn ctl(
@@ -313,26 +338,15 @@ fn model_of(device: Option<&Inquiry>, model: &'static Model) -> &'static Model {
         .unwrap_or(model)
 }
 
-impl Session {
-    /// Connects exactly like ScanSnap Home does with this model (see [`open_as`](Self::open_as)).
-    pub async fn open(ep: Endpoint, id: Identity) -> Result<Session, Error> {
-        Self::open_as(ep, id, None).await
-    }
-
-    /// Connects exactly like ScanSnap Home does with the scanner's model: discovery, then the
-    /// model's sequence of announce, registration, scan channel and init. The model comes from
-    /// the discovery reply; a scanner that does not answer it (it stays silent for a while after
-    /// a session) is taken to be `hint` (e.g. the model seen last), else the model its `0x13`
-    /// device name names, else an iX1600. A refused or missing registration is [`Error::Busy`].
-    pub async fn open_as(
+impl Ssnr {
+    /// Connects exactly like ScanSnap Home does with `model`: the model's sequence of announce,
+    /// registration, scan channel and init.
+    async fn open_model(
         ep: Endpoint,
         id: Identity,
-        hint: Option<&'static Model>,
-    ) -> Result<Session, Error> {
-        let host_ip = local_ip(&ep)?;
-        let mac = id.host_mac;
-        let found = discover(&ep, mac, host_ip).await;
-        let model = choose_model(&ep, mac, found.as_ref(), hint).await;
+        host_ip: Ipv4Addr,
+        model: &'static Model,
+    ) -> Result<Ssnr, Error> {
         match model.connect {
             Connect::Ix1600 => Self::open_ix1600(ep, id, host_ip, model).await,
             Connect::Ix1500 => Self::open_ix1500(ep, id, host_ip, model).await,
@@ -346,7 +360,7 @@ impl Session {
         id: Identity,
         host_ip: Ipv4Addr,
         model: &'static Model,
-    ) -> Result<Session, Error> {
+    ) -> Result<Ssnr, Error> {
         let mac = id.host_mac;
         let sock = UdpSocket::bind((host_ip, 0))
             .await
@@ -392,7 +406,7 @@ impl Session {
             ButtonSignal::Udp => ButtonListener::start(host_ip, ep.ip, id.host_port).await,
             ButtonSignal::Status => None,
         };
-        Ok(Session {
+        Ok(Ssnr {
             ep,
             id,
             host_ip,
@@ -415,7 +429,7 @@ impl Session {
         id: Identity,
         host_ip: Ipv4Addr,
         model: &'static Model,
-    ) -> Result<Session, Error> {
+    ) -> Result<Ssnr, Error> {
         let mac = id.host_mac;
         let zero = [0u8; 4];
         let len = model.json_length;
@@ -459,7 +473,7 @@ impl Session {
         tokio::time::sleep(IX1500_SETTLE).await;
 
         let model = model_of(device.as_ref(), model);
-        Ok(Session {
+        Ok(Ssnr {
             ep,
             id,
             host_ip,
@@ -539,27 +553,8 @@ impl Session {
         })
     }
 
-    /// Scans every sheet in the feeder; the scanner session is always closed with `D6`. After at
-    /// least one complete sheet an error comes back as [`Error::Partial`] with the finished pages.
-    pub async fn scan(
-        &mut self,
-        settings: impl Into<ScanSettings>,
-        trigger: Trigger,
-    ) -> Result<Vec<Page>, Error> {
-        let mut pages = Vec::new();
-        match self.scan_each(settings, trigger, |p| pages.push(p)).await {
-            Ok(()) => Ok(pages),
-            Err(cause) if pages.is_empty() => Err(cause),
-            Err(cause) => Err(Error::Partial {
-                pages,
-                cause: Box::new(cause),
-            }),
-        }
-    }
-
-    /// Like [`scan`](Self::scan), but hands each page to `on_page` as soon as its sheet is read,
-    /// while the scanner feeds the next one. An error after some pages is returned as it is (not
-    /// as [`Error::Partial`]): the pages are with the caller already.
+    /// Hands each page to `on_page` as soon as its sheet is read, while the scanner feeds the
+    /// next one (see [`Session::scan_each`]).
     pub async fn scan_each(
         &mut self,
         settings: impl Into<ScanSettings>,
@@ -829,6 +824,163 @@ fn add_chunk(jpeg: &mut Vec<u8>, chunk: &[u8], limit: usize) -> Result<(), Error
     }
     jpeg.extend_from_slice(chunk);
     Ok(())
+}
+
+/// A connection to the scanner: the `ssNR` tunnel of the iX1500 and iX1600, or the HTTPS API of
+/// the iX2500 (see [`crate::ix2500`]).
+///
+/// Dropping a `Session` without [`close`](Session::close) leaves the scanner's job or session to
+/// time out on its own. Always call `close()`.
+#[derive(Debug)]
+pub struct Session {
+    inner: Inner,
+}
+
+#[derive(Debug)]
+enum Inner {
+    Ssnr(Box<Ssnr>),
+    Ix2500(Box<Ix2500>),
+}
+
+impl Session {
+    /// Connects exactly like ScanSnap Home does with this model (see [`open_as`](Self::open_as)).
+    pub async fn open(ep: Endpoint, id: Identity) -> Result<Session, Error> {
+        Self::open_with(ep, id, None, &Trust::none()).await
+    }
+
+    /// [`open_with`](Self::open_with) without known iX2500 scanners.
+    pub async fn open_as(
+        ep: Endpoint,
+        id: Identity,
+        hint: Option<&'static Model>,
+    ) -> Result<Session, Error> {
+        Self::open_with(ep, id, hint, &Trust::none()).await
+    }
+
+    /// Connects to the scanner at `ep` as its model asks. The model comes from the discovery
+    /// reply; a scanner that does not answer it (it stays silent for a while after a session) is
+    /// taken to be `hint` (e.g. the model seen last), else the model its `0x13` device name
+    /// names, else an iX2500 when only its HTTPS port answers, else an iX1600.
+    ///
+    /// iX1500, iX1600: exactly like ScanSnap Home, announce, registration, scan channel and init;
+    /// a refused or missing registration is [`Error::Busy`]. iX2500: its key is checked against
+    /// `trust` and the session opened with the approval stored there; an iX2500 not paired yet
+    /// is [`Error::NotPaired`], a changed key [`Error::CertificateChanged`].
+    pub async fn open_with(
+        ep: Endpoint,
+        id: Identity,
+        hint: Option<&'static Model>,
+        trust: &Trust,
+    ) -> Result<Session, Error> {
+        let host_ip = local_ip(&ep)?;
+        let mac = id.host_mac;
+        let found = discover(&ep, mac, host_ip).await;
+        let model = choose_model(&ep, mac, found.as_ref(), hint).await;
+        let inner = match model.api {
+            Api::Ssnr => Inner::Ssnr(Box::new(Ssnr::open_model(ep, id, host_ip, model).await?)),
+            Api::Https => {
+                let serial = found.as_ref().and_then(Discovery::serial);
+                Inner::Ix2500(Box::new(Ix2500::open(ep, &id, trust, serial).await?))
+            }
+        };
+        Ok(Session { inner })
+    }
+
+    /// What differs on the wire for this scanner (iX1600, iX1500, iX2500).
+    pub fn model(&self) -> &'static Model {
+        match &self.inner {
+            Inner::Ssnr(s) => s.model(),
+            Inner::Ix2500(_) => &IX2500,
+        }
+    }
+
+    /// Whether the scanner sent a Scan button notice by UDP since the last call (models with
+    /// [`ButtonSignal::Udp`]; always `false` for the others, whose button is in the
+    /// [`status`](Self::status)). A scan answers every press made before it.
+    pub fn take_button_press(&self) -> bool {
+        match &self.inner {
+            Inner::Ssnr(s) => s.take_button_press(),
+            Inner::Ix2500(_) => false,
+        }
+    }
+
+    /// Whether Scan button notices by UDP are listened for (the port was free).
+    pub fn listens_for_button(&self) -> bool {
+        match &self.inner {
+            Inner::Ssnr(s) => s.listens_for_button(),
+            Inner::Ix2500(_) => false,
+        }
+    }
+
+    /// Ends the session: releases an open scan job with `D6` (on a fresh channel if the old one
+    /// is unusable), then drops the connection; on the iX2500 the API session is deleted.
+    pub async fn close(self) -> Result<(), Error> {
+        match self.inner {
+            Inner::Ssnr(s) => s.close().await,
+            Inner::Ix2500(s) => s.close().await,
+        }
+    }
+
+    /// Model and firmware as the scanner named them when the session opened.
+    pub fn device(&self) -> Option<&Inquiry> {
+        match &self.inner {
+            Inner::Ssnr(s) => s.device(),
+            Inner::Ix2500(s) => s.device(),
+        }
+    }
+
+    /// Polls the scanner's status (C2; on the iX2500 the hardware status in the same layout,
+    /// see [`crate::ix2500`]).
+    pub async fn status(&mut self) -> Result<Status, Error> {
+        match &mut self.inner {
+            Inner::Ssnr(s) => s.status().await,
+            Inner::Ix2500(s) => s.status().await,
+        }
+    }
+
+    /// Reads the page counters (`D9`, 32 bytes). Never during a scan: a scan job left open by a
+    /// dropped scan is released first. A reply too short for the three counters is an
+    /// [`Error::Protocol`]; models without known counters give an error at once.
+    pub async fn read_counters(&mut self) -> Result<Counters, Error> {
+        match &mut self.inner {
+            Inner::Ssnr(s) => s.read_counters().await,
+            Inner::Ix2500(s) => Err(s.read_counters()),
+        }
+    }
+
+    /// Scans every sheet in the feeder; the scanner's job is always closed. After at least one
+    /// complete sheet an error comes back as [`Error::Partial`] with the finished pages.
+    pub async fn scan(
+        &mut self,
+        settings: impl Into<ScanSettings>,
+        trigger: Trigger,
+    ) -> Result<Vec<Page>, Error> {
+        let mut pages = Vec::new();
+        match self.scan_each(settings, trigger, |p| pages.push(p)).await {
+            Ok(()) => Ok(pages),
+            Err(cause) if pages.is_empty() => Err(cause),
+            Err(cause) => Err(Error::Partial {
+                pages,
+                cause: Box::new(cause),
+            }),
+        }
+    }
+
+    /// Like [`scan`](Self::scan), but hands each page to `on_page` as soon as its sheet is read,
+    /// while the scanner feeds the next one. An error after some pages is returned as it is (not
+    /// as [`Error::Partial`]): the pages are with the caller already.
+    pub async fn scan_each(
+        &mut self,
+        settings: impl Into<ScanSettings>,
+        trigger: Trigger,
+        mut on_page: impl FnMut(Page) + Send,
+    ) -> Result<(), Error> {
+        match &mut self.inner {
+            Inner::Ssnr(s) => s.scan_each(settings, trigger, on_page).await,
+            // a PC scan and a button scan run the same job (snapctl docs/protocol.md 13.1)
+            Inner::Ix2500(s) => s.scan_each(settings.into(), &mut on_page).await,
+        }
+    }
 }
 
 #[cfg(test)]

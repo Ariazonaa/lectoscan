@@ -735,6 +735,11 @@ pub fn redact_discovery(reply: &[u8], sender: Ipv4Addr) -> Vec<u8> {
         secrets.mac(m);
     }
     learn_datagram(reply, true, &mut secrets);
+    // the iX2500's 164-byte reply names the computer selected on its panel at 148 (snapctl
+    // docs/protocol.md section 2.2)
+    if let Some(id) = reply.get(148..164) {
+        secrets.id(id);
+    }
     let mut out = reply.to_vec();
     datagram(&mut out, &mut secrets, &mut sum);
     out
@@ -1197,6 +1202,26 @@ mod tests {
         assert!(!contains(&out, &r[124..132]), "host ID");
         assert!(!contains(&out, b"A1BC234567"), "serial in the device name");
         assert_eq!(&out[16..19], &[192, 0, 2], "documentation addresses");
+    }
+
+    #[test]
+    fn ix2500_discovery_reply_loses_the_selected_computer_and_the_serial() {
+        let selected = [
+            0xC4, 0x1D, 0x7E, 0x93, 0x5A, 0x22, 0x40, 0x0B, 0x9F, 0x11, 0x6C, 0xE8, 0x31, 0x07,
+            0xAD, 0x52,
+        ];
+        let r = lectoscan_proto::ix2500::discovery_reply(
+            "Q7KX193PLM",
+            [0x00, 0x11, 0x22, 0x33, 0x44, 0x66],
+            Some(selected),
+        );
+        let out = redact_discovery(&r, Ipv4Addr::new(10, 9, 8, 5));
+        assert_eq!(out.len(), 164);
+        assert_eq!(&out[104..120], &r[104..120], "the model stays");
+        assert_eq!(&out[144..148], &r[144..148], "occupancy and flags stay");
+        assert!(!contains(&out, &selected), "the selected computer's ID");
+        assert!(!contains(&out, b"Q7KX193PLM"), "serial");
+        assert!(!contains(&out, &r[28..34]), "MAC");
     }
 
     #[test]

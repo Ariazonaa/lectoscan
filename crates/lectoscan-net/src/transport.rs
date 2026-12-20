@@ -27,6 +27,8 @@ pub struct Endpoint {
     pub scan_port: u16,
     /// Discovery UDP port.
     pub discovery_port: u16,
+    /// HTTPS port of the iX2500's API (443).
+    pub https_port: u16,
 }
 
 impl Endpoint {
@@ -37,6 +39,7 @@ impl Endpoint {
             control_port: 53219,
             scan_port: 53218,
             discovery_port: 52217,
+            https_port: 443,
         }
     }
 }

@@ -6,7 +6,8 @@
 </h1>
 
 Scan with a **ScanSnap iX1600** over Wi-Fi, without ScanSnap Home, without an account, without a
-cloud. On Windows and Linux. The **iX1500** is supported too, untested on a real device yet.
+cloud. On Windows and Linux. The **iX1500** and the **iX2500** are supported too, untested on a
+real device yet.
 
 A free, open-source **ScanSnap Home alternative** for the Fujitsu / Ricoh (PFU) ScanSnap iX1600: use
 the **ScanSnap iX1600 on Linux** over Wi-Fi, scan straight into **Paperless-ngx**, and keep the Scan
@@ -71,7 +72,8 @@ on the panel.
 | --- | --- |
 | ScanSnap iX1600 | **Supported** (tested on the device) |
 | ScanSnap iX1500 | **Supported**, untested on a real device, [reports welcome](https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml) |
-| ScanSnap iX1300, iX500, iX100, iX2500 | Planned; need captures or a test device |
+| ScanSnap iX2500 | **Supported**, untested on a real device, [reports welcome](https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml) |
+| ScanSnap iX1300, iX500, iX100 | Planned; need captures or a test device |
 | USB-only models (iX1400, iX2400, S1300i, S1100i, SV600) | Later, with a USB transport |
 
 Details for every model: [docs/scanners-scansnap-wifi.md](docs/scanners-scansnap-wifi.md).
@@ -130,8 +132,9 @@ Contributing: [CONTRIBUTING.md](CONTRIBUTING.md) · AI tools are welcome with di
 
 The iX1500 write-up of [scansnack](https://github.com/elte0/scansnack) (MIT) was the starting point
 for the protocol work; the iX1600 differences were found with captures of ScanSnap Home and live
-tests. The iX1500 support is built from scansnack's documented bytes and sequences (credited in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+tests. The iX1500 support is built from scansnack's documented bytes and sequences, the iX2500
+support from the protocol description of [snapctl](https://github.com/thecodinglab/snapctl) (MIT)
+(both credited in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
 
 ## License
 
