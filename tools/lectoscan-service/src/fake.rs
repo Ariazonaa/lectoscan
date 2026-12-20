@@ -8,6 +8,9 @@
 //! - `LECTOSCAN_FAKE_PAPER=<n>`: after every scan the feeder is loaded with n sheets again (for
 //!   scanning from AirScan clients; 0 leaves it empty).
 //!
+//! - `LECTOSCAN_FAKE_MODEL=ix2500`: it plays an iX2500 (HTTPS with a test certificate; the
+//!   "touch panel" approves pairing at once).
+//!
 //! The fake makes Lectoscan the user selected on the panel, so the profiles are written there.
 
 use std::path::Path;
@@ -40,6 +43,10 @@ pub async fn start(config: &Path) -> Option<Endpoint> {
     let (ep, h) = FakeScanner::start().await;
     let h = Arc::new(h);
     h.pages(2);
+    if std::env::var("LECTOSCAN_FAKE_MODEL").is_ok_and(|m| m.eq_ignore_ascii_case("ix2500")) {
+        h.model(lectoscan_net::fake::FakeModel::Ix2500);
+        h.ix2500_approval(lectoscan_net::fake::FakeApproval::After(0));
+    }
     if let Some(dir) = std::env::var_os("LECTOSCAN_FAKE_IMAGES")
         && let Some((images, w, hgt)) = load_images(Path::new(&dir))
     {

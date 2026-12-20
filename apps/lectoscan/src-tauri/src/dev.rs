@@ -1,5 +1,7 @@
 //! Built-in test scanner (cargo feature `fake`): with `LECTOSCAN_FAKE=1` the app talks to an
-//! in-process fake instead of the iX1600 (`LECTOSCAN_FAKE_MODEL=ix1500`: it plays an iX1500).
+//! in-process fake instead of the iX1600 (`LECTOSCAN_FAKE_MODEL=ix1500`: it plays an iX1500,
+//! `ix2500`: an iX2500 with its HTTPS API and a test certificate; the "touch panel" approves the
+//! pairing after two seconds, `LECTOSCAN_FAKE_APPROVAL=deny` denies it).
 //! `LECTOSCAN_FAKE_IMAGES` names a folder of JPEGs delivered as pages. The window can steer it
 //! through the `dev_fake` command.
 
@@ -47,6 +49,17 @@ fn own_host() -> Result<String, String> {
         .host_id_hex())
 }
 
+/// The iX2500 `local_id` of this computer's identity, upper-case hex.
+fn own_local_id() -> Option<String> {
+    let path = lectoscan_app::core::AppDirs::standard()
+        .base
+        .join("identity.json");
+    let id = lectoscan_net::Identity::load(path).ok()?;
+    Some(lectoscan_proto::ix2500::upper_hex(
+        &lectoscan_net::ix2500::local_id(&id),
+    ))
+}
+
 /// `LECTOSCAN_FAKE_REFILL=1,2,3`: the sheet counts, comma-separated; anything else is skipped.
 fn refill_counts(text: &str) -> Vec<u32> {
     text.split(',')
@@ -59,8 +72,26 @@ pub fn start() -> Option<(Endpoint, Dev)> {
     std::env::var_os("LECTOSCAN_FAKE")?;
     let (ep, h) = tauri::async_runtime::block_on(FakeScanner::start());
     let h = std::sync::Arc::new(h);
-    if std::env::var("LECTOSCAN_FAKE_MODEL").is_ok_and(|m| m.eq_ignore_ascii_case("ix1500")) {
+    let model = std::env::var("LECTOSCAN_FAKE_MODEL").unwrap_or_default();
+    if model.eq_ignore_ascii_case("ix1500") {
         h.model(FakeModel::Ix1500);
+    }
+    let ix2500 = model.eq_ignore_ascii_case("ix2500");
+    if ix2500 {
+        h.model(FakeModel::Ix2500);
+        h.ix2500_approval(
+            if std::env::var("LECTOSCAN_FAKE_APPROVAL")
+                .is_ok_and(|a| a.eq_ignore_ascii_case("deny"))
+            {
+                lectoscan_net::fake::FakeApproval::Deny
+            } else {
+                lectoscan_net::fake::FakeApproval::After(2)
+            },
+        );
+        if std::env::var_os("LECTOSCAN_FAKE_PAIRED").is_none() {
+            // like a scanner where another PC is selected on the panel
+            h.ix2500_select(Some("0123456789ABCDEF0123456789ABCDEF"));
+        }
     }
     h.pages(2);
     if let Ok(counts) = std::env::var("LECTOSCAN_FAKE_REFILL") {
@@ -83,7 +114,22 @@ pub fn start() -> Option<(Endpoint, Dev)> {
     if std::env::var_os("LECTOSCAN_FAKE_PAIRED").is_none() {
         h.not_selected();
     }
-    if std::env::var_os("LECTOSCAN_FAKE_AUTOSELECT").is_some() {
+    if ix2500 && std::env::var_os("LECTOSCAN_FAKE_AUTOSELECT").is_some() {
+        // plays the person at the scanner: 3 s after Lectoscan's profile arrived, Lectoscan is
+        // picked on the panel
+        let h2 = std::sync::Arc::clone(&h);
+        tauri::async_runtime::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                let Some(lid) = own_local_id() else { continue };
+                if h2.ix2500_profiles(&lid).is_some() {
+                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                    h2.ix2500_select(Some(&lid));
+                    break;
+                }
+            }
+        });
+    } else if std::env::var_os("LECTOSCAN_FAKE_AUTOSELECT").is_some() {
         // plays the person at the scanner: 3 s after Lectoscan appears in the user list,
         // it gets picked on the panel
         let h2 = std::sync::Arc::clone(&h);
@@ -114,6 +160,8 @@ pub fn start() -> Option<(Endpoint, Dev)> {
 /// ScanSnap Home, or accepted again), `noprofile` (Lectoscan selected, its profile list empty),
 /// `panel <panel id>` (that profile is chosen on the panel), `counters n` (the page counters read
 /// next are all `n`; e.g. 190000 for the roller set reminder).
+/// iX2500: `select2500` (Lectoscan chosen on the panel), `other2500` (another computer chosen),
+/// `cert n` (the scanner presents test certificate `n`, 0 or 1).
 /// The app notices `busy` and `noprofile` at its next connect (e.g. `test_connection`).
 pub fn command(dev: &Dev, action: &str, n: u32, text: &str) -> Result<(), String> {
     let h = &dev.0;
@@ -142,6 +190,11 @@ pub fn command(dev: &Dev, action: &str, n: u32, text: &str) -> Result<(), String
             h.set_selected(&own_host()?);
             h.set_profiles(serde_json::json!([]));
         }
+        // iX2500: this computer chosen on the panel, another one, or the scanner shows another
+        // certificate (`cert 1`; `cert 0` the first one again)
+        "select2500" => h.ix2500_select(own_local_id().as_deref()),
+        "other2500" => h.ix2500_select(Some("0123456789ABCDEF0123456789ABCDEF")),
+        "cert" => h.ix2500_certificate(n as usize),
         other => return Err(format!("unknown action: {other}")),
     }
     Ok(())

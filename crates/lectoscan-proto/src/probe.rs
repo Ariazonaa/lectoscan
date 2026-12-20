@@ -214,6 +214,36 @@ impl Discovery {
         self.known_model().is_some()
     }
 
+    /// The serial number (bytes 132..144 of an `ssNR` reply; snapctl `docs/protocol.md` section
+    /// 2.2), `None` when the reply is too short or the field is empty.
+    pub fn serial(&self) -> Option<String> {
+        if self.format != ReplyFormat::Ssnr {
+            return None;
+        }
+        text_at(&self.raw, 132, 12).filter(|s| !s.is_empty())
+    }
+
+    /// Whether another computer occupies the scanner (u16 at 144 of the 164-byte iX2500 reply;
+    /// snapctl `docs/protocol.md` section 2.2). `None` for the 144-byte replies of the older
+    /// models.
+    pub fn occupied(&self) -> Option<bool> {
+        if self.format != ReplyFormat::Ssnr {
+            return None;
+        }
+        let b = self.raw.get(144..146)?;
+        Some(b != [0, 0])
+    }
+
+    /// The `local_id` of the computer selected on the touch panel (bytes 148..164 of the
+    /// iX2500 reply; snapctl `docs/protocol.md` section 2.2); all zero means none. `None` for
+    /// shorter replies.
+    pub fn panel_host(&self) -> Option<[u8; 16]> {
+        if self.format != ReplyFormat::Ssnr {
+            return None;
+        }
+        self.raw.get(148..164)?.try_into().ok()
+    }
+
     /// Whether `self` should stand for the scanner rather than `other` (both from one address).
     pub fn better_than(&self, other: &Discovery) -> bool {
         (!self.supported(), self.format.rank()) < (!other.supported(), other.format.rank())
@@ -513,7 +543,7 @@ mod tests {
     #[test]
     fn an_unknown_ssnr_model_is_not_supported_yet() {
         let mut r = reply();
-        r[104..120].copy_from_slice(b"ScanSnap iX2500\0");
+        r[104..120].copy_from_slice(b"ScanSnap iX2400\0");
         let d = parse_discovery_reply(&r).unwrap();
         assert_eq!(d.known_model(), None);
         assert!(!d.supported());
@@ -521,6 +551,27 @@ mod tests {
         let mut r = reply();
         r[104..120].copy_from_slice(b"Fake iX1600\0\0\0\0\0");
         assert!(!parse_discovery_reply(&r).unwrap().supported());
+    }
+
+    #[test]
+    fn the_164_byte_ix2500_reply_is_supported_with_its_fields() {
+        // snapctl docs/protocol.md section 2.2, with made-up values
+        let r = crate::ix2500::discovery_reply("TEST000002", [2, 0, 0, 0, 0, 2], Some([0xAB; 16]));
+        assert_eq!(r.len(), 164);
+        let d = parse_discovery_reply(&r).unwrap();
+        assert_eq!(d.format, ReplyFormat::Ssnr);
+        assert_eq!(d.model.as_deref(), Some("ScanSnap iX2500"));
+        assert_eq!(d.known_model(), Some(&crate::model::IX2500));
+        assert!(d.supported());
+        assert_eq!(d.serial().as_deref(), Some("TEST000002"));
+        assert_eq!(d.occupied(), Some(true));
+        assert_eq!(d.panel_host(), Some([0xAB; 16]));
+        let free = crate::ix2500::discovery_reply("TEST000002", [2, 0, 0, 0, 0, 2], None);
+        let d = parse_discovery_reply(&free).unwrap();
+        assert_eq!((d.occupied(), d.panel_host()), (Some(false), Some([0; 16])));
+        // the older models' 144 bytes end before the occupancy and the panel's choice
+        let old = parse_discovery_reply(&reply()).unwrap();
+        assert_eq!((old.occupied(), old.panel_host()), (None, None));
     }
 
     #[test]

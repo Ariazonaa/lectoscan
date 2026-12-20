@@ -18,8 +18,9 @@ use lectoscan_doc::tone::Tone;
 use lectoscan_doc::{PdfDate, PdfMeta, PdfPage, Protection, TextLine, write_pdf_with};
 use lectoscan_net::{
     Counters, Endpoint, Error, Identity, Inquiry, Model, Page, PanelProfile, ScanSettings, Session,
-    Trigger,
+    Trigger, Trust,
 };
+use lectoscan_proto::model::Api;
 use lectoscan_proto::scsi::Side;
 use serde::Serialize;
 
@@ -94,6 +95,12 @@ impl AppDirs {
 
     fn scanner(&self) -> PathBuf {
         self.base.join("scanner.json")
+    }
+
+    /// The iX2500 scanners this computer knows: pinned key and approval (see
+    /// [`lectoscan_net::Trust`]).
+    fn ix2500(&self) -> PathBuf {
+        self.base.join("ix2500.json")
     }
 }
 
@@ -695,6 +702,8 @@ fn search_due(last: Option<Instant>, now: Instant) -> bool {
 fn connection_of(e: &Error) -> Connection {
     match e {
         Error::NotSelected => Connection::NotSelected,
+        // an iX2500 without an approval stored here: the setup pairs it
+        Error::NotPaired => Connection::NotPaired,
         Error::Busy => Connection::Busy,
         Error::Unreachable(_) | Error::Timeout(_) => Connection::NotFound,
         other => Connection::Failed(net_error(other)),
@@ -1570,9 +1579,7 @@ impl Core {
         };
         // A sleeping scanner is off the network: find out in a moment instead of waiting for
         // a full open to time out, and search for a new address only now and then.
-        if from_memory
-            && !lectoscan_net::reachable(ip, self.endpoint(ip).control_port, PROBE_WAIT).await
-        {
+        if from_memory && !self.reachable(ip).await {
             let now = Instant::now();
             if !search_due(
                 *self.last_search.lock().unwrap_or_else(|p| p.into_inner()),
@@ -1608,10 +1615,40 @@ impl Core {
         }
     }
 
+    /// Whether the scanner at `ip` takes connections: on its control port (iX1500, iX1600) or on
+    /// its HTTPS port (iX2500, which refuses the control port); the model seen last decides which,
+    /// both are tried while it is not known.
+    async fn reachable(&self, ip: Ipv4Addr) -> bool {
+        let ep = self.endpoint(ip);
+        let api = self.model().map(|m| m.api);
+        (api != Some(Api::Https) && lectoscan_net::reachable(ip, ep.control_port, PROBE_WAIT).await)
+            || (api != Some(Api::Ssnr)
+                && lectoscan_net::reachable(ip, ep.https_port, PROBE_WAIT).await)
+    }
+
+    /// The iX2500 scanners this computer knows (pinned key, approval).
+    fn trust(&self) -> Trust {
+        Trust::file(self.dirs.ix2500())
+    }
+
     /// Opens a session, naming the model seen last: a scanner that just ended a session does not
     /// answer discovery for a while.
     async fn open_session(&self, ep: Endpoint, id: &Identity) -> Result<Session, Error> {
-        Session::open_as(ep, id.clone(), self.model()).await
+        let opened = Session::open_with(ep, id.clone(), self.model(), &self.trust()).await;
+        if let Err(Error::NotPaired | Error::CertificateChanged { .. }) = &opened {
+            // only an iX2500 answers so: remember the model for the setup and the Scanner card
+            self.remember_model(&lectoscan_proto::model::IX2500);
+        }
+        if let Err(Error::CertificateChanged { pinned, presented }) = &opened {
+            self.log.error(format!(
+                "the scanner's certificate changed since pairing (pinned key {pinned}, now {presented}); nothing sent"
+            ));
+        }
+        opened
+    }
+
+    fn remember_model(&self, m: &'static Model) {
+        *self.model.lock().unwrap_or_else(|p| p.into_inner()) = Some(m);
     }
 
     /// Keeps a freshly opened session and its address, checks the panel profile.
@@ -1641,6 +1678,10 @@ impl Core {
                 model.name
             ));
         }
+        if model.api == Api::Https {
+            self.log
+                .info("scan button: the scanner's hardware status is polled (iX2500)");
+        }
         if model.button == lectoscan_proto::model::ButtonSignal::Udp {
             self.log.info(if s.listens_for_button() {
                 "scan button: listening for the scanner's notices (UDP)"
@@ -1651,6 +1692,14 @@ impl Core {
         *self.model.lock().unwrap_or_else(|p| p.into_inner()) = Some(model);
         self.read_counters(&mut s).await;
         *slot = Some(s);
+        if model.api == Api::Https {
+            // the iX2500 has no user list: its panel lists this computer by the profile pairing
+            // installed (profiles per profile of the app are not supported there yet)
+            self.profile_missing.store(false, Ordering::SeqCst);
+            self.old_panel_name.store(false, Ordering::SeqCst);
+            self.panel_state().seen = None;
+            return self.open_state();
+        }
         let list = read_list(self.endpoint(ip), id).await;
         let missing = list
             .as_ref()
@@ -1963,6 +2012,12 @@ impl Core {
                 duplex: s.duplex,
                 double_feed,
             }
+        };
+        // a resolution the model does not take becomes the nearest one it takes (the iX2500 has
+        // no 600 dpi); the pages are prepared at the resolution they come in
+        let settings = ScanSettings {
+            dpi: session.model().nearest_dpi(settings.dpi),
+            ..settings
         };
         progress(ScanProgress::Scanning);
         // each page is prepared as soon as its sheet is read, while the scanner feeds the next
@@ -3448,6 +3503,12 @@ impl Core {
         };
         // a new identity: the profiles get their panel IDs now
         let _ = self.store_settings(self.settings());
+        let model = lectoscan_net::model_at(self.endpoint(ip), id.host_mac, self.model())
+            .await
+            .map_err(|e| net_error(&e))?;
+        if model.api == Api::Https {
+            return self.pair_ix2500(ip, &id, model).await;
+        }
         let wanted = panel::wanted(&self.settings(), &id.prof_id);
         let report =
             lectoscan_net::pair_with_profiles(self.endpoint(ip), &id, &wanted, self.list_backup())
@@ -3465,6 +3526,88 @@ impl Core {
         Ok(PairOutcome {
             profile_written: report.profile_written,
         })
+    }
+
+    /// Pairs with an iX2500: pins its key on first use, asks for the approval on the touch panel,
+    /// registers and installs the profile that lists Lectoscan on the panel. "Profile written"
+    /// means it can scan now: no other computer is selected on the panel.
+    async fn pair_ix2500(
+        &self,
+        ip: Ipv4Addr,
+        id: &Identity,
+        model: &'static Model,
+    ) -> Result<PairOutcome, String> {
+        self.remember_model(model);
+        self.log.info(format!(
+            "pairing with the {}: confirm on the scanner's touch panel",
+            model.name
+        ));
+        let paired = lectoscan_net::ix2500::pair(self.endpoint(ip), id, &self.trust())
+            .await
+            .map_err(|e| {
+                if let Error::CertificateChanged { pinned, presented } = &e {
+                    self.log.error(format!(
+                        "the scanner's certificate changed since pairing (pinned key {pinned}, now {presented}); nothing sent"
+                    ));
+                }
+                net_error(&e)
+            })?;
+        self.log.info(format!(
+            "{} paired{}, key {}",
+            model.name,
+            if paired.approved_now {
+                " (approved on the touch panel)"
+            } else {
+                ""
+            },
+            paired.spki_sha256
+        ));
+        if self.fixed.is_none() {
+            let _ = self.set_scanner_ip(ip);
+        }
+        Ok(PairOutcome {
+            profile_written: paired.selected,
+        })
+    }
+
+    /// Whether pairing with the scanner needs a confirmation on its touch panel (iX2500), so the
+    /// setup can say so before it starts. Finds the scanner and its model; `false` when it is
+    /// not found.
+    pub async fn pairing_needs_panel(&self) -> bool {
+        let Some((ip, _)) = self.resolve().await else {
+            return false;
+        };
+        let mac = Identity::load(self.dirs.identity()).map_or([0; 6], |id| id.host_mac);
+        match lectoscan_net::model_at(self.endpoint(ip), mac, self.model()).await {
+            Ok(m) => {
+                if m.api == Api::Https {
+                    self.remember_model(m);
+                }
+                m.api == Api::Https
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// Whether this computer keeps a pinned key of an iX2500.
+    pub fn has_pinned_key(&self) -> bool {
+        self.trust().serials().is_ok_and(|s| !s.is_empty())
+    }
+
+    /// Forgets the pinned keys and approvals of every iX2500, on the user's click after the
+    /// scanner was reset or replaced: the next pairing pins the key it shows then and asks for a
+    /// new approval on the touch panel.
+    pub async fn forget_pinned_key(&self) -> Result<(), String> {
+        let mut slot = self.session.lock().await;
+        if let Some(s) = slot.take() {
+            let _ = tokio::time::timeout(CLOSE_LIMIT, s.close()).await;
+        }
+        let done = self.trust().forget_all().map_err(|e| net_error(&e))?;
+        if done {
+            self.log
+                .info("iX2500: the pinned key and the approval were forgotten on the user's click");
+        }
+        Ok(())
     }
 
     /// Whether the scanner, when the session opened, showed this computer with the app's old
@@ -3492,6 +3635,12 @@ impl Core {
     async fn rename_now(&self) -> Result<(), String> {
         if self.scanning.load(Ordering::SeqCst) {
             return Err(t("error.scan_running"));
+        }
+        if let Some(m) = self.model().filter(|m| m.api == Api::Https) {
+            return Err(net_error(&Error::NotSupported {
+                model: m.name,
+                what: "renaming on the panel",
+            }));
         }
         let id = Identity::load(self.dirs.identity()).map_err(|e| net_error(&e))?;
         let mut slot = self.session.lock().await;
@@ -3597,6 +3746,11 @@ impl Core {
     /// written. Call it now and then while connected (the window does it between button polls).
     pub async fn sync_panel(&self) -> PanelSync {
         if self.scanning.load(Ordering::SeqCst) {
+            return PanelSync::Idle;
+        }
+        if self.model().is_some_and(|m| m.api == Api::Https) {
+            // the iX2500 lists Lectoscan by the one profile pairing installed; the app's
+            // profiles on its panel are not supported there yet
             return PanelSync::Idle;
         }
         // cheap while nothing is to do: called between button polls
@@ -3871,9 +4025,13 @@ impl Core {
                 "Scanner model",
                 match self.model() {
                     Some(m) => format!(
-                        "{} ({}, {})",
+                        "{} ({}{}, {})",
                         m.name,
                         m.dialect.name(),
+                        match m.api {
+                            Api::Ssnr => "",
+                            Api::Https => " search, HTTPS API with a pinned key",
+                        },
                         if m.tested {
                             "tested on a real device"
                         } else {

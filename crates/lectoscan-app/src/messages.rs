@@ -80,6 +80,19 @@ pub fn net_error_in(lang: Lang, e: &Error) -> String {
         Error::UserList(l) => tf("net.list", &[("detail", &list_error(lang, l))]),
         Error::Backup(detail) => tf("net.backup", &[("detail", detail)]),
         Error::Identity(detail) => tf("net.identity", &[("detail", detail)]),
+        Error::NotPaired => t("net.not_paired"),
+        Error::CertificateChanged { .. } => t("net.certificate_changed"),
+        Error::ApprovalDenied => t("net.approval_denied"),
+        Error::ApprovalExpired => t("net.approval_expired"),
+        Error::NotSupported { model, what } => {
+            let what = match *what {
+                "page counters" => t("net.unsupported.page_counters"),
+                "profiles on the panel" => t("net.unsupported.panel_profiles"),
+                "renaming on the panel" => t("net.unsupported.rename"),
+                other => other.to_owned(),
+            };
+            tf("net.not_supported", &[("model", model), ("what", &what)])
+        }
     }
 }
 
@@ -100,6 +113,7 @@ fn step_text(lang: Lang, step: Step) -> String {
         Step::WriteListReply => t("net.step.write_list_reply"),
         Step::ProfileReply => t("net.step.profile_reply"),
         Step::CloseSession => t("net.step.close_session"),
+        Step::ApiReply => t("net.step.api_reply"),
     }
 }
 

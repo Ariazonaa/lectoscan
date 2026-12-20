@@ -11,7 +11,7 @@
     <strong class="brand">Lectoscan</strong>
     <div class="status" aria-live="polite">
       <span class="dot" id="dot" aria-hidden="true"></span>
-      <span>iX1600</span>
+      <span id="topModel">iX1600</span>
       <span id="statusText" data-i18n="status.searching"></span>
     </div>
     <div class="toplinks">
@@ -197,6 +197,14 @@
           <div class="line" style="margin-top:8px">
             <button type="button" class="outline" id="devRename" data-i18n="settings.device.rename"></button>
             <span class="muted" id="devRenameText"></span>
+          </div>
+        </div>
+        <!-- iX2500: its key is pinned on first pairing; forgetting it is the user's choice -->
+        <div id="devPinned" style="margin-top:14px" hidden>
+          <div class="hint" data-i18n="settings.device.pinned"></div>
+          <div class="line" style="margin-top:8px">
+            <button type="button" class="outline" id="devForget" data-i18n="settings.device.forget"></button>
+            <span class="muted" id="devForgetText"></span>
           </div>
         </div>
       </section>

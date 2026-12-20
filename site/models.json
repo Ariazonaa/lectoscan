@@ -14,9 +14,10 @@
   },
   {
     "model": "iX2500",
-    "status": "planned",
-    "dialect": "unknown",
-    "note": "The Wi-Fi protocol still needs to be identified."
+    "status": "supported",
+    "tested": false,
+    "dialect": "ssNR, HTTPS",
+    "note": "The code uses the protocol documented by snapctl. Tests use a simulated scanner."
   },
   {
     "model": "iX1300",

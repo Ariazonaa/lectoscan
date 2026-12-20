@@ -3,8 +3,9 @@
 Research notes from 2026-12-13. The question: which ScanSnap models besides the iX1600 could Lectoscan
 drive over the network, and what is known about how each one talks. Sources are open-source
 reverse-engineering projects, vendor (PFU/Ricoh) pages and our own iX1600 work
-([`protocol/ix1600-notes.md`](protocol/ix1600-notes.md)). No code was copied from anywhere, and none
-should be: several of the projects below are GPL or have no license (see [Licenses](#licenses-of-the-sources)).
+([`protocol/ix1600-notes.md`](protocol/ix1600-notes.md)). No code was copied for these notes, and none
+may be from the projects that are GPL or have no license (see [Licenses](#licenses-of-the-sources)); the
+iX1500 and iX2500 support later took code from MIT projects, credited in `THIRD_PARTY_NOTICES.md`.
 
 Every claim is marked with how certain it is:
 
@@ -24,7 +25,7 @@ Numbers in square brackets point to the [References](#references).
 | --- | --- | --- | --- | --- | --- | --- |
 | iX1600 | yes, 802.11a/b/g/n/ac [8] | ScanSnap Home | yes, 4.3", user list + profiles | `ssNR` | Lectoscan; panelbeater #23 [4] | supported |
 | iX1500 | yes, 802.11a/b/g/n/ac [9] | ScanSnap Home | yes, 4.3", user list + profiles | `ssNR` [1] | scansnack [1], panelbeater [4] | **high** |
-| iX2500 | yes, 802.11a/b/g/n/ac/ax, WPA3, "TLS 1.3" [10] | ScanSnap Home | yes, 5", same user selection as iX1500/iX1600 [11] | unknown (`ssNR` or `V2ss`, guess) | none found | **medium** |
+| iX2500 | yes, 802.11a/b/g/n/ac/ax, WPA3, "TLS 1.3" [10] | ScanSnap Home | yes, 5", same user selection as iX1500/iX1600 [11] | `ssNR` search, then a JSON API over HTTPS [35] | snapctl [35] | supported since 0.1.3, untested |
 | iX1300 | yes, 802.11a/b/g/n/ac [12] | ScanSnap Home (earlier also ScanSnap Manager [14]) | no, one Scan button | `VENS`, newer layout [5] | ix1300-wifi [5], scansnap-vens [6], panelbeater fork [7] | **high** |
 | iX500 | yes, 802.11b/g/n, 2.4 GHz only [13] | ScanSnap Home now; ScanSnap Manager + ScanSnap Connect Application before [15][16] | no, one Scan button | `VENS`, older layout [2] | scansnack [2], bramheerink/scansnap [17], AirScap [18] | **medium-high** |
 | iX100 / iX110 | yes, 802.11b/g/n, 2.4 GHz [19][20] | ScanSnap Home (earlier ScanSnap Manager [14]) | no, one Scan button; battery, simplex, manual feed | `VENS`, with password [3] | scansnack PR #31 (open) [3], hgjazhgj driver [21] | **medium** |
@@ -130,20 +131,68 @@ host-started scans did; Lectoscan solved this (C2 byte 14).
   profiles on the panel, and a second scan right after the first. The diagnostics file tells the
   model and whether the button notice port was free (ScanSnap Home must be quit: it holds the port).
 
-### iX2500: medium
+### iX2500: supported since 0.1.3, untested on a real device
 
 - 2025 model; Wi-Fi 802.11a/b/g/n/ac/ax on 2.4 and 5 GHz, WPA3, vendor states "TLS 1.3" support; 5"
   touch panel; ScanSnap Home; Direct Connect Mode added by firmware in October 2025 [10] (**doc**).
-- The ScanSnap Help page on choosing a user on the touch panel covers iX2500, iX1600 and iX1500
-  together [11b] (**doc**). So the user/profile model of the iX1600 exists here too, which makes the
-  `ssNR` JSON calls likely (**guess**).
-- Risk: what "TLS 1.3" protects is not documented; it may only be the cloud and certificate-based Wi-Fi
-  login (EAP), or it may also wrap the PC protocol (**guess**). If the PC protocol is encrypted, support is
-  much harder.
-- Unknown: magic (`ssNR` or `V2ss`), ports, E9/D4 blocks, whether F1 is needed. No public project found
-  (GitHub search for "iX2500" returned nothing relevant on 2026-12-13).
-- First step needs no capture: let an owner run a probe that sends all three tags and reports which one
-  is answered and the reply bytes (model, ports). A capture of ScanSnap Home then settles the rest.
+- snapctl [35] (MIT, `docs/protocol.md`, read at commit `5153f31`) describes the protocol from a
+  static analysis of the Android ScanSnap Home client and supervised runs against an iX2500 on
+  firmware `0W00` (**code**, its author reports it working). In short: the `ssNR` search is
+  answered with a 164-byte reply (product `ScanSnap iX2500`, serial at 132, occupancy at 144, the
+  computer selected on the panel at 148); 53218/53219 refuse connections; everything else is a
+  JSON API under `https://<scanner>/api/v2/` on TCP 443, one request per connection, with a
+  self-signed certificate (P-384, no subjectAltName). Pairing asks the touch panel for an
+  approval (challenge, SHA-256 response, a key per computer), then registers a "connector" and
+  uploads one profile (a ZIP in a multipart body), which is what lists the computer on the panel.
+  A scan is a device lock, a task carrying the SET WINDOW, MODE SELECT, SCANNER CONTROL and SEND
+  structures of the USB protocol as JSON arrays, `begin`, then page metadata and JPEGs per image
+  block, and a cleanup. The hardware status is the 48-byte GET HW STATUS block, in the layout the
+  iX1600's `C2` status has.
+- **Built (2026-12-20), untested on a real device:** `lectoscan_proto::model::IX2500`
+  (`Api::Https`), the request bodies, task, replies and profile archive in
+  `lectoscan_proto::ix2500`, sessions, pairing and scans in `lectoscan_net::ix2500`. Every fact is
+  marked with its section in snapctl's document.
+  - Search: the existing `ssNR` probe; the 164-byte reply is a supported scanner; `lectoscan find`
+    shows whether a computer uses it.
+  - Trust: the SHA-256 of the certificate's SubjectPublicKeyInfo is pinned per serial number at the
+    first pairing, in `ix2500.json` in the app folder (with the approved key), like SSH's
+    known_hosts. Names, dates and the chain are ignored; the handshake signature is checked. A
+    scanner showing another key is refused before anything secret is sent ("certificate
+    changed"); the settings' Scanner card has "Forget the certificate" for a reset or a new scanner.
+  - Pairing: approval on the touch panel (the setup says "confirm on the scanner's touch panel",
+    up to 2 minutes), registration `Lectoscan@<computer>`, one profile named `Lectoscan`, under the
+    settings lock.
+  - Session: opened with the approved key, kept alive by a status read every 10 s, opened again
+    when the scanner dropped it. Another computer selected on the panel is "not selected".
+  - Scans: simplex or duplex, 150/200/300/400 dpi (600 becomes 400), colour from the scanner (grey
+    is made on the PC as for the iX1600), double feed detection on or off, automatic size, normal
+    feed; the JPEGs go into the same page pipeline (crop, straighten, OCR, PDF). Empty feeder, jam
+    and double feed come back as the usual sense codes.
+  - Scan button: polled in the hardware status (byte 4 bit 0x01, long press 0x20), a rising bit is a
+    press.
+  - **Not supported on the iX2500 yet** (snapctl marks them open, or Lectoscan does not need them
+    yet): the page counters (in the EEPROM, layout unknown), the app's profiles on the panel and the
+    profile chosen there (whether the scanner applies it is open), renaming on the panel, the user
+    list commands of the command-line tool, long pages, manual and continuous feed, fixed paper
+    sizes (their codes are open), grey and black-and-white made on the scanner (their encoding is
+    open), "continue scanning" from the panel between batches, and the UDP notifications (never
+    received from a real device yet). The approved key is not part of the app's backup: after a
+    restore on another computer, pair again.
+- Open questions that matter for an owner (snapctl section 15): whether the reply to the search
+  goes to the probe's source port (Lectoscan's probe carries `0x00ff` where the official client puts
+  its reply port; if `lectoscan find --all` shows nothing, enter the address in the settings: the
+  model is then recognised by its HTTPS port), how long the approval prompt waits, whether a
+  firmware update or factory reset changes the key, and whether the Scan button bit stays set long
+  enough for polling every 250 ms.
+- **What a tester with an iX2500 should try**: `lectoscan find --all` (does it list `ScanSnap
+  iX2500 (ssNR)`, 164 bytes?), pairing in the app (does the panel ask to allow the computer, does
+  "Lectoscan" appear in its list afterwards?), choosing Lectoscan on the panel, a PC scan simplex
+  and duplex, 150 and 400 dpi, gray, a scan with the panel's Scan button, an empty feeder and a
+  second scan right after the first. The diagnostics file names the model as `ScanSnap iX2500
+  (ssNR search, HTTPS API with a pinned key, ...)` and logs each step ("pairing with the ScanSnap
+  iX2500: confirm on the scanner's touch panel", "ScanSnap iX2500 paired", "session opened",
+  "scan button: the scanner's hardware status is polled"); an error reply shows as "HTTP <status>
+  <title>, error code <n>".
 
 ### iX1300: high
 
@@ -276,7 +325,7 @@ Cheapest first:
    - model specials: return slot and a long receipt (iX1300), several manually fed sheets (iX100),
      a paper jam and an empty feeder
    - power off and on while ScanSnap Home runs (notices, re-registration)
-   - panel models (iX2500): add the computer, save a profile, switch the user on the panel
+   - panel models: add the computer, save a profile, switch the user on the panel
 3. **Firmware and versions**: model, firmware (ScanSnap Home shows it), ScanSnap Home version, Wi-Fi mode
    (Access Point or Direct).
 4. **Live test** of a branch build against their scanner, after 2.
@@ -297,6 +346,7 @@ public issue, or send the original privately (scansnack asks for private capture
 | bramheerink/scansnap [17] | GPL-2.0 | facts only, no code |
 | hgjazhgj/ScanSnap-ix110-driver [21] | no license | facts only, no code |
 | mxovd/sane-backends-scansnap [29] | SANE (GPL) | facts only, no code |
+| thecodinglab/snapctl [35] | MIT | facts from `docs/protocol.md`; scan task, profile archive and the pinned TLS verifier adapted from its code, credited in `THIRD_PARTY_NOTICES.md` |
 
 ## References
 
@@ -329,6 +379,8 @@ Open-source projects (all read 2026-12-13):
 29. SANE backend for the iX1300 over Wi-Fi: https://github.com/mxovd/sane-backends-scansnap/blob/master/SCANSNAP_BACKEND.md
 30. PaperDock (iX1300 USB + experimental Wi-Fi): https://github.com/designshot/paperdock
 33. scansnap-gui: https://github.com/jerosch/scansnap-gui
+35. snapctl, the iX2500 over Wi-Fi from Linux, with its protocol description:
+    https://github.com/thecodinglab/snapctl (`docs/protocol.md`, commit `5153f31`)
 
 Vendor (PFU/Ricoh):
 

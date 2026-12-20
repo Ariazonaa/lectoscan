@@ -1625,9 +1625,12 @@ function renderDevice() {
   const d = ui.conn.device || null;
   const unknown = T('settings.device.unknown');
   $('devModel').textContent = (d && d.model) || unknown;
+  // the header names the model once the scanner told it (iX1600 until then)
+  $('topModel').textContent = d && d.model ? d.model.replace(/^ScanSnap\s+/, '') : 'iX1600';
   $('devFirmware').textContent = (d && d.firmware) || unknown;
   $('devUntested').hidden = !(d && d.untested);
   $('devOldName').hidden = !(d && d.old_name);
+  $('devPinned').hidden = !(d && d.pinned);
   const on = ui.conn.state === 'connected' || ui.conn.state === 'profile_missing';
   $('devConn').textContent = on ? T('settings.device.wifi') : T('settings.device.wifi_off');
   const total = d && typeof d.pages_total === 'number' ? d.pages_total : null;
@@ -2476,6 +2479,17 @@ async function oldUninstall() {
 }
 
 // The scanner still shows this computer as Onyxscan: write the new name, only on this click.
+// iX2500: forget the pinned key after a reset or a new scanner; pairing then pins the new one
+async function forgetCertificate() {
+  $('devForget').disabled = true;
+  try {
+    ui.conn = await invoke('forget_certificate');
+    $('devForgetText').textContent = T('settings.device.forgotten');
+  } catch (e) { $('devForgetText').textContent = errText(e); }
+  $('devForget').disabled = false;
+  render();
+}
+
 async function panelRename() {
   $('devRename').disabled = true;
   $('devRenameText').textContent = T('settings.device.renaming');
@@ -2713,6 +2727,8 @@ async function setupPair() {
   setupStep(2, T('setup.pairing'));
   $('setupPair').disabled = true;
   try {
+    // the iX2500 asks on its touch panel whether this computer may connect
+    if (await invoke('pair_needs_panel')) setupStep(2, T('setup.confirm_panel'));
     const r = await invoke('pair');
     if (r.profile_written) setupStep(3, T('setup.ready'));
     else setupStep(2, setupSelect());
@@ -3276,9 +3292,13 @@ function wire() {
   };
   $('searchBtn').onclick = async () => {
     $('testText').textContent = T('common.searching');
-    const { found, other } = await invoke('search');
+    const { found, found_models: models, other } = await invoke('search');
     const parts = [];
-    if (found.length) { $('ip').value = found[0]; parts.push(T('settings.scanner.found', { list: found.join(', ') })); }
+    if (found.length) {
+      $('ip').value = found[0];
+      const list = found.map((ip, i) => (models && models[i] ? `${models[i]} (${ip})` : ip)).join(', ');
+      parts.push(T('settings.scanner.found', { list }));
+    }
     else if (!other.length) parts.push(T('settings.scanner.none_found'));
     if (other.length) {
       const list = other.map((o) => `${o.model || T('settings.scanner.unknown_model', { tag: o.tag })} (${o.ip})`).join(', ');
@@ -3288,6 +3308,7 @@ function wire() {
   };
   $('backupSave').onclick = backupSave;
   $('devRename').onclick = panelRename;
+  $('devForget').onclick = forgetCertificate;
   $('oldUninstall').onclick = oldUninstall;
   $('diagSave').onclick = diagSave;
   $('backupLoad').onclick = backupLoad;
@@ -3386,7 +3407,8 @@ async function start() {
   invoke('ocr_languages').then((o) => { ui.ocrLangs = (o && o.installed) || []; render(); }, () => {});
   ui.settings = await invoke('settings_get');
   ui.conn = await invoke('status');
-  if (!(await invoke('has_identity'))) {
+  // no identity yet, or a scanner (iX2500) that has not approved this computer yet
+  if (!(await invoke('has_identity')) || ui.conn.state === 'not_paired') {
     ui.view = 'setup';
     setupStep(1, setupStart());
   } else if (sessionStorage.getItem('lectoscan.view') === 'settings') {

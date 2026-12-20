@@ -3,6 +3,16 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
+## 0.1.3
+
+### New
+- ScanSnap iX2500 support (not yet tested on a real device, reports welcome): pairing with a confirmation on the touch panel, scans from the PC and with the Scan button.
+- The iX2500's certificate is remembered when pairing; a scanner showing another one is refused until you forget it in the settings.
+
+### Better
+- The search in the settings names the model of every scanner it finds.
+- `lectoscan find` says whether a scanner is untested and whether a computer is using it.
+
 ## 0.1.2
 
 Onyxscan is now Lectoscan, with a new logo. The first start takes over Onyxscan's settings,

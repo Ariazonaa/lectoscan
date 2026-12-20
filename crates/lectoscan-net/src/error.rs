@@ -67,6 +67,35 @@ pub enum Error {
     /// The identity file is missing or malformed.
     #[error("identity unusable: {0}")]
     Identity(String),
+    /// The scanner (an iX2500) has no approved key for Lectoscan stored on this computer, or it
+    /// no longer accepts the stored one: pair again.
+    #[error("Lectoscan is not paired with this scanner yet: pair it (confirm on the touch panel)")]
+    NotPaired,
+    /// The scanner presented another TLS key than the one stored when it was paired. Never
+    /// accepted silently: the user has to forget the old key on purpose.
+    #[error(
+        "the scanner's certificate changed since it was paired (stored key {pinned}, now {presented}); nothing was sent. If the scanner was reset or replaced, forget its certificate and pair again"
+    )]
+    CertificateChanged {
+        /// SHA-256 of the stored SubjectPublicKeyInfo, hex.
+        pinned: String,
+        /// SHA-256 of the presented one, hex.
+        presented: String,
+    },
+    /// Pairing was denied on the touch panel.
+    #[error("pairing was denied on the scanner's touch panel")]
+    ApprovalDenied,
+    /// The approval prompt on the touch panel expired, or nobody confirmed it in time.
+    #[error("nobody confirmed the pairing on the scanner's touch panel in time")]
+    ApprovalExpired,
+    /// The scanner model cannot do this with Lectoscan yet; names what.
+    #[error("not supported on the {model} yet: {what}")]
+    NotSupported {
+        /// The model, e.g. `ScanSnap iX2500`.
+        model: &'static str,
+        /// What, in plain English.
+        what: &'static str,
+    },
 }
 
 /// What took too long, for [`Error::Timeout`].
@@ -92,6 +121,8 @@ pub enum Step {
     ProfileReply,
     /// Closing the scan session.
     CloseSession,
+    /// The reply to an HTTPS request (iX2500).
+    ApiReply,
 }
 
 impl fmt::Display for Step {
@@ -107,6 +138,7 @@ impl fmt::Display for Step {
             Step::WriteListReply => "reply to writing the user list",
             Step::ProfileReply => "reply to the selected profile",
             Step::CloseSession => "closing the scan session",
+            Step::ApiReply => "the scanner's reply over HTTPS",
         })
     }
 }

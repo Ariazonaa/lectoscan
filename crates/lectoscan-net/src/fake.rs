@@ -1,6 +1,7 @@
 //! In-process fake scanner on 127.0.0.1 (ephemeral ports) that speaks the ssNR protocol and can
 //! answer discovery like scanners of the other dialects (see [`FakeReply`]). It plays an iX1600
-//! (the default) or an iX1500 (see [`FakeModel`]).
+//! (the default), an iX1500 or an iX2500 with its HTTPS API (see [`FakeModel`] and
+//! [`ix2500`]).
 //!
 //! Options are set on the [`FakeHandle`] and take effect immediately.
 
@@ -19,6 +20,9 @@ use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Instant;
 
 use crate::Endpoint;
+
+pub mod ix2500;
+pub use ix2500::FakeApproval;
 
 const FEEDER_EMPTY_SENSE: [u8; 18] = [
     0xf0, 0, 0x03, 0, 0, 0, 0, 0x0a, 0, 0, 0, 0, 0x80, 0x03, 0, 0, 0, 0,
@@ -56,6 +60,11 @@ pub enum FakeModel {
     /// per press, 50 ms apart instead of the real 0.5 s; the `C2` status stays quiet, so only the
     /// notice tells of the press).
     Ix1500,
+    /// The iX2500, from the requests and replies snapctl documents (see [`ix2500`]): the `ssNR`
+    /// search answered with the 164-byte reply, control and scan ports closed, the JSON API on
+    /// HTTPS with a test certificate, approval on the "touch panel" (see [`FakeApproval`]), the
+    /// Scan button as byte 4 bit 0 of the hardware status for 1.5 s.
+    Ix2500,
 }
 
 struct State {
@@ -140,6 +149,8 @@ struct State {
     profile_selected: bool,
     /// Button presses notified by UDP so far (the notice's counter).
     presses: u8,
+    /// The iX2500's sessions, keys, profiles and job.
+    v2: ix2500::V2,
 }
 
 /// One way the fake answers discovery (see [`FakeHandle::answer_as`]). All replies are made up;
@@ -162,6 +173,10 @@ pub enum FakeReply {
     V2ss,
     /// Answers the `ssNR` probe with a 48-byte datagram tagged `XXXX`.
     Unknown,
+    /// Answers the `ssNR` probe with the 164-byte reply of an iX2500 (snapctl
+    /// `docs/protocol.md` section 2.2; serial and MAC made up), naming the computer selected on
+    /// the panel.
+    Ix2500,
 }
 
 /// Length, product name, device name, serial number and last MAC byte of a fake reply.
@@ -171,7 +186,9 @@ impl FakeReply {
     /// The probe tag this reply answers (also the tag of the reply, except for `Unknown`).
     fn answers(self) -> [u8; 4] {
         match self {
-            FakeReply::Ix1600 | FakeReply::Ix1500 | FakeReply::Unknown => *b"ssNR",
+            FakeReply::Ix1600 | FakeReply::Ix1500 | FakeReply::Unknown | FakeReply::Ix2500 => {
+                *b"ssNR"
+            }
             FakeReply::Ix1300 | FakeReply::Ix500 => *b"VENS",
             FakeReply::V2ss => *b"V2ss",
         }
@@ -208,6 +225,9 @@ impl FakeReply {
                 r[..4].copy_from_slice(b"XXXX");
                 return r;
             }
+            FakeReply::Ix2500 => {
+                return lectoscan_proto::ix2500::discovery_reply(ix2500::SERIAL, ix2500::MAC, None);
+            }
         };
         let mut r = vec![0u8; len];
         r[..4].copy_from_slice(&self.answers());
@@ -235,6 +255,13 @@ impl FakeReply {
 
 type Shared = Arc<Mutex<State>>;
 
+impl State {
+    /// The computer selected on the iX2500's panel.
+    fn v2_selected(&self) -> Option<[u8; 16]> {
+        self.v2.selected()
+    }
+}
+
 fn lock(s: &Shared) -> MutexGuard<'_, State> {
     s.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -257,12 +284,14 @@ impl FakeScanner {
         let control = TcpListener::bind((ip, 0)).await.expect("bind control");
         let scan = TcpListener::bind((ip, 0)).await.expect("bind scan");
         let udp = UdpSocket::bind((ip, 0)).await.expect("bind discovery");
+        let https = TcpListener::bind((ip, 0)).await.expect("bind https");
         let port = |a: std::io::Result<SocketAddr>| a.expect("local addr").port();
         let ep = Endpoint {
             ip,
             control_port: port(control.local_addr()),
             scan_port: port(scan.local_addr()),
             discovery_port: port(udp.local_addr()),
+            https_port: port(https.local_addr()),
         };
         let state = Arc::new(Mutex::new(State {
             pages: 1,
@@ -318,11 +347,13 @@ impl FakeScanner {
             host: None,
             profile_selected: false,
             presses: 0,
+            v2: ix2500::V2::new(),
         }));
         let tasks = vec![
             serve(control, state.clone(), control_conn),
             serve(scan, state.clone(), scan_conn),
             tokio::spawn(discovery(udp, ep, state.clone())),
+            ix2500::serve(https, state.clone()),
         ];
         (ep, FakeHandle { state, tasks })
     }
@@ -351,6 +382,7 @@ impl FakeHandle {
         g.replies = vec![match model {
             FakeModel::Ix1600 => FakeReply::Ix1600,
             FakeModel::Ix1500 => FakeReply::Ix1500,
+            FakeModel::Ix2500 => FakeReply::Ix2500,
         }];
     }
     /// Host address and port of the last registration (`0x11`), if any.
@@ -756,6 +788,9 @@ fn greeting() -> Vec<u8> {
 }
 
 async fn control_conn(mut s: TcpStream, st: Shared) {
+    if lock(&st).model == FakeModel::Ix2500 {
+        return; // the iX2500 refuses its legacy ports (snapctl docs/protocol.md section 1)
+    }
     if send(&mut s, &st, &greeting()).await.is_err() {
         return;
     }
@@ -857,6 +892,9 @@ impl Drop for ScanConnGuard {
 }
 
 async fn scan_conn(mut s: TcpStream, st: Shared) {
+    if lock(&st).model == FakeModel::Ix2500 {
+        return;
+    }
     let _guard = ScanConnGuard::new(&st);
     if send(&mut s, &st, &greeting()).await.is_err() {
         return;
@@ -1048,7 +1086,7 @@ fn scsi(st: &mut State, cdb: &[u8], in_len: usize) -> Option<(u32, Vec<u8>)> {
             let mut d = vec![0u8; in_len.max(36)];
             d[8..16].copy_from_slice(b"FAKE    ");
             d[16..32].copy_from_slice(match st.model {
-                FakeModel::Ix1600 => b"ScanSnap iX1600 ",
+                FakeModel::Ix1600 | FakeModel::Ix2500 => b"ScanSnap iX1600 ",
                 FakeModel::Ix1500 => b"ScanSnap iX1500 ",
             });
             d[32..36].copy_from_slice(b"0T00");
@@ -1152,7 +1190,13 @@ async fn discovery(udp: UdpSocket, ep: Endpoint, state: Shared) {
             st.replies
                 .iter()
                 .filter(|r| r.answers() == tag)
-                .map(|r| r.bytes(&ep))
+                .map(|r| match r {
+                    FakeReply::Ix2500 => {
+                        let sel = st.v2_selected();
+                        lectoscan_proto::ix2500::discovery_reply(ix2500::SERIAL, ix2500::MAC, sel)
+                    }
+                    _ => r.bytes(&ep),
+                })
                 .collect()
         };
         for r in replies {

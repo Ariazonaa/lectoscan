@@ -96,6 +96,8 @@ struct Cli {
     scan_port: u16,
     #[arg(long, default_value_t = 52217, hide = true, global = true)]
     discovery_port: u16,
+    #[arg(long, default_value_t = 443, hide = true, global = true)]
+    https_port: u16,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -164,6 +166,7 @@ fn endpoint(cli: &Cli) -> Option<Endpoint> {
         control_port: cli.control_port,
         scan_port: cli.scan_port,
         discovery_port: cli.discovery_port,
+        https_port: cli.https_port,
     })
 }
 
@@ -585,6 +588,11 @@ async fn pair(cli: &Cli, dir: &Path) -> u8 {
         return CONFIG_ERROR;
     }
     let core = build_core(dir, scanner(cli, dir).await, config::new_store());
+    if core.pairing_needs_panel().await {
+        println!(
+            "Confirm on the scanner's touch panel that this computer may connect (up to 2 minutes) ..."
+        );
+    }
     match to_the_end(core.pair()).await {
         Ok(o) if o.profile_written => {
             println!("Paired, and the profiles are on the scanner's panel. Start the service now.");

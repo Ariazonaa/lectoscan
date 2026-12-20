@@ -106,6 +106,9 @@ struct DeviceView {
     /// The scanner shows this computer with the app's old name Onyxscan: the card offers to
     /// show it as Lectoscan.
     old_name: bool,
+    /// The key of an iX2500 is pinned here: the card offers to forget it (after a reset or
+    /// a new scanner).
+    pinned: bool,
 }
 
 fn device_view(core: &Core) -> Option<DeviceView> {
@@ -128,6 +131,7 @@ fn device_view(core: &Core) -> Option<DeviceView> {
         roller_sheets: ROLLER_SET_SHEETS,
         roller_due: pages_total.is_some_and(roller_due_soon),
         old_name: core.shows_old_name(),
+        pinned: core.has_pinned_key(),
     })
 }
 
@@ -1754,6 +1758,8 @@ struct OtherScanner {
 #[derive(Serialize)]
 struct SearchResult {
     found: Vec<String>,
+    /// The model of each address in `found`, in the same order.
+    found_models: Vec<String>,
     other: Vec<OtherScanner>,
 }
 
@@ -1767,6 +1773,15 @@ async fn search(st: State<'_, AppState>) -> Result<SearchResult, String> {
         .partition(|f| f.supported());
     Ok(SearchResult {
         found: found.iter().map(|f| f.ip.to_string()).collect(),
+        found_models: found
+            .iter()
+            .map(|f| {
+                f.reply.known_model().map_or_else(
+                    || f.reply.model.clone().unwrap_or_default(),
+                    |m| m.name.to_owned(),
+                )
+            })
+            .collect(),
         other: other
             .into_iter()
             .map(|f| OtherScanner {
@@ -1781,6 +1796,23 @@ async fn search(st: State<'_, AppState>) -> Result<SearchResult, String> {
 #[tauri::command]
 async fn pair(st: State<'_, AppState>) -> Result<PairOutcome, String> {
     st.core.pair().await
+}
+
+/// Whether pairing needs a confirmation on the scanner's touch panel (iX2500): the setup says so
+/// before it starts.
+#[tauri::command]
+async fn pair_needs_panel(st: State<'_, AppState>) -> Result<bool, String> {
+    Ok(st.core.pairing_needs_panel().await)
+}
+
+/// Forgets the pinned key and approval of the iX2500 (the user's click after a reset or a new
+/// scanner); then pairing pins the key it sees.
+#[tauri::command]
+async fn forget_certificate(app: AppHandle, st: State<'_, AppState>) -> Result<StateView, String> {
+    st.core.forget_pinned_key().await?;
+    let c = st.core.connect().await;
+    publish(&app, &c, false);
+    Ok(lock(&st.view).clone())
 }
 
 /// A path handed in by the test driver: only builds with the `fake` feature take it, because
@@ -3019,6 +3051,8 @@ fn main() {
             old_install,
             old_uninstall,
             panel_rename,
+            pair_needs_panel,
+            forget_certificate,
             hotkey_status,
             hotkey_pause,
             status,
