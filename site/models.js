@@ -3,7 +3,7 @@ if (location.protocol !== "file:") fetch("models.json")
   .then(response => response.ok ? response.json() : null)
   .then(models => {
     if (!Array.isArray(models) || !models.length) return;
-    const labels = { supported: "Supported", planned: "Planned", later: "Unsupported" };
+    const labels = { supported: "Tested", planned: "Planned", later: "Not supported" };
     const rows = models.map(model => {
       const row = document.createElement("tr");
       const heading = document.createElement("th");
@@ -11,7 +11,7 @@ if (location.protocol !== "file:") fetch("models.json")
       heading.textContent = model.model;
       row.append(heading);
       const status = row.insertCell();
-      status.textContent = labels[model.status] + (model.tested === false ? ", untested" : "");
+      status.textContent = model.status === "supported" && model.tested === false ? "Not tested yet" : labels[model.status];
       row.insertCell().textContent = model.dialect;
       row.insertCell().textContent = model.note;
       return row;

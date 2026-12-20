@@ -7,7 +7,7 @@
 
 Scan with a **ScanSnap iX1600** over Wi-Fi, without ScanSnap Home, without an account, without a
 cloud. On Windows and Linux. The **iX1500**, the **iX2500**, the **iX1300**, the **iX500** and the
-**iX100**/**iX110** are supported too, untested on a real device yet.
+**iX100**/**iX110** should work too, but nobody has tried them on a real scanner yet.
 
 A free, open-source **ScanSnap Home alternative** for the Fujitsu / Ricoh (PFU) ScanSnap iX1600: use
 the **ScanSnap iX1600 on Linux** over Wi-Fi, scan straight into **Paperless-ngx**, and keep the Scan
@@ -78,15 +78,15 @@ computer ScanSnap Home set up on the scanner.
 
 ## Supported scanners
 
-| Model | Status |
-| --- | --- |
-| ScanSnap iX1600 | **Supported** (tested on the device) |
-| ScanSnap iX1500 | **Supported**, untested on a real device, [reports welcome](https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml) |
-| ScanSnap iX2500 | **Supported**, untested on a real device, [reports welcome](https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml) |
-| ScanSnap iX1300 | **Supported**, untested on a real device, [reports welcome](https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml) |
-| ScanSnap iX500 | **Supported**, untested on a real device, [reports welcome](https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml) |
-| ScanSnap iX100, iX110 | **Supported**, untested on a real device, [reports welcome](https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml) |
-| USB-only models (iX1400, iX2400, S1300i, S1100i, SV600) | Later, with a USB transport |
+| Model | Support | Tested on a real scanner |
+| --- | --- | --- |
+| ScanSnap iX1600 | Supported | Yes |
+| ScanSnap iX1500 | Supported | Not yet, [reports welcome](https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml) |
+| ScanSnap iX2500 | Supported | Not yet, [reports welcome](https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml) |
+| ScanSnap iX1300 | Supported | Not yet, [reports welcome](https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml) |
+| ScanSnap iX500 | Supported | Not yet, [reports welcome](https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml) |
+| ScanSnap iX100, iX110 | Supported | Not yet, [reports welcome](https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml) |
+| USB-only models (iX1400, iX2400, S1300i, S1100i, SV600) | Later, with a USB transport | |
 
 Details for every model: [docs/scanners-scansnap-wifi.md](docs/scanners-scansnap-wifi.md).
 
