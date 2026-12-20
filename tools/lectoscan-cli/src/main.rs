@@ -726,7 +726,7 @@ fn endpoint(cli: &Cli, ip: Ipv4Addr) -> Endpoint {
 }
 
 /// The user list and the panel profiles of the `ssNR` models have no counterpart on the iX2500
-/// yet: says so instead of a connection error.
+/// yet, nor on the iX1300 (no panel, no users): says so instead of a connection error.
 async fn refuse_on_ix2500(
     cli: &Cli,
     ip: Ipv4Addr,
@@ -734,7 +734,7 @@ async fn refuse_on_ix2500(
     what: &'static str,
 ) -> Result<(), Failure> {
     match lectoscan_net::model_at(endpoint(cli, ip), id.host_mac, None).await {
-        Ok(m) if m.api == lectoscan_proto::model::Api::Https => {
+        Ok(m) if m.api != lectoscan_proto::model::Api::Ssnr => {
             Err(Failure::Net(Error::NotSupported {
                 model: m.name,
                 what,
@@ -783,6 +783,23 @@ async fn run_pair_ix2500(ep: Endpoint, cli: &Cli) -> Result<(), Failure> {
             "Next step: choose \"Lectoscan\" on the scanner's touch panel (another computer is selected there)."
         );
     }
+    Ok(())
+}
+
+/// "Pairs" with an iX1300: nothing is written to it. It must have a computer registered by ScanSnap
+/// Home (Lectoscan reserves it with that host ID) and must be free; both are checked with a
+/// reservation that is released at once.
+async fn run_pair_ix1300(ep: Endpoint, cli: &Cli) -> Result<(), Failure> {
+    let id = own_identity(cli, ep.ip)?;
+    println!("Checking the computer ScanSnap Home registered on the scanner ...");
+    let device = to_the_end(lectoscan_net::ix1300::check(ep, &id)).await?;
+    remember_ip(cli, ep.ip);
+    println!(
+        "The {} is ready{}: it uses the computer ScanSnap Home registered, nothing was written to it.",
+        lectoscan_proto::model::IX1300.name,
+        device.map_or_else(String::new, |d| format!(" (firmware {})", d.revision))
+    );
+    println!("Done: `lectoscan scan` and `lectoscan listen` work now (quit ScanSnap Home first).");
     Ok(())
 }
 
@@ -938,6 +955,7 @@ async fn run_find_all(cli: &Cli) -> Result<(), Failure> {
             println!("  in use by a computer: {}", if o { "yes" } else { "no" });
         }
         let support = match r.known_model() {
+            Some(_) if !r.supported() => "not supported yet (the scanner asks for a password)",
             Some(m) if m.tested => "supported",
             Some(_) => "supported, not tested on a real device yet (please report how it works)",
             None => "not supported yet",
@@ -954,7 +972,7 @@ async fn run_find_all(cli: &Cli) -> Result<(), Failure> {
     }
     println!();
     println!(
-        "Another model than the iX1600, iX1500 or iX2500? Please report it with the form \"Support my scanner\": {REPORT_URL}"
+        "Another model than the iX1600, iX1500, iX2500 or iX1300? Please report it with the form \"Support my scanner\": {REPORT_URL}"
     );
     println!(
         "Paste everything from \"Probes sent\" on; you may leave out the address at the start of each reply."
@@ -1032,10 +1050,19 @@ async fn real_main(cli: &Cli) -> u8 {
             Err(f) => return fail(f),
         };
         let mac = Identity::load(&cli.identity).map_or([0; 6], |id| id.host_mac);
-        if let Ok(m) = lectoscan_net::model_at(endpoint(cli, ip), mac, None).await
+        let model = lectoscan_net::model_at(endpoint(cli, ip), mac, None).await;
+        if let Ok(m) = &model
             && m.api == lectoscan_proto::model::Api::Https
         {
             return match run_pair_ix2500(endpoint(cli, ip), cli).await {
+                Ok(()) => 0,
+                Err(f) => fail(f),
+            };
+        }
+        if let Ok(m) = &model
+            && m.api == lectoscan_proto::model::Api::VensNew
+        {
+            return match run_pair_ix1300(endpoint(cli, ip), cli).await {
                 Ok(()) => 0,
                 Err(f) => fail(f),
             };

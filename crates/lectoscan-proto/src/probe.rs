@@ -198,26 +198,30 @@ impl Discovery {
             .collect()
     }
 
-    /// The model profile Lectoscan has for this scanner: an `ssNR` reply naming a known model
-    /// (see [`Model::by_name`]). `None` for other dialects and unknown models.
+    /// The model profile Lectoscan has for this scanner: a reply naming a known model of its
+    /// dialect (see [`Model::by_name`]): an `ssNR` reply, or a newer `VENS` reply (iX1300).
+    /// `None` for other layouts and unknown models.
     pub fn known_model(&self) -> Option<&'static Model> {
-        if self.format != ReplyFormat::Ssnr {
+        if !matches!(self.format, ReplyFormat::Ssnr | ReplyFormat::Vens144) {
             return None;
         }
         let name = self.model.as_deref()?;
-        Model::by_name(name).filter(|m| m.dialect == Dialect::Ssnr && name.starts_with("ScanSnap"))
+        Model::by_name(name)
+            .filter(|m| Some(m.dialect) == self.dialect() && name.starts_with("ScanSnap"))
     }
 
-    /// Whether Lectoscan can connect to this scanner: an `ssNR` ScanSnap of a known model
-    /// (iX1600, iX1500). Others are "not supported yet".
+    /// Whether Lectoscan can connect to this scanner: a ScanSnap of a known model (iX1600,
+    /// iX1500, iX2500, iX1300) that asks for no password (a password on the iX1300 is not
+    /// supported yet). Others are "not supported yet".
     pub fn supported(&self) -> bool {
-        self.known_model().is_some()
+        self.known_model().is_some() && self.password != Some(true)
     }
 
-    /// The serial number (bytes 132..144 of an `ssNR` reply; snapctl `docs/protocol.md` section
-    /// 2.2), `None` when the reply is too short or the field is empty.
+    /// The serial number (bytes 132..144 of an `ssNR` reply, snapctl `docs/protocol.md` section
+    /// 2.2, and of the newer `VENS` reply, ix1300-wifi `PROTOCOL.md` 5.2), `None` when the reply
+    /// is too short or the field is empty.
     pub fn serial(&self) -> Option<String> {
-        if self.format != ReplyFormat::Ssnr {
+        if !matches!(self.format, ReplyFormat::Ssnr | ReplyFormat::Vens144) {
             return None;
         }
         text_at(&self.raw, 132, 12).filter(|s| !s.is_empty())
@@ -462,9 +466,19 @@ mod tests {
         assert_eq!((d.scan_port, d.control_port), (Some(53218), Some(53219)));
         assert_eq!(d.password, Some(true));
         assert_eq!(d.interface_version, None);
-        assert!(!d.supported());
+        assert_eq!(d.known_model(), Some(&crate::model::IX1300));
+        assert!(!d.supported(), "a scanner password is not supported yet");
         let d = parse_discovery_reply(&vens144(false)).unwrap();
         assert_eq!(d.password, Some(false));
+        assert!(d.supported());
+        assert_eq!(d.serial().as_deref(), Some("TEST00000013"));
+        // an iX1300 name in an ssNR reply or an ssNR name in a VENS reply is no known model
+        let mut r = vens144(false);
+        r[104..119].copy_from_slice(b"ScanSnap iX1600");
+        assert_eq!(parse_discovery_reply(&r).unwrap().known_model(), None);
+        let mut r = reply();
+        r[104..119].copy_from_slice(b"ScanSnap iX1300");
+        assert_eq!(parse_discovery_reply(&r).unwrap().known_model(), None);
     }
 
     #[test]

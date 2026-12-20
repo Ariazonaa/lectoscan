@@ -729,3 +729,44 @@ fn find_all_without_any_reply_exits_3() {
         let _ = std::fs::remove_dir_all(&dir);
     });
 }
+
+#[test]
+fn the_ix1300_is_checked_by_pair_and_scans() {
+    with_fake(2, |ep, h| {
+        h.model(lectoscan_net::fake::FakeModel::Ix1300);
+        let dir = temp_dir("ix1300");
+        let id = dir.join("identity.json");
+        std::fs::write(&id, IDENTITY).unwrap();
+        let out = dir.join("out");
+        let o = run(&ep, &id, &out, "pair");
+        let t = text(&o);
+        assert_eq!(o.status.code(), Some(0), "{t}");
+        assert!(
+            t.contains("The ScanSnap iX1300 is ready (firmware 0J00)"),
+            "{t}"
+        );
+        assert!(!h.ix1300_reserved(), "the check released it");
+        let o = run(&ep, &id, &out, "scan");
+        assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+        assert_eq!(jpegs(&out).len(), 4, "{:?}", jpegs(&out));
+        assert!(!h.ix1300_reserved(), "the scan released it");
+        // the user list has no counterpart on the iX1300
+        let o = run(&ep, &id, &out, "users");
+        assert_ne!(o.status.code(), Some(0));
+        assert!(
+            text(&o).contains("not supported on the ScanSnap iX1300"),
+            "{}",
+            text(&o)
+        );
+        // without a computer registered by ScanSnap Home the check says what to do
+        h.ix1300_host_id(None);
+        let o = run(&ep, &id, &out, "pair");
+        assert_ne!(o.status.code(), Some(0));
+        assert!(
+            text(&o).contains("set it up once with ScanSnap Home"),
+            "{}",
+            text(&o)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    });
+}

@@ -704,6 +704,8 @@ fn connection_of(e: &Error) -> Connection {
         Error::NotSelected => Connection::NotSelected,
         // an iX2500 without an approval stored here: the setup pairs it
         Error::NotPaired => Connection::NotPaired,
+        // an iX1300 never set up with ScanSnap Home: the setup says what to do
+        Error::NoHostId => Connection::NotPaired,
         Error::Busy => Connection::Busy,
         Error::Unreachable(_) | Error::Timeout(_) => Connection::NotFound,
         other => Connection::Failed(net_error(other)),
@@ -1639,6 +1641,10 @@ impl Core {
             // only an iX2500 answers so: remember the model for the setup and the Scanner card
             self.remember_model(&lectoscan_proto::model::IX2500);
         }
+        if let Err(Error::NoHostId) = &opened {
+            // only an iX1300 answers so
+            self.remember_model(&lectoscan_proto::model::IX1300);
+        }
         if let Err(Error::CertificateChanged { pinned, presented }) = &opened {
             self.log.error(format!(
                 "the scanner's certificate changed since pairing (pinned key {pinned}, now {presented}); nothing sent"
@@ -1692,9 +1698,10 @@ impl Core {
         *self.model.lock().unwrap_or_else(|p| p.into_inner()) = Some(model);
         self.read_counters(&mut s).await;
         *slot = Some(s);
-        if model.api == Api::Https {
+        if model.api != Api::Ssnr {
             // the iX2500 has no user list: its panel lists this computer by the profile pairing
-            // installed (profiles per profile of the app are not supported there yet)
+            // installed (profiles per profile of the app are not supported there yet); the iX1300
+            // has neither a panel nor users
             self.profile_missing.store(false, Ordering::SeqCst);
             self.old_panel_name.store(false, Ordering::SeqCst);
             self.panel_state().seen = None;
@@ -3509,6 +3516,9 @@ impl Core {
         if model.api == Api::Https {
             return self.pair_ix2500(ip, &id, model).await;
         }
+        if model.api == Api::VensNew {
+            return self.pair_ix1300(ip, &id, model).await;
+        }
         let wanted = panel::wanted(&self.settings(), &id.prof_id);
         let report =
             lectoscan_net::pair_with_profiles(self.endpoint(ip), &id, &wanted, self.list_backup())
@@ -3567,6 +3577,37 @@ impl Core {
         }
         Ok(PairOutcome {
             profile_written: paired.selected,
+        })
+    }
+
+    /// "Pairs" with an iX1300: nothing is written to it. Lectoscan uses the host ID that
+    /// ScanSnap Home registered on the scanner, so the setup only checks that there is one and
+    /// that nobody else holds the scanner (a reservation, released at once). Without one the
+    /// error says to set the scanner up with ScanSnap Home first.
+    async fn pair_ix1300(
+        &self,
+        ip: Ipv4Addr,
+        id: &Identity,
+        model: &'static Model,
+    ) -> Result<PairOutcome, String> {
+        self.remember_model(model);
+        self.log.info(format!(
+            "{}: checking the computer ScanSnap Home registered on the scanner",
+            model.name
+        ));
+        let device = lectoscan_net::ix1300::check(self.endpoint(ip), id)
+            .await
+            .map_err(|e| net_error(&e))?;
+        self.log.info(format!(
+            "{} ready: it has a registered computer and was free{}",
+            model.name,
+            device.map_or_else(String::new, |d| format!(" (firmware {})", d.revision))
+        ));
+        if self.fixed.is_none() {
+            let _ = self.set_scanner_ip(ip);
+        }
+        Ok(PairOutcome {
+            profile_written: true,
         })
     }
 
@@ -3636,7 +3677,7 @@ impl Core {
         if self.scanning.load(Ordering::SeqCst) {
             return Err(t("error.scan_running"));
         }
-        if let Some(m) = self.model().filter(|m| m.api == Api::Https) {
+        if let Some(m) = self.model().filter(|m| m.api != Api::Ssnr) {
             return Err(net_error(&Error::NotSupported {
                 model: m.name,
                 what: "renaming on the panel",
@@ -3748,9 +3789,9 @@ impl Core {
         if self.scanning.load(Ordering::SeqCst) {
             return PanelSync::Idle;
         }
-        if self.model().is_some_and(|m| m.api == Api::Https) {
+        if self.model().is_some_and(|m| m.api != Api::Ssnr) {
             // the iX2500 lists Lectoscan by the one profile pairing installed; the app's
-            // profiles on its panel are not supported there yet
+            // profiles on its panel are not supported there yet; the iX1300 has no panel
             return PanelSync::Idle;
         }
         // cheap while nothing is to do: called between button polls
@@ -4031,6 +4072,9 @@ impl Core {
                         match m.api {
                             Api::Ssnr => "",
                             Api::Https => " search, HTTPS API with a pinned key",
+                            Api::VensNew => {
+                                ", reserved with the host ID ScanSnap Home registered"
+                            }
                         },
                         if m.tested {
                             "tested on a real device"

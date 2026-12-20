@@ -6,6 +6,7 @@ pub mod fake;
 mod find;
 pub mod host;
 mod identity;
+pub mod ix1300;
 pub mod ix2500;
 mod pair;
 mod session;

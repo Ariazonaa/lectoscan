@@ -1,7 +1,7 @@
 //! In-process fake scanner on 127.0.0.1 (ephemeral ports) that speaks the ssNR protocol and can
 //! answer discovery like scanners of the other dialects (see [`FakeReply`]). It plays an iX1600
-//! (the default), an iX1500 or an iX2500 with its HTTPS API (see [`FakeModel`] and
-//! [`ix2500`]).
+//! (the default), an iX1500, an iX2500 with its HTTPS API or an iX1300 in the newer `VENS`
+//! layout (see [`FakeModel`], [`ix2500`] and [`ix1300`]).
 //!
 //! Options are set on the [`FakeHandle`] and take effect immediately.
 
@@ -21,6 +21,7 @@ use tokio::time::Instant;
 
 use crate::Endpoint;
 
+pub mod ix1300;
 pub mod ix2500;
 pub use ix2500::FakeApproval;
 
@@ -65,6 +66,11 @@ pub enum FakeModel {
     /// HTTPS with a test certificate, approval on the "touch panel" (see [`FakeApproval`]), the
     /// Scan button as byte 4 bit 0 of the hardware status for 1.5 s.
     Ix2500,
+    /// The iX1300, from ix1300-wifi's `PROTOCOL.md` (see [`ix1300`]): the `VENS` search answered
+    /// with the 144-byte reply (no password), the reservation with the registered host ID on the
+    /// control port, SCSI commands in `VENS` frames on the scan port, the Scan button as trigger
+    /// datagrams to the reserved host (three per press, 50 ms apart).
+    Ix1300,
 }
 
 struct State {
@@ -151,6 +157,8 @@ struct State {
     presses: u8,
     /// The iX2500's sessions, keys, profiles and job.
     v2: ix2500::V2,
+    /// The iX1300's reservation, host ID, keep-alives and job.
+    v13: ix1300::V13,
 }
 
 /// One way the fake answers discovery (see [`FakeHandle::answer_as`]). All replies are made up;
@@ -177,6 +185,9 @@ pub enum FakeReply {
     /// `docs/protocol.md` section 2.2; serial and MAC made up), naming the computer selected on
     /// the panel.
     Ix2500,
+    /// Answers the `VENS` probe with the 144-byte reply of an iX1300 without a password (the
+    /// layout of ix1300-wifi `PROTOCOL.md` 5.2; serial and MAC made up).
+    Ix1300Open,
 }
 
 /// Length, product name, device name, serial number and last MAC byte of a fake reply.
@@ -189,7 +200,7 @@ impl FakeReply {
             FakeReply::Ix1600 | FakeReply::Ix1500 | FakeReply::Unknown | FakeReply::Ix2500 => {
                 *b"ssNR"
             }
-            FakeReply::Ix1300 | FakeReply::Ix500 => *b"VENS",
+            FakeReply::Ix1300 | FakeReply::Ix1300Open | FakeReply::Ix500 => *b"VENS",
             FakeReply::V2ss => *b"V2ss",
         }
     }
@@ -228,6 +239,7 @@ impl FakeReply {
             FakeReply::Ix2500 => {
                 return lectoscan_proto::ix2500::discovery_reply(ix2500::SERIAL, ix2500::MAC, None);
             }
+            FakeReply::Ix1300Open => return ix1300::search_reply(ep),
         };
         let mut r = vec![0u8; len];
         r[..4].copy_from_slice(&self.answers());
@@ -348,6 +360,7 @@ impl FakeScanner {
             profile_selected: false,
             presses: 0,
             v2: ix2500::V2::new(),
+            v13: ix1300::V13::new(),
         }));
         let tasks = vec![
             serve(control, state.clone(), control_conn),
@@ -383,6 +396,7 @@ impl FakeHandle {
             FakeModel::Ix1600 => FakeReply::Ix1600,
             FakeModel::Ix1500 => FakeReply::Ix1500,
             FakeModel::Ix2500 => FakeReply::Ix2500,
+            FakeModel::Ix1300 => FakeReply::Ix1300Open,
         }];
     }
     /// Host address and port of the last registration (`0x11`), if any.
@@ -432,6 +446,16 @@ impl FakeHandle {
         if s.model == FakeModel::Ix1500 {
             drop(s);
             tokio::spawn(notify_button(self.state.clone(), d));
+            return;
+        }
+        if s.model == FakeModel::Ix1300 {
+            drop(s);
+            tokio::spawn(ix1300::notify(
+                self.state.clone(),
+                d,
+                lectoscan_proto::ix1300::code::SCAN,
+                false,
+            ));
             return;
         }
         s.button_at = Some(Instant::now() + d);
@@ -791,6 +815,9 @@ async fn control_conn(mut s: TcpStream, st: Shared) {
     if lock(&st).model == FakeModel::Ix2500 {
         return; // the iX2500 refuses its legacy ports (snapctl docs/protocol.md section 1)
     }
+    if lock(&st).model == FakeModel::Ix1300 {
+        return ix1300::control_conn(s, st).await;
+    }
     if send(&mut s, &st, &greeting()).await.is_err() {
         return;
     }
@@ -894,6 +921,9 @@ impl Drop for ScanConnGuard {
 async fn scan_conn(mut s: TcpStream, st: Shared) {
     if lock(&st).model == FakeModel::Ix2500 {
         return;
+    }
+    if lock(&st).model == FakeModel::Ix1300 {
+        return ix1300::scan_conn(s, st).await;
     }
     let _guard = ScanConnGuard::new(&st);
     if send(&mut s, &st, &greeting()).await.is_err() {
@@ -1086,7 +1116,7 @@ fn scsi(st: &mut State, cdb: &[u8], in_len: usize) -> Option<(u32, Vec<u8>)> {
             let mut d = vec![0u8; in_len.max(36)];
             d[8..16].copy_from_slice(b"FAKE    ");
             d[16..32].copy_from_slice(match st.model {
-                FakeModel::Ix1600 | FakeModel::Ix2500 => b"ScanSnap iX1600 ",
+                FakeModel::Ix1600 | FakeModel::Ix2500 | FakeModel::Ix1300 => b"ScanSnap iX1600 ",
                 FakeModel::Ix1500 => b"ScanSnap iX1500 ",
             });
             d[32..36].copy_from_slice(b"0T00");
@@ -1186,18 +1216,30 @@ async fn discovery(udp: UdpSocket, ep: Endpoint, state: Shared) {
         };
         let replies: Vec<Vec<u8>> = {
             let mut st = lock(&state);
-            st.probes.push(tag);
-            st.replies
-                .iter()
-                .filter(|r| r.answers() == tag)
-                .map(|r| match r {
-                    FakeReply::Ix2500 => {
-                        let sel = st.v2_selected();
-                        lectoscan_proto::ix2500::discovery_reply(ix2500::SERIAL, ix2500::MAC, sel)
-                    }
-                    _ => r.bytes(&ep),
-                })
-                .collect()
+            // the iX1300's keep-alive is answered only to the holder of its reservation
+            let keepalive = (st.model == FakeModel::Ix1300)
+                .then(|| ix1300::keepalive(&mut st, &buf[..n], from))
+                .flatten();
+            if let Some(r) = keepalive {
+                vec![r].into_iter().filter(|r| !r.is_empty()).collect()
+            } else {
+                st.probes.push(tag);
+                st.replies
+                    .iter()
+                    .filter(|r| r.answers() == tag)
+                    .map(|r| match r {
+                        FakeReply::Ix2500 => {
+                            let sel = st.v2_selected();
+                            lectoscan_proto::ix2500::discovery_reply(
+                                ix2500::SERIAL,
+                                ix2500::MAC,
+                                sel,
+                            )
+                        }
+                        _ => r.bytes(&ep),
+                    })
+                    .collect()
+            }
         };
         for r in replies {
             let _ = udp.send_to(&r, from).await;

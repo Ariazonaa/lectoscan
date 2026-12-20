@@ -823,6 +823,8 @@
   "net.unsupported.page_counters": "Seitenzähler",
   "net.unsupported.panel_profiles": "Vorlagen am Display",
   "net.unsupported.rename": "den Namen am Display ändern",
+  "net.unsupported.password": "ein Scanner-Passwort",
+  "net.no_host_id": "Auf diesem ScanSnap ist noch kein Computer eingetragen: ihn einmal mit ScanSnap Home einrichten (verbinden und die WLAN-Einrichtung abschließen), ScanSnap Home beenden und es hier noch einmal versuchen",
 
   "webview.missing": "Lectoscan braucht die Microsoft-WebView2-Laufzeit. Sie ist auf diesem PC nicht installiert.\n\nAbhilfe: das Lectoscan-Setup mit Internetverbindung noch einmal ausführen oder die WebView2-Laufzeit von Microsoft installieren (kostenlos). Danach Lectoscan neu starten.\n\nInstallationsprogramm von Microsoft jetzt herunterladen?",
   "webview.no_browser": "Kein Browser gefunden. Das Installationsprogramm gibt es hier:\n\n{url}"

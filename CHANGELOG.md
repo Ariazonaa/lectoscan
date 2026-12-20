@@ -8,6 +8,7 @@ release notes, which the app also shows in its update note.
 ### New
 - ScanSnap iX2500 support (not yet tested on a real device, reports welcome): pairing with a confirmation on the touch panel, scans from the PC and with the Scan button.
 - The iX2500's certificate is remembered when pairing; a scanner showing another one is refused until you forget it in the settings.
+- ScanSnap iX1300 support (not yet tested on a real device, reports welcome): scans from the PC and with the Scan button, from the top chute and the front slot, after a one-time setup with ScanSnap Home.
 
 ### Better
 - The search in the settings names the model of every scanner it finds.

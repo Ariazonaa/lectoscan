@@ -823,6 +823,8 @@
   "net.unsupported.page_counters": "page counters",
   "net.unsupported.panel_profiles": "profiles on the touch panel",
   "net.unsupported.rename": "changing the name on the touch panel",
+  "net.unsupported.password": "a scanner password",
+  "net.no_host_id": "No computer is registered on this ScanSnap yet: set it up once with ScanSnap Home (connect it and finish the Wi-Fi setup), quit ScanSnap Home, then try again here",
 
   "webview.missing": "Lectoscan needs the Microsoft WebView2 runtime. It is not installed on this PC.\n\nTo fix this, run the Lectoscan setup again with an internet connection, or install the WebView2 runtime from Microsoft (free). Then start Lectoscan again.\n\nDownload the installer from Microsoft now?",
   "webview.no_browser": "No browser found. The installer is available here:\n\n{url}"

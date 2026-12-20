@@ -96,6 +96,12 @@ pub enum Error {
         /// What, in plain English.
         what: &'static str,
     },
+    /// The scanner (an iX1300) has no computer registered, or refused the registered host ID
+    /// (reservation result -6 or -7): it has to be set up once with ScanSnap Home.
+    #[error(
+        "the scanner has no computer registered yet: set it up once with ScanSnap Home (Wi-Fi setup), quit ScanSnap Home, then try again"
+    )]
+    NoHostId,
 }
 
 /// What took too long, for [`Error::Timeout`].

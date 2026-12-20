@@ -13,6 +13,9 @@ Environment for `lectoscan-app.exe`:
   another computer is selected on the panel unless `LECTOSCAN_FAKE_PAIRED` is set;
   `LECTOSCAN_FAKE_AUTOSELECT=1` selects Lectoscan 3 s after its profile arrived. `dev_fake`
   actions `select2500`, `other2500` and `cert 1` (the scanner shows another certificate)
+- `LECTOSCAN_FAKE_MODEL=ix1300` – the test scanner plays an iX1300 (newer `VENS` layout, Scan button
+  as a trigger datagram, pages turned by 180°); `LECTOSCAN_FAKE_NO_HOST_ID=1` as one never set up
+  with ScanSnap Home (the setup then asks for that)
 - `LECTOSCAN_FAKE_IMAGES=<folder>` – JPEGs delivered as pages (`cargo run -p lectoscan-cli
   --example test-pages -- simple <folder>` makes six numbered ones, `scans` eight made-up scans)
 - `LECTOSCAN_FAKE_REFILL=1,2,3,4,5` – the feeder holds the first count of sheets and, after every

@@ -1,6 +1,7 @@
 pub mod control;
 pub mod frame;
 pub mod image;
+pub mod ix1300;
 pub mod ix2500;
 pub mod mode;
 pub mod model;

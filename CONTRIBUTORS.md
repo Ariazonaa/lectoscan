@@ -24,8 +24,13 @@ Public research that made the protocol work easier:
   iX2500 Wi-Fi protocol description (`docs/protocol.md`) the iX2500 support is built from; the scan
   task, the profile archive and the pinned TLS verifier are adapted from its code (credited in
   `THIRD_PARTY_NOTICES.md`)
-- [ix1300-wifi](https://github.com/zer0pwned/ix1300-wifi) (MIT), iX1300 protocol notes (facts
-  only, no code copied)
+- [ix1300-wifi](https://github.com/zer0pwned/ix1300-wifi) (MIT, Copyright (c) 2026 zer0pwned), the
+  iX1300 Wi-Fi protocol description (`PROTOCOL.md`, tested on the device) the iX1300 support is
+  built from; its `E9`/`D4` blocks and scan loop are followed (credited in `THIRD_PARTY_NOTICES.md`)
+- [scansnap-vens](https://github.com/P4suta/scansnap-vens) (MIT OR Apache-2.0, Copyright (c)
+  Yasunobu), the iX1300 eSCL bridge whose decision to reuse the host ID registered on the scanner
+  and whose rules for keep-alive, trigger repeats and READ replies the iX1300 support follows
+  (credited in `THIRD_PARTY_NOTICES.md`)
 - [SANE `fujitsu` backend](https://gitlab.com/sane-project/backends), USB command facts (facts
   only)
 - [panelbeater](https://github.com/appositeit/panelbeater) (GPL-2.0), iX1500/iX1600 user reports
