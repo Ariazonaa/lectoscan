@@ -79,6 +79,8 @@ pub struct Prepared {
     /// them (see [`crate::quality::askew`]). Only looked at where pages are straightened by
     /// their text lines.
     pub askew: bool,
+    /// Punch holes filled (see [`crate::holes`]).
+    pub holes: usize,
 }
 
 /// Decodes a JPEG (colour or grey) to RGB.
@@ -198,7 +200,12 @@ fn finish(
     mut changed: bool,
     cut_by_edges: bool,
 ) -> Result<Prepared, PageError> {
-    if opt.holes && !crate::holes::remove(&mut img, opt.dpi).is_empty() {
+    let holes = if opt.holes {
+        crate::holes::remove(&mut img, opt.dpi).len()
+    } else {
+        0
+    };
+    if holes > 0 {
         changed = true;
     }
     let blank = is_blank_page(&img, opt);
@@ -247,6 +254,7 @@ fn finish(
         ccitt,
         brightness,
         askew,
+        holes,
     })
 }
 
