@@ -2,7 +2,7 @@
 
 ## Vision
 
-**The best scan app for ScanSnap owners** — on Windows, Linux, macOS and the phone. Free and open
+**The best scan app for ScanSnap owners**, on Windows, Linux, macOS and the phone. Free and open
 source. Scan with the button on the scanner and get a finished, searchable, straight, well-named
 PDF exactly where you want it, without an account, a cloud or a background library.
 
@@ -10,8 +10,8 @@ Other scanners (eSCL network devices, USB, WIA, SANE) come later as a bonus; the
 experience comes first.
 
 What wins users (from `docs/research-user-voice.md`, `docs/research-competitors.md`): not "more
-features than ScanSnap Home", but **control and longevity** — old models working again, Linux,
-a straight path to the NAS or Paperless-ngx, no account, and software that just keeps working —
+features than ScanSnap Home", but **control and longevity**: old models working again, Linux,
+a straight path to the NAS or Paperless-ngx, no account, and software that just keeps working:
 the connection heals itself and updates never break anything. Many miss the old ScanSnap Manager:
 a small tray tool that only asked where to save the file.
 
@@ -116,7 +116,7 @@ The clever parts of ScanSnap Home, without its weight.
 
 ### Phone
 
-- A companion app (Tauri mobile, iOS and Android): start a scan, get the PDF on the phone —
+- A companion app (Tauri mobile, iOS and Android): start a scan, get the PDF on the phone,
   either directly from the scanner or through the service/eSCL bridge ("Button to archive").
 
 ### Other scanners (bonus)
@@ -132,8 +132,8 @@ The clever parts of ScanSnap Home, without its weight.
 
 ## Research behind this roadmap
 
-- `docs/research-user-voice.md` — what ScanSnap users hate and wish for
-- `docs/research-competitors.md` — 18 products compared, best-in-class ideas
-- `docs/research-technical.md` — image, OCR, PDF/A, distribution, quality engineering
-- `docs/scansnap-home-features.md` — 141 features of ScanSnap Home
+- `docs/research-user-voice.md`: what ScanSnap users hate and wish for
+- `docs/research-competitors.md`: 18 products compared, best-in-class ideas
+- `docs/research-technical.md`: image, OCR, PDF/A, distribution, quality engineering
+- `docs/scansnap-home-features.md`: 141 features of ScanSnap Home
 - `docs/scanners-scansnap-wifi.md`, `docs/scanners-usb.md`, `docs/scanners-other-brands.md`

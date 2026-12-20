@@ -87,7 +87,7 @@ unchanged, as today.
 
 ### 2.3 Algorithms worth implementing
 
-#### 2.3.1 Background whitening and bleed-through suppression — S–M, High
+#### 2.3.1 Background whitening and bleed-through suppression: S–M, High
 
 What it does: paper becomes pure white, shading and shine-through from the back disappear, text
 keeps its contrast. A flat white background also makes the JPEG noticeably smaller because the
@@ -113,7 +113,7 @@ Two-sided bleed-through removal (register front and back, subtract the mirrored 
 research but needs exact registration of duplex pages; not worth it for an ADF where the simple
 threshold handles typical office paper.
 
-#### 2.3.2 Deskew by text lines — M, High
+#### 2.3.2 Deskew by text lines: M, High
 
 Edges fail when paper fills the scan width, when the paper is torn, or when the print itself is
 askew on the paper (photocopies). Text lines are what the reader sees as "straight".
@@ -131,7 +131,7 @@ Use: run only when the edge method returns nothing or both disagree by > 0.3°; 
 `imageproc::geometric_transformations::rotate_about_center` with bilinear interpolation, as
 `crop.rs` does now.
 
-#### 2.3.3 Automatic colour / grey / B&W decision — S (decision) + M (B&W output), High
+#### 2.3.3 Automatic colour / grey / B&W decision: S (decision) + M (B&W output), High
 
 ScanSnap Home offers "auto colour detection"; users expect it.
 
@@ -148,7 +148,7 @@ Decision rule, per page, after background whitening:
 
 User override per profile ("always colour" etc.), and a page-level toggle in the preview.
 
-#### 2.3.4 Adaptive binarisation (Sauvola / Wolf) — S, High (for B&W mode and as OCR input)
+#### 2.3.4 Adaptive binarisation (Sauvola / Wolf): S, High (for B&W mode and as OCR input)
 
 Global Otsu fails with uneven illumination and coloured backgrounds. Sauvola computes per pixel
 T = m · (1 + k · (s/R − 1)) with local mean m and standard deviation s in a window (≈ 15 px at
@@ -167,7 +167,7 @@ our own code on `imageproc::integral_image`.
 Binarise the whitened image (§2.3.1), not the raw scan: background normalisation first makes the
 threshold far more stable.
 
-#### 2.3.5 Despeckle — S, Med
+#### 2.3.5 Despeckle: S, Med
 
 On the binary image: label connected components (`imageproc::region_labelling::connected_components`),
 remove components below ~0.05–0.1 mm² that have no other ink within ~1 mm (keeps i-dots and
@@ -175,7 +175,7 @@ punctuation, removes dust). unpaper's noise filter does the same with a pixel-co
 ([man page](https://manpages.debian.org/experimental/unpaper/unpaper.1.en.html)). For grey output a
 3×3 median on isolated dark specks (`imageproc::filter::median_filter`) is enough.
 
-#### 2.3.6 Punch-hole removal — S, Med (German letters are almost always punched)
+#### 2.3.6 Punch-hole removal: S, Med (German letters are almost always punched)
 
 ISO 838 two-hole punching: holes 6 ± 0.5 mm diameter, 80 ± 0.5 mm apart, centred 12 ± 1 mm from
 the edge ([ISO 838](https://en.wikipedia.org/wiki/ISO_838)). Search only a band 5–20 mm from each
@@ -184,23 +184,23 @@ than paper), check circularity (area vs. bounding circle) and, if two are found,
 spacing; fill with the local paper colour. The known geometry makes this far more reliable than a
 generic Hough circle search.
 
-#### 2.3.7 Contrast / levels — S, Med
+#### 2.3.7 Contrast / levels: S, Med
 
 After whitening: stretch so the darkest 0.5 % of ink maps to near black (`imageproc::contrast::stretch_contrast`),
 optional gamma for faded print. Avoid histogram equalisation on documents: it amplifies paper noise.
 
-#### 2.3.8 Dark border removal ("black filter") — S, Low for the iX1600
+#### 2.3.8 Dark border removal ("black filter"): S, Low for the iX1600
 
 The iX1600 background is light grey and `crop.rs` already cuts to the paper. Only needed later for
 flatbed or other backends that show black lids or shadows: scan inward from each edge while rows
 are > 95 % dark (unpaper's black filter idea).
 
-#### 2.3.9 Dewarp — L, Low for an ADF
+#### 2.3.9 Dewarp: L, Low for an ADF
 
 Dewarping corrects curved book pages (camera, overhead scanner). Sheet-fed paper is flat; ScanTailor's
 dewarping and Matt Zucker's cubic-sheet model only matter for SV600 or phone capture. Skip.
 
-#### 2.3.10 Lossless crop — M, Med (quality)
+#### 2.3.10 Lossless crop: M, Med (quality)
 
 When the paper is not rotated (angle below ~0.1°), a crop on 8/16-pixel MCU boundaries can be done
 without re-encoding (jpegtran-style). Pure Rust has no lossless JPEG transform today; `turbojpeg`
@@ -308,7 +308,7 @@ engine + model + version in the PDF's XMP (`xmp:CreatorTool` / custom) for later
 
 ## 4. PDF excellence
 
-### 4.1 PDF/A — S–M, High — done (2u)
+### 4.1 PDF/A: S–M, High, done (2u)
 
 **Status (done):** every PDF without password is written as PDF/A-2u (2b until 0.1.0): header `%PDF-1.7`, trailer
 `/ID`, `/OutputIntents` with `/S /GTS_PDFA1` and sRGB-v2-micro.icc (CC0, vendored in
@@ -330,10 +330,10 @@ weaker viewer support. Requirements relevant to us, with veraPDF rule numbers:
 | Header + binary comment | 6.1.2 | present (`%PDF-1.4` + 4 high bytes) | write `%PDF-1.7` (or keep 1.4; PDF/A-2 allows it) |
 | Trailer `/ID` | 6.1.3-1 "The file trailer dictionary shall contain the ID keyword" | missing | add two 16-byte IDs (hash of content + time) |
 | No encryption | 6.1.3 | none | **conflicts with the TODO "PDF/A und PDF mit Passwort"**: offer one or the other |
-| Fonts embedded | 6.2.11.4.1 — "fonts used exclusively with text rendering mode 3 (invisible) are exempt" | Helvetica not embedded, but only used with `3 Tr` | nothing; the invisible layer is compliant |
-| Unicode mapping (level U) | 6.2.11.7.2 — exempt for fonts using WinAnsiEncoding | WinAnsi | nothing now; with a Type0 font add ToUnicode |
-| Device colour spaces | 6.2.4.3 — DeviceRGB/DeviceGray only with a PDF/A output intent (or Default colour space) | DeviceRGB/DeviceGray JPEGs without intent | add `/OutputIntents` with `/S /GTS_PDFA1` and an ICC profile |
-| Output intent profile | 6.2.3 — one `DestOutputProfile` object for all intents | – | embed **sRGB-v2-micro.icc (456 bytes, CC0)**; for grey-only documents sGrey (336 bytes); profiles from [Compact-ICC-Profiles](https://github.com/saucecontrol/Compact-ICC-Profiles) |
+| Fonts embedded | 6.2.11.4.1: "fonts used exclusively with text rendering mode 3 (invisible) are exempt" | Helvetica not embedded, but only used with `3 Tr` | nothing; the invisible layer is compliant |
+| Unicode mapping (level U) | 6.2.11.7.2: exempt for fonts using WinAnsiEncoding | WinAnsi | nothing now; with a Type0 font add ToUnicode |
+| Device colour spaces | 6.2.4.3: DeviceRGB/DeviceGray only with a PDF/A output intent (or Default colour space) | DeviceRGB/DeviceGray JPEGs without intent | add `/OutputIntents` with `/S /GTS_PDFA1` and an ICC profile |
+| Output intent profile | 6.2.3: one `DestOutputProfile` object for all intents | – | embed **sRGB-v2-micro.icc (456 bytes, CC0)**; for grey-only documents sGrey (336 bytes); profiles from [Compact-ICC-Profiles](https://github.com/saucecontrol/Compact-ICC-Profiles) |
 | XMP metadata | 6.6 | missing | `/Metadata` stream (uncompressed) with `pdfaid:part=2`, `pdfaid:conformance=B` or `U`, `dc:title`, `xmp:CreateDate`, `xmp:CreatorTool`, `pdf:Producer`; if an `/Info` dict is written, keep it identical |
 | JPEG2000 | 6.2.8 limits (1/3/4 channels, one colour spec) | not used | keep in mind if JPX is ever added |
 
@@ -424,13 +424,13 @@ for documents; MRC with JPEG backgrounds gets most of the benefit.
 object and xref streams (PDF 1.5, allowed in PDF/A-2) save a little on many-page files; don't embed
 thumbnails.
 
-### 4.4 Linearisation ("fast web view") — Low
+### 4.4 Linearisation ("fast web view"): Low
 
 Lets a browser show page 1 before the download finishes. Useful only for files served over HTTP;
 for local and NAS files negligible. If wanted: post-process with qpdf `--linearize` (Apache-2.0)
 or write linearised directly. Skip for now.
 
-### 4.5 Tagged PDF / accessibility (PDF/UA) — M–L, Low–Med
+### 4.5 Tagged PDF / accessibility (PDF/UA): M–L, Low–Med
 
 A scanned page with an invisible OCR layer is not accessible by itself: PDF/UA-1 needs a
 structure tree (paragraphs, headings), document language, title shown in the window
@@ -469,7 +469,7 @@ Options for an individual developer in Germany:
 
 | Option | Cost | Who is named as publisher | Catch | Source |
 |---|---|---|---|---|
-| **Azure Artifact Signing** (formerly Trusted Signing) | $9.99/month Basic (5,000 signatures) | the individual | **"Individual developers must be located in the United States or Canada"** (organisations: EU allowed) — not available to him as a private person | [quickstart](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart), [pricing](https://azure.microsoft.com/en-us/pricing/details/artifact-signing/) |
+| **Azure Artifact Signing** (formerly Trusted Signing) | $9.99/month Basic (5,000 signatures) | the individual | **"Individual developers must be located in the United States or Canada"** (organisations: EU allowed): not available to him as a private person | [quickstart](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart), [pricing](https://azure.microsoft.com/en-us/pricing/details/artifact-signing/) |
 | **SignPath Foundation** | free | "SignPath Foundation" | OSI licence without commercial dual licensing, automated CI build from the public repo, same team signs and maintains, MFA, published code-signing policy, per-release approval | [terms](https://signpath.org/terms) |
 | **Certum Open Source Code Signing** (cloud, SimplySign) | listed at €69 (shop, gross; whether that is the cloud variant must be checked at checkout) | "Open Source Developer, <name>" | identity check; certificate validity shortened to max. 459 days from Feb 2026; cloud signing in CI is awkward | [Certum shop](https://shop.certum.eu/open-source-code-signing-on-simplysign.html) |
 | Commercial OV certificate (Sectigo, DigiCert, SSL.com …) | ~€100–400/year (reseller prices vary) | the individual | HSM/cloud key required since 2023 | – |
@@ -563,7 +563,7 @@ The TODO already plans `tauri-plugin-updater` with signed `latest.json`. Additio
 Blank-page and orientation decisions are classification problems: keep a labelled set and report
 precision/recall, not only "test passes".
 
-### 6.2 Crash reporting without telemetry — S
+### 6.2 Crash reporting without telemetry: S
 
 - Rust panics: `std::panic::set_hook` writes message, backtrace, version, OS and the last N log
   lines to a local file in the app data folder; on next start offer "Open report / copy for a GitHub
@@ -588,7 +588,7 @@ in a benchmark test, `criterion` or simple timing in CI with a margin):
 | UI thumbnail visible | ≤ 1 s after the image arrives |
 | Memory | ≤ 300 MB for a 50-sheet duplex batch (keep JPEGs, not decoded bitmaps) |
 
-### 6.4 Accessibility of the UI — S–M
+### 6.4 Accessibility of the UI: S–M
 
 - WebView2 exposes the DOM through UI Automation (Narrator, NVDA, JAWS); WebKitGTK exposes it via
   AT-SPI (Orca); WebKitGTK moved from ATK to AT-SPI directly
@@ -602,7 +602,7 @@ in a benchmark test, `criterion` or simple timing in CI with a margin):
 - Test: axe-core in development (MPL-2.0, dev tool only, not shipped), manual pass with NVDA and
   Orca; Tauri tray menus are native and already accessible.
 
-### 6.5 Internationalisation for a vanilla-JS Tauri UI — M
+### 6.5 Internationalisation for a vanilla-JS Tauri UI: M
 
 | Option | Licence | For | Against |
 |---|---|---|---|
@@ -625,7 +625,7 @@ move user-facing texts to Fluent IDs and keep `Display` for logs in English.
 | unpaper | GPL-2.0-only (some files MIT/Apache/0BSD) | read docs/defaults; no code |
 | ScanTailor Advanced | GPL-3.0 | ideas only |
 | NAPS2 | GPL-2.0-or-later | architecture ideas only |
-| OCRmyPDF | MPL-2.0 | ideas; copied files would stay MPL — avoid copying |
+| OCRmyPDF | MPL-2.0 | ideas; copied files would stay MPL: avoid copying |
 | archive-pdf-tools | AGPL-3.0 | MRC ideas only |
 | Grok (JPEG2000) | AGPL-3.0 | do not use |
 | Ghostscript | AGPL-3.0 | do not bundle or link |
@@ -649,7 +649,7 @@ move user-facing texts to Fluent IDs and keep `Display` for logs in English.
 
 Also: Apache-2.0 dependencies are compatible with our MIT OR Apache-2.0 dual licence, but their
 NOTICE files must ship (generate with `cargo-about`). SignPath Foundation requires an OSI licence
-"without commercial dual-licensing" — MIT OR Apache-2.0 qualifies.
+"without commercial dual-licensing", MIT OR Apache-2.0 qualifies.
 
 ---
 
