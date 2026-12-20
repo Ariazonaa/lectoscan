@@ -8,6 +8,7 @@ pub mod host;
 mod identity;
 pub mod ix1300;
 pub mod ix2500;
+pub mod ix500;
 mod pair;
 mod session;
 mod transport;

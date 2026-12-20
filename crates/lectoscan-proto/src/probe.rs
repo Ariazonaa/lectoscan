@@ -9,7 +9,7 @@
 use std::net::Ipv4Addr;
 
 use crate::frame::MAGIC;
-use crate::model::Model;
+use crate::model::{Api, Model};
 
 /// Length of the probe datagram.
 pub const PROBE_LEN: usize = 32;
@@ -199,20 +199,26 @@ impl Discovery {
     }
 
     /// The model profile Lectoscan has for this scanner: a reply naming a known model of its
-    /// dialect (see [`Model::by_name`]): an `ssNR` reply, or a newer `VENS` reply (iX1300).
-    /// `None` for other layouts and unknown models.
+    /// layout (see [`Model::by_name`]): an `ssNR` reply, a newer 144-byte `VENS` reply (iX1300,
+    /// see [`crate::ix1300`]) or an older 132-byte `VENS` reply (iX500, iX100, iX110, see
+    /// [`crate::ix500`]). `None` for other layouts and unknown models.
     pub fn known_model(&self) -> Option<&'static Model> {
-        if !matches!(self.format, ReplyFormat::Ssnr | ReplyFormat::Vens144) {
-            return None;
-        }
         let name = self.model.as_deref()?;
-        Model::by_name(name)
-            .filter(|m| Some(m.dialect) == self.dialect() && name.starts_with("ScanSnap"))
+        let of = |want: fn(&Model) -> bool| {
+            Model::by_name(name).filter(|m| want(m) && name.starts_with("ScanSnap"))
+        };
+        match self.format {
+            ReplyFormat::Ssnr => of(|m| m.dialect == Dialect::Ssnr),
+            ReplyFormat::Vens144 => of(|m| m.api == Api::VensNew),
+            ReplyFormat::Vens132 => of(|m| m.api == Api::VensOld),
+            _ => None,
+        }
     }
 
     /// Whether Lectoscan can connect to this scanner: a ScanSnap of a known model (iX1600,
-    /// iX1500, iX2500, iX1300) that asks for no password (a password on the iX1300 is not
-    /// supported yet). Others are "not supported yet".
+    /// iX1500, iX2500, iX1300, iX500, iX100, iX110) that asks for no password in its reply (a
+    /// password on the iX1300 is not supported yet; the older layout has no such flag, the
+    /// iX500's password goes into its registration). Others are "not supported yet".
     pub fn supported(&self) -> bool {
         self.known_model().is_some() && self.password != Some(true)
     }
@@ -489,7 +495,19 @@ mod tests {
         assert_eq!((d.scan_port, d.control_port), (Some(53218), Some(53219)));
         assert_eq!(d.interface_version, Some(6));
         assert_eq!(d.password, None);
-        assert!(!d.supported());
+        assert_eq!(d.known_model(), Some(&crate::model::IX500));
+        assert!(d.supported());
+        // the older layout naming an ssNR model, or no ScanSnap, is not one of them
+        let mut r = vens132();
+        r[104..120].copy_from_slice(b"ScanSnap iX1600 ");
+        assert!(!parse_discovery_reply(&r).unwrap().supported());
+        let mut r = vens132();
+        r[104..120].copy_from_slice(b"iX500           ");
+        assert!(!parse_discovery_reply(&r).unwrap().supported());
+        // and the newer layout naming an iX500 is not read as the older one
+        let mut r = vens144(false);
+        r[104..120].copy_from_slice(b"ScanSnap iX500  ");
+        assert!(!parse_discovery_reply(&r).unwrap().supported());
     }
 
     #[test]
@@ -611,7 +629,14 @@ mod tests {
         let old = parse_discovery_reply(&vens132()).unwrap();
         let unknown = parse_discovery_reply(b"XXXX").unwrap();
         assert!(ssnr.better_than(&vens) && !vens.better_than(&ssnr));
+        // both VENS layouts are supported (the newer one without a password): by layout
         assert!(vens.better_than(&old) && old.better_than(&unknown));
+        let locked = parse_discovery_reply(&vens144(true)).unwrap();
+        assert!(
+            old.better_than(&locked),
+            "an iX1300 with a password is not supported yet"
+        );
+        assert!(locked.better_than(&unknown));
         assert!(!ssnr.better_than(&ssnr));
     }
 }

@@ -1805,6 +1805,27 @@ async fn pair_needs_panel(st: State<'_, AppState>) -> Result<bool, String> {
     Ok(st.core.pairing_needs_panel().await)
 }
 
+/// Which kind of scanner the setup talks to, for its first step's text: `panel` (a user of its
+/// own on the touch panel), `vens_new` (iX1300) or `vens_old` (iX500, iX100, iX110).
+#[tauri::command]
+async fn setup_kind(st: State<'_, AppState>) -> Result<&'static str, String> {
+    Ok(st.core.setup_kind().await)
+}
+
+/// Whether the scanner (an iX500, iX100 or iX110) refused its Wi-Fi password at the last try:
+/// the setup then asks for it.
+#[tauri::command]
+fn scanner_password_wanted(st: State<'_, AppState>) -> bool {
+    st.core.scanner_password_wanted()
+}
+
+/// Keeps the Wi-Fi password the user entered for an iX500, iX100 or iX110 in the system's
+/// credential store; empty goes back to the factory password.
+#[tauri::command]
+fn scanner_password_set(st: State<'_, AppState>, password: String) -> Result<(), String> {
+    st.core.set_scanner_password(&password)
+}
+
 /// Forgets the pinned key and approval of the iX2500 (the user's click after a reset or a new
 /// scanner); then pairing pins the key it sees.
 #[tauri::command]
@@ -3052,6 +3073,9 @@ fn main() {
             old_uninstall,
             panel_rename,
             pair_needs_panel,
+            scanner_password_wanted,
+            setup_kind,
+            scanner_password_set,
             forget_certificate,
             hotkey_status,
             hotkey_pause,

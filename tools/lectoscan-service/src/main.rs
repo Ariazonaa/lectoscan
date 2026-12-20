@@ -213,6 +213,11 @@ fn secrets_and_check(
     for v in &filled.values {
         core.log().protect(Secret::Id, v);
     }
+    if let Some(pw) = config::scanner_password(file) {
+        // an iX500, iX100 or iX110 whose Wi-Fi password is not the factory one
+        core.log().protect(Secret::Id, &pw);
+        core.set_scanner_password(&pw)?;
+    }
     let mut report = config::check_profiles(&s, store);
     for k in filled.unknown {
         report.warnings.push(format!(

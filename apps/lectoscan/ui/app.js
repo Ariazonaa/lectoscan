@@ -2720,20 +2720,44 @@ function setupStep(step, text, error) {
   $('setupError').textContent = error || '';
 }
 
-const setupStart = () => T('setup.start');
+// the first step's text follows the scanner: a user of its own on a touch panel (iX1600, iX1500,
+// iX2500), the computer ScanSnap Home set up (iX1300), or the Wi-Fi password (iX500, iX100)
+const setupStart = () => ({ vens_new: T('setup.start_ix1300'), vens_old: T('setup.start_ix500') })[ui.setupKind]
+  || T('setup.start');
+
+// asks the app which kind of scanner it is (the model seen last, else a search) and puts the
+// fitting text into the first step while it is still shown
+async function refreshSetupKind() {
+  try {
+    ui.setupKind = await invoke('setup_kind');
+  } catch (e) {
+    return;
+  }
+  if (ui.view === 'setup' && ui.setupStep === 1) $('setupText').textContent = setupStart();
+}
 const setupSelect = () => T('setup.select');
 
 async function setupPair() {
-  setupStep(2, T('setup.pairing'));
   $('setupPair').disabled = true;
   try {
+    // an iX500, iX100 or iX110 refused its password before: keep what was typed (empty: the
+    // factory password again)
+    if (!$('setupPwBox').hidden) await invoke('scanner_password_set', { password: $('setupPw').value });
+    setupStep(2, T('setup.pairing'));
     // the iX2500 asks on its touch panel whether this computer may connect
     if (await invoke('pair_needs_panel')) setupStep(2, T('setup.confirm_panel'));
     const r = await invoke('pair');
+    $('setupPwBox').hidden = true;
+    $('setupPw').value = '';
     if (r.profile_written) setupStep(3, T('setup.ready'));
     else setupStep(2, setupSelect());
   } catch (e) {
     setupStep(1, setupStart(), errText(e));
+    // the scanner wants its Wi-Fi password: ask for it with the factory hint
+    if (await invoke('scanner_password_wanted').catch(() => false)) {
+      $('setupPwBox').hidden = false;
+      $('setupPw').focus();
+    }
   } finally {
     $('setupPair').disabled = false;
   }
@@ -3383,10 +3407,11 @@ function wire() {
   $('imAdd').onclick = () => importApply(false);
   $('imCancel').onclick = closeImport;
   $('importDlg').onkeydown = (e) => { if (e.key === 'Escape') closeImport(); };
-  $('repair').onclick = () => { ui.view = 'setup'; setupStep(1, setupStart()); render(); };
+  $('repair').onclick = () => { ui.view = 'setup'; setupStep(1, setupStart()); render(); refreshSetupKind(); };
 
   // setup
   $('setupPair').onclick = setupPair;
+  $('setupPw').onkeydown = (e) => { if (e.key === 'Enter') setupPair(); };
   $('setupImport').onclick = backupLoad;
   $('setupDone').onclick = () => { ui.view = 'main'; render(); };
 }
@@ -3411,6 +3436,7 @@ async function start() {
   if (!(await invoke('has_identity')) || ui.conn.state === 'not_paired') {
     ui.view = 'setup';
     setupStep(1, setupStart());
+    refreshSetupKind();
   } else if (sessionStorage.getItem('lectoscan.view') === 'settings') {
     // reloaded after switching the language there
     await openSettings();
@@ -3424,7 +3450,11 @@ async function start() {
   await listen('scanner-state', (e) => {
     ui.conn = e.payload;
     if (ui.conn.state === 'connected') ui.fixError = '';
-    if (ui.conn.state === 'not_paired' && ui.view === 'main') { ui.view = 'setup'; setupStep(1, setupStart()); }
+    if (ui.conn.state === 'not_paired' && ui.view === 'main') {
+      ui.view = 'setup';
+      setupStep(1, setupStart());
+      refreshSetupKind();
+    }
     render();
     setupOnState();
   });

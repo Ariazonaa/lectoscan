@@ -24,6 +24,7 @@ use lectoscan_proto::{Model, ScanSettings, Status};
 use tokio::net::UdpSocket;
 use tokio::task::JoinHandle;
 
+use crate::ix500::{Access, Ix500};
 use crate::ix1300::Ix1300;
 use crate::ix2500::{Ix2500, Trust};
 use crate::{Endpoint, Error, Identity, ScanChannel, control};
@@ -197,9 +198,10 @@ fn registration_fields(now: time::OffsetDateTime) -> ((u16, u8, u8, u8, u8, u8),
     (t, -now.offset().whole_seconds())
 }
 
-/// Discovery probes (`ssNR`, and `VENS` for the iX1300; seq 0); up to 3 tries of 1 s. Returns
+/// Discovery probes (`ssNR`, and `VENS` for the iX1300 and the iX500, iX100, iX110, which tell
+/// their newer 144-byte and older 132-byte replies apart; seq 0); up to 3 tries of 1 s. Returns
 /// the first reply naming a known model, else the first reply; failure is ignored.
-async fn discover(ep: &Endpoint, mac: [u8; 6], host_ip: Ipv4Addr) -> Option<Discovery> {
+pub(crate) async fn discover(ep: &Endpoint, mac: [u8; 6], host_ip: Ipv4Addr) -> Option<Discovery> {
     let sock = UdpSocket::bind((host_ip, 0)).await.ok()?;
     let probes = [
         probe(host_ip, mac, 0),
@@ -279,6 +281,12 @@ async fn choose_model(
         .as_deref()
         .and_then(device_name)
         .and_then(|n| Model::by_name(&n))
+    {
+        return m;
+    }
+    // no `ssNR` answer: an iX500, iX100 or iX110 names itself in the `VENS` dialect
+    if named.is_none()
+        && let Some(m) = crate::ix500::named_model(ep, mac).await
     {
         return m;
     }
@@ -859,6 +867,7 @@ pub struct Session {
 enum Inner {
     Ssnr(Box<Ssnr>),
     Ix2500(Box<Ix2500>),
+    Ix500(Box<Ix500>),
     Ix1300(Box<Ix1300>),
 }
 
@@ -893,6 +902,20 @@ impl Session {
         hint: Option<&'static Model>,
         trust: &Trust,
     ) -> Result<Session, Error> {
+        Self::open_full(ep, id, hint, trust, &Access::none()).await
+    }
+
+    /// [`open_with`](Self::open_with), with what an iX500, iX100 or iX110 needs: the Wi-Fi
+    /// password the user entered and where the host IDs that worked are kept (see
+    /// [`crate::ix500`]). A refused password is [`Error::Password`], a scanner that knows no
+    /// host ID of ours [`Error::HostNotRegistered`].
+    pub async fn open_full(
+        ep: Endpoint,
+        id: Identity,
+        hint: Option<&'static Model>,
+        trust: &Trust,
+        access: &Access,
+    ) -> Result<Session, Error> {
         let host_ip = local_ip(&ep)?;
         let mac = id.host_mac;
         let found = discover(&ep, mac, host_ip).await;
@@ -903,6 +926,12 @@ impl Session {
                 let serial = found.as_ref().and_then(Discovery::serial);
                 Inner::Ix2500(Box::new(Ix2500::open(ep, &id, trust, serial).await?))
             }
+            Api::VensOld => {
+                let found = found.as_ref().filter(|d| d.known_model().is_some());
+                Inner::Ix500(Box::new(
+                    Ix500::open(ep, &id, host_ip, model, found, access).await?,
+                ))
+            }
             Api::VensNew => Inner::Ix1300(Box::new(
                 Ix1300::open(ep, &id, host_ip, found.as_ref()).await?,
             )),
@@ -910,11 +939,31 @@ impl Session {
         Ok(Session { inner })
     }
 
-    /// What differs on the wire for this scanner (iX1600, iX1500, iX2500, iX1300).
+    /// How an iX500, iX100 or iX110 was registered, one line for the log (`None` for the other
+    /// models).
+    pub fn registration_note(&self) -> Option<String> {
+        match &self.inner {
+            Inner::Ix500(s) => Some(format!(
+                "{}; power-on notice {}",
+                s.registered().describe(),
+                if s.listens_for_power_on() {
+                    "listened for"
+                } else {
+                    "port taken"
+                }
+            )),
+            _ => None,
+        }
+    }
+
+    /// What differs on the wire for this scanner (iX1600, iX1500, iX2500).
+    /// What differs on the wire for this scanner (iX1600, iX1500, iX2500, iX1300, iX500,
+    /// iX100, iX110).
     pub fn model(&self) -> &'static Model {
         match &self.inner {
             Inner::Ssnr(s) => s.model(),
             Inner::Ix2500(_) => &IX2500,
+            Inner::Ix500(s) => s.model(),
             Inner::Ix1300(_) => &IX1300,
         }
     }
@@ -926,6 +975,7 @@ impl Session {
         match &self.inner {
             Inner::Ssnr(s) => s.take_button_press(),
             Inner::Ix2500(_) => false,
+            Inner::Ix500(s) => s.take_button_press(),
             Inner::Ix1300(s) => s.take_button_press(),
         }
     }
@@ -935,6 +985,7 @@ impl Session {
         match &self.inner {
             Inner::Ssnr(s) => s.listens_for_button(),
             Inner::Ix2500(_) => false,
+            Inner::Ix500(s) => s.listens_for_button(),
             Inner::Ix1300(_) => true,
         }
     }
@@ -945,6 +996,7 @@ impl Session {
         match self.inner {
             Inner::Ssnr(s) => s.close().await,
             Inner::Ix2500(s) => s.close().await,
+            Inner::Ix500(s) => s.close().await,
             Inner::Ix1300(s) => s.close().await,
         }
     }
@@ -954,6 +1006,7 @@ impl Session {
         match &self.inner {
             Inner::Ssnr(s) => s.device(),
             Inner::Ix2500(s) => s.device(),
+            Inner::Ix500(s) => s.device(),
             Inner::Ix1300(s) => s.device(),
         }
     }
@@ -964,6 +1017,7 @@ impl Session {
         match &mut self.inner {
             Inner::Ssnr(s) => s.status().await,
             Inner::Ix2500(s) => s.status().await,
+            Inner::Ix500(s) => s.status().await,
             Inner::Ix1300(s) => s.status().await,
         }
     }
@@ -975,6 +1029,7 @@ impl Session {
         match &mut self.inner {
             Inner::Ssnr(s) => s.read_counters().await,
             Inner::Ix2500(s) => Err(s.read_counters()),
+            Inner::Ix500(s) => s.read_counters().await,
             Inner::Ix1300(s) => Err(s.read_counters()),
         }
     }
@@ -1010,6 +1065,8 @@ impl Session {
             Inner::Ssnr(s) => s.scan_each(settings, trigger, on_page).await,
             // a PC scan and a button scan run the same job (snapctl docs/protocol.md 13.1)
             Inner::Ix2500(s) => s.scan_each(settings.into(), &mut on_page).await,
+            // no profile to select: a PC scan and a button scan run the same job
+            Inner::Ix500(s) => s.scan_each(settings.into(), &mut on_page).await,
             // the button only tells the PC to start: both run the same job (PROTOCOL.md 6)
             Inner::Ix1300(s) => s.scan_each(settings.into(), &mut on_page).await,
         }

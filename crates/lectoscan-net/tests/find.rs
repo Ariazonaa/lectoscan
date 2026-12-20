@@ -69,29 +69,43 @@ async fn a_short_search_sends_one_round() {
 }
 
 #[tokio::test]
-async fn each_dialect_is_found_and_marked_unsupported() {
+async fn each_dialect_is_found_and_marked_supported_or_not() {
+    // the older VENS reply of the iX500 and iX100 is supported since 0.1.3
     let cases = [
         (
             FakeReply::Ix1300,
             ReplyFormat::Vens144,
             Some("ScanSnap iX1300"),
+            false,
         ),
         (
             FakeReply::Ix500,
             ReplyFormat::Vens132,
             Some("ScanSnap iX500"),
+            true,
         ),
-        (FakeReply::V2ss, ReplyFormat::V2ss, Some("ScanSnap iX2500")),
-        (FakeReply::Unknown, ReplyFormat::Unknown, None),
+        (
+            FakeReply::Ix100,
+            ReplyFormat::Vens132,
+            Some("ScanSnap iX100"),
+            true,
+        ),
+        (
+            FakeReply::V2ss,
+            ReplyFormat::V2ss,
+            Some("ScanSnap iX2500"),
+            false,
+        ),
+        (FakeReply::Unknown, ReplyFormat::Unknown, None, false),
     ];
-    for (kind, format, model) in cases {
+    for (kind, format, model, supported) in cases {
         let (ep, h) = FakeScanner::start().await;
         h.answer_as(&[kind]);
         let found = find_scanners(&[target(ep.discovery_port)], Duration::from_millis(400)).await;
         assert_eq!(found.len(), 1, "{kind:?}: {found:?}");
         assert_eq!(found[0].reply.format, format, "{kind:?}");
         assert_eq!(found[0].reply.model.as_deref(), model, "{kind:?}");
-        assert!(!found[0].supported(), "{kind:?}");
+        assert_eq!(found[0].supported(), supported, "{kind:?}");
     }
 }
 

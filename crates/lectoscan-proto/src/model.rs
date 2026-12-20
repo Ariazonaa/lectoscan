@@ -21,8 +21,13 @@
 //! scansnap-vens (Apache-2.0 OR MIT, <https://github.com/P4suta/scansnap-vens>, commit
 //! `8c8c312`). It has not been tried with Lectoscan on a real device yet.
 //!
-//! The other `VENS` models (iX500, iX100) and `V2ss` are not built here; [`Model::by_name`] knows
-//! none of them and they stay "not supported yet".
+//! iX500, iX100, iX110: the older `VENS` layout ([`Api::VensOld`], see [`crate::ix500`]), from
+//! scansnack's iX500 write-up and its iX100 pull request #31, with AirScap and open-scansnap
+//! (all MIT); every value below names its place. None of them has been tried with Lectoscan on
+//! a real device yet.
+//!
+//! `V2ss` is not built here: [`Model::by_name`] knows no model of it, and it stays "not
+//! supported yet".
 
 use crate::probe::Dialect;
 
@@ -48,6 +53,10 @@ pub enum Api {
     /// scanner has registered, SCSI commands in `VENS` frames on TCP 53218, the Scan button as a
     /// UDP datagram (ix1300-wifi `PROTOCOL.md` sections 5 to 8; see [`crate::ix1300`]).
     VensNew,
+    /// The older `VENS` layout: control calls on TCP 53219 with a registration that carries the
+    /// Wi-Fi password, the SCSI tunnel on TCP 53218, no users or profiles (iX500, iX100, iX110;
+    /// see [`crate::ix500`]).
+    VensOld,
 }
 
 /// The order of calls that opens a session.
@@ -315,8 +324,104 @@ pub const IX1300: Model = Model {
     counters: false,
 };
 
+/// The ScanSnap iX500, from scansnack's write-up (`docs/protocol-ix500.md`, commit `cf3464f`)
+/// and code (untested with Lectoscan). The fields of the `ssNR` tunnel (connect, pairing, JSON,
+/// VPD, blocks) do not apply: sessions and scans run through `lectoscan_net`'s `ix500` module
+/// with the blocks of [`crate::ix500`].
+pub const IX500: Model = Model {
+    name: "ScanSnap iX500",
+    short: "iX500",
+    // protocol-ix500.md "Discovery and heartbeat": only the `VENS` probe is answered (132 B)
+    dialect: Dialect::Vens,
+    api: Api::VensOld,
+    tested: false,
+    connect: Connect::Ix1600,
+    pairing: Pairing::Ix1600,
+    json_length: JsonLength::PlusHeader,
+    vpd_len: 0x90,
+    vpd_first: false,
+    second_status: false,
+    has_f1: false,
+    second_open: false,
+    sense_after_mode: true,
+    select_every_scan: false,
+    // no users or profiles on the scanner (protocol-ix500.md summary)
+    panel_choice: false,
+    // scanner.py Scanner.scan: one image info per sheet, read with the back's index
+    info_per_side: false,
+    blocks: Blocks::Ix1500,
+    // scanner.py PAGE_SIZES["auto"]
+    scan_height: 0x44DC,
+    scan_width: 0x28D0,
+    // protocol-ix500.md "Notifications": event 0x01 to port 55265 of the registered host; the
+    // press also shows in the `C2` status (open-scansnap AGENTS.md, "Sensor probe")
+    button: ButtonSignal::Udp,
+    // protocol-ix500.md "Discovery and heartbeat": seq 1, flag 0x1000, from the host's port
+    heartbeat_flag: 0x1000,
+    heartbeat_port: true,
+    // scanner.py DPIS
+    dpis: &[150, 200, 300, 600],
+    // protocol-ix500.md "Scan sequence": the iX500 always reads both sides
+    duplex: true,
+    // protocol-ix500.md "Scan sequence": "Pages arrive rotated by 180 degrees"
+    upside_down: true,
+    // protocol-ix500.md "Device info": `d9 00 00 00 20 00`, u32 total pages, then two u32
+    counters: true,
+};
+
+/// The ScanSnap iX100, from scansnack's iX100 write-up (pull request #31, commit `63fb953`,
+/// `docs/protocol-ix100.md`; untested with Lectoscan): simplex, one sheet at a time, only the
+/// captured 300 dpi blocks. As [`IX500`], the `ssNR` fields do not apply.
+pub const IX100: Model = Model {
+    name: "ScanSnap iX100",
+    short: "iX100",
+    // protocol-ix100.md "Discovery": the iX500 layout, 132 B
+    dialect: Dialect::Vens,
+    api: Api::VensOld,
+    tested: false,
+    connect: Connect::Ix1600,
+    pairing: Pairing::Ix1600,
+    json_length: JsonLength::PlusHeader,
+    vpd_len: 0x90,
+    vpd_first: false,
+    second_status: false,
+    has_f1: false,
+    second_open: false,
+    sense_after_mode: true,
+    select_every_scan: false,
+    panel_choice: false,
+    info_per_side: true,
+    blocks: Blocks::Ix1500,
+    // protocol-ix100.md "Window block": 0x2880 x 0xA543
+    scan_height: 0xA543,
+    scan_width: 0x2880,
+    // protocol-ix100.md "Button and power notices": event 0x01 like the iX500; the summary of
+    // docs/scanners-scansnap-wifi.md also names C2 byte 4 bit 0 while a sheet is awaited
+    button: ButtonSignal::Udp,
+    heartbeat_flag: 0x1000,
+    heartbeat_port: true,
+    // protocol-ix100.md "Window block": "Only the captured 300 dpi/auto case is verified"
+    dpis: &[300],
+    // protocol-ix100.md summary: "The iX100 is simplex"
+    duplex: false,
+    // ix100/device.py Device: rotate=True by default, as for the iX500 (not stated in the
+    // write-up)
+    upside_down: true,
+    // D9 is described for the iX500 only
+    counters: false,
+};
+
+/// The ScanSnap iX110: an iX100 with USB-C and the same Wi-Fi (vendor pages, see
+/// `docs/scanners-scansnap-wifi.md`); taken to speak exactly as the [`IX100`] (a guess: no
+/// source has seen one on the network).
+pub const IX110: Model = Model {
+    name: "ScanSnap iX110",
+    short: "iX110",
+    ..IX100
+};
+
 /// Every model Lectoscan can connect to.
-pub const KNOWN: [&Model; 4] = [&IX1600, &IX1500, &IX2500, &IX1300];
+pub const KNOWN: [&Model; 7] = [&IX1600, &IX1500, &IX2500, &IX1300, &IX500, &IX100, &IX110];
 
 impl Model {
     /// The known model named in `text` (a product name such as `ScanSnap iX1500`, a device name
@@ -379,7 +484,7 @@ mod tests {
     fn other_models_are_unknown() {
         for text in [
             "",
-            "ScanSnap iX500",
+            "ScanSnap iX5000",
             "ScanSnap iX13000",
             "ScanSnap iX25000",
             "ScanSnap iX15000",
@@ -392,7 +497,10 @@ mod tests {
 
     #[test]
     fn known_models_answer_the_ssnr_search() {
-        for m in KNOWN.into_iter().filter(|m| m.api != Api::VensNew) {
+        for m in KNOWN
+            .into_iter()
+            .filter(|m| !matches!(m.api, Api::VensNew | Api::VensOld))
+        {
             assert_eq!(m.dialect, Dialect::Ssnr);
             assert!(m.name.ends_with(m.short));
             assert!(m.takes_dpi(300) && !m.takes_dpi(250));
@@ -443,6 +551,33 @@ mod tests {
         for d in [150, 200, 300, 600] {
             assert_eq!(IX1600.nearest_dpi(d), d);
         }
+    }
+
+    #[test]
+    fn the_older_vens_models_are_known() {
+        for (text, m) in [
+            ("ScanSnap iX500", &IX500),
+            ("ScanSnap iX500  ", &IX500),
+            ("iX500-TEST000005", &IX500),
+            ("ScanSnap iX100", &IX100),
+            ("iX100-TEST000010", &IX100),
+            ("ScanSnap iX110", &IX110),
+        ] {
+            assert_eq!(Model::by_name(text), Some(m), "{text}");
+            assert_eq!(m.dialect, Dialect::Vens);
+            assert_eq!(m.api, Api::VensOld);
+            assert!(!m.tested);
+        }
+        assert_eq!(
+            (IX500.duplex, IX100.duplex, IX110.duplex),
+            (true, false, false)
+        );
+        assert_eq!(IX100.nearest_dpi(600), 300);
+        assert_eq!(IX500.max_dpi(), 600);
+        assert_eq!(
+            (IX500.upside_down, IX500.counters, IX100.counters),
+            (true, true, false)
+        );
     }
 
     #[test]

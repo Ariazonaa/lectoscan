@@ -2,7 +2,9 @@
 //! in-process fake instead of the iX1600 (`LECTOSCAN_FAKE_MODEL=ix1500`: it plays an iX1500,
 //! `ix2500`: an iX2500 with its HTTPS API and a test certificate; the "touch panel" approves the
 //! pairing after two seconds, `LECTOSCAN_FAKE_APPROVAL=deny` denies it; `ix1300`: an iX1300 in
-//! the newer `VENS` layout, `LECTOSCAN_FAKE_NO_HOST_ID=1` as one never set up with ScanSnap Home).
+//! the newer `VENS` layout, `LECTOSCAN_FAKE_NO_HOST_ID=1` as one never set up with ScanSnap Home;
+//! `ix500` and `ix100`: the older `VENS` layout, `LECTOSCAN_FAKE_PASSWORD` sets another Wi-Fi
+//! password than the factory one).
 //! `LECTOSCAN_FAKE_IMAGES` names a folder of JPEGs delivered as pages. The window can steer it
 //! through the `dev_fake` command.
 
@@ -76,6 +78,15 @@ pub fn start() -> Option<(Endpoint, Dev)> {
     let model = std::env::var("LECTOSCAN_FAKE_MODEL").unwrap_or_default();
     if model.eq_ignore_ascii_case("ix1500") {
         h.model(FakeModel::Ix1500);
+    }
+    for (name, m) in [("ix500", FakeModel::Ix500), ("ix100", FakeModel::Ix100)] {
+        if model.eq_ignore_ascii_case(name) {
+            h.model(m);
+            if let Ok(pw) = std::env::var("LECTOSCAN_FAKE_PASSWORD") {
+                // a password changed in ScanSnap Home: the setup has to ask for it
+                h.ix500_password(Some(&pw));
+            }
+        }
     }
     if model.eq_ignore_ascii_case("ix1300") {
         h.model(FakeModel::Ix1300);
@@ -168,7 +179,8 @@ pub fn start() -> Option<(Endpoint, Dev)> {
 /// `panel <panel id>` (that profile is chosen on the panel), `counters n` (the page counters read
 /// next are all `n`; e.g. 190000 for the roller set reminder).
 /// iX2500: `select2500` (Lectoscan chosen on the panel), `other2500` (another computer chosen),
-/// `cert n` (the scanner presents test certificate `n`, 0 or 1).
+/// `cert n` (the scanner presents test certificate `n`, 0 or 1). iX500/iX100: `poweroff500`
+/// (the lid is closed), `busy500` / `free500` (another computer holds the scanner, or not).
 /// The app notices `busy` and `noprofile` at its next connect (e.g. `test_connection`).
 pub fn command(dev: &Dev, action: &str, n: u32, text: &str) -> Result<(), String> {
     let h = &dev.0;
@@ -202,6 +214,10 @@ pub fn command(dev: &Dev, action: &str, n: u32, text: &str) -> Result<(), String
         "select2500" => h.ix2500_select(own_local_id().as_deref()),
         "other2500" => h.ix2500_select(Some("0123456789ABCDEF0123456789ABCDEF")),
         "cert" => h.ix2500_certificate(n as usize),
+        // iX500/iX100: the lid closed (power-off notice), another computer holds it
+        "poweroff500" => h.ix500_power_off(std::time::Duration::ZERO),
+        "busy500" => h.ix500_busy(true),
+        "free500" => h.ix500_busy(false),
         other => return Err(format!("unknown action: {other}")),
     }
     Ok(())

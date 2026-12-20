@@ -366,6 +366,12 @@
       <div class="steps"><i id="st1"></i><i id="st2"></i><i id="st3"></i></div>
       <h1 id="setupTitle" data-i18n="setup.title"></h1>
       <div class="sub" id="setupText"></div>
+      <!-- iX500, iX100, iX110: asked for when the scanner refused its factory password -->
+      <label class="field" id="setupPwBox" hidden>
+        <span data-i18n="setup.password_label"></span>
+        <input class="input" type="password" id="setupPw" autocomplete="off" spellcheck="false" maxlength="16">
+        <span class="hint" data-i18n="setup.password_hint"></span>
+      </label>
       <div class="row" style="justify-content:flex-start">
         <button type="button" class="primary" id="setupPair" data-i18n="setup.pair"></button>
         <button type="button" class="outline" id="setupImport" data-i18n="restore.title"></button>

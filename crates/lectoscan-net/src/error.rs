@@ -88,6 +88,23 @@ pub enum Error {
     /// The approval prompt on the touch panel expired, or nobody confirmed it in time.
     #[error("nobody confirmed the pairing on the scanner's touch panel in time")]
     ApprovalExpired,
+    /// The scanner (an iX500, iX100 or iX110) refused its Wi-Fi password: the factory one (the
+    /// last four digits of the serial number) when `entered` is false, the one the user entered
+    /// otherwise.
+    #[error(
+        "the scanner refuses the Wi-Fi password{}: enter the scanner's password (unless it was changed, the last four digits of the serial number on the scanner's label)",
+        if *.entered { " entered" } else { "" }
+    )]
+    Password {
+        /// Whether the refused password was entered by the user (else the factory one).
+        entered: bool,
+    },
+    /// The scanner (an iX500, iX100 or iX110) knows no host ID Lectoscan could use: it lets in
+    /// only computers that ScanSnap Home set up for Wi-Fi over USB once.
+    #[error(
+        "the scanner does not know this computer: set it up once for Wi-Fi with ScanSnap Home over USB, quit ScanSnap Home, then pair again"
+    )]
+    HostNotRegistered,
     /// The scanner model cannot do this with Lectoscan yet; names what.
     #[error("not supported on the {model} yet: {what}")]
     NotSupported {

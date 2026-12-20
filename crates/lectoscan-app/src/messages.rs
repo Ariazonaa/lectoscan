@@ -84,6 +84,9 @@ pub fn net_error_in(lang: Lang, e: &Error) -> String {
         Error::CertificateChanged { .. } => t("net.certificate_changed"),
         Error::ApprovalDenied => t("net.approval_denied"),
         Error::ApprovalExpired => t("net.approval_expired"),
+        Error::Password { entered: false } => t("net.password_default"),
+        Error::Password { entered: true } => t("net.password_entered"),
+        Error::HostNotRegistered => t("net.host_not_registered"),
         Error::NotSupported { model, what } => {
             let what = match *what {
                 "page counters" => t("net.unsupported.page_counters"),

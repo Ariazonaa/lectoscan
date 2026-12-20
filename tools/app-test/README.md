@@ -16,6 +16,11 @@ Environment for `lectoscan-app.exe`:
 - `LECTOSCAN_FAKE_MODEL=ix1300` – the test scanner plays an iX1300 (newer `VENS` layout, Scan button
   as a trigger datagram, pages turned by 180°); `LECTOSCAN_FAKE_NO_HOST_ID=1` as one never set up
   with ScanSnap Home (the setup then asks for that)
+- `LECTOSCAN_FAKE_MODEL=ix500` or `ix100` – the test scanner plays an iX500 or iX100 (the older
+  `VENS` dialect): no panel, the factory Wi-Fi password `0005` / `0010`, or the one in
+  `LECTOSCAN_FAKE_PASSWORD` (then the setup asks for it); pages turned by 180 degrees as with the
+  iX1500; the iX100 scans one side and waits 10 s for the next sheet. `dev_fake` actions
+  `poweroff500`, `busy500`, `free500`
 - `LECTOSCAN_FAKE_IMAGES=<folder>` – JPEGs delivered as pages (`cargo run -p lectoscan-cli
   --example test-pages -- simple <folder>` makes six numbered ones, `scans` eight made-up scans)
 - `LECTOSCAN_FAKE_REFILL=1,2,3,4,5` – the feeder holds the first count of sheets and, after every

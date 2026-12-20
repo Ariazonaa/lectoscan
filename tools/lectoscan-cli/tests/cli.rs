@@ -660,8 +660,9 @@ fn find_all_prints_every_reply_redacted_with_a_report_hint() {
         assert!(t.contains("unknown ScanSnap (tag XXXX, 48 bytes)"), "{t}");
         assert!(t.contains("interface version 6"), "{t}");
         assert!(t.contains("password set: yes"), "{t}");
-        assert_eq!(t.matches("Lectoscan: supported").count(), 1, "{t}");
-        assert_eq!(t.matches("Lectoscan: not supported yet").count(), 3, "{t}");
+        // the iX1600, and the iX500 since 0.1.3 (untested)
+        assert_eq!(t.matches("Lectoscan: supported").count(), 2, "{t}");
+        assert_eq!(t.matches("Lectoscan: not supported yet").count(), 2, "{t}");
         assert!(
             t.contains(&format!(
                 "scan port {}, control port {}",
@@ -693,23 +694,87 @@ fn find_lists_other_models_as_not_supported() {
         use lectoscan_net::fake::FakeReply;
         let dir = temp_dir("find-other");
         let id = dir.join("id.json");
-        h.answer_as(&[FakeReply::Ix500]);
+        h.answer_as(&[FakeReply::Ix1300]);
         let o = run_with(&ep, &id, &dir.join("out"), &["find"]);
         let t = text(&o);
         assert_eq!(o.status.code(), Some(3), "{t}");
         assert!(
-            t.contains("127.0.0.1  ScanSnap iX500 (VENS, 132-byte reply): not supported yet"),
+            t.contains("127.0.0.1  ScanSnap iX1300 (VENS, 144-byte reply): not supported yet"),
             "{t}"
         );
         assert!(t.contains("lectoscan find --all"), "{t}");
         assert!(!dir.join("scanner.json").exists());
         // the iX1600 answering too: it is listed first and remembered
-        h.answer_as(&[FakeReply::Ix500, FakeReply::Ix1600]);
+        h.answer_as(&[FakeReply::Ix1300, FakeReply::Ix1600]);
         let o = run_with(&ep, &id, &dir.join("out"), &["find"]);
         let t = text(&o);
         assert_eq!(o.status.code(), Some(0), "{t}");
         assert!(t.starts_with("127.0.0.1  ScanSnap iX1600\n"), "{t}");
         assert!(dir.join("scanner.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    });
+}
+
+#[test]
+fn find_offers_both_vens_layouts() {
+    with_fake(1, |ep, h| {
+        use lectoscan_net::fake::FakeReply;
+        let dir = temp_dir("find-vens");
+        let id = dir.join("id.json");
+        // the newer layout without a password (iX1300) and the older one (iX500, iX100)
+        for (reply, model) in [
+            (FakeReply::Ix1300Open, "ScanSnap iX1300"),
+            (FakeReply::Ix500, "ScanSnap iX500"),
+            (FakeReply::Ix100, "ScanSnap iX100"),
+        ] {
+            h.answer_as(&[reply]);
+            let o = run_with(&ep, &id, &dir.join("out"), &["find"]);
+            let t = text(&o);
+            assert_eq!(o.status.code(), Some(0), "{reply:?}: {t}");
+            assert!(t.starts_with(&format!("127.0.0.1  {model}")), "{t}");
+            let _ = std::fs::remove_file(dir.join("scanner.json"));
+        }
+        h.answer_as(&[FakeReply::Ix1300Open, FakeReply::Ix500]);
+        let o = run_with(&ep, &id, &dir.join("out"), &["find", "--all"]);
+        let t = text(&o);
+        assert_eq!(o.status.code(), Some(0), "{t}");
+        assert!(t.contains("ScanSnap iX1300 (VENS, 144-byte reply)"), "{t}");
+        assert!(t.contains("ScanSnap iX500 (VENS, 132-byte reply)"), "{t}");
+        assert_eq!(t.matches("Lectoscan: supported").count(), 2, "{t}");
+        let _ = std::fs::remove_dir_all(&dir);
+    });
+}
+
+#[test]
+fn the_ix500_pairs_with_its_factory_password_and_scans() {
+    with_fake(2, |ep, h| {
+        h.model(lectoscan_net::fake::FakeModel::Ix500);
+        let dir = temp_dir("ix500");
+        let id = dir.join("identity.json");
+        std::fs::write(&id, IDENTITY).unwrap();
+        let out = dir.join("out");
+        let o = run(&ep, &id, &out, "pair");
+        let t = text(&o);
+        assert_eq!(o.status.code(), Some(0), "{t}");
+        assert!(t.contains("Paired with the ScanSnap iX500"), "{t}");
+        assert!(dir.join("lectoscan-ix500.json").exists());
+        assert!(h.ix500_registered().is_none(), "pairing released it");
+        let o = run(&ep, &id, &out, "scan");
+        assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+        assert_eq!(jpegs(&out).len(), 4, "{:?}", jpegs(&out));
+        // no user list on the iX500
+        let o = run(&ep, &id, &out, "users");
+        assert_ne!(o.status.code(), Some(0));
+        assert!(
+            text(&o).contains("not supported on the ScanSnap iX500"),
+            "{}",
+            text(&o)
+        );
+        // a changed password is refused with what to do
+        h.ix500_password(Some("Secret12"));
+        let o = run(&ep, &id, &out, "pair");
+        assert_ne!(o.status.code(), Some(0));
+        assert!(text(&o).contains("Wi-Fi password"), "{}", text(&o));
         let _ = std::fs::remove_dir_all(&dir);
     });
 }

@@ -28,6 +28,9 @@ pub const ENV_PASSWORD: &str = "LECTOSCAN_PDF_PASSWORD";
 pub const ENV_API_TOKEN: &str = "LECTOSCAN_API_TOKEN";
 /// Environment variable with the MQTT broker's password (wins over `mqtt_password`).
 pub const ENV_MQTT_PASSWORD: &str = "LECTOSCAN_MQTT_PASSWORD";
+/// Environment variable with the Wi-Fi password of an iX500, iX100 or iX110 (wins over
+/// `scanner_password`); without one the factory password is used.
+pub const ENV_SCANNER_PASSWORD: &str = "LECTOSCAN_SCANNER_PASSWORD";
 
 /// Checks that `settings.json` in `dir` exists and is a JSON object. The app reads the file value
 /// by value and quietly keeps the default for what it cannot read; a service should rather not
@@ -99,6 +102,8 @@ pub struct SecretsFile {
     pub api_token: Option<String>,
     /// The password for the MQTT broker.
     pub mqtt_password: Option<String>,
+    /// The Wi-Fi password of an iX500, iX100 or iX110, when it is not the factory one.
+    pub scanner_password: Option<String>,
 }
 
 /// Secrets from the environment (see [`ENV_TOKEN`], [`ENV_PASSWORD`]).
@@ -156,6 +161,14 @@ pub fn mqtt_password(file: &SecretsFile) -> Option<String> {
     let env = std::env::var(ENV_MQTT_PASSWORD).ok();
     given(env.as_ref())
         .or(given(file.mqtt_password.as_ref()))
+        .map(str::to_owned)
+}
+
+/// The Wi-Fi password of an iX500, iX100 or iX110: the environment's, else the file's.
+pub fn scanner_password(file: &SecretsFile) -> Option<String> {
+    let env = std::env::var(ENV_SCANNER_PASSWORD).ok();
+    given(env.as_ref())
+        .or(given(file.scanner_password.as_ref()))
         .map(str::to_owned)
 }
 
@@ -243,8 +256,8 @@ fn needs(p: &Profile, kind: Kind) -> bool {
     match kind {
         Kind::PaperlessToken => p.sends_to_paperless(),
         Kind::PdfPassword => p.format == Format::Pdf && p.pdf_protection == PdfProtection::Password,
-        // the automation's, not a profile's
-        Kind::ApiToken | Kind::MqttPassword => false,
+        // the automation's and the scanner's, not a profile's
+        Kind::ApiToken | Kind::MqttPassword | Kind::ScannerPassword => false,
     }
 }
 
@@ -287,7 +300,7 @@ pub fn fill_store(
                     env.pdf_password.as_ref(),
                     file.pdf_password.as_ref(),
                 ),
-                Kind::ApiToken | Kind::MqttPassword => None,
+                Kind::ApiToken | Kind::MqttPassword | Kind::ScannerPassword => None,
             };
             if let Some(v) = value {
                 store.set(kind, &p.id, v)?;

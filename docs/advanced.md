@@ -89,6 +89,9 @@ lectoscan-service --config /var/lib/lectoscan run      # the service itself
   ```json
   { "paperless_token": "...", "profiles": { "Invoices": { "paperless_token": "..." } } }
   ```
+- **Scanner password** (iX500, iX100, iX110 only, when it is not the factory one, the last four
+  digits of the serial number): `scanner_password` in `secrets.json` or
+  `LECTOSCAN_SCANNER_PASSWORD`; the command-line tool reads `LECTOSCAN_SCANNER_PASSWORD` too.
 - **systemd**: [`packaging/linux/lectoscan.service`](../packaging/linux/lectoscan.service) runs it as
   its own user with `/var/lib/lectoscan` as the configuration folder (install steps at its top).
 - **Docker**: [`packaging/docker/Dockerfile`](../packaging/docker/Dockerfile) builds a small image with
