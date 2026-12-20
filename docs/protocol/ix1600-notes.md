@@ -141,7 +141,7 @@ ignores `VENS` and `V2ss`. The quiet time after a session is unchanged: no reply
 the host closed its session (searches every 15 s from 2 s to 77 s got nothing, at 92 s it answered).
 The app connected again as usual afterwards.
 
-## Pairing as our own user (2026-12-12) — works
+## Pairing as our own user (2026-12-12): works
 
 Learnt from a capture of ScanSnap Home saving a profile and from failed attempts:
 
@@ -266,7 +266,7 @@ this, the iX1600 has not been asked yet.
   does not change what 0x0200 reports; it keeps the profile of the last Scan press (here still the
   one from an earlier press). Right after the Scan button, 0x0200 reports the profile shown on the
   panel (checked twice: "Dokumente", then "Quittungen"). So the host must call 0x0200 after it sees
-  the button request, as ScanSnap Home does — not earlier.
+  the button request, as ScanSnap Home does, not earlier.
 - The Scan button on the panel is only active while a host is connected (with the app closed the
   panel would not take the press).
 - **Limits, tested on the iX1600 (2026-12-13):** 30 profiles for our user were accepted and all

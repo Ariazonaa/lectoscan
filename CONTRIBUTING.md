@@ -8,19 +8,19 @@ used.
 
 ## Ways to help
 
-- **Report a bug** — open an issue with what you did, what you expected, what happened, your
+- **Report a bug**: open an issue with what you did, what you expected, what happened, your
   scanner model and firmware, Onyxscan version and operating system. Attach the diagnostics file
   (Settings, "Save diagnostics"): it holds these and the app's log, without private data.
-- **Test with your scanner** — especially models other than the iX1600 (see below).
-- **Translate** the user interface — one language file per language, sent as a pull request.
-- **Code, tests, documentation** — look for issues labelled `good first issue` if you are new.
+- **Test with your scanner**: especially models other than the iX1600 (see below).
+- **Translate** the user interface, one language file per language, sent as a pull request.
+- **Code, tests, documentation**: look for issues labelled `good first issue` if you are new.
 
 ## Before you start
 
 - **Larger changes** (new features, refactors, new scanner backends): open an issue first, so we
   can agree on the approach and nobody works for nothing.
 - **Small fixes** (typos, obvious bugs, a missing test): send a pull request directly.
-- **Draft pull requests are welcome** — open one early if you want feedback.
+- **Draft pull requests are welcome**: open one early if you want feedback.
 
 ## Development
 
@@ -32,7 +32,7 @@ cargo test --workspace --all-features
 The app: `cd apps/onyxscan && npm install && npx tauri dev` (Windows needs WebView2; Linux needs
 WebKitGTK, see `packaging/linux/Dockerfile` for the package list). No scanner at hand? Build with
 the built-in test scanner: `cargo build -p onyxscan-desktop --features fake` and start it with
-`ONYXSCAN_FAKE=1` — details in `tools/app-test/README.md`.
+`ONYXSCAN_FAKE=1`, details in `tools/app-test/README.md`.
 
 Where things live is described in [AGENTS.md](AGENTS.md#layout); protocol knowledge is in
 `docs/protocol/ix1600-notes.md`.
@@ -41,23 +41,23 @@ Where things live is described in [AGENTS.md](AGENTS.md#layout); protocol knowle
 
 Every pull request needs:
 
-- **Green checks** — pull requests are only merged when all of these pass:
+- **Green checks**: pull requests are only merged when all of these pass:
   - `cargo fmt --check`
   - `cargo clippy --workspace --all-targets --all-features -- -D warnings`
   - `cargo test --workspace --all-features`
 - **A test** for new behaviour or a fixed bug (write it first, watch it fail).
 - **Conventional commit messages**: `feat: …`, `fix: …`, `docs: …`, `test: …`, `refactor: …`,
-  `build: …` — short, in English. Pull requests are squash-merged, so the PR title becomes the
+  `build: …`, short, in English. Pull requests are squash-merged, so the PR title becomes the
   commit message.
 - **Style**: user interface texts in German and English from the language files (see
   Translations), code comments in English, no emojis, the AMOLED design from `docs/design/`.
 - **No private data**: no real scans, identity files (`identity.json`), MAC or IP addresses,
-  serial numbers or unredacted packet captures — anywhere (code, tests, issues, screenshots).
+  serial numbers or unredacted packet captures, anywhere (code, tests, issues, screenshots).
 - **AI tools** are welcome with disclosure; you stay responsible for every line. Read the
   [AI policy](AI_POLICY.md).
 
 The maintainer reviews and merges every pull request. Changes that touch the scanner protocol
-are tested on a real device before a release — by the maintainer or by an owner of that model.
+are tested on a real device before a release, by the maintainer or by an owner of that model.
 
 ## Supporting another scanner model
 
@@ -69,8 +69,8 @@ different settings, the scan button, paper jam, empty feeder).
 Captures contain your scanner's serial number, MAC and IP addresses, your computer's and user
 names and the scanned images. Two ways to share them:
 
-- **Redacted, in the issue** — with `onyxscan capture redact`, see below.
-- **Privately by e-mail** to **gh-contact@ariazonaa.net** — captures sent this way are only used
+- **Redacted, in the issue**: with `onyxscan capture redact`, see below.
+- **Privately by e-mail** to **gh-contact@ariazonaa.net**. Captures sent this way are only used
   to add support for your model and are not published.
 
 ### A new model or a changed status
@@ -117,7 +117,7 @@ disclosed and reviewed.
 ## Licence
 
 Onyxscan is licensed under MIT OR Apache-2.0. By contributing you agree that your contribution
-is licensed the same way — no extra agreement needed.
+is licensed the same way, no extra agreement needed.
 
 Dependencies must have a licence allowed in `deny.toml` (permissive licences; no GPL, LGPL or
 AGPL). When you add or update a crate (anything that changes `Cargo.lock`), regenerate

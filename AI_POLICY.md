@@ -14,9 +14,9 @@ under the same idea: a human understands, tests and stands behind every change.
   --all-targets --all-features -- -D warnings`, `cargo test --workspace --all-features`) and can
   answer questions about the change without asking the AI again.
 - **Especially welcome with AI help:**
-  - translations of the user interface — reviewed by someone who speaks the language;
+  - translations of the user interface, reviewed by someone who speaks the language;
   - documentation and additional tests;
-  - analysing captures of other scanner models — only with a real capture as evidence, and with
+  - analysing captures of other scanner models, only with a real capture as evidence, and with
     all private data removed (see below).
 
 ## Private data
