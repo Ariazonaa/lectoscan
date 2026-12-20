@@ -592,7 +592,7 @@
 
   "setup.title": "Set up",
   "setup.done": "Done",
-  "setup.start": "Lectoscan signs in to the iX1600 as a user of its own. What is already set up on the scanner stays; a backup is made first.",
+  "setup.start": "Lectoscan signs in to the ScanSnap as a user of its own. What is already set up on the scanner stays; a backup is made first.",
   "setup.select": "Now tap the user name at the top of the scanner’s display and choose “Lectoscan”. Lectoscan is waiting for it.",
   "setup.pairing": "Pairing with the scanner …",
   "setup.confirm_panel": "Confirm on the scanner’s touch panel that this computer may connect. Lectoscan is waiting for it.",
