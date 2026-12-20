@@ -29,8 +29,8 @@ fn models_in(cell: &str) -> Vec<String> {
         .collect()
 }
 
-/// The status of a table row: its status cell's first word, lower case ("**Supported** (tested
-/// on the device)" gives supported, "Planned; very similar protocol" gives planned).
+/// The status of a table row: its status cell's first word, lower case ("Supported" gives
+/// supported, "Later, with a USB transport" gives later).
 fn status_in(cell: &str) -> String {
     cell.trim_start_matches(|c: char| !c.is_ascii_alphabetic())
         .split(|c: char| !c.is_ascii_alphabetic())
@@ -39,7 +39,9 @@ fn status_in(cell: &str) -> String {
         .to_ascii_lowercase()
 }
 
-/// Model -> status from the table below "## Supported scanners" in README.md.
+/// Model -> status from the table below "## Supported scanners" in README.md: the support cell's
+/// first word, and for supported models "/tested" or "/untested" from the last cell ("Yes" or
+/// "Not yet, ...").
 fn readme_table(readme: &str) -> BTreeMap<String, String> {
     let section = readme
         .split("\n## Supported scanners")
@@ -55,8 +57,23 @@ fn readme_table(readme: &str) -> BTreeMap<String, String> {
     // header and separator rows first
     for row in &rows[2..] {
         let cells: Vec<&str> = row.trim().trim_matches('|').split('|').collect();
-        assert_eq!(cells.len(), 2, "README table row with two cells: {row}");
-        let status = status_in(cells[1]);
+        assert_eq!(cells.len(), 3, "README table row with three cells: {row}");
+        let mut status = status_in(cells[1]);
+        let tested = cells[2].trim();
+        if status == "supported" {
+            status += if tested == "Yes" {
+                "/tested"
+            } else if tested.starts_with("Not yet") {
+                "/untested"
+            } else {
+                panic!("README: tested cell is \"Yes\" or \"Not yet, ...\": {row}")
+            };
+        } else {
+            assert!(
+                tested.is_empty(),
+                "README: tested cell of a model that is not supported: {row}"
+            );
+        }
         let models = models_in(cells[0]);
         assert!(
             !models.is_empty(),
@@ -70,7 +87,7 @@ fn readme_table(readme: &str) -> BTreeMap<String, String> {
     out
 }
 
-/// Model -> status from site/models.json, checking the shape of every entry.
+/// Model -> status from site/models.json (as in `readme_table`), checking the shape of every entry.
 fn site_models(json: &str) -> BTreeMap<String, String> {
     let list: Value = serde_json::from_str(json).expect("site/models.json is valid JSON");
     let list = list.as_array().expect("site/models.json is a list");
@@ -103,6 +120,14 @@ fn site_models(json: &str) -> BTreeMap<String, String> {
             std::slice::from_ref(&model),
             "model name \"{model}\""
         );
+        let status = match (
+            status.as_str(),
+            entry.get("tested").and_then(Value::as_bool),
+        ) {
+            ("supported", Some(false)) => "supported/untested".to_string(),
+            ("supported", _) => "supported/tested".to_string(),
+            _ => status,
+        };
         let before = out.insert(model.clone(), status);
         assert!(
             before.is_none(),
@@ -235,13 +260,15 @@ fn media_names_in_a_page() {
 
 #[test]
 fn readme_table_parsing() {
-    let readme = "# X\n\n## Supported scanners\n\n| Model | Status |\n| --- | --- |\n\
-        | ScanSnap iX1600 | **Supported** (tested) |\n\
-        | ScanSnap iX1300, iX500 | Planned; need captures |\n\
-        | USB-only models (iX1400, S1300i, SV600) | Later, with a USB transport |\n\nMore text\n";
+    let readme = "# X\n\n## Supported scanners\n\n| Model | Support | Tested |\n| --- | --- | --- |\n\
+        | ScanSnap iX1600 | Supported | Yes |\n\
+        | ScanSnap iX2500 | Supported | Not yet, [reports welcome](x) |\n\
+        | ScanSnap iX1300, iX500 | Planned; need captures | |\n\
+        | USB-only models (iX1400, S1300i, SV600) | Later, with a USB transport | |\n\nMore text\n";
     let table = readme_table(readme);
     let expect: BTreeMap<String, String> = [
-        ("iX1600", "supported"),
+        ("iX1600", "supported/tested"),
+        ("iX2500", "supported/untested"),
         ("iX1300", "planned"),
         ("iX500", "planned"),
         ("iX1400", "later"),
