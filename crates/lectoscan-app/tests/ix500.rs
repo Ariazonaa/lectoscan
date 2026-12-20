@@ -192,3 +192,36 @@ async fn pc_and_button_scans_go_through_the_pipeline() {
     assert_eq!(r.pages.len(), 2);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn the_model_is_remembered_and_names_the_setup_text() {
+    let (core, _h, dir, store) = setup("remember").await;
+    assert_eq!(core.model(), None);
+    assert_eq!(core.setup_kind().await, "vens_old", "found by the search");
+    assert_eq!(core.connect().await, Connection::Connected);
+    assert!(dir.join("model.json").exists());
+    // the next start knows it before the scanner answers
+    let (ep, _h2) = FakeScanner::start_as(FakeModel::Ix500).await;
+    let again = Core::with_endpoint(AppDirs { base: dir.clone() }, ep).with_secret_store(store);
+    assert_eq!(again.model(), Some(&IX500));
+    assert_eq!(again.setup_kind().await, "vens_old");
+    assert_eq!(again.connect().await, Connection::Connected);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn the_setup_text_follows_the_kind_of_scanner() {
+    for (model, kind) in [
+        (FakeModel::Ix1600, "panel"),
+        (FakeModel::Ix1300, "vens_new"),
+        (FakeModel::Ix100, "vens_old"),
+    ] {
+        let dir = temp(&format!("kind-{kind}"));
+        std::fs::write(dir.join("identity.json"), IDENTITY).unwrap();
+        let (ep, _h) = FakeScanner::start_as(model).await;
+        let core = Core::with_endpoint(AppDirs { base: dir.clone() }, ep)
+            .with_secret_store(Arc::new(MemoryStore::default()));
+        assert_eq!(core.setup_kind().await, kind, "{model:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

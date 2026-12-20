@@ -47,6 +47,7 @@ function mockInterface(init) {
     recent_list: () => [],
     scanner_ip: () => '192.0.2.10',
     pair_needs_panel: () => false,
+    setup_kind: () => 'vens_old',
     scanner_password_wanted: () => wanted,
     scanner_password_set: (a) => {
       stored = a.password;
@@ -93,6 +94,10 @@ async function run(browser, lang) {
   await p.goto(pathToFileURL(join(ui, 'index.html')).href);
   await p.waitForSelector('#viewSetup:not([hidden])');
   check(await p.locator('#setupPwBox').isHidden(), `${lang}: no password field before pairing`);
+  // the first step names the Wi-Fi password, not a user on a touch panel
+  await p.waitForFunction((want) => document.getElementById('setupText').textContent === want, t['setup.start_ix500']);
+  check(true, `${lang}: the start text of a scanner without a panel`);
+  if (shots) await p.screenshot({ path: join(shots, `setup-start-ix500-${lang}.png`) });
 
   // first try: the factory password is refused, the field appears with the hint
   await p.locator('#setupPair').click();

@@ -16,13 +16,18 @@
 //! iX2500 value below names its section there. The iX2500 has not been tried with Lectoscan on a
 //! real device yet.
 //!
-//! iX500, iX100, iX110: the older `VENS` dialect ([`Api::VensOld`], see [`crate::ix500`]), from
+//! iX1300: the newer `VENS` layout ([`Api::VensNew`], see [`crate::ix1300`]), from ix1300-wifi
+//! (MIT, <https://github.com/zer0pwned/ix1300-wifi>, `PROTOCOL.md` at commit `22b4592`) and
+//! scansnap-vens (Apache-2.0 OR MIT, <https://github.com/P4suta/scansnap-vens>, commit
+//! `8c8c312`). It has not been tried with Lectoscan on a real device yet.
+//!
+//! iX500, iX100, iX110: the older `VENS` layout ([`Api::VensOld`], see [`crate::ix500`]), from
 //! scansnack's iX500 write-up and its iX100 pull request #31, with AirScap and open-scansnap
 //! (all MIT); every value below names its place. None of them has been tried with Lectoscan on
 //! a real device yet.
 //!
-//! The iX1300 (newer `VENS` layout) and `V2ss` are not built here: [`Model::by_name`] knows
-//! neither, and they stay "not supported yet".
+//! `V2ss` is not built here: [`Model::by_name`] knows no model of it, and it stays "not
+//! supported yet".
 
 use crate::probe::Dialect;
 
@@ -44,9 +49,13 @@ pub enum Api {
     /// A JSON API over HTTPS on TCP 443 with a pinned certificate and approval on the touch
     /// panel (iX2500; snapctl `docs/protocol.md` sections 1, 3 and 4).
     Https,
-    /// The older `VENS` dialect: control calls on TCP 53219 with a registration that carries
-    /// the Wi-Fi password, the SCSI tunnel on TCP 53218, no users or profiles (iX500, iX100,
-    /// iX110; see [`crate::ix500`]).
+    /// The newer `VENS` layout of the iX1300: a reservation on TCP 53219 with the host ID the
+    /// scanner has registered, SCSI commands in `VENS` frames on TCP 53218, the Scan button as a
+    /// UDP datagram (ix1300-wifi `PROTOCOL.md` sections 5 to 8; see [`crate::ix1300`]).
+    VensNew,
+    /// The older `VENS` layout: control calls on TCP 53219 with a registration that carries the
+    /// Wi-Fi password, the SCSI tunnel on TCP 53218, no users or profiles (iX500, iX100, iX110;
+    /// see [`crate::ix500`]).
     VensOld,
 }
 
@@ -272,6 +281,49 @@ pub const IX2500: Model = Model {
     counters: false,
 };
 
+/// The ScanSnap iX1300, from ix1300-wifi's `PROTOCOL.md` and scansnap-vens (untested with
+/// Lectoscan). The fields of the `ssNR` tunnel (connect, pairing, JSON, VPD, blocks, keep-alive)
+/// do not apply to it: its sessions and scans run through [`crate::ix1300`].
+pub const IX1300: Model = Model {
+    name: "ScanSnap iX1300",
+    short: "iX1300",
+    // PROTOCOL.md 4 and 5.2: the `VENS` key, the 144-byte search reply
+    dialect: Dialect::Vens,
+    api: Api::VensNew,
+    tested: false,
+    connect: Connect::Ix1600,
+    pairing: Pairing::Ix1600,
+    json_length: JsonLength::PlusHeader,
+    vpd_len: 0x8B,
+    vpd_first: false,
+    second_status: false,
+    has_f1: false,
+    second_open: false,
+    sense_after_mode: false,
+    select_every_scan: false,
+    // no touch panel, no profiles on the scanner (docs/scanners-scansnap-wifi.md)
+    panel_choice: false,
+    // PROTOCOL.md 8.4: the pixel size is read after each side
+    info_per_side: true,
+    blocks: Blocks::Ix1600,
+    // PROTOCOL.md 8.2: window width 0x2880, automatic length 0xA543 (895.5 mm)
+    scan_height: 0xA543,
+    scan_width: 0x2880,
+    // PROTOCOL.md 6: a trigger datagram to the port given in the reservation
+    button: ButtonSignal::Udp,
+    // PROTOCOL.md 5.1: the keep-alive carries the interface version 0x0010
+    heartbeat_flag: 0x0010,
+    heartbeat_port: false,
+    // PROTOCOL.md 8.2: 300 dpi tested, the descriptor bytes for 150, 200 and 600 given [NV]
+    dpis: &[150, 200, 300, 600],
+    // PROTOCOL.md 8.1: both sides are read for every sheet
+    duplex: true,
+    // PROTOCOL.md 8.9: "The images are upside down, as for the top chute"
+    upside_down: true,
+    // no page counter read is documented for the iX1300
+    counters: false,
+};
+
 /// The ScanSnap iX500, from scansnack's write-up (`docs/protocol-ix500.md`, commit `cf3464f`)
 /// and code (untested with Lectoscan). The fields of the `ssNR` tunnel (connect, pairing, JSON,
 /// VPD, blocks) do not apply: sessions and scans run through `lectoscan_net`'s `ix500` module
@@ -369,7 +421,7 @@ pub const IX110: Model = Model {
 };
 
 /// Every model Lectoscan can connect to.
-pub const KNOWN: [&Model; 6] = [&IX1600, &IX1500, &IX2500, &IX500, &IX100, &IX110];
+pub const KNOWN: [&Model; 7] = [&IX1600, &IX1500, &IX2500, &IX1300, &IX500, &IX100, &IX110];
 
 impl Model {
     /// The known model named in `text` (a product name such as `ScanSnap iX1500`, a device name
@@ -432,8 +484,8 @@ mod tests {
     fn other_models_are_unknown() {
         for text in [
             "",
-            "ScanSnap iX1300",
             "ScanSnap iX5000",
+            "ScanSnap iX13000",
             "ScanSnap iX25000",
             "ScanSnap iX15000",
             "ScanSnap iX150",
@@ -445,7 +497,10 @@ mod tests {
 
     #[test]
     fn known_models_answer_the_ssnr_search() {
-        for m in KNOWN.into_iter().filter(|m| m.api != Api::VensOld) {
+        for m in KNOWN
+            .into_iter()
+            .filter(|m| !matches!(m.api, Api::VensNew | Api::VensOld))
+        {
             assert_eq!(m.dialect, Dialect::Ssnr);
             assert!(m.name.ends_with(m.short));
             assert!(m.takes_dpi(300) && !m.takes_dpi(250));
@@ -466,6 +521,25 @@ mod tests {
         );
         assert_eq!(IX2500.max_dpi(), 400);
         assert_eq!(IX2500.button, ButtonSignal::Status);
+    }
+
+    #[test]
+    fn the_ix1300_is_known_and_speaks_the_newer_vens() {
+        for text in [
+            "ScanSnap iX1300",
+            "iX1300-TEST000013",
+            "FUJITSU ScanSnap iX1300 0J00",
+        ] {
+            assert_eq!(Model::by_name(text), Some(&IX1300), "{text}");
+        }
+        assert_eq!((IX1300.dialect, IX1300.api), (Dialect::Vens, Api::VensNew));
+        assert_eq!(IX1300.button, ButtonSignal::Udp);
+        assert_eq!(
+            (IX1300.tested, IX1300.counters, IX1300.panel_choice),
+            (false, false, false)
+        );
+        assert_eq!((IX1300.upside_down, IX1300.duplex), (true, true));
+        assert_eq!(IX1300.max_dpi(), 600);
     }
 
     #[test]

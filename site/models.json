@@ -21,9 +21,10 @@
   },
   {
     "model": "iX1300",
-    "status": "planned",
+    "status": "supported",
+    "tested": false,
     "dialect": "VENS",
-    "note": "The Scan button signals the computer. This model has no touch panel."
+    "note": "The code uses the protocol documented by ix1300-wifi and scansnap-vens. Set it up once with ScanSnap Home. Tests use a simulated scanner."
   },
   {
     "model": "iX500",

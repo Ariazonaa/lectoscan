@@ -13,7 +13,7 @@ use lectoscan_net::{
     wait_for_button,
 };
 use lectoscan_proto::ix500::{REG_OK, REG_UNKNOWN_HOST, ReserveMode};
-use lectoscan_proto::model::{IX100, IX500};
+use lectoscan_proto::model::{IX100, IX500, IX1300, IX1600};
 use lectoscan_proto::scsi::Side;
 
 /// Port 0: the notice listener takes a free port and announces that one, so tests can run side
@@ -85,7 +85,7 @@ async fn the_session_registers_like_scansnap_home_with_the_factory_password() {
             .unwrap()
             .contains("as ScanSnap Home does")
     );
-    // the probes: ssNR first (nothing answers), then VENS
+    // one search: ssNR and VENS together
     assert!(h.probes_received().contains(b"VENS"));
     // after registering: INQUIRY and C2 0x20 on the scan channel
     assert_eq!(h.cdbs()[0][0], 0x12);
@@ -418,4 +418,25 @@ async fn the_ix100_takes_any_host_id() {
     ));
     s.close().await.unwrap();
     let _ = SETUP_HOST_IP;
+}
+
+#[tokio::test]
+async fn one_search_tells_the_two_vens_layouts_apart() {
+    // the session's search sends ssNR and VENS once per round; the 144-byte reply is the
+    // iX1300's, the 132-byte one the iX500's or iX100's
+    for (fake, want) in [
+        (FakeModel::Ix1600, &IX1600),
+        (FakeModel::Ix1300, &IX1300),
+        (FakeModel::Ix500, &IX500),
+        (FakeModel::Ix100, &IX100),
+    ] {
+        let (ep, h) = FakeScanner::start_as(fake).await;
+        let m = model_at(ep, [2, 0, 0, 0, 0, 1], None).await.unwrap();
+        assert_eq!(m, want, "{fake:?}");
+        assert_eq!(
+            h.probes_received(),
+            [*b"ssNR", *b"VENS"],
+            "{fake:?}: one round"
+        );
+    }
 }

@@ -1805,6 +1805,13 @@ async fn pair_needs_panel(st: State<'_, AppState>) -> Result<bool, String> {
     Ok(st.core.pairing_needs_panel().await)
 }
 
+/// Which kind of scanner the setup talks to, for its first step's text: `panel` (a user of its
+/// own on the touch panel), `vens_new` (iX1300) or `vens_old` (iX500, iX100, iX110).
+#[tauri::command]
+async fn setup_kind(st: State<'_, AppState>) -> Result<&'static str, String> {
+    Ok(st.core.setup_kind().await)
+}
+
 /// Whether the scanner (an iX500, iX100 or iX110) refused its Wi-Fi password at the last try:
 /// the setup then asks for it.
 #[tauri::command]
@@ -3067,6 +3074,7 @@ fn main() {
             panel_rename,
             pair_needs_panel,
             scanner_password_wanted,
+            setup_kind,
             scanner_password_set,
             forget_certificate,
             hotkey_status,

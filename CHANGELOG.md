@@ -8,12 +8,14 @@ release notes, which the app also shows in its update note.
 ### New
 - ScanSnap iX2500 support (not yet tested on a real device, reports welcome): pairing with a confirmation on the touch panel, scans from the PC and with the Scan button.
 - The iX2500's certificate is remembered when pairing; a scanner showing another one is refused until you forget it in the settings.
+- ScanSnap iX1300 support (not yet tested on a real device, reports welcome): scans from the PC and with the Scan button, from the top chute and the front slot, after a one-time setup with ScanSnap Home.
 - ScanSnap iX500 support (not yet tested on a real device, reports welcome): pairing with the scanner's Wi-Fi password, scans from the PC and with the Scan button.
 - ScanSnap iX100 and iX110 support (not yet tested on a real device, reports welcome): one side, one sheet after the other, 300 dpi.
 
 ### Better
 - The search in the settings names the model of every scanner it finds.
 - `lectoscan find` says whether a scanner is untested and whether a computer is using it.
+- The setup says what happens on scanners without a touch panel (iX1300, iX500, iX100), and the app remembers the model of the scanner between starts.
 
 ## 0.1.2
 

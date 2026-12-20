@@ -10,6 +10,8 @@
 //!
 //! - `LECTOSCAN_FAKE_MODEL=ix2500`: it plays an iX2500 (HTTPS with a test certificate; the
 //!   "touch panel" approves pairing at once).
+//! - `LECTOSCAN_FAKE_MODEL=ix1300`: it plays an iX1300 (the newer `VENS` layout; the Scan button
+//!   arrives as trigger datagrams).
 //!
 //! The fake makes Lectoscan the user selected on the panel, so the profiles are written there.
 
@@ -56,6 +58,9 @@ pub async fn start(config: &Path) -> Option<Endpoint> {
         "ix500" => h.model(lectoscan_net::fake::FakeModel::Ix500),
         "ix100" => h.model(lectoscan_net::fake::FakeModel::Ix100),
         _ => {}
+    }
+    if std::env::var("LECTOSCAN_FAKE_MODEL").is_ok_and(|m| m.eq_ignore_ascii_case("ix1300")) {
+        h.model(lectoscan_net::fake::FakeModel::Ix1300);
     }
     if let Some(dir) = std::env::var_os("LECTOSCAN_FAKE_IMAGES")
         && let Some((images, w, hgt)) = load_images(Path::new(&dir))

@@ -32,7 +32,7 @@ use lectoscan_proto::ix500::{
     Variant, cdb,
 };
 use lectoscan_proto::model::Model;
-use lectoscan_proto::probe::{Dialect, Discovery, parse_discovery_reply, probe_for};
+use lectoscan_proto::probe::Discovery;
 use lectoscan_proto::scsi::{
     COUNTERS_LEN, Counters, Inquiry, Sense, Side, parse_counters, parse_inquiry, parse_sense,
 };
@@ -210,30 +210,6 @@ fn unhex8(s: &str) -> Option<[u8; 8]> {
         *b = u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()?;
     }
     Some(out)
-}
-
-/// The `VENS` search sent to the scanner alone (seq 0, three tries of 1 s); the reply, if one
-/// came.
-pub(crate) async fn discover(ep: &Endpoint, mac: [u8; 6], host_ip: Ipv4Addr) -> Option<Discovery> {
-    let sock = UdpSocket::bind((host_ip, 0)).await.ok()?;
-    let pkt = probe_for(Dialect::Vens, host_ip, mac, 0);
-    let mut buf = [0u8; 512];
-    for _ in 0..3 {
-        sock.send_to(&pkt, (ep.ip, ep.discovery_port)).await.ok()?;
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
-        while let Ok(Ok((n, from))) =
-            tokio::time::timeout_at(deadline, sock.recv_from(&mut buf)).await
-        {
-            // the keep-alive answer (12 bytes) and others are no search reply
-            if from.ip() == std::net::IpAddr::V4(ep.ip)
-                && let Some(d) = parse_discovery_reply(&buf[..n])
-                && d.format == lectoscan_proto::probe::ReplyFormat::Vens132
-            {
-                return Some(d);
-            }
-        }
-    }
-    None
 }
 
 /// The model a scanner that stays silent to the search names in its `VENS` device name (`0x13`,
@@ -1020,7 +996,7 @@ pub async fn pair(
     access: &Access,
 ) -> Result<Paired, Error> {
     let host_ip = crate::session::local_ip(&ep)?;
-    let found = discover(&ep, id.host_mac, host_ip).await;
+    let found = crate::session::discover(&ep, id.host_mac, host_ip).await;
     let s = Ix500::open(ep, id, host_ip, model, found.as_ref(), access).await?;
     let registered = s.registered().clone();
     s.close().await?;

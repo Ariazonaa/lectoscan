@@ -593,6 +593,8 @@
   "setup.title": "Einrichten",
   "setup.done": "Fertig",
   "setup.start": "Lectoscan meldet sich beim ScanSnap als eigener Benutzer an. Was am Scanner schon eingerichtet ist, bleibt erhalten; vorher wird eine Sicherung angelegt.",
+  "setup.start_ix1300": "Dieser ScanSnap hat kein Display und keine Benutzer. Lectoscan nutzt den Computer, den ScanSnap Home einmal am Scanner eingerichtet hat, und schreibt nichts auf den Scanner. ScanSnap Home vorher beenden.",
+  "setup.start_ix500": "Dieser ScanSnap hat kein Display und keine Benutzer. Lectoscan meldet sich mit dem WLAN-Passwort des Scanners an (ab Werk die letzten vier Ziffern der Seriennummer) und fragt danach, falls es geändert wurde. Auf den Scanner wird nichts geschrieben. ScanSnap Home vorher beenden.",
   "setup.select": "Jetzt am Display des Scanners oben auf den Benutzernamen tippen und „Lectoscan“ wählen. Lectoscan wartet darauf.",
   "setup.pairing": "Koppelt mit dem Scanner …",
   "setup.confirm_panel": "Jetzt am Display des Scanners bestätigen, dass sich dieser Computer verbinden darf. Lectoscan wartet darauf.",
@@ -829,6 +831,8 @@
   "net.unsupported.page_counters": "Seitenzähler",
   "net.unsupported.panel_profiles": "Vorlagen am Display",
   "net.unsupported.rename": "den Namen am Display ändern",
+  "net.unsupported.password": "ein Scanner-Passwort",
+  "net.no_host_id": "Auf diesem ScanSnap ist noch kein Computer eingetragen: ihn einmal mit ScanSnap Home einrichten (verbinden und die WLAN-Einrichtung abschließen), ScanSnap Home beenden und es hier noch einmal versuchen",
 
   "webview.missing": "Lectoscan braucht die Microsoft-WebView2-Laufzeit. Sie ist auf diesem PC nicht installiert.\n\nAbhilfe: das Lectoscan-Setup mit Internetverbindung noch einmal ausführen oder die WebView2-Laufzeit von Microsoft installieren (kostenlos). Danach Lectoscan neu starten.\n\nInstallationsprogramm von Microsoft jetzt herunterladen?",
   "webview.no_browser": "Kein Browser gefunden. Das Installationsprogramm gibt es hier:\n\n{url}"

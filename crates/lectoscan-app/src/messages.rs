@@ -92,10 +92,12 @@ pub fn net_error_in(lang: Lang, e: &Error) -> String {
                 "page counters" => t("net.unsupported.page_counters"),
                 "profiles on the panel" => t("net.unsupported.panel_profiles"),
                 "renaming on the panel" => t("net.unsupported.rename"),
+                "a scanner password" => t("net.unsupported.password"),
                 other => other.to_owned(),
             };
             tf("net.not_supported", &[("model", model), ("what", &what)])
         }
+        Error::NoHostId => t("net.no_host_id"),
     }
 }
 

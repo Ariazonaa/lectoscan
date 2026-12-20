@@ -97,6 +97,11 @@ impl AppDirs {
         self.base.join("scanner.json")
     }
 
+    /// The model seen last (see `Core::remember_model`).
+    fn model(&self) -> PathBuf {
+        self.base.join("model.json")
+    }
+
     /// The iX2500 scanners this computer knows: pinned key and approval (see
     /// [`lectoscan_net::Trust`]).
     fn ix2500(&self) -> PathBuf {
@@ -707,6 +712,16 @@ fn search_due(last: Option<Instant>, now: Instant) -> bool {
     last.is_none_or(|t| now.saturating_duration_since(t) >= SEARCH_EVERY)
 }
 
+/// The model kept in `model.json` by an earlier run, if it names a known one.
+fn remembered_model(dirs: &AppDirs) -> Option<&'static Model> {
+    let text = std::fs::read_to_string(dirs.model()).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let short = v.get("model")?.as_str()?;
+    lectoscan_proto::model::KNOWN
+        .into_iter()
+        .find(|m| m.short == short)
+}
+
 fn connection_of(e: &Error) -> Connection {
     match e {
         Error::NotSelected => Connection::NotSelected,
@@ -714,6 +729,8 @@ fn connection_of(e: &Error) -> Connection {
         Error::NotPaired => Connection::NotPaired,
         // an iX500 that refuses its Wi-Fi password: the setup asks for it
         Error::Password { .. } => Connection::NotPaired,
+        // an iX1300 never set up with ScanSnap Home: the setup says what to do
+        Error::NoHostId => Connection::NotPaired,
         Error::Busy => Connection::Busy,
         Error::Unreachable(_) | Error::Timeout(_) => Connection::NotFound,
         other => Connection::Failed(net_error(other)),
@@ -966,7 +983,7 @@ impl Core {
             scansnap_file: None,
             log,
             device: Mutex::new(None),
-            model: Mutex::new(None),
+            model: Mutex::new(remembered_model(&dirs)),
             counters: Mutex::new(None),
             last_conn: Mutex::new(None),
             panel: Mutex::new(PanelState::default()),
@@ -1666,6 +1683,10 @@ impl Core {
             // only an iX2500 answers so: remember the model for the setup and the Scanner card
             self.remember_model(&lectoscan_proto::model::IX2500);
         }
+        if let Err(Error::NoHostId) = &opened {
+            // only an iX1300 answers so
+            self.remember_model(&lectoscan_proto::model::IX1300);
+        }
         if let Err(Error::CertificateChanged { pinned, presented }) = &opened {
             self.log.error(format!(
                 "the scanner's certificate changed since pairing (pinned key {pinned}, now {presented}); nothing sent"
@@ -1729,8 +1750,21 @@ impl Core {
         self.password_wanted.load(Ordering::SeqCst)
     }
 
+    /// Keeps the model in memory and in `model.json`, so the next start knows it before the
+    /// scanner answered: its search, its password and its setup text follow it at once.
     fn remember_model(&self, m: &'static Model) {
-        *self.model.lock().unwrap_or_else(|p| p.into_inner()) = Some(m);
+        let before = self
+            .model
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .replace(m);
+        if before != Some(m) {
+            let _ = std::fs::create_dir_all(&self.dirs.base);
+            let _ = std::fs::write(
+                self.dirs.model(),
+                format!("{}\n", serde_json::json!({ "model": m.short })),
+            );
+        }
     }
 
     /// Keeps a freshly opened session and its address, checks the panel profile.
@@ -1775,13 +1809,13 @@ impl Core {
                 "scan button: the notice port is taken (ScanSnap Home?); only the status tells"
             });
         }
-        *self.model.lock().unwrap_or_else(|p| p.into_inner()) = Some(model);
+        self.remember_model(model);
         self.read_counters(&mut s).await;
         *slot = Some(s);
         if model.api != Api::Ssnr {
             // the iX2500 has no user list: its panel lists this computer by the profile pairing
             // installed (profiles per profile of the app are not supported there yet); the
-            // iX500, iX100 and iX110 have no panel at all
+            // iX1300, iX500, iX100 and iX110 have neither a panel nor users
             self.profile_missing.store(false, Ordering::SeqCst);
             self.old_panel_name.store(false, Ordering::SeqCst);
             self.panel_state().seen = None;
@@ -3596,6 +3630,9 @@ impl Core {
         if model.api == Api::Https {
             return self.pair_ix2500(ip, &id, model).await;
         }
+        if model.api == Api::VensNew {
+            return self.pair_ix1300(ip, &id, model).await;
+        }
         if model.api == Api::VensOld {
             return self.pair_ix500(ip, &id, model).await;
         }
@@ -3660,6 +3697,37 @@ impl Core {
         })
     }
 
+    /// "Pairs" with an iX1300: nothing is written to it. Lectoscan uses the host ID that
+    /// ScanSnap Home registered on the scanner, so the setup only checks that there is one and
+    /// that nobody else holds the scanner (a reservation, released at once). Without one the
+    /// error says to set the scanner up with ScanSnap Home first.
+    async fn pair_ix1300(
+        &self,
+        ip: Ipv4Addr,
+        id: &Identity,
+        model: &'static Model,
+    ) -> Result<PairOutcome, String> {
+        self.remember_model(model);
+        self.log.info(format!(
+            "{}: checking the computer ScanSnap Home registered on the scanner",
+            model.name
+        ));
+        let device = lectoscan_net::ix1300::check(self.endpoint(ip), id)
+            .await
+            .map_err(|e| net_error(&e))?;
+        self.log.info(format!(
+            "{} ready: it has a registered computer and was free{}",
+            model.name,
+            device.map_or_else(String::new, |d| format!(" (firmware {})", d.revision))
+        ));
+        if self.fixed.is_none() {
+            let _ = self.set_scanner_ip(ip);
+        }
+        Ok(PairOutcome {
+            profile_written: true,
+        })
+    }
+
     /// "Pairs" with an iX500, iX100 or iX110: one registration with its Wi-Fi password (the one
     /// entered, else the factory one) that has to succeed; it keeps the host ID that worked. A
     /// refused password makes the setup ask for it ([`scanner_password_wanted`]).
@@ -3699,6 +3767,31 @@ impl Core {
                 }
                 Err(net_error(&e))
             }
+        }
+    }
+
+    /// Which kind of scanner the setup talks to, for its first step's text: `vens_new` (iX1300,
+    /// set up with ScanSnap Home), `vens_old` (iX500, iX100, iX110: the Wi-Fi password) or
+    /// `panel` (a user of its own on the touch panel; also when the scanner is not found). The
+    /// model seen last answers at once; otherwise the scanner is searched.
+    pub async fn setup_kind(&self) -> &'static str {
+        let model = match self.model() {
+            Some(m) => Some(m),
+            None => match self.resolve().await {
+                Some((ip, _)) => {
+                    let mac = Identity::load(self.dirs.identity()).map_or([0; 6], |id| id.host_mac);
+                    lectoscan_net::model_at(self.endpoint(ip), mac, None)
+                        .await
+                        .ok()
+                        .filter(|m| m.api != Api::Ssnr)
+                }
+                None => None,
+            },
+        };
+        match model.map(|m| m.api) {
+            Some(Api::VensNew) => "vens_new",
+            Some(Api::VensOld) => "vens_old",
+            _ => "panel",
         }
     }
 
@@ -3819,8 +3912,12 @@ impl Core {
     /// scanner cannot tell, the active profile stays and the log says why.
     async fn follow_panel(&self) {
         let s = self.settings();
-        if !s.panel_profiles || self.model().is_some_and(|m| m.api == Api::VensOld) {
-            // no panel at all on the iX500, iX100 and iX110
+        if !s.panel_profiles
+            || self
+                .model()
+                .is_some_and(|m| matches!(m.api, Api::VensOld | Api::VensNew))
+        {
+            // no panel at all on the iX1300, iX500, iX100 and iX110
             return;
         }
         if self.model().is_some_and(|m| !m.panel_choice) {
@@ -3883,8 +3980,8 @@ impl Core {
         }
         if self.model().is_some_and(|m| m.api != Api::Ssnr) {
             // the iX2500 lists Lectoscan by the one profile pairing installed; the app's
-            // profiles on its panel are not supported there yet; the iX500, iX100 and iX110
-            // have no panel
+            // profiles on its panel are not supported there yet; the iX1300, iX500, iX100 and
+            // iX110 have no panel
             return PanelSync::Idle;
         }
         // cheap while nothing is to do: called between button polls
@@ -4165,6 +4262,9 @@ impl Core {
                         match m.api {
                             Api::Ssnr => "",
                             Api::Https => " search, HTTPS API with a pinned key",
+                            Api::VensNew => {
+                                ", reserved with the host ID ScanSnap Home registered"
+                            }
                             Api::VensOld => {
                                 ", older layout: registration with the Wi-Fi password, no panel"
                             }

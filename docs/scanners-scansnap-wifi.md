@@ -26,7 +26,7 @@ Numbers in square brackets point to the [References](#references).
 | iX1600 | yes, 802.11a/b/g/n/ac [8] | ScanSnap Home | yes, 4.3", user list + profiles | `ssNR` | Lectoscan; panelbeater #23 [4] | supported |
 | iX1500 | yes, 802.11a/b/g/n/ac [9] | ScanSnap Home | yes, 4.3", user list + profiles | `ssNR` [1] | scansnack [1], panelbeater [4] | **high** |
 | iX2500 | yes, 802.11a/b/g/n/ac/ax, WPA3, "TLS 1.3" [10] | ScanSnap Home | yes, 5", same user selection as iX1500/iX1600 [11] | `ssNR` search, then a JSON API over HTTPS [35] | snapctl [35] | supported since 0.1.3, untested |
-| iX1300 | yes, 802.11a/b/g/n/ac [12] | ScanSnap Home (earlier also ScanSnap Manager [14]) | no, one Scan button | `VENS`, newer layout [5] | ix1300-wifi [5], scansnap-vens [6], panelbeater fork [7] | **high** |
+| iX1300 | yes, 802.11a/b/g/n/ac [12] | ScanSnap Home (earlier also ScanSnap Manager [14]) | no, one Scan button | `VENS`, newer layout [5] | ix1300-wifi [5], scansnap-vens [6], panelbeater fork [7] | supported since 0.1.3, untested |
 | iX500 | yes, 802.11b/g/n, 2.4 GHz only [13] | ScanSnap Home now; ScanSnap Manager + ScanSnap Connect Application before [15][16] | no, one Scan button | `VENS`, older layout [2] | scansnack [2], bramheerink/scansnap [17], AirScap [18], Open ScanSnap [36] | supported since 0.1.3, untested |
 | iX100 / iX110 | yes, 802.11b/g/n, 2.4 GHz [19][20] | ScanSnap Home (earlier ScanSnap Manager [14]) | no, one Scan button; battery, simplex, manual feed | `VENS`, with password [3] | scansnack PR #31 (open) [3], hgjazhgj driver [21] | supported since 0.1.3 (iX110 by guess), untested |
 | iX1400 | no, USB only [11] | ScanSnap Home | no | – | – | none over the network |
@@ -56,8 +56,9 @@ answers `V2ss` is not known; the iX2500 is the obvious candidate (**guess**).
 
 Since 2026-12-14 Lectoscan's search sends all three probes (`VENS`, `ssNR`, `V2ss`, three rounds 0.3 s
 apart) and reads the `ssNR` reply, both `VENS` layouts and, by guess, a `V2ss` reply in the same
-layout; other replies are kept as "unknown ScanSnap". Only `ssNR` scanners are connected to; the
-others show as "not supported yet". `lectoscan find --all` prints every reply with a redacted hex dump
+layout; other replies are kept as "unknown ScanSnap". The `ssNR` scanners and, since 0.1.3, the
+iX1300 (newer `VENS` reply without a password) are connected to; the others show as "not supported
+yet". `lectoscan find --all` prints every reply with a redacted hex dump
 for a report. Details: [`protocol/ix1600-notes.md`](protocol/ix1600-notes.md#discovery-with-all-three-probes-2026-12-14).
 Not yet tested against any real `VENS` or `V2ss` scanner.
 
@@ -194,7 +195,7 @@ host-started scans did; Lectoscan solved this (C2 byte 14).
   "scan button: the scanner's hardware status is polled"); an error reply shows as "HTTP <status>
   <title>, error code <n>".
 
-### iX1300: high
+### iX1300: supported since 0.1.3, untested on a real device
 
 - Wi-Fi 802.11a/b/g/n/ac, Access Point and Direct Connect modes, powers on when the cover is opened;
   ScanSnap Home [12] (**doc**). It was also supported by ScanSnap Manager over Wi-Fi: one computer per
@@ -216,6 +217,61 @@ host-started scans did; Lectoscan solved this (C2 byte 14).
 - Code changes: `VENS` magic and probe, VENS registration with trigger port, UDP notice listener,
   keep-alive every 15 s, model-specific blocks, return slot as a source, always patch the JPEG SOF
   height, skip all of `users.rs`/`pair.rs`.
+- **Built (2026-12-20), untested on a real device:** `lectoscan_proto::model::IX1300`
+  (`Api::VensNew`), the bytes in `lectoscan_proto::ix1300`, the session in `lectoscan_net::ix1300`,
+  the test scanner's iX1300 mode in `lectoscan_net::fake::ix1300` (`FakeModel::Ix1300`,
+  `LECTOSCAN_FAKE_MODEL=ix1300`). Every fact names its section of ix1300-wifi's `PROTOCOL.md`
+  (commit `22b4592`) or its file in scansnap-vens (commit `8c8c312`). Own code, written from those
+  descriptions; the byte values and rules they document are credited in `THIRD_PARTY_NOTICES.md`.
+  - Search: the `VENS` probe Lectoscan already sent; the 144-byte reply naming `ScanSnap iX1300` is
+    a supported scanner, unless its password flag is set. The session's own search now sends the
+    `VENS` probe next to the `ssNR` one.
+  - Setup ("Pair with the scanner"): nothing is written to the scanner. Lectoscan reads the host ID
+    the scanner has registered with `C2` (bytes 0x20..0x27, works before a reservation) and
+    reserves with it, as scansnap-vens does. The setup step checks that such an ID exists and
+    that the scanner is free (one reservation, released at once). Without an ID (`FF..FF`, or
+    result -6/-7) the app says: set the scanner up once with ScanSnap Home (connect it and finish
+    the Wi-Fi setup), quit ScanSnap Home, try again. The user never types or copies the ID.
+    Result -4 (another computer, usually ScanSnap Home, holds it) is "busy".
+  - Session: `INQUIRY` and `C2` on Port1, the reservation on Port2 (mode 0, 30 s, the trigger port,
+    local time and its UTC offset), then a keep-alive round every 15 s (up to three datagrams
+    0.5 s apart until the 12-byte answer). The reservation is held while the app runs, since only
+    its holder gets the Scan button; closing releases it. Two unanswered keep-alive rounds, the
+    notice "forced release" (0x11) or "power off" (0x10) end the session, and the app opens a new
+    one when the scanner is back.
+  - Scans: `C2` picks the paper path (top chute, front slot, none: no job is started without
+    paper), then `D8`, `E9`, `D4`, `C2`, `D5`, per sheet `E0`, the front's READs and pixel size, the
+    back's READs and pixel size, and `D6`. Busy is retried, 3/80/13 too (0.1 s), the 2-byte prefix
+    of every READ reply must name the page and sequence asked for. The real height from the pixel
+    size goes into each JPEG's frame header. Front slot: pre-read 0x4410, `D4` bytes 1 = 06 and
+    4 = 00. Colour is the tested automatic colour mode (`C1`); grey is made on the PC as for the
+    iX1600. Double feed detection on (`88`) or off (`00`). 150, 200, 300 and 600 dpi (only 300
+    tested by ix1300-wifi). Both sides are always read, simplex drops the back; pages are turned
+    by 180° (PROTOCOL.md 8.9: upside down).
+  - Scan button: the trigger datagram (code 0x01) to the port in the reservation, three copies per
+    press counted once (the last 16 sequence numbers per code are kept). A long press (byte 14 bit
+    5) scans like a short one. The status' button bits are ignored (they did not change over the
+    network, PROTOCOL.md 2.1).
+  - **Not supported on the iX1300 yet**: a scanner password (reservation results -2/-3 and the
+    password flag of the search reply say so; the encoding of the iX1300's password is not
+    documented), page counters (no read documented), the long page mode (mutual READ, up to 3 m;
+    pages up to about 895 mm work without it), stopping in the middle of a stack (`D8`, `E0`, `D6`
+    feeds the rest out unscanned), "continue scanning" for several front slot sheets in one
+    document beyond what the app already does, a separate action for the long press, the jam hint
+    from the exit sensor after the last sheet (section 8.5 says the bit can be set without a jam),
+    the auto power-off time (`E6`), registering an own host ID over Wi-Fi (`DC`, not verified), TLS.
+- **What a tester with an iX1300 should try**: `lectoscan find --all` (does it list `ScanSnap
+  iX1300 (VENS, 144-byte reply)`, password set: no?), quit ScanSnap Home, the setup in the app (it
+  should say "ready" at once, or ask for the ScanSnap Home setup), a PC scan of two sheets duplex
+  and simplex, a scan with the Scan button (short and long press), a sheet in the front slot,
+  150 and 600 dpi, grey, a scan with the double feed detection off, a long receipt, an empty
+  chute, a second scan right after the first, and leaving the app idle for a few minutes before
+  pressing the button. The diagnostics file names the model as `ScanSnap iX1300 (VENS, reserved
+  with the host ID ScanSnap Home registered, ...)` and logs "ScanSnap iX1300: checking the
+  computer ScanSnap Home registered on the scanner", "session opened: FUJITSU ScanSnap iX1300,
+  firmware 0J00" and "scan button: listening for the scanner's notices (UDP)". A refused
+  reservation shows as "busy" (-4), "set it up with ScanSnap Home" (-6/-7) or "reservation
+  refused: <reason> (<n>)".
 
 ### iX500: medium-high
 
@@ -254,9 +310,10 @@ host-started scans did; Lectoscan solved this (C2 byte 14).
 - **Built (2026-12-20), untested on a real device:** `lectoscan_proto::model::IX500`
   (`Api::VensOld`), the bytes in `lectoscan_proto::ix500`, sessions in `lectoscan_net::ix500`,
   every fact marked with its source.
-  - Search: the `ssNR` probe first (unchanged for the other models), then the `VENS` probe; a
-    132-byte reply naming `ScanSnap iX500` is a supported scanner. When the model seen last is an
-    iX500, `VENS` goes first.
+  - Search: the session's search sends the `ssNR` and the `VENS` probe together (as for the
+    iX1300); a 132-byte reply naming `ScanSnap iX500` is a supported scanner, a 144-byte one is
+    the iX1300's newer layout. The app keeps the model seen last in `model.json`, so the next
+    start knows it (its password, its setup text) before the scanner answers.
   - Registration `0x11`, 96-byte body as scansnack (interface version from the search, `0x1e`,
     reserve mode 0, password flag, host IP, notice port, encoded password, local time, host ID,
     bias). The password is the one the user entered (kept in the system's credential store),

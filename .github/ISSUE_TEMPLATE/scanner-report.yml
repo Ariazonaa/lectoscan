@@ -1,5 +1,5 @@
 name: Scanner report / Scanner-Rückmeldung
-description: Tell how Lectoscan works with your scanner, for example the new iX1500, iX2500, iX500 or iX100 support
+description: Tell how Lectoscan works with your scanner, for example the new iX1500, iX2500, iX1300, iX500 or iX100 support
 labels: [scanner-report]
 body:
   - type: markdown
@@ -12,7 +12,7 @@ body:
     id: model
     attributes:
       label: Scanner model / Modell
-      options: [ScanSnap iX1500, ScanSnap iX1600, ScanSnap iX2500, ScanSnap iX500, ScanSnap iX100, ScanSnap iX110, other / anderes]
+      options: [ScanSnap iX1300, ScanSnap iX1500, ScanSnap iX1600, ScanSnap iX2500, ScanSnap iX500, ScanSnap iX100, ScanSnap iX110, other / anderes]
     validations:
       required: true
   - type: input
@@ -36,6 +36,8 @@ body:
         - label: The search found the scanner / Die Suche hat den Scanner gefunden
         - label: Pairing; "Lectoscan" appeared as a user on the touch panel / Koppeln; „Lectoscan“ erschien als Benutzer auf dem Panel
         - label: "iX2500: the touch panel asked to allow this computer / iX2500: das Panel hat gefragt, ob dieser Computer darf"
+        - label: "iX1300: the setup said ready after ScanSnap Home had set it up / iX1300: die Einrichtung war fertig, nachdem ScanSnap Home ihn eingerichtet hatte"
+        - label: "iX1300: a sheet in the front slot was scanned / iX1300: ein Blatt im vorderen Einzug wurde gescannt"
         - label: "iX500, iX100, iX110: pairing worked with the factory Wi-Fi password, or after entering it / iX500, iX100, iX110: Koppeln ging mit dem Werks-WLAN-Passwort oder nach Eingabe des Passworts"
         - label: Scan started from the PC / Scan vom PC aus
         - label: Scan started with the Scan button on the panel / Scan mit der Scan-Taste am Panel

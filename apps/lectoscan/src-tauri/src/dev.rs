@@ -1,9 +1,10 @@
 //! Built-in test scanner (cargo feature `fake`): with `LECTOSCAN_FAKE=1` the app talks to an
 //! in-process fake instead of the iX1600 (`LECTOSCAN_FAKE_MODEL=ix1500`: it plays an iX1500,
 //! `ix2500`: an iX2500 with its HTTPS API and a test certificate; the "touch panel" approves the
-//! pairing after two seconds, `LECTOSCAN_FAKE_APPROVAL=deny` denies it; `ix500` and `ix100`:
-//! the older `VENS` dialect, `LECTOSCAN_FAKE_PASSWORD` sets another Wi-Fi password than the
-//! factory one).
+//! pairing after two seconds, `LECTOSCAN_FAKE_APPROVAL=deny` denies it; `ix1300`: an iX1300 in
+//! the newer `VENS` layout, `LECTOSCAN_FAKE_NO_HOST_ID=1` as one never set up with ScanSnap Home;
+//! `ix500` and `ix100`: the older `VENS` layout, `LECTOSCAN_FAKE_PASSWORD` sets another Wi-Fi
+//! password than the factory one).
 //! `LECTOSCAN_FAKE_IMAGES` names a folder of JPEGs delivered as pages. The window can steer it
 //! through the `dev_fake` command.
 
@@ -85,6 +86,12 @@ pub fn start() -> Option<(Endpoint, Dev)> {
                 // a password changed in ScanSnap Home: the setup has to ask for it
                 h.ix500_password(Some(&pw));
             }
+        }
+    }
+    if model.eq_ignore_ascii_case("ix1300") {
+        h.model(FakeModel::Ix1300);
+        if std::env::var_os("LECTOSCAN_FAKE_NO_HOST_ID").is_some() {
+            h.ix1300_host_id(None);
         }
     }
     let ix2500 = model.eq_ignore_ascii_case("ix2500");
