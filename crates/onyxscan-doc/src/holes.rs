@@ -92,15 +92,19 @@ const ARC_DARK: f32 = 25.0;
 const ARC_PAPER_MM: f32 = 3.0;
 /// A shadow is the arc of a circle of this radius (mm)…
 const ARC_RADIUS_MM: (f32, f32) = (2.0, 3.6);
-/// …whose pixels lie within this of it…
-const ARC_FIT_MM: f32 = 1.0;
+/// …whose pixels lie within this outside of it…
+const ARC_FIT_MM: f32 = 0.6;
+/// …or this inside it (the hole's wall in its shadow, thickest where the light falls in)…
+const ARC_THICK_MM: f32 = 1.8;
 /// …at least this share of them…
 const ARC_ON_CIRCLE: f32 = 0.85;
 /// …spanning between these angles (degrees): a crescent along one side; a whole ring is a
 /// printed "o", a short piece a stroke.
 const ARC_SPAN_DEG: (f32, f32) = (90.0, 250.0);
-/// The hole's middle (within half its radius) is paper in at least this share…
-const ARC_MIDDLE_PAPER: f32 = 0.95;
+/// The hole's middle (within this share of its radius) is paper…
+const ARC_MIDDLE: f32 = 0.45;
+/// …in at least this share (a filled half disc, a "D", has half of it dark)…
+const ARC_MIDDLE_PAPER: f32 = 0.65;
 /// …and the ring around it (out to this far beyond the arc) has at most this share of other
 /// marks: a letter of a word has neighbours.
 const ARC_CLEAR_MM: f32 = 2.5;
@@ -599,14 +603,35 @@ fn arc(work: &Work, px: &[usize], dark: &[bool], lum: &[f32], paper: &[f32]) -> 
         .iter()
         .map(|&i| ((i % w) as f32, (i / w) as f32))
         .collect();
-    let (cx, cy, r) = fit_circle(&pts)?;
+    // a thick crescent pulls a circle through all its pixels inwards: the hole's edge is the
+    // crescent's outer edge, so the circle is fitted again through its farthest pixel in each
+    // direction from the first centre
+    let (cx0, cy0, _) = fit_circle(&pts)?;
+    let mut farthest = [None::<((f32, f32), f32)>; 36];
+    for &p in &pts {
+        let (dx, dy) = (p.0 - cx0, p.1 - cy0);
+        let bin = (dy.atan2(dx).to_degrees().rem_euclid(360.0) / 10.0) as usize % 36;
+        let d = dx * dx + dy * dy;
+        if farthest[bin].is_none_or(|(_, f)| d > f) {
+            farthest[bin] = Some((p, d));
+        }
+    }
+    let edge: Vec<(f32, f32)> = farthest.iter().flatten().map(|&(p, _)| p).collect();
+    let (cx, cy, r) = if edge.len() >= 5 {
+        fit_circle(&edge)?
+    } else {
+        fit_circle(&pts)?
+    };
     if !(ARC_RADIUS_MM.0 * k..=ARC_RADIUS_MM.1 * k).contains(&r) {
         return None;
     }
     let dist = |(x, y): (f32, f32)| ((x - cx).powi(2) + (y - cy).powi(2)).sqrt();
     let on = pts
         .iter()
-        .filter(|&&p| (dist(p) - r).abs() <= ARC_FIT_MM * k)
+        .filter(|&&p| {
+            let d = dist(p);
+            d <= r + ARC_FIT_MM * k && d >= r - ARC_THICK_MM * k
+        })
         .count();
     if (on as f32) < ARC_ON_CIRCLE * pts.len() as f32 {
         return None;
@@ -649,7 +674,7 @@ fn arc(work: &Work, px: &[usize], dark: &[bool], lum: &[f32], paper: &[f32]) -> 
         for x in x0..=x1 {
             let i = y * w + x;
             let d = dist((x as f32, y as f32));
-            if d <= r * 0.5 {
+            if d <= r * ARC_MIDDLE {
                 middle += 1;
                 middle_paper += usize::from(!dark[i] && paper[i] - lum[i] < ARC_DARK);
             } else if d > outer + 0.8 * k && d <= clear {
@@ -1123,6 +1148,56 @@ mod tests {
                 );
             }
             assert!(s.darkest((40.0, 31.5), 1.5) < 80, "the text stays");
+        }
+    }
+
+    #[test]
+    fn faint_thick_shadows_on_raw_paper_before_cleaning() {
+        // as the iX1600 sends a page: paper about 250 with shading and noise, the white backing
+        // a little lighter than the paper inside the hole, the rim's shadow thick at its top and
+        // faint at its soft edge
+        for (dpi, towards) in [(300, (0.0, -1.0)), (300, (0.0, 1.0)), (600, (0.0, -1.0))] {
+            let mut s = Scan::paper(dpi, 210.0, 297.0, Some([247, 247, 249]));
+            for cy in [109.5, 190.0] {
+                let (cx, r) = (11.5, 2.8);
+                s.paint([255, 255, 255], 1.0, |u, v| {
+                    (u - cx).powi(2) + (v - cy).powi(2) <= r * r
+                });
+                // the wall of the hole: a wide, soft crescent
+                let (ox, oy) = (-towards.0 * 1.9, -towards.1 * 1.9);
+                s.paint([90, 90, 96], 0.45, |u, v| {
+                    let inside = (u - cx).powi(2) + (v - cy).powi(2) <= r * r;
+                    let shifted = (u - cx - ox).powi(2) + (v - cy - oy).powi(2) <= r * r;
+                    inside && !shifted
+                });
+                s.paint([150, 150, 156], 0.3, |u, v| {
+                    let d = ((u - cx).powi(2) + (v - cy).powi(2)).sqrt();
+                    let side = (u - cx) * towards.0 + (v - cy) * towards.1;
+                    d <= r + 0.3 && d > r - 0.3 && side > 0.0
+                });
+            }
+            s.text((25.0, 30.0), 3.0, 160.0, 30);
+            let before = s.scanned();
+            let holes = s.remove();
+            assert_at(&holes, dpi, &[(11.5, 109.5), (11.5, 190.0)]);
+            for cy in [109.5, 190.0] {
+                assert!(
+                    clean_around(&s, (11.5, cy), 3.5),
+                    "{dpi} dpi: {}",
+                    s.darkest((11.5, cy), 3.5)
+                );
+            }
+            // nothing changed away from the holes
+            let k = f32::from(dpi) / 25.4;
+            for (x, y, p) in s.img.enumerate_pixels() {
+                if p != before.get_pixel(x, y) {
+                    let (u, v) = (x as f32 / k, y as f32 / k);
+                    let near = [109.5, 190.0]
+                        .iter()
+                        .any(|cy| (u - 11.5).powi(2) + (v - cy).powi(2) <= 5.0f32.powi(2));
+                    assert!(near, "{dpi} dpi: changed at ({u:.1}, {v:.1}) mm");
+                }
+            }
         }
     }
 

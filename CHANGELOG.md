@@ -98,8 +98,9 @@ release notes, which the app also shows in its update note.
 - **Grey PDFs**: a document whose pages are all grey or black and white carries a grey colour
   profile (sGrey) instead of sRGB, still PDF/A-2u; documents with colour stay sRGB.
 - **Punch holes on the iX1600 found**: its backing is white, so a hole shows only as the thin
-  shadow of its rim. Such holes are now found by that arc and filled together with it; dark holes
-  of other scanners are found as before.
+  shadow of its rim. Such holes are now found by that arc and filled together with it, also on
+  the page as it comes from the scanner (before the background is whitened), where the shadow is
+  faint and thick; dark holes of other scanners are found as before.
 
 ## 0.1.1 – 2026-12-18
 
