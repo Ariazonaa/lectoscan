@@ -104,7 +104,9 @@ release notes, which the app also shows in its update note.
 - **Sheets fed without the paper guides cut too**: a sheet lying straight against one side of the
   feed reaches the scan's border there and stayed uncut (or was cut at its text column). It is
   now cut at its other three edges, the touching side stays at the border, so nothing of the
-  paper is lost. A turned sheet running off a side, or one wider than the scan, stays as it is.
+  paper is lost. Its top and bottom end at the paper itself: no grey or black bar from the
+  shadow and the dark backing under the trailing edge stays. A turned sheet running off a side,
+  or one wider than the scan, stays as it is.
 - **Profile bar fits six profiles**: the *Automatic* profile's line in the bar is short now
   ("Detects the kind"; the full text shows as its tooltip and in the settings), so six profiles
   fit next to Scan at the window's default width. With more profiles than fit, the bar fades out

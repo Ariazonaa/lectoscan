@@ -110,6 +110,10 @@ const STRAIGHT: f32 = 0.5;
 /// …and keeps only about 1 mm of the feeder on each side: there is no turn left to correct
 /// whose small error could move a corner.
 const STRAIGHT_MARGIN: f32 = 0.0045;
+/// An end of a straight sheet put onto the paper's own end in front of a dark strip (see
+/// [`paper_ends`]) keeps this much instead (about 0.2 mm): for a turn found a tenth of a degree
+/// off, whose corner it would cut otherwise.
+const END_MARGIN: f32 = 0.0008;
 /// A dark object (a plastic card) is at least this much darker (0..255) than the feeder just
 /// outside each of its four edges (measured on a dark bank card: 55-60 at its lightest side; a
 /// mid-green card: about 90). The edge of a text block, blurred, is far less.
@@ -969,7 +973,8 @@ fn against_side(e: Edges, pts: &[(f32, f32)], small: &Small, gray: &GrayImage) -
     if !plain_surroundings(&inner, pts, small, full) {
         return Touching::Whole;
     }
-    let mut out = tighten(widen(out, small, full, settled), gray, settled);
+    let out = tighten(widen(out, small, full, settled), gray, settled);
+    let mut out = paper_ends(out, gray);
     // the margin added later must not move the touching side off the scan
     let m = STRAIGHT_MARGIN * full.0;
     if left {
@@ -978,6 +983,84 @@ fn against_side(e: Edges, pts: &[(f32, f32)], small: &Small, gray: &GrayImage) -
         out.u1 = border - m;
     }
     Touching::Cut(out)
+}
+
+/// Moves the top and the bottom of a straight sheet's cut onto the paper's own end where the
+/// scan is darker than the paper beyond it: the soft shadow under the trailing edge running
+/// into a strip of the dark backing, which [`tighten`] (made for a dark line before the light
+/// feeder) leaves in. From the end found, inwards at most twice [`MAX_TIGHTEN`], the cut ends
+/// after the outermost line along which some of the paper still shows (a tenth of the line as
+/// light as the plain paper 5 to 8 mm in, within [`MIN_PAPER_STEP`]: a turn found a little off
+/// moves the paper's end along the line). Such an end keeps only [`END_MARGIN`] instead of the
+/// usual margin, so no grey bar stays under the page. An end that is not darker than the paper
+/// (the glow in front of the leading edge) stays as it is.
+fn paper_ends(e: Edges, gray: &GrayImage) -> Edges {
+    let full = (gray.width() as f32, gray.height() as f32);
+    let steps = (2.0 * MAX_TIGHTEN * full.0).ceil() as i32;
+    let m = STRAIGHT_MARGIN * full.0;
+    let mut out = e;
+    let mut ends = [None, None];
+    for (k, (pos, dir)) in [(e.v0, 1.0f32), (e.v1, -1.0)].into_iter().enumerate() {
+        // the plain paper a little in: the median of lines 5 to 8 mm in (print rows between
+        // them change little: each line is a median across the page already)
+        let (a, b) = ((0.023 * full.0) as i32, (0.036 * full.0) as i32);
+        let inside: Vec<f32> = (a..=b)
+            .step_by(4)
+            .filter_map(|d| line_share(gray, &e, pos + dir * d as f32, 0.5))
+            .collect();
+        let Some(paper) = median(inside) else {
+            continue;
+        };
+        let light =
+            |v: f32| line_share(gray, &e, v, 0.9).is_none_or(|g| g >= paper - MIN_PAPER_STEP);
+        if light(pos) {
+            continue;
+        }
+        // the first line in from the end that shows paper again, kept in the cut (a line at
+        // `v` covers the pixel row from `v` to `v + 1`)
+        if let Some(d) = (1..=steps).find(|&d| light(pos + dir * d as f32)) {
+            ends[k] = Some(pos + dir * d as f32 + (1.0 - dir) / 2.0);
+        }
+    }
+    // the margin `paper_cut` adds to a sheet shorter than the scan: such an end keeps only
+    // `END_MARGIN` of it
+    let snapped = ends.iter().flatten().count() as f32;
+    let keep = END_MARGIN * full.0;
+    let h = ends[1].unwrap_or(e.v1) - ends[0].unwrap_or(e.v0);
+    let take = if h - snapped * (m - keep) < 0.97 * full.1 {
+        m - keep
+    } else {
+        0.0
+    };
+    if let Some(v) = ends[0] {
+        out.v0 = v + take;
+    }
+    if let Some(v) = ends[1] {
+        out.v1 = v - take;
+    }
+    out
+}
+
+/// The grey of a line across the paper of `e` at `v`, at full resolution: the value that the
+/// share `q` of its points (from 2 % to 98 % of the width) are darker than. `None` when the
+/// line lies mostly off the scan.
+fn line_share(gray: &GrayImage, e: &Edges, v: f32, q: f32) -> Option<f32> {
+    let full = (gray.width() as f32, gray.height() as f32);
+    let (s, c) = e.angle.to_radians().sin_cos();
+    let mut g = Vec::new();
+    for k in 0..128 {
+        let u = e.u0 + (e.u1 - e.u0) * (0.02 + 0.96 * k as f32 / 127.0);
+        let x = full.0 / 2.0 + u * c - v * s;
+        let y = full.1 / 2.0 + u * s + v * c;
+        if x >= 0.0 && y >= 0.0 && x < full.0 && y < full.1 {
+            g.push(f32::from(gray.get_pixel(x as u32, y as u32)[0]));
+        }
+    }
+    if g.len() < 32 {
+        return None;
+    }
+    g.sort_by(f32::total_cmp);
+    Some(g[((g.len() - 1) as f32 * q).round() as usize])
 }
 
 /// Where the scan's left (or right) border lies across the paper of `e` (its `u`), at the end
@@ -2312,6 +2395,18 @@ mod tests {
     /// a ruled table, the letterhead the outermost line across. Returns the sheet (centre, size,
     /// turn) and the scan, 2608 x 3704 px.
     fn sheet_against_side(deg: f32, out: f32, w: f32) -> ((f32, f32, f32, f32, f32), Vec<u8>) {
+        sheet_against_side_on(deg, out, w, false)
+    }
+
+    /// [`sheet_against_side`], with `dark` ends as the device shows them under some sheets: no
+    /// glow and no shadow line at either end, but a soft shadow from the paper down to the dark
+    /// backing over 20 px, then a strip of the backing 18 px wide (1.5 mm), then the feeder.
+    fn sheet_against_side_on(
+        deg: f32,
+        out: f32,
+        w: f32,
+        dark: bool,
+    ) -> ((f32, f32, f32, f32, f32), Vec<u8>) {
         let (iw, ih) = (2608u32, 3704u32);
         let h = 3508.0f32;
         let (s, c) = deg.to_radians().sin_cos();
@@ -2325,8 +2420,16 @@ mod tests {
             let along = (0.0..h + 16.0).contains(&v);
             let across = (-4.0..w + 4.0).contains(&u);
             let side = (-u).max(u - w);
+            // how far beyond the nearer end
+            let beyond = (-v).max(v - h);
             let g = if along && (0.0..25.0).contains(&side) {
                 205.0 + (feeder - 205.0) * side / 25.0
+            } else if dark && across && (0.0..20.0).contains(&beyond) {
+                248.0 - (248.0 - 60.0) * beyond / 20.0
+            } else if dark && across && (20.0..38.0).contains(&beyond) {
+                60.0
+            } else if dark && across && beyond >= 0.0 {
+                feeder
             } else if across && (h..h + 16.0).contains(&v) {
                 85.0
             } else if across && (h + 16.0..h + 24.0).contains(&v) {
@@ -2443,6 +2546,56 @@ mod tests {
                 cw as f32 >= 2480.0 - out.max(0.0) && ch as f32 >= 3508.0,
                 "{cw} x {ch}"
             );
+        }
+    }
+
+    #[test]
+    fn a_sheet_lying_against_a_side_keeps_no_dark_bar_at_its_ends() {
+        // the soft shadow at each end runs into a strip of the dark backing: the cut ends at the
+        // paper, at most about 1 mm (12 px) of shadow stays, and nothing of the paper goes
+        for out in [0.0f32, 6.0] {
+            let (_, j) = sheet_against_side_on(0.0, out, 2480.0, true);
+            let rgb = decode(&j).unwrap();
+            for (side, rgb) in [
+                ("left", rgb.clone()),
+                ("right", image::imageops::flip_horizontal(&rgb)),
+            ] {
+                let cut = crop_image(&rgb).unwrap_or_else(|| panic!("{side} {out}: not cut"));
+                let (cw, ch) = cut.dimensions();
+                let what = format!("{side} {out}: {cw} x {ch}");
+                assert!((3508..=3508 + 2 * 12).contains(&ch), "{what}");
+                let grey = image::DynamicImage::ImageRgb8(cut).to_luma8();
+                // the median of a row of the cut (its middle 80 %: the page's margins at the
+                // ends hold no print)
+                let row = |y: u32| {
+                    let mut g: Vec<f32> = (cw / 10..cw * 9 / 10)
+                        .map(|x| f32::from(grey.get_pixel(x, y)[0]))
+                        .collect();
+                    g.sort_by(f32::total_cmp);
+                    g[g.len() / 2]
+                };
+                // plain paper 50 to 90 px from each end
+                let paper = |ys: &mut dyn Iterator<Item = u32>| {
+                    let mut g: Vec<f32> = ys.map(row).collect();
+                    g.sort_by(f32::total_cmp);
+                    g[g.len() / 2]
+                };
+                let top = paper(&mut (50..90));
+                let bottom = paper(&mut (ch - 90..ch - 50));
+                for d in 12..90 {
+                    assert!(
+                        row(d) >= top - 6.0,
+                        "{what}: row {d} from the top {}",
+                        row(d)
+                    );
+                    let y = ch - 1 - d;
+                    assert!(
+                        row(y) >= bottom - 6.0,
+                        "{what}: row {d} from the bottom {}",
+                        row(y)
+                    );
+                }
+            }
         }
     }
 
