@@ -30,7 +30,7 @@ release notes, which the app also shows in its update note.
   sheets at once; judged by the length only). *Check marked pages* in the main window shows just
   those; the small window says how many there are.
 - **Scanner details**: the Scanner card in the settings shows the model, the firmware, the Wi-Fi
-  connection and the pages scanned in total, read from the scanner when Onyxscan connects and after
+  connection and the sheets scanned in total (one per sheet, both sides count once), read from the scanner when Onyxscan connects and after
   each scan. A bar shows how far the roller set is along (change at 200,000 sheets), counted for now
   since the scanner was new; resetting it after a change follows in a later version. From 190,000
   pages on, the main window shows a quiet reminder with "Later", never a popup.

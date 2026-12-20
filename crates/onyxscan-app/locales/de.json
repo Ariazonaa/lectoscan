@@ -442,7 +442,7 @@
   "settings.device.connection": "Verbindung",
   "settings.device.wifi": "WLAN, verbunden",
   "settings.device.wifi_off": "WLAN, gerade nicht verbunden",
-  "settings.device.pages": "Seiten insgesamt gescannt",
+  "settings.device.pages": "Blatt insgesamt gescannt",
   "settings.device.unknown": "noch nicht bekannt",
   "settings.device.untested": "Neu unterstützt und noch nicht an einem echten Gerät getestet. Eine Rückmeldung, ob es klappt, hilft sehr.",
   "settings.device.roller": "Rollensatz: {n} von {max} Blatt (Wechsel bei {max})",

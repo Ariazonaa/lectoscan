@@ -141,7 +141,7 @@ fn info_prints_model_firmware_and_counters() {
         [
             "Model: FAKE ScanSnap iX1600",
             "Firmware: 0T00",
-            "Pages in total: 2008",
+            "Sheets in total: 2008",
             "Counter 2: 15",
             "Counter 3: 3",
         ]

@@ -56,7 +56,7 @@ Website: [ariazonaa.github.io/onyxscan](https://ariazonaa.github.io/onyxscan/)
   sheets (a blank sheet, or the printable [separator sheet](docs/separator-sheet.pdf) with its QR
   code, which can also name the next document), after every sheet, or every few pages.
 - **Check the pages** before saving: reorder, turn, delete, undo.
-- **Scanner details**: model, firmware and the pages scanned in total in the settings, with how far
+- **Scanner details**: model, firmware and the sheets scanned in total in the settings, with how far
   the roller set is along (change at 200,000 sheets) and a quiet reminder in the main window from
   190,000 on.
 - **Quiet in the background**: starts with Windows in the notification area and needs a few MB

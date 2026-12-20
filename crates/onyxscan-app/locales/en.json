@@ -442,7 +442,7 @@
   "settings.device.connection": "Connection",
   "settings.device.wifi": "Wi-Fi, connected",
   "settings.device.wifi_off": "Wi-Fi, not connected right now",
-  "settings.device.pages": "Pages scanned in total",
+  "settings.device.pages": "Sheets scanned in total",
   "settings.device.unknown": "not known yet",
   "settings.device.untested": "Newly supported and not tested on a real device yet. A report on how it works helps a lot.",
   "settings.device.roller": "Roller set: {n} of {max} sheets (change at {max})",

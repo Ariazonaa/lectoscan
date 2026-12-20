@@ -427,7 +427,7 @@ async fn run(s: &mut Session, cli: &Cli) -> Result<(), Failure> {
             println!("Model: {model}");
             println!("Firmware: {firmware}");
             let c = s.read_counters().await?;
-            println!("Pages in total: {}", c.total);
+            println!("Sheets in total: {}", c.total);
             // which of the two is the roller set and which the cleaning counter is not known yet
             println!("Counter 2: {}", c.counter_b);
             println!("Counter 3: {}", c.counter_c);
