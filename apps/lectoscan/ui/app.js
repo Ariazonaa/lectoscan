@@ -1624,8 +1624,8 @@ function renderDevice() {
   const d = ui.conn.device || null;
   const unknown = T('settings.device.unknown');
   $('devModel').textContent = (d && d.model) || unknown;
-  // the header names the model once the scanner told it (iX1600 until then)
-  $('topModel').textContent = d && d.model ? d.model.replace(/^ScanSnap\s+/, '') : 'iX1600';
+  // the header names the model once the scanner told it, plain "Scanner" until then
+  $('topModel').textContent = d && d.model ? d.model.replace(/^ScanSnap\s+/, '') : T('top.scanner');
   $('devFirmware').textContent = (d && d.firmware) || unknown;
   $('devUntested').hidden = !(d && d.untested);
   $('devOldName').hidden = !(d && d.old_name);

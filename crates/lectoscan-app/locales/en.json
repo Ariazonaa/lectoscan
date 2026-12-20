@@ -24,6 +24,7 @@
 
   "status_short.connected": "ready",
   "status_short.searching": "searching",
+  "top.scanner": "Scanner",
   "status_short.not_paired": "not set up",
   "status_short.not_selected": "Lectoscan not selected",
   "status_short.busy": "busy",
