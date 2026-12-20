@@ -5,17 +5,13 @@
   </picture>
 </h1>
 
-Scan with a **ScanSnap iX1600** over Wi-Fi, without ScanSnap Home, without an account, without a
-cloud. On Windows and Linux. The **iX1500**, the **iX2500**, the **iX1300**, the **iX500** and the
-**iX100**/**iX110** should work too, but nobody has tried them on a real scanner yet.
+I have a ScanSnap iX1600 and wanted to use it without ScanSnap Home. Lectoscan is what came out of
+that: a free, open-source ScanSnap Home alternative that scans over Wi-Fi on Windows and Linux.
+No account, no cloud.
 
-A free, open-source **ScanSnap Home alternative** for the Fujitsu / Ricoh (PFU) ScanSnap iX1600: use
-the **ScanSnap iX1600 on Linux** over Wi-Fi, scan straight into **Paperless-ngx**, and keep the Scan
-button on the scanner working, on a PC, a Raspberry Pi or a NAS.
-
-Lectoscan registers as its own user on the scanner. Press the **Scan button on the touch panel**
-and the pages arrive on your PC: cropped to the paper, turned the right way up, blank backs left
-out, saved as a searchable PDF (or as JPEG images) in the folder of the profile you chose.
+You press Scan on the scanner, and a few seconds later the pages are on your PC as a searchable
+PDF, cut to the paper, the right way up and without the blank backs. It can also send them straight
+to Paperless-ngx, or run on a Raspberry Pi so the Scan button works with the PC switched off.
 
 ![Lectoscan's main window: a scanned two-page invoice, cut to the paper and straightened, its blank back sides marked as left out; the profiles at the bottom; on the right the file name, the date, sender, type and subject read from the letter, the folder and Save as PDF](docs/screenshots/main-en.png)
 
@@ -23,58 +19,58 @@ out, saved as a searchable PDF (or as JPEG images) in the folder of the profile 
 
 Website and guide: [lectoscan.com](https://lectoscan.com/)
 
-Formerly called Onyxscan (up to version 0.1.1); Lectoscan takes over its settings on the first start.
-
 ## What it does
 
-- Scan from the touch panel's Scan button or from the PC.
-- Your profiles show up on the scanner's panel; take over your ScanSnap Home profiles in one click.
-- Pages are cut to the paper, straightened, turned upright; blank backs and punch holes go.
-- Searchable PDFs with text recognition on your PC, PDF/A or with a password.
-- File names from the letter: date, sender, subject, amount.
-- Save to folders, the NAS and Paperless-ngx at once, or choose after the scan.
-- Receipts into a CSV list, business cards as vCard, an automatic profile that tells them apart.
-- Fix pages before saving: crop, turn, join, reorder, correct what was read.
-- Continue scanning and sheet-by-sheet scanning, double feed warnings.
-- Runs without a PC on a Raspberry Pi, NAS or in Docker, with AirScan for phones and Macs.
-- Home Assistant and scripts via MQTT and a local API.
-- Quiet in the notification area, reconnects by itself, signed updates on your click.
+- Your profiles show up on the scanner's touch panel, like with ScanSnap Home. You can copy your
+  ScanSnap Home profiles over in one click.
+- Pages get cropped, straightened and turned upright. Blank backs and punch holes are removed.
+- Text recognition runs on your PC, so the PDFs are searchable. PDF/A and password-protected PDFs
+  work too.
+- The file name comes from the letter: date, sender, subject, amount.
+- One scan can go to a folder, the NAS and Paperless-ngx at the same time. Or you pick where it
+  goes after scanning.
+- Receipts end up in a CSV list and business cards as vCards.
+- Before saving you can crop, turn, reorder and join pages, and fix anything that was read wrong.
+- It warns about double feeds and can keep scanning into the same document.
+- On a Raspberry Pi, a NAS or in Docker it runs without a window. Phones and Macs can then scan
+  through it with AirScan.
+- Home Assistant and your own scripts can talk to it over MQTT or a local API.
+- It sits in the notification area, reconnects on its own and updates when you click.
 - English and German.
 
-## Download and install
+## Download
 
-Get the newest version from the [Releases](https://github.com/Ariazonaa/lectoscan/releases) page.
+Grab the newest version from [Releases](https://github.com/Ariazonaa/lectoscan/releases).
 
-- **Windows 10/11**: `Lectoscan_<version>_x64-setup.exe`, installs for your user, no admin rights.
-- **Linux**: `.deb`, `.rpm` or AppImage. For text recognition install Tesseract
-  (the `.deb` and `.rpm` pull it in; Arch: `pacman -S tesseract tesseract-data-deu tesseract-data-eng`).
+- **Windows 10/11**: `Lectoscan_<version>_x64-setup.exe`. It installs for your user, no admin
+  rights needed.
+- **Linux**: `.deb`, `.rpm` or AppImage. Text recognition needs Tesseract. The `.deb` and `.rpm`
+  install it for you; on Arch run `pacman -S tesseract tesseract-data-deu tesseract-data-eng`.
 
 #### "Windows protected your PC"
 
-Lectoscan is free and open source, and its installer is not signed with a paid code-signing
-certificate. Windows SmartScreen may therefore warn when you start the downloaded installer. To
-install anyway, click **More info**, then **Run anyway**. The installer and every update are
-built on GitHub from this repository; updates are additionally signed, and Lectoscan refuses an
-update whose signature does not match.
+The installer isn't signed with a paid certificate yet, so Windows SmartScreen may warn you. Click
+**More info**, then **Run anyway**. Every installer is built on GitHub from this repository, and
+updates are signed: Lectoscan won't install an update whose signature doesn't match.
 
-## First use
+## Getting started
 
-1. Start Lectoscan. It finds the scanner in your Wi-Fi.
-2. Click **Pair with the scanner**. Lectoscan adds itself as its own user; other users stay untouched.
-3. On the scanner's touch panel, tap the user name at the top and choose **Lectoscan**.
+1. Start Lectoscan. It finds the scanner on your Wi-Fi.
+2. Click **Pair with the scanner**. Lectoscan adds itself as a new user on the scanner and leaves
+   the other users alone.
+3. On the touch panel, tap the user name at the top and pick **Lectoscan**.
 
-Only one program can use the scanner at a time: to go back to ScanSnap Home, choose your old user
-on the panel.
+Only one program can use the scanner at a time. To go back to ScanSnap Home, pick your old user on
+the panel.
 
-The **iX1300** has no touch panel and no users: set it up once with ScanSnap Home (Wi-Fi setup),
-then quit ScanSnap Home and click **Pair with the scanner**. Lectoscan uses the computer ScanSnap
-Home registered on the scanner and writes nothing to it; while Lectoscan runs, ScanSnap Home cannot
-use the scanner, and the other way round.
+The iX1300, iX500, iX100 and iX110 have no touch panel, so setup works a bit differently:
 
-The **iX500**, **iX100** and **iX110** have no touch panel either: quit ScanSnap Home and click
-**Pair with the scanner**. Lectoscan registers with the scanner's Wi-Fi password (unless it was
-changed, the last four digits of the serial number; otherwise the setup asks for it) and uses the
-computer ScanSnap Home set up on the scanner.
+- **iX1300**: set it up once with ScanSnap Home, quit ScanSnap Home, then click **Pair with the
+  scanner**. Lectoscan uses the computer entry ScanSnap Home left on the scanner and doesn't change
+  anything on it.
+- **iX500, iX100, iX110**: quit ScanSnap Home and click **Pair with the scanner**. Lectoscan logs
+  in with the scanner's Wi-Fi password. If you never changed it, that's the last four digits of
+  the serial number and you won't be asked.
 
 ## Supported scanners
 
@@ -88,25 +84,26 @@ computer ScanSnap Home set up on the scanner.
 | ScanSnap iX100, iX110 | Supported | Not yet, [reports welcome](https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml) |
 | USB-only models (iX1400, iX2400, S1300i, S1100i, SV600) | Later, with a USB transport | |
 
-Details for every model: [docs/scanners-scansnap-wifi.md](docs/scanners-scansnap-wifi.md).
+I only own an iX1600. The other models are built from protocol notes other people published and
+tested against a simulated scanner. If you have one of them, please try it and tell me what
+happened, good or bad. That's the only way they get from "not yet" to "yes".
 
-**Do you own one of the planned models?** You can make it work: a short network capture of
-ScanSnap Home scanning one page is enough to start. Open a
-[scanner support issue](https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner.yml);
-it explains how to record the capture and how to share it safely (in the issue with identifiers
-removed, or privately by e-mail). See [CONTRIBUTING.md](CONTRIBUTING.md).
+More about each model: [docs/scanners-scansnap-wifi.md](docs/scanners-scansnap-wifi.md).
+
+Got a model that isn't on the list? A short network capture of ScanSnap Home scanning one page is
+enough to get started. The [scanner support issue](https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner.yml)
+explains how to record it and share it safely, and [CONTRIBUTING.md](CONTRIBUTING.md) has the rest.
 
 ## ScanSnap iX1600 on Linux
 
-Lectoscan talks to the scanner over Wi-Fi itself, so no ScanSnap Home, Wine or Windows VM is needed.
-Without Tesseract pages are not turned upright and PDFs have no text layer.
+Lectoscan talks to the scanner over Wi-Fi itself, so you don't need ScanSnap Home, Wine or a
+Windows VM. Without Tesseract the pages aren't turned upright and the PDFs have no text layer.
 
 ## Raspberry Pi, NAS, Docker, Home Assistant
 
-`lectoscan-service` runs Lectoscan without a window, so the Scan button works with no PC switched on.
-It can also offer the scanner to phones and Macs as an AirScan scanner, and talk to Home Assistant
-over MQTT. Setup, the command line and the API: [docs/advanced.md](docs/advanced.md) and the
-[guide](https://lectoscan.com/guide.html#headless).
+`lectoscan-service` is Lectoscan without the window. Put it on a Raspberry Pi or a NAS and the Scan
+button works even when your PC is off. Setup, the command line and the API are in
+[docs/advanced.md](docs/advanced.md) and the [guide](https://lectoscan.com/guide.html#headless).
 
 ## Building from source
 
@@ -115,42 +112,47 @@ cargo test --workspace
 cd apps/lectoscan && npm ci && npx tauri build
 ```
 
-Rust 1.100 or newer; on Linux the WebKitGTK development packages (see `packaging/linux/Dockerfile`).
+You need Rust 1.100 or newer, and on Linux the WebKitGTK development packages (see
+`packaging/linux/Dockerfile`).
 
 ## How it works
 
-The iX1600 speaks an unencrypted protocol over UDP 52217 (discovery) and TCP 53218/53219 (scan and
-control channel). What Lectoscan knows about it is written down in
+The iX1600 speaks an unencrypted protocol: discovery over UDP 52217, scanning and control over TCP
+53218 and 53219. Everything I found out about it is in
 [`docs/protocol/ix1600-notes.md`](docs/protocol/ix1600-notes.md).
 
-- `crates/lectoscan-proto`: bytes only (frames, SCSI tunnel, status, user list), no networking
-- `crates/lectoscan-net`: connections, pairing, scanning, discovery, and a fake scanner for tests
+- `crates/lectoscan-proto`: the bytes (frames, SCSI tunnel, status, user list), no networking
+- `crates/lectoscan-net`: connecting, pairing, scanning, discovery, and a fake scanner for tests
 - `crates/lectoscan-doc`: cropping, turning, blank pages, text recognition, PDF
-- `crates/lectoscan-app`: settings, profiles, saving, updates, languages: everything without a window
+- `crates/lectoscan-app`: settings, profiles, saving, updates, languages, everything without a window
 - `apps/lectoscan`: the desktop app (Tauri 2)
-- `tools/lectoscan-cli`: the `lectoscan` command, including `lectoscan capture analyse` and `redact` for packet captures; `tools/capture`: recording captures on Windows
+- `tools/lectoscan-cli`: the `lectoscan` command, including `capture analyse` and `redact` for
+  packet captures; `tools/capture` records captures on Windows
 
 ## Built with AI
 
-Lectoscan was developed with the help of AI (Anthropic's Claude). Every change was reviewed and run
-through the test suite, and the scanner parts were tested on a real ScanSnap iX1600. The app
-itself never sends scans to AI or cloud services: text recognition runs locally.
+I built Lectoscan with a lot of help from AI (Anthropic's Claude). Every change went through the
+test suite, and the scanner code was tested on my iX1600. The app itself never sends your scans to
+an AI or any cloud service; text recognition runs on your machine.
 
-Contributing: [CONTRIBUTING.md](CONTRIBUTING.md) · AI tools are welcome with disclosure:
+Contributing: [CONTRIBUTING.md](CONTRIBUTING.md) · AI tools are fine if you say so:
 [AI_POLICY.md](AI_POLICY.md) · rules for AI agents: [AGENTS.md](AGENTS.md) · security:
 [SECURITY.md](SECURITY.md)
 
 ## Thanks
 
-The iX1500 write-up of [scansnack](https://github.com/elte0/scansnack) (MIT) was the starting point
-for the protocol work; the iX1600 differences were found with captures of ScanSnap Home and live
-tests. The iX1500 support is built from scansnack's documented bytes and sequences, the iX2500
-support from the protocol description of [snapctl](https://github.com/thecodinglab/snapctl) (MIT),
-the iX1300 support from [ix1300-wifi](https://github.com/zer0pwned/ix1300-wifi) (MIT) and
-[scansnap-vens](https://github.com/P4suta/scansnap-vens) (MIT OR Apache-2.0), the iX500 and iX100
-support from scansnack's iX500 and iX100 write-ups with facts from
-[AirScap](https://github.com/mzyy94/AirScap) and [Open ScanSnap](https://github.com/thomergil/open-scansnap)
-(MIT) (all credited in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+This project stands on other people's protocol work:
+
+- [scansnack](https://github.com/elte0/scansnack) (MIT): its iX1500 notes were where I started, and
+  the iX1500, iX500 and iX100 support is built from them
+- [snapctl](https://github.com/thecodinglab/snapctl) (MIT) for the iX2500
+- [ix1300-wifi](https://github.com/zer0pwned/ix1300-wifi) (MIT) and
+  [scansnap-vens](https://github.com/P4suta/scansnap-vens) (MIT OR Apache-2.0) for the iX1300
+- [AirScap](https://github.com/mzyy94/AirScap) and
+  [Open ScanSnap](https://github.com/thomergil/open-scansnap) (MIT) for details on the iX500
+
+The iX1600 parts come from my own captures of ScanSnap Home. Full credits are in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## License
 
