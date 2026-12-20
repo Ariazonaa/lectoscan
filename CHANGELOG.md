@@ -30,6 +30,7 @@ release notes, which the app also shows in its update note.
 - When ScanSnap Home had taken the scanner, Onyxscan did not offer to quit it.
 - The small window no longer flashes black when it opens.
 - The large page view counted the blank pages that are left out.
+- Windows: the app could crash while reading the text of a scan, for example after the OCR languages were shown in the settings.
 
 ## 0.1.1 – 2026-12-18
 

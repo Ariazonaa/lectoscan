@@ -3,6 +3,8 @@
 pub mod blank;
 pub mod card;
 pub mod clean;
+#[cfg(windows)]
+mod com;
 pub mod crop;
 pub mod deskew;
 pub mod edit;

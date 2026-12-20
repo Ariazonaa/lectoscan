@@ -44,7 +44,6 @@ mod backend {
     use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
     use windows::Security::Cryptography::CryptographicBuffer;
     use windows::Storage::Streams::{Buffer, InMemoryRandomAccessStream, InputStreamOptions};
-    use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 
     use super::{EditError, MAX_PAGES, drawn_width};
 
@@ -57,8 +56,7 @@ mod backend {
         dpi: u16,
         mut each: impl FnMut(RgbImage) -> Result<(), EditError>,
     ) -> Result<u32, EditError> {
-        // SAFETY: plain COM initialisation, no pointers handed over.
-        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        crate::com::init();
         let input = InMemoryRandomAccessStream::new().map_err(err)?;
         let data = CryptographicBuffer::CreateFromByteArray(bytes).map_err(err)?;
         input.WriteAsync(&data).map_err(err)?.join().map_err(err)?;

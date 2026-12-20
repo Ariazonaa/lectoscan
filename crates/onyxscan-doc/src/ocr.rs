@@ -309,7 +309,6 @@ pub(crate) mod backend {
     use windows::Media::Ocr::{OcrEngine, OcrResult};
     use windows::Security::Cryptography::CryptographicBuffer;
     use windows::System::UserProfile::GlobalizationPreferences;
-    use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
     use windows::core::HSTRING;
 
     use super::{MissingLanguage, OcrError, OcrLanguage, OcrSystem, TextLine, TextWord};
@@ -373,10 +372,9 @@ pub(crate) mod backend {
     /// Nothing is kept between readings on Windows.
     pub fn forget() {}
 
-    /// WinRT needs COM on this thread; a second call on the same thread is harmless.
+    /// WinRT needs COM on this thread (see [`crate::com::init`]).
     fn init_com() {
-        // SAFETY: plain COM initialisation, no pointers handed over.
-        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        crate::com::init();
     }
 
     /// Windows OCR has no orientation detection of its own: always the four readings.
@@ -1212,5 +1210,69 @@ mod tests {
         // also after a panic inside
         let _ = std::panic::catch_unwind(|| with_languages(Some(&other), || panic!("test")));
         assert_ne!(languages(), other);
+    }
+
+    /// Reads the sample card on `threads` fresh threads at once, `rounds` times, as the app
+    /// does with the pages of a document: each thread in its own languages, while another
+    /// thread changes the settings' languages and lists the installed ones. Windows only: there
+    /// all readings share the system's recogniser in this process.
+    #[cfg(windows)]
+    fn read_side_by_side(rounds: usize, threads: usize) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let jpeg: &[u8] = include_bytes!("../tests/fixtures/visitenkarte.jpg");
+        let tags: Vec<String> = installed_languages().1.into_iter().map(|l| l.tag).collect();
+        let choices: Vec<Vec<String>> = vec![
+            Vec::new(),
+            tags.iter().take(1).cloned().collect(),
+            tags.iter().rev().cloned().collect(),
+            tags.clone(),
+        ];
+        let done = AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let mut i = 0;
+                while !done.load(Ordering::Relaxed) {
+                    set_languages(&choices[i % choices.len()]);
+                    let _ = installed_languages();
+                    let _ = missing_languages();
+                    i += 1;
+                }
+                set_languages(&[]);
+            });
+            for round in 0..rounds {
+                std::thread::scope(|s| {
+                    for t in 0..threads {
+                        let langs = &choices[(round + t) % choices.len()];
+                        s.spawn(move || {
+                            with_languages(Some(langs), || match t % 3 {
+                                0 => read_text(jpeg, 0, 300).map(|_| ()),
+                                1 => read_text_scaled(jpeg, 90, 300, 1800).map(|_| ()),
+                                _ => crate::orient::upright_rotation(jpeg, 300).map(|_| ()),
+                            })
+                            .unwrap();
+                        });
+                    }
+                });
+            }
+            done.store(true, Ordering::Relaxed);
+        });
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn pages_are_read_side_by_side() {
+        read_side_by_side(2, 4);
+    }
+
+    /// `ONYXSCAN_OCR_ROUNDS` rounds (default 50) of eight pages at once.
+    #[test]
+    #[cfg(windows)]
+    #[ignore = "slow: run with --ignored"]
+    fn many_pages_are_read_side_by_side_again_and_again() {
+        let rounds = std::env::var("ONYXSCAN_OCR_ROUNDS")
+            .ok()
+            .and_then(|r| r.parse().ok())
+            .unwrap_or(50);
+        read_side_by_side(rounds, 8);
     }
 }
