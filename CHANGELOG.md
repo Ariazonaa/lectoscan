@@ -28,6 +28,8 @@ release notes, which the app also shows in its update note.
 ### Fixed
 - Sheets fed without the paper guides were left uncut or cut into the paper.
 - When ScanSnap Home had taken the scanner, Onyxscan did not offer to quit it.
+- The small window no longer flashes black when it opens.
+- The large page view counted the blank pages that are left out.
 
 ## 0.1.1 – 2026-12-18
 

@@ -345,5 +345,6 @@ loadTexts().then(() => {
     const waiting = !$('wait').hidden || (collecting && !$('open').hidden);
     if (waiting && (e.payload.scanning || e.payload.saving)) showWait(e.payload);
   });
-  load();
+  // the window opens hidden: it comes up with its first view drawn, not as an empty black box
+  load().finally(() => invoke('quick_ready').catch(() => {}));
 });

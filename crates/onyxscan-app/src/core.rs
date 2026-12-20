@@ -621,10 +621,26 @@ impl Saved {
     /// that the PDF stayed on this PC; then what reading a receipt or business card gave. `None`
     /// for a file saved where the profile says without anything to add.
     pub fn note(&self) -> Option<String> {
+        self.note_with(false)
+    }
+
+    /// The same for the windows, whose title already says "Not saved everywhere": the folders
+    /// that could not be written without that lead-in.
+    pub fn window_note(&self) -> Option<String> {
+        self.note_with(true)
+    }
+
+    fn note_with(&self, under_title: bool) -> Option<String> {
         let mut parts: Vec<String> = self
             .target_errors
             .iter()
-            .map(|e| tf("save.target_failed", &[("error", e)]))
+            .map(|e| {
+                if under_title {
+                    tf("save.target_failed_shown", &[("error", e)])
+                } else {
+                    tf("save.target_failed", &[("error", e)])
+                }
+            })
             .collect();
         if let Some(e) = &self.paperless_error {
             parts.push(tf("paperless.kept_local", &[("error", e)]));

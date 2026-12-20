@@ -119,6 +119,7 @@
 
   "viewer.label": "Seitenansicht",
   "viewer.page": "Seite {n} von {total}",
+  "viewer.page_gone": "Leere Seite, fällt weg",
   "viewer.fit": "Einpassen",
   "viewer.actual": "100 %",
   "viewer.crop": "Zuschneiden und begradigen",
@@ -244,6 +245,7 @@
   "targets.paperless": "Paperless-ngx",
   "targets.none": "Bitte mindestens ein Ziel ankreuzen",
   "save.target_failed": "Nicht überall gespeichert: {error}.",
+  "save.target_failed_shown": "{error}.",
   "saved.partly_title": "Nicht überall gespeichert",
   "saved.also": "Auch gespeichert in:",
   "file.copies": "Eine Kopie geht auch nach: {folders}",

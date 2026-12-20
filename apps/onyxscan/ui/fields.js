@@ -9,6 +9,8 @@
 
 // The fields that take a whole row; the others share one.
 const WIDE_FIELDS = ['sender', 'subject', 'shop', 'name', 'company', 'email'];
+// The pause in typing after which the file name follows a field (ms).
+const PREVIEW_MS = 300;
 
 // One review box. `opts.quick`: the small window (its scan's profile). `opts.pages()`: the
 // document's pages now, as [id, turn] in their order. `opts.onView(view)`: called with each new
@@ -32,6 +34,7 @@ function makeReview(box, opts) {
   }
 
   function call(work) {
+    stopPreview();
     const run = (async () => {
       try {
         take(await work());
@@ -64,15 +67,41 @@ function makeReview(box, opts) {
     return out;
   }
 
+  // While typing: the file name follows after a short pause (review_preview stores nothing and
+  // checks no date or amount; that happens on change, see commit).
+  let previewTimer = null;
+  let previewSeq = 0;
+  let previewed = false;
+  function stopPreview() {
+    clearTimeout(previewTimer);
+    previewTimer = null;
+    previewSeq++;
+  }
+  function schedulePreview() {
+    stopPreview();
+    const seq = previewSeq;
+    previewTimer = setTimeout(() => {
+      if (!st.view || st.busy) return;
+      invoke('review_preview', { quick: !!opts.quick, pages: ids(), values: values() }).then((name) => {
+        if (seq !== previewSeq || !st.view || !name) return;
+        previewed = true;
+        opts.onView({ ...st.view, name });
+      }, () => {});
+    }, PREVIEW_MS);
+  }
+
   function commit() {
     if (!st.view || st.busy) return;
     const now = values();
     const changed = st.view.fields.some((f) => (now[f.key] ?? '') !== f.value);
     if (!changed) {
-      // typed back as it was: an earlier message goes
+      stopPreview();
+      // typed back as it was: the name as before, an earlier message goes
+      if (previewed) { previewed = false; opts.onView(st.view); }
       if (st.error) { st.error = ''; draw(); }
       return;
     }
+    previewed = false;
     call(() => invoke('review_set', { quick: !!opts.quick, pages: ids(), values: now }));
   }
 
@@ -135,12 +164,13 @@ function makeReview(box, opts) {
       input.dataset.key = f.key;
       if (f.key === 'date') input.placeholder = T('review.date_hint');
       input.onchange = commit;
+      input.oninput = schedulePreview;
       input.onkeydown = (e) => {
         if (e.key === 'Enter') { e.preventDefault(); commit(); }
         if (e.key === 'Escape') {
-          // back to the value before typing
+          // back to the value before typing, and the name with it
           const now = st.view && st.view.fields.find((x) => x.key === f.key);
-          if (now && input.value !== now.value) { e.stopPropagation(); input.value = now.value; }
+          if (now && input.value !== now.value) { e.stopPropagation(); input.value = now.value; schedulePreview(); }
         }
       };
       label.append(name, input);
