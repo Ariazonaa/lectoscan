@@ -205,8 +205,7 @@ fn site_media_exist_and_the_pages_may_play_them() {
             );
         }
     }
-    // the demo is off the site until it is recorded again under the name Lectoscan
-    let _ = shown;
+    assert!(shown > 0, "no page shows the demo from docs/media");
     let readme = read("README.md");
     let in_readme: Vec<&str> = readme
         .split("docs/media/")

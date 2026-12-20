@@ -1,6 +1,6 @@
 {
   "folder": "D:\\Scans\\Documents",
-  "name_pattern": "{date} Document {nr}",
+  "name_pattern": "{docdate} {sender}",
   "after_button": "small_window",
   "autostart": false,
   "dpi": 300,
@@ -9,10 +9,14 @@
   "crop": true,
   "auto_rotate": true,
   "ocr": true,
+  "ocr_languages": ["de-DE"],
   "recent_folders": [
     "D:\\Scans\\Documents",
     "D:\\Scans\\Receipts",
     "D:\\Scans\\Business cards"
+  ],
+  "favorite_folders": [
+    "D:\\Scans\\Tax 2026"
   ],
   "drop_blank": true,
   "update_check": false,
@@ -22,7 +26,7 @@
       "id": "pdocs",
       "name": "Documents",
       "folder": "D:\\Scans\\Documents",
-      "name_pattern": "{date} Document {nr}",
+      "name_pattern": "{docdate} {sender}",
       "dpi": 300,
       "color": "color",
       "duplex": true,
@@ -30,7 +34,11 @@
       "ocr": true,
       "drop_blank": true,
       "auto_rotate": true,
-      "crop": true
+      "crop": true,
+      "targets": [
+        {"kind": "folder", "path": "D:\\Scans\\Documents"},
+        {"kind": "folder", "path": "D:\\Scans\\Archive"}
+      ]
     },
     {
       "id": "preceipts",
@@ -44,7 +52,11 @@
       "ocr": true,
       "drop_blank": true,
       "auto_rotate": true,
-      "crop": true
+      "crop": true,
+      "targets": [
+        {"kind": "folder", "path": "D:\\Scans\\Receipts"}
+      ],
+      "ask_targets": true
     },
     {
       "id": "pcards",
@@ -58,20 +70,6 @@
       "ocr": true,
       "drop_blank": true,
       "auto_rotate": true,
-      "crop": true
-    },
-    {
-      "id": "pphotos",
-      "name": "Photos",
-      "folder": "D:\\Scans\\Photos",
-      "name_pattern": "{date} Photo {nr}",
-      "dpi": 600,
-      "color": "color",
-      "duplex": false,
-      "format": "jpeg",
-      "ocr": false,
-      "drop_blank": true,
-      "auto_rotate": false,
       "crop": true
     }
   ],

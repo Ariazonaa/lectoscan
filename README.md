@@ -16,7 +16,7 @@ Lectoscan registers as its own user on the scanner. Press the **Scan button on t
 and the pages arrive on your PC: cropped to the paper, turned the right way up, blank backs left
 out, saved as a searchable PDF (or as JPEG images) in the folder of the profile you chose.
 
-![Lectoscan's main window: a scanned two-page invoice, cut to the paper and straightened, its blank back sides marked as left out; the profiles at the bottom, file name, folder and Save as PDF on the right](docs/screenshots/main-en.png)
+![Lectoscan's main window: a scanned two-page invoice, cut to the paper and straightened, its blank back sides marked as left out; the profiles at the bottom; on the right the file name, the date, sender, type and subject read from the letter, the folder and Save as PDF](docs/screenshots/main-en.png)
 
 ![Demo, about 20 seconds: the Scan button is pressed on the scanner; Lectoscan's small window shows "Scanning", then "Preparing pages", then the invoice's two pages cut to the paper and turned upright, its two blank backs left out; the file is named and saved as a PDF, and a PDF viewer finds a word in it](docs/media/demo.webp)
 

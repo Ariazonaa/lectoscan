@@ -121,6 +121,9 @@ figcaption { position: absolute; top: calc(100% + .8rem); width: 100%; text-alig
   margin-bottom: 1rem;
 }
 .steps li::after { position: absolute; content: ""; height: 1px; top: .85rem; left: 3rem; right: 0; background: #333 }
+.demo { max-width: 60rem; margin: clamp(2.5rem, 4.5vw, 4rem) auto 0 }
+.demo video, .demo img { display: block; width: 100%; height: auto; border-radius: .85rem; border: 1px solid #494949; background: #000 }
+.demo figcaption { position: static; margin-top: .8rem }
 .split { display: grid; grid-template-columns: 39% minmax(0, 1fr); gap: 5% }
 .split p { max-width: 38ch; margin-top: 1rem }
 .split p + .more { margin-top: 1rem }

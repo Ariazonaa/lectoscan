@@ -10,10 +10,12 @@
 # <lectoscan-app.exe>: test build with `--features fake` and its own identifier (see ../README.md);
 # <jpeg folder>: p01.jpg .. p08.jpg from `cargo run -p lectoscan-cli --example test-pages -- scans`.
 #
+# The PC's text recognition files (C:\Windows\OCR\<lang>\MsOcrRes.orp) go along into the
+# sandbox, which has none: the main window shows the fields read from the letter.
+#
 # -Demo records the frames of the demo animation instead (demo-frames.ps1, in English): <Out>
-# then gets frames\ (PNG, frames.csv, marks.csv), demo.log, demo.pdf and app.log; the PC's
-# text recognition files (C:\Windows\OCR\<lang>\MsOcrRes.orp) go along into the sandbox, which
-# has none. Turn the frames into the animation with demo-assemble.py (see ../README.md).
+# then gets frames\ (PNG, frames.csv, marks.csv), demo.log, demo.pdf and app.log. Turn the
+# frames into the animation with demo-assemble.py (see ../README.md).
 param(
     [Parameter(Mandatory)][string]$Exe,
     [Parameter(Mandatory)][string]$Pages,
@@ -39,13 +41,15 @@ Copy-Item (Join-Path $Pages '*.jpg') "$Stage\pages"
 Copy-Item (Join-Path $here '*') "$Stage\tools"
 $langList = ($Langs | ForEach-Object { "'$_'" }) -join ','
 $maps = ''
-$run = "C:\lecto\tools\sandbox-shots.ps1 -Exe C:\lecto\app\lectoscan-app.exe -Pages C:\lecto\pages -Out C:\lecto\out -Langs $langList -Shutdown"
+# the sandbox has no text recognition: the PC's language files go along (the fields read from
+# the letter in the main window, the searchable PDF of the demo)
+foreach ($orp in Get-ChildItem "$env:WINDIR\OCR\*\MsOcrRes.orp" -ErrorAction SilentlyContinue) {
+    $lang = Split-Path -Leaf (Split-Path -Parent $orp.FullName)
+    New-Item -ItemType Directory -Force -Path "$Stage\ocr\$lang" | Out-Null
+    Copy-Item $orp.FullName "$Stage\ocr\$lang\"
+}
+$run = "C:\lecto\tools\sandbox-shots.ps1 -Exe C:\lecto\app\lectoscan-app.exe -Pages C:\lecto\pages -Out C:\lecto\out -Ocr C:\lecto\ocr -Langs $langList -Shutdown"
 if ($Demo) {
-    foreach ($orp in Get-ChildItem "$env:WINDIR\OCR\*\MsOcrRes.orp" -ErrorAction SilentlyContinue) {
-        $lang = Split-Path -Leaf (Split-Path -Parent $orp.FullName)
-        New-Item -ItemType Directory -Force -Path "$Stage\ocr\$lang" | Out-Null
-        Copy-Item $orp.FullName "$Stage\ocr\$lang\"
-    }
     $run = 'C:\lecto\tools\demo-frames.ps1 -Exe C:\lecto\app\lectoscan-app.exe -Pages C:\lecto\pages -Out C:\lecto\out -Ocr C:\lecto\ocr -Shutdown'
     # the PDF is shown in Edge, which the sandbox may lack: the PC's Edge program folder goes
     # along read-only as C:\edge (newer Edge keeps msedge.exe in EdgeCore\<version>)

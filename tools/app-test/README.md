@@ -101,18 +101,23 @@ README screenshots (`docs/screenshots`), all from `screenshots/`:
      waits up to `-TimeoutMinutes` (20) for `sandbox-shots.ps1` there. That one carries out the
      steps through `LECTOSCAN_FAKE_CONTROL` (`cdp` steps are skipped: the windows open at 1280 x 840
      and 460 x 540, the sandbox runs at 100 % scaling), copies the client area of the main or small
-     window from the screen and shuts the sandbox down. `<out>` gets the pictures, `shots.log`
-     (`RESULT ok` at the end), `control-<lang>/control.log` (what the app received and answered)
-     and `app-<lang>.log`. Do not open files in the staging folder while it runs (the sandbox
-     writes them through the mapped folder). About two minutes.
+     window from the screen and shuts the sandbox down. The PC's text recognition files
+     (`C:\Windows\OCR\<lang>\MsOcrRes.orp`) go along, so the app reads the letter there (the
+     settings files choose `de-DE`, the language of the made-up pages). `<out>` gets the pictures,
+     `shots.log` (`RESULT ok` at the end), `control-<lang>/control.log` (what the app received and
+     answered) and `app-<lang>.log`. Do not open files in the staging folder while it runs (the
+     sandbox writes them through the mapped folder). About three minutes.
    - On a PC nobody works at, in Git Bash: `bash tools/app-test/screenshots/shoot.sh
      target/app-test/release/lectoscan-app.exe <pages> <out>` drives the windows through the
      WebView2 debug port with `cdp.mjs`; the last step quits the app. `PORT` changes the debug port
      (default 9347). The windows pop up on that desktop.
-   Per language: the main window after a scan (German the two-page invoice, English invoice,
-   receipt and business card in one go), the settings, the profile editor, the ScanSnap Home
-   import, and the small window after the Scan button, while it scans (`quick-scanning-*`, the
-   test scanner feeds slowly) and with the receipt (`quick-*`).
+   Per language: the main window after scanning the two-page invoice (`main-*`: pages cut, blank
+   backs left out, the fields read from the letter), its large page view (`editor-*`), the
+   settings with the Scanner card (`settings-*`: the test scanner's sheet counter is set to
+   48,210 for the roller set bar), the profile editor at "Save to" (`profile-editor-*`: two
+   folders and Paperless-ngx), the ScanSnap Home import (`import-*`), and the small window after
+   the Scan button, while it scans (`quick-scanning-*`, the test scanner feeds slowly) and with
+   the receipt, whose profile asks where to save (`quick-*`).
 4. Look at every picture (nothing cut off, no test texts), shrink them losslessly in a container
    (`optipng -o5 -strip all`; each stays under about 300 KB; `pngquant` shifts the colours) and
    copy them to `docs/screenshots` (`*-de.png`, `*-en.png`). After `shoot.sh` delete
@@ -124,7 +129,8 @@ as fallback), about 20 seconds in English, looping:
 1. Pages and test build as for the screenshots (steps 1 and 2).
 2. Record in Windows Sandbox: `tools/app-test/screenshots/shoot-sandbox.ps1 -Demo -Exe
    target/app-test/release/lectoscan-app.exe -Pages <pages> -Out <out>`. The sandbox runs
-   `demo-frames.ps1`: a made-up identity, `settings-en.json` with the folders below `C:\Scans`, the
+   `demo-frames.ps1`: a made-up identity, `settings-en.json` with the folders below `C:\Scans`
+   (the documents profile saving into its folder only: the sandbox reaches no Paperless-ngx), the
    invoice (`p01`-`p04`) at twice the size (300 dpi, as the profile says, so the pages take as long
    to prepare as real ones) with its second page upside down. The main window waits; the Scan
    button is pressed through `dev_fake` (first sheet after 1.8 s, the second right after it); the
@@ -133,8 +139,8 @@ as fallback), about 20 seconds in English, looping:
    "Musterwerke" is searched. Ten times a second the main window's visible frame (1282 x 872, title
    bar included) is copied from the sandbox's own screen into `<out>\frames` (`f*.png`,
    `frames.csv`); `marks.csv` notes when each step happened. The sandbox has neither text
-   recognition nor Edge: `shoot-sandbox.ps1 -Demo` hands it the PC's
-   `C:\Windows\OCR\<lang>\MsOcrRes.orp` and maps the PC's Edge program folder read-only as
+   recognition nor Edge: `shoot-sandbox.ps1` hands it the PC's
+   `C:\Windows\OCR\<lang>\MsOcrRes.orp` and with `-Demo` maps the PC's Edge program folder read-only as
    `C:\edge` (newer Edge keeps `msedge.exe` in `EdgeCore\<version>`). About two minutes;
    `demo.log` ends with `RESULT ok`.
 3. Assemble in a throwaway container, e.g. on a Linux VM, with a folder holding `frames/`,

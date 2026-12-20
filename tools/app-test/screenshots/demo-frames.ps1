@@ -261,10 +261,13 @@ Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 $dir = Join-Path $work 'Lectoscan'
 $script:ctl = Join-Path $Out 'control'
 Remove-Item -Recurse -Force $script:ctl -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force -Path $dir, $script:ctl, 'C:\Scans\Documents', 'C:\Scans\Receipts', 'C:\Scans\Business cards', 'C:\Scans\Photos' | Out-Null
+New-Item -ItemType Directory -Force -Path $dir, $script:ctl, 'C:\Scans\Documents', 'C:\Scans\Receipts', 'C:\Scans\Business cards' | Out-Null
 
 # the English settings of the screenshots, with folders that exist in the sandbox
+# and the invoice saved into its folder only (the small window then shows the single path of
+# the PDF to open)
 $settings = [System.IO.File]::ReadAllText((Join-Path $here 'settings-en.json'), $utf8) -replace 'D:\\\\Scans', 'C:\\Scans'
+$settings = $settings -replace ',\s*\{"kind": "folder", "path": "C:\\\\Scans\\\\Archive"\}', ''
 [System.IO.File]::WriteAllText((Join-Path $dir 'settings.json'), $settings, $utf8)
 # a made-up identity (locally administered MAC), so the app starts paired
 $identity = @'

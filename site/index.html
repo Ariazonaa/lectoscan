@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; media-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#000000">
   <title>ScanSnap iX1600 over Wi-Fi on Windows and Linux | Lectoscan</title>
@@ -51,6 +51,7 @@
   }
   </script>
   <script src="downloads.js" defer></script>
+  <script src="demo.js" defer></script>
 </head>
 <body id="top">
   <a class="skip" href="#main">Skip to content</a>
@@ -79,10 +80,10 @@
         <p class="fine">Free and <a href="about.html">open source</a> <span>·</span> No account required</p>
       </div>
       <figure id="screenshots">
-        <a id="demo" class="preview" href="scan-preview.svg" aria-label="Enlarge the illustrated scan preview">
-          <img src="scan-preview.svg" width="1000" height="656" fetchpriority="high" alt="Illustration of the Lectoscan window with a two-page invoice and the file name and folder for the PDF.">
+        <a class="preview" href="screenshots/main-en.png" aria-label="Enlarge the screenshot of the main window">
+          <img src="screenshots/main-en.png" width="1280" height="840" fetchpriority="high" alt="Lectoscan's main window after a scan: a two-page invoice cut to the paper, its blank backs marked as left out; on the right the date, sender, type and subject read from the letter, ready to correct, the file name, the folder and Save as PDF.">
         </a>
-        <figcaption>Illustration of a two-page scan</figcaption>
+        <figcaption>The main window after a scan, with made-up pages</figcaption>
       </figure>
     </div>
 
@@ -122,6 +123,13 @@
         <li><h3>Press Scan</h3>
           <p>Load the paper and press <strong>Scan</strong>. Lectoscan crops the pages and skips blank backs. Check the file name and save.</p></li>
       </ol>
+      <figure class="demo">
+        <video id="demo" width="960" height="708" autoplay muted loop playsinline aria-label="Demo: the Scan button is pressed on the scanner; Lectoscan's small window shows the scan and the pages, cut to the paper, turned upright, blank backs left out; the PDF is named and saved, then a word is found in it in a PDF viewer">
+          <source src="media/demo.mp4" type="video/mp4">
+          <img src="media/demo.webp" width="960" height="708" alt="Demo: the Scan button is pressed on the scanner; Lectoscan's small window shows the scan and the pages; the PDF is named, saved and searched">
+        </video>
+        <figcaption>From the Scan button on the scanner to a searchable PDF, with made-up pages</figcaption>
+      </figure>
     </section>
 
     <section class="wrap band split" id="scanners">

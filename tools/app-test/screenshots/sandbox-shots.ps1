@@ -4,7 +4,10 @@
 # shoot-sandbox.ps1 on the PC; runs in Windows PowerShell 5.1 (the sandbox has no pwsh).
 #
 #   powershell -ExecutionPolicy Bypass -File sandbox-shots.ps1 -Exe <lectoscan-app.exe>
-#       -Pages <jpeg folder> -Out <folder> [-Langs de,en] [-Shutdown]
+#       -Pages <jpeg folder> -Out <folder> [-Langs de,en] [-Ocr <folder>] [-Shutdown]
+#
+# -Ocr: a folder holding <lang>\MsOcrRes.orp copied from a PC; they go into C:\Windows\OCR, so
+# the app reads the letter (the sandbox has no text recognition of its own).
 #
 # Per language: a fresh app folder below %TEMP% (made-up identity, settings-<lang>.json), the
 # made-up ScanSnap Home file PfuSsHome.xml, then steps-<lang>.json. "shot" saves the client area
@@ -16,6 +19,7 @@ param(
     [Parameter(Mandatory)][string]$Pages,
     [Parameter(Mandatory)][string]$Out,
     [string[]]$Langs = @('de', 'en'),
+    [string]$Ocr = '',
     [switch]$Shutdown
 )
 $ErrorActionPreference = 'Stop'
@@ -192,6 +196,25 @@ $script:exePath = (Resolve-Path $Exe).Path
 $script:failed = $false
 $work = Join-Path $env:TEMP 'lecto-shots'
 Log ("screen {0}, exe {1}" -f [System.Windows.Forms.Screen]::PrimaryScreen.Bounds, $script:exePath)
+
+# text recognition: the PC's language files (the sandbox has none and cannot download them)
+if ($Ocr -and (Test-Path $Ocr)) {
+    & takeown.exe /f C:\Windows\OCR /a | Out-Null
+    & icacls.exe C:\Windows\OCR /grant '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+    foreach ($d in Get-ChildItem $Ocr -Directory) {
+        try {
+            New-Item -ItemType Directory -Force -Path "C:\Windows\OCR\$($d.Name)" | Out-Null
+            Copy-Item (Join-Path $d.FullName 'MsOcrRes.orp') "C:\Windows\OCR\$($d.Name)\" -Force
+        } catch { Log "text recognition $($d.Name): $($_.Exception.Message)"; $script:failed = $true }
+    }
+    try {
+        # (not $langs: PowerShell names are case-insensitive, and $Langs holds the app languages)
+        $ocrTags = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]::AvailableRecognizerLanguages | ForEach-Object { $_.LanguageTag }
+        Log ("text recognition: {0}" -f ($ocrTags -join ', '))
+    } catch { Log "text recognition: not listed ($($_.Exception.Message))" }
+} else {
+    Log 'text recognition: none (no -Ocr folder)'
+}
 foreach ($lang in $Langs) {
     Stop-TestApp
     $base = Join-Path $work $lang
