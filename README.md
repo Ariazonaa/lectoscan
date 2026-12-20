@@ -77,7 +77,7 @@ Get the newest version from the [Releases](https://github.com/Ariazonaa/onyxscan
   rights needed. Onyxscan needs Microsoft WebView2 (part of Windows 11 and almost every Windows 10);
   if it is missing, the installer asks before downloading it from Microsoft.
 - **Linux**: `.deb` (Debian, Ubuntu), `.rpm` (Fedora, openSUSE) or the AppImage (any distribution).
-  See [Linux](#linux) below.
+  See [ScanSnap iX1600 on Linux](#scansnap-ix1600-on-linux) below.
 
 ### "Windows protected your PC" (SmartScreen)
 
