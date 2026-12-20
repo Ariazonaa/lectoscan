@@ -1,114 +1,86 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'">
-<meta name="referrer" content="no-referrer">
-<title>Scan with the ScanSnap iX1600 on Linux (Wi-Fi, without ScanSnap Home) – Lectoscan</title>
-<meta name="description" content="Use the ScanSnap iX1600 on Linux over Wi-Fi, including the Scan button on the touch panel: Lectoscan for Debian, Ubuntu, Fedora, openSUSE, Arch (AppImage). Searchable PDFs with Tesseract, ready for Paperless-ngx.">
-<link rel="canonical" href="https://lectoscan.com/scansnap-ix1600-linux.html">
-<meta name="theme-color" content="#000000">
-<meta property="og:type" content="article">
-<meta property="og:site_name" content="Lectoscan">
-<meta property="og:title" content="Scan with the ScanSnap iX1600 on Linux">
-<meta property="og:description" content="ScanSnap Wi-Fi on Linux, with the panel's Scan button: .deb, .rpm and AppImage. No account, no cloud.">
-<meta property="og:url" content="https://lectoscan.com/scansnap-ix1600-linux.html">
-<meta property="og:image" content="https://lectoscan.com/og-image.png">
-<meta property="og:image:width" content="1280">
-<meta property="og:image:height" content="640">
-<meta property="og:image:alt" content="Lectoscan: ScanSnap iX1600 over Wi-Fi, without ScanSnap Home">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:image" content="https://lectoscan.com/og-image.png">
-<link rel="icon" type="image/svg+xml" href="favicon.svg">
-<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
-<link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="stylesheet" href="style.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#000000">
+  <title>ScanSnap iX1600 on Linux over Wi-Fi | Lectoscan</title>
+  <meta name="description" content="Install the Debian or RPM package or run the AppImage. Set up Tesseract for searchable PDFs and use the Scan button on Linux with Lectoscan.">
+  <link rel="canonical" href="https://lectoscan.com/scansnap-ix1600-linux.html">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Lectoscan">
+  <meta property="og:title" content="ScanSnap iX1600 on Linux over Wi-Fi | Lectoscan">
+  <meta property="og:description" content="Install the Debian or RPM package or run the AppImage. Set up Tesseract for searchable PDFs and use the Scan button on Linux with Lectoscan.">
+  <meta property="og:url" content="https://lectoscan.com/scansnap-ix1600-linux.html">
+  <meta property="og:image" content="https://lectoscan.com/og-image.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="Lectoscan logo and the words ScanSnap iX1600 over Wi-Fi, without ScanSnap Home">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="ScanSnap iX1600 on Linux over Wi-Fi | Lectoscan">
+  <meta name="twitter:description" content="Install the Debian or RPM package or run the AppImage. Set up Tesseract for searchable PDFs and use the Scan button on Linux with Lectoscan.">
+  <meta name="twitter:image" content="https://lectoscan.com/og-image.png">
+  <meta name="twitter:image:alt" content="Lectoscan logo and the words ScanSnap iX1600 over Wi-Fi, without ScanSnap Home">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<a class="skip" href="#main">Skip to content</a>
-<header class="top">
-  <div class="wrap">
-    <a class="brand" href="./"><img src="favicon.svg" alt="" width="30" height="30">Lectoscan</a>
-    <nav class="nav" aria-label="Main">
-      <a href="models.html">Scanners</a>
-      <a href="guide.html">Guide</a>
-      <a href="scansnap-ix1600-linux.html" aria-current="page">iX1600 on Linux</a>
-      <a href="./#download">Download</a>
-      <a href="https://github.com/Ariazonaa/lectoscan">GitHub</a>
-    </nav>
-  </div>
-</header>
-
-<main id="main" class="doc">
-  <div class="wrap narrow">
-    <h1>Scan with the ScanSnap iX1600 on Linux</h1>
-    <p class="lead">ScanSnap Home exists only for Windows and macOS. Lectoscan brings the iX1600 to Linux over
-      Wi-Fi, Scan button on the touch panel included: no ScanSnap Home, no account, no cloud.</p>
-
-    <figure class="shot">
-      <img src="screenshots/main-en.png" width="1280" height="840" alt="Lectoscan's main window with a scanned invoice, receipt and business card, cut to the paper and straightened">
-    </figure>
-
-    <h2>What works</h2>
-    <ul>
-      <li>Finding the iX1600 in your network and pairing on the touch panel.</li>
-      <li>Scanning with the <strong>Scan button on the panel</strong> and from the PC, duplex, 150 to 600 dpi,
-        colour or grey.</li>
-      <li>Profiles, shown on the scanner's panel, each with its own folder and file name.</li>
-      <li>Cropping, straightening, turning pages upright, leaving out blank backs.</li>
-      <li>Searchable PDFs with a text layer from Tesseract, made on your machine.</li>
-    </ul>
-
-    <h2>Install</h2>
-    <p>Download the package for your distribution from the <a href="./#download">download section</a>:</p>
-    <ul>
-      <li><strong>Debian, Ubuntu, Linux Mint:</strong> the <code>.deb</code>, e.g.
-        <code>sudo apt install ./Lectoscan_…_amd64.deb</code></li>
-      <li><strong>Fedora, openSUSE:</strong> the <code>.rpm</code>, e.g.
-        <code>sudo dnf install ./Lectoscan-….x86_64.rpm</code></li>
-      <li><strong>Any other distribution (Arch, …):</strong> the AppImage. Make it executable and start it.</li>
-    </ul>
-    <p>Then pair once: click <strong>Pair with the scanner</strong> and choose <strong>Lectoscan</strong> as
-      the user on the scanner's touch panel. The <a href="guide.html#pair">guide</a> has the details.</p>
-
-    <h2>Text recognition with Tesseract</h2>
-    <p>Lectoscan turns pages upright and adds the PDF text layer with
-      <a href="https://github.com/tesseract-ocr/tesseract">Tesseract</a>. The <code>.deb</code> and
-      <code>.rpm</code> recommend it, so apt and dnf install it along with the app. With the AppImage, install
-      it from your distribution, for example on Arch:</p>
-    <pre><code>pacman -S tesseract tesseract-data-deu tesseract-data-eng</code></pre>
-    <p>Without Tesseract, scanning still works; pages are just not turned automatically and PDFs have no text
-      layer.</p>
-
-    <h2>Good to know</h2>
-    <ul>
-      <li><strong>Updates:</strong> the <code>.deb</code> and <code>.rpm</code> ask for your password when an
-        update is installed (system package); the AppImage updates itself.</li>
-      <li><strong>Notification area:</strong> on desktops without one (for example GNOME without the
-        AppIndicator extension), Lectoscan runs as a normal window and asks before closing while pages are
-        not saved yet.</li>
-      <li><strong>Paperless-ngx:</strong> set a profile's folder to the consume folder, and every scan from the
-        panel is filed automatically.</li>
-      <li><strong>Scripts and servers:</strong> the <code>lectoscan</code> command line tool scans and listens
-        for the Scan button without a window, e.g. <code>lectoscan listen</code>.</li>
-    </ul>
-
-    <h2>Other ScanSnap models</h2>
-    <p>The iX1500, iX2500, iX1300, iX500 and iX100 also have Wi-Fi and are planned. See
-      <a href="models.html">supported scanners</a> for their status and how to help.</p>
-  </div>
-</main>
-
-<footer class="foot">
-  <div class="wrap">
-    <p><a href="https://github.com/Ariazonaa/lectoscan">Source code on GitHub</a> ·
-      <a href="https://github.com/Ariazonaa/lectoscan/blob/main/CHANGELOG.md">Changelog</a> ·
-      <a href="https://github.com/Ariazonaa/lectoscan/issues">Issues</a> ·
-      MIT or Apache-2.0 · No cookies, no tracking.</p>
-    <p>Lectoscan is an independent project, not affiliated with or endorsed by PFU or Ricoh. ScanSnap and
-      ScanSnap Home are trademarks of PFU Limited; they are named here only to say what Lectoscan works with.</p>
-  </div>
-</footer>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="mast">
+    <div class="wrap bar">
+      <a class="brand" href="index.html"><img src="wordmark.svg" alt="Lectoscan" width="916" height="192"></a>
+      <nav aria-label="Main">
+        <a href="guide.html">Guide</a>
+        <a href="models.html">Scanners</a>
+        <a href="index.html#faq">FAQ</a>
+        <a href="about.html">About</a>
+        <a href="contact.html">Contact</a>
+      </nav>
+      <a class="button small" href="index.html#download"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>Download</a>
+    </div>
+  </header>
+  <main id="main">
+    <article class="wrap article">
+      <h1>ScanSnap iX1600 on Linux</h1>
+      <p class="lead">Use the Scan button on the iX1600 over Wi-Fi. Lectoscan connects directly to the scanner without ScanSnap Home.</p>
+      <div class="prose">
+        <h2>Install the desktop app</h2>
+        <p>Choose an x86-64 package from the <a href="index.html#download">downloads</a>. For a Raspberry Pi, use the <a href="guide.html#headless">headless service</a>.</p>
+        <ul>
+          <li>On Debian, Ubuntu or Linux Mint, open the <code>.deb</code> file with your package manager.</li>
+          <li>On Fedora or openSUSE, install the <code>.rpm</code> package.</li>
+          <li>On Arch or another distribution, download the AppImage. Give it permission to run as a program and open it.</li>
+        </ul>
+        <h2 id="ocr">Text recognition with Tesseract</h2>
+        <p>The Debian and RPM packages normally install Tesseract. With the AppImage, install it and the languages you need separately. On Arch, run this command as root for German and English.</p>
+        <pre><code>pacman -S tesseract tesseract-data-deu tesseract-data-eng</code></pre>
+        <p>Without Tesseract, the scanner still works. Lectoscan cannot rotate pages based on the text or add a searchable text layer to PDFs.</p>
+        <h2>Pair and scan</h2>
+        <p>Connect the iX1600 to your network. In Lectoscan, click <strong>Pair with the scanner</strong>. Tap the user name at the top of the scanner panel and select <strong>Lectoscan</strong>.</p>
+        <p>Load a sheet, choose a profile and press <strong>Scan</strong>. Save the PDF and search it for a word on the page. To file scans in <a href="guide.html#paperless">Paperless-ngx</a>, set the profile folder to its consume directory.</p>
+        <h2>Desktop and command line</h2>
+        <p>If your desktop has no notification area, Lectoscan runs in a regular window. For example, this happens on GNOME without AppIndicator. The app asks before closing if you have unsaved pages.</p>
+        <p>Package updates can require an administrator password. The AppImage updates in place. To wait for the Scan button from a terminal, run <code>lectoscan listen</code>.</p>
+        <a class="more" href="guide.html#automation">Scripts and Home Assistant <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></a>
+      </div>
+    </article>
+  </main>
+  <footer>
+    <div class="wrap">
+      <div class="links">
+        <a class="brand" href="index.html"><img src="wordmark.svg" alt="Lectoscan" width="916" height="192"></a>
+        <a href="scansnap-ix1600-linux.html">iX1600 on Linux</a>
+        <a href="guide.html#headless">Headless service</a>
+        <a href="https://github.com/Ariazonaa/lectoscan">GitHub</a>
+        <a href="https://github.com/Ariazonaa/lectoscan/blob/main/CHANGELOG.md">Changelog</a>
+        <a href="contact.html#security">Security</a>
+        <a href="contact.html">Contact</a>
+      </div>
+      <p>MIT or Apache-2.0. Lectoscan is independent of PFU and Ricoh. ScanSnap and ScanSnap Home are trademarks of PFU Limited.</p>
+    </div>
+  </footer>
 </body>
 </html>

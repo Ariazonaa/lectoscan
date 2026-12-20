@@ -3,67 +3,67 @@
     "model": "iX1600",
     "status": "supported",
     "dialect": "ssNR",
-    "note": "Tested on the device: pairing on the touch panel, scanning from the PC and with the panel's Scan button, profiles on the panel."
+    "note": "Pairing, profiles and scanning from the panel and PC have all been tested on an iX1600."
   },
   {
     "model": "iX1500",
     "status": "supported",
     "tested": false,
     "dialect": "ssNR",
-    "note": "Supported, untested on a real device: built from the bytes documented by scansnack and tried against the built-in test scanner. Reports welcome, whether it works or not."
+    "note": "The code uses the protocol documented by scansnack. Tests use a simulated scanner."
   },
   {
     "model": "iX2500",
     "status": "planned",
     "dialect": "unknown",
-    "note": "Same touch panel and user selection as the iX1600; how it talks over Wi-Fi is not known yet. A short probe from an owner would tell."
+    "note": "The Wi-Fi protocol still needs to be identified."
   },
   {
     "model": "iX1300",
     "status": "planned",
     "dialect": "VENS",
-    "note": "Well documented by other open-source projects. No touch panel; the Scan button sends a notice to the PC. Needs a capture or a test device."
+    "note": "The Scan button signals the computer. This model has no touch panel."
   },
   {
     "model": "iX500",
     "status": "planned",
     "dialect": "VENS",
-    "note": "Older Wi-Fi model (2.4 GHz), documented by other open-source projects. Needs a capture or a test device."
+    "note": "This model uses 2.4 GHz Wi-Fi."
   },
   {
     "model": "iX100",
     "status": "planned",
     "dialect": "VENS",
-    "note": "Battery model with manual feed, simplex only. Needs a capture or a test device."
+    "note": "This battery-powered model scans one side at a time."
   },
   {
     "model": "iX1400",
     "status": "later",
     "dialect": "USB",
-    "note": "USB only, no Wi-Fi. Needs a USB transport, which Lectoscan does not have yet."
+    "note": "USB connection required."
   },
   {
     "model": "iX2400",
     "status": "later",
     "dialect": "USB",
-    "note": "USB only, no Wi-Fi. Needs a USB transport, which Lectoscan does not have yet."
+    "note": "USB connection required."
   },
   {
     "model": "S1300i",
     "status": "later",
     "dialect": "USB",
-    "note": "USB only. Needs a USB transport, which Lectoscan does not have yet."
+    "note": "USB connection required."
   },
   {
     "model": "S1100i",
     "status": "later",
     "dialect": "USB",
-    "note": "USB only. Needs a USB transport, which Lectoscan does not have yet."
+    "note": "USB connection required."
   },
   {
     "model": "SV600",
     "status": "later",
     "dialect": "USB",
-    "note": "USB only (overhead scanner). Needs a USB transport, which Lectoscan does not have yet."
+    "note": "This overhead scanner uses USB."
   }
 ]

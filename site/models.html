@@ -1,96 +1,91 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'">
-<meta name="referrer" content="no-referrer">
-<title>Supported ScanSnap scanners – Lectoscan (iX1600, iX1500, iX1300, iX500, iX100, iX2500)</title>
-<meta name="description" content="Which ScanSnap Wi-Fi scanners work with Lectoscan on Linux and Windows: the iX1600 is supported, the iX1500 supported but untested; iX2500, iX1300, iX500 and iX100 are planned, help wanted.">
-<link rel="canonical" href="https://lectoscan.com/models.html">
-<meta name="theme-color" content="#000000">
-<meta property="og:type" content="website">
-<meta property="og:site_name" content="Lectoscan">
-<meta property="og:title" content="Supported ScanSnap scanners – Lectoscan">
-<meta property="og:description" content="The ScanSnap iX1600 works over Wi-Fi on Linux and Windows. Other models are planned: help wanted.">
-<meta property="og:url" content="https://lectoscan.com/models.html">
-<meta property="og:image" content="https://lectoscan.com/og-image.png">
-<meta property="og:image:width" content="1280">
-<meta property="og:image:height" content="640">
-<meta property="og:image:alt" content="Lectoscan: ScanSnap iX1600 over Wi-Fi, without ScanSnap Home">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:image" content="https://lectoscan.com/og-image.png">
-<link rel="icon" type="image/svg+xml" href="favicon.svg">
-<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
-<link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="stylesheet" href="style.css">
-<script src="models.js" defer></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#000000">
+  <title>Supported ScanSnap scanners | Lectoscan</title>
+  <meta name="description" content="Check which ScanSnap models work over Wi-Fi. The iX1600 has been tested on hardware. The iX1500 has software support but needs a hardware test in Lectoscan.">
+  <link rel="canonical" href="https://lectoscan.com/models.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Lectoscan">
+  <meta property="og:title" content="Supported ScanSnap scanners | Lectoscan">
+  <meta property="og:description" content="Check which ScanSnap models work over Wi-Fi. The iX1600 has been tested on hardware. The iX1500 has software support but needs a hardware test in Lectoscan.">
+  <meta property="og:url" content="https://lectoscan.com/models.html">
+  <meta property="og:image" content="https://lectoscan.com/og-image.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="Lectoscan logo and the words ScanSnap iX1600 over Wi-Fi, without ScanSnap Home">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Supported ScanSnap scanners | Lectoscan">
+  <meta name="twitter:description" content="Check which ScanSnap models work over Wi-Fi. The iX1600 has been tested on hardware. The iX1500 has software support but needs a hardware test in Lectoscan.">
+  <meta name="twitter:image" content="https://lectoscan.com/og-image.png">
+  <meta name="twitter:image:alt" content="Lectoscan logo and the words ScanSnap iX1600 over Wi-Fi, without ScanSnap Home">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+  <script src="models.js" defer></script>
 </head>
 <body>
-<a class="skip" href="#main">Skip to content</a>
-<header class="top">
-  <div class="wrap">
-    <a class="brand" href="./"><img src="favicon.svg" alt="" width="30" height="30">Lectoscan</a>
-    <nav class="nav" aria-label="Main">
-      <a href="models.html" aria-current="page">Scanners</a>
-      <a href="guide.html">Guide</a>
-      <a href="scansnap-ix1600-linux.html">iX1600 on Linux</a>
-      <a href="./#download">Download</a>
-      <a href="https://github.com/Ariazonaa/lectoscan">GitHub</a>
-    </nav>
-  </div>
-</header>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="mast">
+    <div class="wrap bar">
+      <a class="brand" href="index.html"><img src="wordmark.svg" alt="Lectoscan" width="916" height="192"></a>
+      <nav aria-label="Main">
+        <a href="guide.html">Guide</a>
+        <a href="models.html" aria-current="page">Scanners</a>
+        <a href="index.html#faq">FAQ</a>
+        <a href="about.html">About</a>
+        <a href="contact.html">Contact</a>
+      </nav>
+      <a class="button small" href="index.html#download"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>Download</a>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap catalog">
+      <h1>Supported scanners</h1>
+      <p class="lead">The ScanSnap iX1600 works over Wi-Fi. The iX1500 is supported but untested on hardware.</p>
 
-<main id="main" class="doc">
-  <div class="wrap">
-    <h1>Supported ScanSnap scanners</h1>
-    <p class="lead">Lectoscan talks to the scanner directly over Wi-Fi. The <strong>ScanSnap iX1600</strong>
-      works today and is tested on the device. The <strong>ScanSnap iX1500</strong> is supported but
-      untested on a real device: if you own one, please
-      <a href="https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml">tell us how it
-      went</a>. The other Wi-Fi models are planned: each one speaks a slightly different dialect, and an
-      owner with the scanner at hand can make it work.</p>
-
-    <table class="models">
-      <thead>
-        <tr><th scope="col">Model</th><th scope="col">Status</th><th scope="col">Protocol</th><th scope="col">Notes</th></tr>
-      </thead>
-      <tbody id="model-rows">
-        <tr><td class="model">ScanSnap iX1600</td><td class="status"><span class="badge supported">Works</span></td>
-          <td class="dialect">ssNR</td><td class="notes">The full list needs JavaScript; it is also in the
-          <a href="https://github.com/Ariazonaa/lectoscan#supported-scanners">README on GitHub</a>.</td></tr>
-        <tr><td class="model">ScanSnap iX1500</td><td class="status"><span class="badge supported">Supported, untested</span></td>
-          <td class="dialect">ssNR</td><td class="notes">Untested on a real device. Reports welcome.</td></tr>
-      </tbody>
-    </table>
-
-    <h2>Own one of the planned models?</h2>
-    <p>You can help make it work, and it needs no programming:</p>
-    <ol>
-      <li>Record a short network capture of ScanSnap Home scanning one blank page.</li>
-      <li>Remove your private data with <code>lectoscan capture redact</code> (part of the command line tool).</li>
-      <li>Open a <a href="https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner.yml">scanner support
-        issue</a> on GitHub and attach it, or send the original privately by e-mail.</li>
-    </ol>
-    <p>The issue form explains each step. What each model is known to speak, and what still has to be
-      found out, is written down in
-      <a href="https://github.com/Ariazonaa/lectoscan/blob/main/docs/scanners-scansnap-wifi.md">the scanner notes</a>.</p>
-
-    <h2>USB-only models</h2>
-    <p>The iX1400, iX2400, S1300i, S1100i and SV600 have no Wi-Fi. They need a USB transport, which
-      Lectoscan does not have yet. On Linux, SANE already drives most of them over USB.</p>
-  </div>
-</main>
-
-<footer class="foot">
-  <div class="wrap">
-    <p><a href="https://github.com/Ariazonaa/lectoscan">Source code on GitHub</a> ·
-      <a href="https://github.com/Ariazonaa/lectoscan/blob/main/CHANGELOG.md">Changelog</a> ·
-      <a href="https://github.com/Ariazonaa/lectoscan/issues">Issues</a> ·
-      MIT or Apache-2.0 · No cookies, no tracking.</p>
-    <p>Lectoscan is an independent project, not affiliated with or endorsed by PFU or Ricoh. ScanSnap and
-      ScanSnap Home are trademarks of PFU Limited; they are named here only to say what Lectoscan works with.</p>
-  </div>
-</footer>
+      <table>
+        <caption class="sr">ScanSnap models, support status and connection protocol</caption>
+        <thead><tr><th scope="col">ScanSnap model</th><th scope="col">Status</th><th scope="col">Protocol</th><th scope="col">Notes</th></tr></thead>
+        <tbody id="model-rows">
+          <tr><th scope="row">iX1600</th><td>Supported</td><td>ssNR</td><td>Pairing, profiles and scanning from the panel and PC have all been tested on an iX1600.</td></tr>
+          <tr><th scope="row">iX1500</th><td>Supported, untested</td><td>ssNR</td><td>The code uses the protocol documented by scansnack. Tests use a simulated scanner.</td></tr>
+          <tr><th scope="row">iX2500</th><td>Planned</td><td>unknown</td><td>The Wi-Fi protocol still needs to be identified.</td></tr>
+          <tr><th scope="row">iX1300</th><td>Planned</td><td>VENS</td><td>The Scan button signals the computer. This model has no touch panel.</td></tr>
+          <tr><th scope="row">iX500</th><td>Planned</td><td>VENS</td><td>This model uses 2.4 GHz Wi-Fi.</td></tr>
+          <tr><th scope="row">iX100</th><td>Planned</td><td>VENS</td><td>This battery-powered model scans one side at a time.</td></tr>
+          <tr><th scope="row">iX1400</th><td>Unsupported</td><td>USB</td><td>USB connection required.</td></tr>
+          <tr><th scope="row">iX2400</th><td>Unsupported</td><td>USB</td><td>USB connection required.</td></tr>
+          <tr><th scope="row">S1300i</th><td>Unsupported</td><td>USB</td><td>USB connection required.</td></tr>
+          <tr><th scope="row">S1100i</th><td>Unsupported</td><td>USB</td><td>USB connection required.</td></tr>
+          <tr><th scope="row">SV600</th><td>Unsupported</td><td>USB</td><td>This overhead scanner uses USB.</td></tr>
+        </tbody>
+      </table>
+      <div class="prose">
+        <h2>Hardware tests</h2>
+        <p>If you have an iX1500, <a href="https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml">report your results</a>. Include the firmware version and say if you could pair and scan from the touch panel.</p>
+        <p>For a planned Wi-Fi model, a network capture of ScanSnap Home scanning one blank sheet helps identify the protocol. See the <a href="https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner.yml">scanner support form</a> for recording instructions. <a href="contact.html#captures">Send captures privately</a>.</p>
+        <p>Lectoscan cannot scan over USB. The <a href="https://github.com/Ariazonaa/lectoscan/blob/main/docs/scanners-scansnap-wifi.md">protocol notes</a> cover the differences between Wi-Fi models.</p>
+      </div>
+    </div>
+  </main>
+  <footer>
+    <div class="wrap">
+      <div class="links">
+        <a class="brand" href="index.html"><img src="wordmark.svg" alt="Lectoscan" width="916" height="192"></a>
+        <a href="scansnap-ix1600-linux.html">iX1600 on Linux</a>
+        <a href="guide.html#headless">Headless service</a>
+        <a href="https://github.com/Ariazonaa/lectoscan">GitHub</a>
+        <a href="https://github.com/Ariazonaa/lectoscan/blob/main/CHANGELOG.md">Changelog</a>
+        <a href="contact.html#security">Security</a>
+        <a href="contact.html">Contact</a>
+      </div>
+      <p>MIT or Apache-2.0. Lectoscan is independent of PFU and Ricoh. ScanSnap and ScanSnap Home are trademarks of PFU Limited.</p>
+    </div>
+  </footer>
 </body>
 </html>
