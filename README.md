@@ -3,6 +3,10 @@
 Scan with a **ScanSnap iX1600** over Wi-Fi — without ScanSnap Home, without an account, without a
 cloud. On Windows and Linux. The **iX1500** is supported too, untested on a real device yet.
 
+A free, open-source **ScanSnap Home alternative** for the Fujitsu / Ricoh (PFU) ScanSnap iX1600: use
+the **ScanSnap iX1600 on Linux** over Wi-Fi, scan straight into **Paperless-ngx**, and keep the Scan
+button on the scanner working — on a PC, a Raspberry Pi or a NAS.
+
 Onyxscan registers as its own user on the scanner. Press the **Scan button on the touch panel**
 and the pages arrive on your PC: cropped to the paper, turned the right way up, blank backs left
 out, saved as a searchable PDF (or as JPEG images) in the folder of the profile you chose.
@@ -128,8 +132,9 @@ ScanSnap Home scanning one page is enough to start. Open a
 it explains how to record the capture and how to share it safely (in the issue with identifiers
 removed, or privately by e-mail). See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Linux
+## ScanSnap iX1600 on Linux
 
+Onyxscan talks to the scanner over Wi-Fi itself, so no ScanSnap Home, Wine or Windows VM is needed.
 Pages are turned upright with [Tesseract](https://github.com/tesseract-ocr/tesseract), called as
 the `tesseract` program. The `.deb` and `.rpm` recommend it, so apt and dnf install it along with
 the app. With the AppImage, install it from your distribution, e.g. Arch:
