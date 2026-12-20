@@ -264,11 +264,26 @@ function renderProfiles() {
     b.setAttribute('aria-pressed', String(on));
     b.innerHTML = '<b></b><small></small>';
     b.querySelector('b').textContent = p.name;
-    b.querySelector('small').textContent = profileInfo(p);
+    // the automatic profile's line is long: a short one in the bar, the full one as tooltip
+    b.querySelector('small').textContent = p.automatic ? T('profiles.bar_automatic') : profileInfo(p);
+    if (p.automatic) b.title = profileInfo(p);
     b.onclick = () => selectProfile(p.id);
     box.append(b);
     if (on) requestAnimationFrame(() => b.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
   }
+  if (!box.onscroll) {
+    box.onscroll = profileFade;
+    window.addEventListener('resize', profileFade);
+  }
+  requestAnimationFrame(profileFade);
+}
+
+// More profiles than fit: the bar fades out at the side where more of them wait.
+function profileFade() {
+  const box = $('profiles');
+  const end = box.scrollWidth - box.clientWidth;
+  box.classList.toggle('more-start', box.scrollLeft > 1);
+  box.classList.toggle('more-end', box.scrollLeft < end - 1);
 }
 
 async function selectProfile(id) {

@@ -105,6 +105,10 @@ release notes, which the app also shows in its update note.
   feed reaches the scan's border there and stayed uncut (or was cut at its text column). It is
   now cut at its other three edges, the touching side stays at the border, so nothing of the
   paper is lost. A turned sheet running off a side, or one wider than the scan, stays as it is.
+- **Profile bar fits six profiles**: the *Automatic* profile's line in the bar is short now
+  ("Detects the kind"; the full text shows as its tooltip and in the settings), so six profiles
+  fit next to Scan at the window's default width. With more profiles than fit, the bar fades out
+  at the side where more of them wait.
 
 ## 0.1.1 – 2026-12-18
 

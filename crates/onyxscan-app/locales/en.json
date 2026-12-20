@@ -300,6 +300,7 @@
   "profiles.last": "The last profile stays: Onyxscan always needs one",
   "profiles.last_normal": "One ordinary profile stays: the automatic one saves with it",
   "profiles.info_automatic": "Tells receipts, business cards and photos apart",
+  "profiles.bar_automatic": "Detects the kind",
   "profiles.automatic_hint": "Scans in color at 300 dpi on both sides and recognizes what each document is: a business card, a receipt, a photo or any other document. It is saved with the profile meant for that kind (set under \"Use for\" in that profile): with its folder, name, color mode and text recognition. Before saving you can pick another profile for each document.",
   "profiles.use_for": "Use for",
   "profiles.use_hint": "With the \"Automatic\" profile, this profile gets the documents of this kind. If several profiles are set for the same kind, Onyxscan takes the first.",

@@ -300,6 +300,7 @@
   "profiles.last": "Die letzte Vorlage bleibt: Onyxscan braucht immer eine",
   "profiles.last_normal": "Eine normale Vorlage bleibt: Die automatische speichert mit ihr",
   "profiles.info_automatic": "Erkennt Belege, Visitenkarten und Fotos",
+  "profiles.bar_automatic": "Erkennt die Art",
   "profiles.automatic_hint": "Scannt farbig mit 300 dpi beidseitig und erkennt bei jedem Dokument, was es ist: Visitenkarte, Beleg, Foto oder sonst ein Dokument. Gespeichert wird es mit der Vorlage, die dafür gedacht ist (bei ihr unter „Verwenden für“): mit ihrem Ordner, Namen, Farbmodus und Texterkennung. Vor dem Speichern lässt sich pro Dokument eine andere Vorlage wählen.",
   "profiles.use_for": "Verwenden für",
   "profiles.use_hint": "Bei der Vorlage „Automatisch“ bekommt diese Vorlage die Dokumente dieser Art. Steht das bei mehreren, nimmt Onyxscan die erste.",
