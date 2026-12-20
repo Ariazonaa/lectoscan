@@ -5,7 +5,8 @@
   </picture>
 </h1>
 
-I have a ScanSnap iX1600 and wanted to use it without ScanSnap Home. Lectoscan is what came out of
+I have a ScanSnap iX1600 (made by PFU, sold as Fujitsu and now as Ricoh) and wanted to use it without
+ScanSnap Home. Lectoscan is what came out of
 that: a free, open-source ScanSnap Home alternative that scans over Wi-Fi on Windows and Linux.
 No account, no cloud.
 
@@ -156,4 +157,4 @@ The iX1600 parts come from my own captures of ScanSnap Home. Full credits are in
 
 ## License
 
-MIT OR Apache-2.0. Not affiliated with PFU or Ricoh; ScanSnap is their trademark.
+MIT OR Apache-2.0. Not affiliated with PFU, Ricoh or Fujitsu; ScanSnap is a trademark of PFU.
