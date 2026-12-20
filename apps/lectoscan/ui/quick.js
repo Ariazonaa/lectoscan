@@ -310,6 +310,25 @@ async function save() {
   }
 }
 
+// The window grows to show everything (the fields read, the hints): the app makes it as tall as
+// the page asks for, up to the screen's height; beyond that the content scrolls and the buttons
+// stay at the bottom. 0: the window's own height is enough (another view is shown).
+let fitAsked = -1;
+let fitFrame = 0;
+function fit() {
+  if (fitFrame) return;
+  fitFrame = requestAnimationFrame(() => {
+    fitFrame = 0;
+    const need = $('open').hidden ? 0
+      : Math.ceil(document.querySelector('.qhead').offsetHeight + $('openContent').offsetHeight + $('openEnd').offsetHeight);
+    if (need === fitAsked) return;
+    fitAsked = need;
+    invoke('quick_fit', { height: need }).catch(() => {});
+  });
+}
+const fitWatch = new ResizeObserver(fit);
+for (const el of [document.querySelector('.qhead'), $('openContent'), $('openEnd')]) fitWatch.observe(el);
+
 $('save').onclick = save;
 $('more').onclick = () => invoke('quick_more').catch(() => {});
 $('name').oninput = () => { nameTouched = true; };

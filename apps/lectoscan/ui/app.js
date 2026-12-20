@@ -579,17 +579,16 @@ function render() {
     }
     img.classList.toggle('gone', gone.has(p.id));
     fitBig();
-    // a blank page: keep it after all, or leave it out again; the space stays reserved so the
-    // row does not shift under the mouse
+    // a blank page: keep it after all, or leave it out again (no room taken while hidden, so the
+    // row stays on one line)
     const canKeep = p.blank && ui.settings && ui.settings.drop_blank && (gone.has(p.id) || p.keep);
-    $('keepBlank').style.visibility = canKeep ? 'visible' : 'hidden';
+    $('keepBlank').hidden = !canKeep;
     $('keepBlank').disabled = !canKeep;
     $('keepBlank').textContent = p.keep ? T('page.drop') : T('page.keep');
     $('mvLeft').disabled = ui.sel === 0;
     $('mvRight').disabled = ui.sel === ui.pages.length - 1;
   }
-  // keep the space reserved: a button appearing would shift the row under the mouse
-  $('undo').style.visibility = ui.undo.length ? 'visible' : 'hidden';
+  $('undo').hidden = !ui.undo.length;
   $('undo').disabled = !ui.undo.length || ui.editing;
   for (const id of [...ui.marked]) if (!ui.pages.some((p) => p.id === id)) ui.marked.delete(id);
   renderEditTools(gone);

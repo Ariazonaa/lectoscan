@@ -90,6 +90,24 @@ pub fn installed_languages() -> (OcrSystem, Vec<OcrLanguage>) {
     backend::installed()
 }
 
+/// Whether text can be read now: Windows has a recogniser for the chosen languages (or the
+/// profile's), or Tesseract is installed with a language for them. A missing Tesseract is looked
+/// for again after [`MISSING_RECHECK`], so installing it takes effect without a restart.
+pub fn available() -> bool {
+    backend::available()
+}
+
+/// How long a missing Tesseract (or one without a language) counts as missing before it is
+/// looked for again: one `tesseract --list-langs` run at most this often while it is missing.
+pub const MISSING_RECHECK: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Whether a look for Tesseract taken `age` ago is to be taken again: one that can read is kept
+/// (until the languages change), a missing one is looked for again after [`MISSING_RECHECK`].
+#[cfg_attr(windows, allow(dead_code))]
+fn look_again(usable: bool, age: std::time::Duration) -> bool {
+    !usable && age >= MISSING_RECHECK
+}
+
 /// The chosen languages (`chosen`) that are in `installed`, in the chosen order, each as the
 /// installed one spells it: the same tag (case does not matter), else the same language in
 /// another region (`de-AT` for a chosen `de-DE`). Each installed language at most once.
@@ -372,6 +390,11 @@ pub(crate) mod backend {
     /// Nothing is kept between readings on Windows.
     pub fn forget() {}
 
+    /// A recogniser for the chosen languages (or the profile's) is installed.
+    pub fn available() -> bool {
+        !engines().is_empty()
+    }
+
     /// WinRT needs COM on this thread (see [`crate::com::init`]).
     fn init_com() {
         crate::com::init();
@@ -596,17 +619,27 @@ pub(crate) mod backend {
         }
     }
 
-    /// The installed Tesseract as last asked; `Some(None)`: not installed. Asked again after
-    /// [`forget`].
-    static TESSERACT: Mutex<Option<Option<Arc<Tesseract>>>> = Mutex::new(None);
+    /// The installed Tesseract as last asked and when; `None` inside: not installed. Asked
+    /// again after [`forget`], and while it cannot read after [`super::MISSING_RECHECK`].
+    static TESSERACT: Mutex<Option<(Instant, Option<Arc<Tesseract>>)>> = Mutex::new(None);
 
-    /// The installed Tesseract, asked once (until [`forget`]); `None` if it is not installed.
+    /// The installed Tesseract, asked once (until [`forget`]; while it is missing or has no
+    /// language, again every [`super::MISSING_RECHECK`]); `None` if it is not installed.
     fn tesseract() -> Option<Arc<Tesseract>> {
-        TESSERACT
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .get_or_insert_with(|| probe().map(Arc::new))
-            .clone()
+        let mut cached = TESSERACT.lock().unwrap_or_else(|p| p.into_inner());
+        let stale = cached.as_ref().is_none_or(|(at, t)| {
+            let usable = t.as_ref().is_some_and(|t| !t.installed.is_empty());
+            super::look_again(usable, at.elapsed())
+        });
+        if stale {
+            *cached = Some((Instant::now(), probe().map(Arc::new)));
+        }
+        cached.as_ref().and_then(|(_, t)| t.clone())
+    }
+
+    /// Tesseract is installed with a language to read in.
+    pub fn available() -> bool {
+        langs().is_some()
     }
 
     /// Asks Tesseract again next time (a language may have been installed).
@@ -1070,6 +1103,21 @@ pub(crate) mod backend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_tesseract_is_looked_for_again_after_a_while() {
+        use std::time::Duration;
+        // installed with a language: kept, however old the look
+        assert!(!look_again(true, Duration::ZERO));
+        assert!(!look_again(true, Duration::from_secs(86_400)));
+        // missing (or without a language): kept for a moment, then asked again
+        assert!(!look_again(false, Duration::ZERO));
+        assert!(!look_again(
+            false,
+            MISSING_RECHECK - Duration::from_millis(1)
+        ));
+        assert!(look_again(false, MISSING_RECHECK));
+    }
 
     #[test]
     fn languages_without_a_recogniser_of_their_language_are_missing() {

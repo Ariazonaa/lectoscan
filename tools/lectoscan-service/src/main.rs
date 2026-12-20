@@ -491,7 +491,8 @@ async fn run(cli: &Cli, dir: &Path) -> u8 {
     {
         core.log().warn(
             "text recognition: the tesseract program is not installed; PDFs get no text layer \
-             and pages are not turned upright",
+             and pages are not turned upright until it is (no restart needed: the next scan \
+             looks for it again)",
         );
     }
     let mut signals = match Signals::new() {

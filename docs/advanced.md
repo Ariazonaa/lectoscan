@@ -98,6 +98,9 @@ lectoscan-service --config /var/lib/lectoscan run      # the service itself
   Tesseract (German, English), running as a non-root user (uid 10001), volumes `/config` and
   `/scans`. It needs the host's network (`--network host`): the scanner is found by a UDP
   broadcast and is told the machine's address.
+- **Text recognition** needs Tesseract with a language (`tesseract-ocr-deu`, `tesseract-ocr-eng`).
+  Without it the log warns once and the PDFs have no text. Installed while the service runs, it is
+  used from the next scan on (the service looks for it again every 30 seconds); no restart needed.
 
 Without `--ip` the service searches the network and remembers the address it found. Exit code 2
 means the configuration is wrong (the message says what); systemd does not restart it then. More

@@ -3,6 +3,13 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
+## 0.1.4
+
+### Fixed
+- The small window grows with the fields read from the letter and the page hints, so the Save button is no longer cut off.
+- The buttons under the page in the main window stay on one line in German too; buttons not shown take no room.
+- The log only says "with text recognition" when text was read; without Tesseract it warns once, and Tesseract installed later is used from the next scan on.
+
 ## 0.1.3
 
 ### New

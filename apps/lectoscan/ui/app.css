@@ -89,6 +89,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .frame { flex: 1; min-height: 0; width: 100%; display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .frame img { max-width: 100%; max-height: 100%; border-radius: 4px; background: #fafafa; box-shadow: 0 0 0 1px var(--line2); transition: transform .15s ease; }
 .tools { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
+/* narrower than other pills: the row fits on one line at the default size in German too */
+.tools .pill { padding: 0 12px; }
 
 .strip { display: flex; gap: 14px; justify-content: center; overflow-x: auto; padding: 6px 4px 2px; flex: none; }
 .thumb { padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 13px; cursor: grab; display: flex; flex-direction: column; align-items: center; gap: 6px; flex: none; }
@@ -102,7 +104,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .thumb.cut { margin-left: 14px; position: relative; }
 .thumb.cut::before { content: ''; position: absolute; left: -15px; top: 4px; height: 82px; border-left: 2px solid var(--accent); }
 .lines-pre { white-space: pre-line; }
-.tools .keep { min-width: 140px; }
+/* "Keep it" and "Leave out" take the same room: the row does not shift when it switches */
+.tools .keep { min-width: 120px; }
 .frame img.gone { opacity: .35; }
 .frame img { cursor: zoom-in; }
 /* a second page chosen for joining (Ctrl+click) */

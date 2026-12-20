@@ -351,6 +351,9 @@ struct AppState {
     quick_closing: AtomicBool,
     /// Small windows built so far: a closed one leaves the pages alone once a newer one exists.
     quick_windows: AtomicU64,
+    /// The height the small window's page asked for to show everything, in logical pixels (see
+    /// [`quick_fit`]); 0 for a new window.
+    quick_content: AtomicU64,
 }
 
 fn state_name(c: &Connection) -> &'static str {
@@ -506,16 +509,88 @@ fn to_main(app: &AppHandle, result: ScanResult) {
     }
 }
 
+/// The small window's width, in logical pixels.
+const QUICK_WIDTH: f64 = 460.0;
+
 /// The small window's height: taller while it asks where to save (the targets to tick), a bit
-/// taller while it waits for more paper ("Continue scanning").
+/// taller while it waits for more paper ("Continue scanning"), and as tall as its page asked
+/// for to show everything (see [`quick_fit`]).
 fn quick_height(app: &AppHandle) -> f64 {
     let st = app.state::<AppState>();
     let asks = lock(&st.quick)
         .as_ref()
         .is_some_and(|q| q.ask && q.saved.is_none());
     let collecting = lock(&st.collect).as_ref().is_some_and(|c| c.quick);
-    let base = if asks { 680.0 } else { 540.0 };
-    if collecting { base + 120.0 } else { base }
+    let base: f64 = if asks { 680.0 } else { 540.0 };
+    let base = if collecting { base + 120.0 } else { base };
+    base.max(st.quick_content.load(Ordering::SeqCst) as f64)
+}
+
+/// Where the small window goes when its inside should be `want` logical pixels tall, at
+/// `scale` physical pixels per logical one, with a frame (title bar, borders) `frame` physical
+/// pixels tall, its top edge at `top`, on a work area (the screen without the taskbar) from
+/// `area_top` that is `area_height` tall (all physical): the inside's height in logical pixels,
+/// at most what fits on the work area, and the new top edge if the window has to move up to
+/// stay on it.
+fn quick_place(
+    want: f64,
+    scale: f64,
+    frame: u32,
+    top: i32,
+    area_top: i32,
+    area_height: u32,
+) -> (f64, Option<i32>) {
+    let scale = if scale > 0.0 { scale } else { 1.0 };
+    let room = f64::from(area_height.saturating_sub(frame)) / scale;
+    let inner = want.min(room).max(1.0);
+    let outer = (inner * scale).round() as i64 + i64::from(frame);
+    let bottom = i64::from(area_top) + i64::from(area_height);
+    let moved = (i64::from(top) + outer > bottom)
+        .then(|| (bottom - outer).max(i64::from(area_top)) as i32)
+        .filter(|&t| t != top);
+    (inner, moved)
+}
+
+/// Makes the small window `height` logical pixels tall inside, at most the height of its
+/// screen's work area, moving it up if its bottom edge would leave it.
+fn fit_quick(w: &tauri::WebviewWindow, height: f64) {
+    let monitor = w.current_monitor().ok().flatten();
+    let (Some(m), Ok(outer), Ok(inner), Ok(pos)) =
+        (monitor, w.outer_size(), w.inner_size(), w.outer_position())
+    else {
+        let _ = w.set_size(tauri::LogicalSize::new(QUICK_WIDTH, height));
+        return;
+    };
+    let area = m.work_area();
+    let (h, top) = quick_place(
+        height,
+        m.scale_factor(),
+        outer.height.saturating_sub(inner.height),
+        pos.y,
+        area.position.y,
+        area.size.height,
+    );
+    let _ = w.set_size(tauri::LogicalSize::new(QUICK_WIDTH, h));
+    if let Some(y) = top {
+        let _ = w.set_position(tauri::PhysicalPosition::new(pos.x, y));
+    }
+}
+
+/// The small window's page needs `height` logical pixels to show everything (0: another view,
+/// the window's own height is enough): the window grows to it, up to the screen's height; the
+/// page scrolls its content beyond that and keeps its buttons at the bottom.
+#[tauri::command]
+fn quick_fit(app: AppHandle, st: State<'_, AppState>, height: f64) {
+    let height = if height.is_finite() {
+        height.clamp(0.0, 10_000.0)
+    } else {
+        0.0
+    };
+    st.quick_content
+        .store(height.round() as u64, Ordering::SeqCst);
+    if let Some(w) = app.get_webview_window("quick") {
+        fit_quick(&w, quick_height(&app));
+    }
 }
 
 /// The longest a new small window waits hidden for its page to be drawn.
@@ -552,17 +627,19 @@ fn show_quick(app: &AppHandle) {
         }
         st.quick_closing.store(false, Ordering::SeqCst);
     }
-    let height = quick_height(app);
     if let Some(w) = app.get_webview_window("quick") {
-        let _ = w.set_size(tauri::LogicalSize::new(460.0, height));
+        fit_quick(&w, quick_height(app));
         let _ = app.emit_to("quick", "quick-update", ());
         let _ = w.show();
         let _ = w.set_focus();
         return;
     }
+    // a new window: its page asks for more room once drawn
+    st.quick_content.store(0, Ordering::SeqCst);
+    let height = quick_height(app);
     let built = WebviewWindowBuilder::new(app, "quick", WebviewUrl::App("quick.html".into()))
         .title("Lectoscan")
-        .inner_size(460.0, height)
+        .inner_size(QUICK_WIDTH, height)
         .resizable(false)
         .always_on_top(true)
         .center()
@@ -2965,6 +3042,7 @@ fn main() {
             collect: Mutex::new(None),
             quick_closing: AtomicBool::new(false),
             quick_windows: AtomicU64::new(0),
+            quick_content: AtomicU64::new(0),
         })
         .register_uri_scheme_protocol("page", |ctx, req| {
             page_response(ctx.app_handle(), req.uri().path())
@@ -3119,6 +3197,7 @@ fn main() {
             quick_discard,
             quick_close,
             quick_ready,
+            quick_fit,
             quick_recent,
             quick_more,
             quick_finish,
@@ -3179,6 +3258,31 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_small_window_grows_but_stays_on_the_screen() {
+        use super::quick_place;
+        // work area 0..1040 (a 1080 screen without its taskbar), frame 32, scale 1
+        assert_eq!(quick_place(540.0, 1.0, 32, 200, 0, 1040), (540.0, None));
+        // grows and its bottom would leave the screen: moved up
+        assert_eq!(
+            quick_place(800.0, 1.0, 32, 400, 0, 1040),
+            (800.0, Some(208))
+        );
+        // taller than the screen: as tall as fits, at its top
+        assert_eq!(
+            quick_place(2000.0, 1.0, 32, 300, 0, 1040),
+            (1008.0, Some(0))
+        );
+        // at 150 %: logical inside, physical edges
+        assert_eq!(quick_place(800.0, 1.5, 45, 0, 0, 1560), (800.0, None));
+        assert_eq!(quick_place(1200.0, 1.5, 45, 0, 0, 1560), (1010.0, None));
+        // a screen above the main one (negative coordinates)
+        assert_eq!(
+            quick_place(700.0, 1.0, 32, -500, -1080, 1040),
+            (700.0, Some(-772))
+        );
+    }
+
     #[test]
     fn only_saved_scans_and_folders_are_opened() {
         // the window may only open what Lectoscan saves: never a program, a link or a switch of

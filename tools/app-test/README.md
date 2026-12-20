@@ -92,6 +92,12 @@ progress, saving right after typing), the hints on the thumbnails with *Check ma
 the folded fields and the hint line of the small window.
 `mock/shortcut-double-feed.mjs` checks the settings' scan shortcut (recording a press, a refused
 or taken shortcut) and the profile editor's *Detect double feeds* switch the same way.
+`mock/layout.mjs` checks the layout at the default window sizes in German and English: the
+buttons under the page stay on one line (also with *Keep it* and *Undo*), and the small window
+asks for the height its fields and hints need (`quick_fit`), with Save in sight on a low screen.
+For widths as on Windows, mount the PC's Segoe UI files (`C:\Windows\Fonts\segoeui*.ttf`,
+`seguisb.ttf`, `SegUIVar.ttf`) read-only into the container's `/usr/share/fonts`; they stay
+out of the repository.
 
 README screenshots (`docs/screenshots`), all from `screenshots/`:
 

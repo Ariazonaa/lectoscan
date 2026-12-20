@@ -492,6 +492,9 @@ pub struct Core {
     history: Mutex<History>,
     /// Told whenever that list changed (the tray menu and the windows follow).
     history_listener: Mutex<Option<HistoryListener>>,
+    /// The log said that the text recognition wanted is not there (once, until it reads again;
+    /// see [`Core::note_text_run`]).
+    ocr_missing_told: AtomicBool,
 }
 
 /// What [`Core::on_history_change`] calls.
@@ -505,6 +508,8 @@ struct Written {
     files: Vec<PathBuf>,
     /// The name the document was saved under.
     name: String,
+    /// The PDF's text layer was read (text recognition on and there).
+    text: bool,
 }
 
 /// What saving a scan split into several documents did (see [`Core::save_parts_as`]).
@@ -992,6 +997,7 @@ impl Core {
             paperless_timeout: paperless::UPLOAD_TIMEOUT,
             history: Mutex::new(History::load(&dirs.base)),
             history_listener: Mutex::new(None),
+            ocr_missing_told: AtomicBool::new(false),
             dirs,
         }
     }
@@ -2439,7 +2445,7 @@ impl Core {
                 .collect::<Result<_, _>>()?
         };
         let log = self.log.clone();
-        tokio::task::spawn_blocking(move || match format {
+        let (files, run) = tokio::task::spawn_blocking(move || match format {
             Format::Pdf => {
                 let meta = plain_pdf_meta("Scan", &pages);
                 build_pdf(
@@ -2451,12 +2457,30 @@ impl Core {
                     None,
                     &log,
                 )
-                .map(|(pdf, _)| vec![pdf])
+                .map(|(pdf, _, run)| (vec![pdf], run))
             }
-            Format::Jpeg => build_jpegs(&pages),
+            Format::Jpeg => build_jpegs(&pages).map(|f| (f, TextRun::default())),
         })
         .await
-        .map_err(|e| tf("error.pdf_failed", &[("error", &e.to_string())]))?
+        .map_err(|e| tf("error.pdf_failed", &[("error", &e.to_string())]))??;
+        self.note_text_run(ocr && format == Format::Pdf, run);
+        Ok(files)
+    }
+
+    /// Says once in the log that the text recognition `wanted` for a PDF is not there (no
+    /// Tesseract or no language for it), so the PDF has no text; again only after it read text
+    /// once more.
+    fn note_text_run(&self, wanted: bool, run: TextRun) {
+        if !wanted {
+            return;
+        }
+        if run.missing > 0 {
+            if !self.ocr_missing_told.swap(true, Ordering::SeqCst) {
+                self.log.warn(OCR_MISSING);
+            }
+        } else if run.read > 0 {
+            self.ocr_missing_told.store(false, Ordering::SeqCst);
+        }
     }
 
     /// Forgets pages (after saving or discarding).
@@ -3035,31 +3059,32 @@ impl Core {
         folder: &Path,
         target: Target,
     ) -> Result<Saved, String> {
-        let what = format!(
-            "{} pages as {}{}{}",
-            order.len(),
-            match target.format {
-                Format::Pdf => "PDF",
-                Format::Jpeg => "JPEG",
-            },
-            if target.format == Format::Pdf && target.ocr {
-                " with text recognition"
-            } else {
-                ""
-            },
-            // PDF/A is the default and not mentioned
-            if target.locked() {
-                " with password"
-            } else {
-                ""
-            }
-        );
+        // what was saved; " with text recognition" only when the text was really read
+        let what = |text: bool| {
+            format!(
+                "{} pages as {}{}{}",
+                order.len(),
+                match target.format {
+                    Format::Pdf => "PDF",
+                    Format::Jpeg => "JPEG",
+                },
+                if text { " with text recognition" } else { "" },
+                // PDF/A is the default and not mentioned
+                if target.locked() {
+                    " with password"
+                } else {
+                    ""
+                }
+            )
+        };
         match self.write_files(order, name, folder, &target).await {
             Ok(Written {
                 mut saved,
                 files,
                 name,
+                text,
             }) => {
+                let what = what(text);
                 saved.files.clone_from(&files);
                 saved.pages = order.len();
                 saved.profile.clone_from(&target.profile);
@@ -3104,7 +3129,8 @@ impl Core {
                 Ok(saved)
             }
             Err(e) => {
-                self.log.error(format!("saving {what} failed: {e}"));
+                self.log
+                    .error(format!("saving {} failed: {e}", what(false)));
                 Err(e)
             }
         }
@@ -3172,7 +3198,7 @@ impl Core {
                 let compression = target.compression;
                 let log = self.log.clone();
                 let meta = pdf_meta(&name, &pages, &doc, target);
-                let (bytes, texts) = tokio::task::spawn_blocking(move || {
+                let (bytes, texts, run) = tokio::task::spawn_blocking(move || {
                     // without its password a protected PDF is not written at all (never
                     // unprotected); asking the store may block, hence off the async threads
                     let password = match lookup {
@@ -3191,10 +3217,16 @@ impl Core {
                 })
                 .await
                 .map_err(|e| tf("error.pdf_failed", &[("error", &e.to_string())]))??;
+                self.note_text_run(ocr, run);
                 let mut saved = self.deliver_pdf(folder, &name, &bytes, target).await?;
                 self.extract(&mut saved, target, &texts, &shown);
                 let files = saved.path.iter().cloned().collect();
-                Ok(Written { saved, files, name })
+                Ok(Written {
+                    saved,
+                    files,
+                    name,
+                    text: ocr && run.read > 0,
+                })
             }
             // every folder gets the pages under the main folder's names; a folder that fails
             // does not stop the others
@@ -3204,7 +3236,7 @@ impl Core {
                 let (files, texts) = tokio::task::spawn_blocking(move || {
                     let files = build_jpegs(&pages)?;
                     let texts = if extracts {
-                        read_texts(&pages, &log)
+                        read_texts(&pages, &log).0
                     } else {
                         Vec::new()
                     };
@@ -3255,7 +3287,12 @@ impl Core {
                     ..Saved::default()
                 };
                 self.extract(&mut saved, target, &texts, &shown);
-                Ok(Written { saved, files, name })
+                Ok(Written {
+                    saved,
+                    files,
+                    name,
+                    text: false,
+                })
             }
         }
     }
@@ -4701,8 +4738,8 @@ fn pdf_meta(name: &str, pages: &[(StoredPage, u16)], doc: &DocParts, target: &Ta
 
 /// The PDF of `pages` (page, clockwise turn): PDF/A-2u, or encrypted with `password`. With `ocr`
 /// each page's text is read first, several pages side by side, for the text layer; with
-/// `keep_text` too, and returned (empty otherwise) for reading receipts and business cards. The
-/// pages go in as `compression` says (see [`encode_pages`]).
+/// `keep_text` too, and returned (empty otherwise) for reading receipts and business cards, with
+/// how the reading went. The pages go in as `compression` says (see [`encode_pages`]).
 fn build_pdf(
     pages: &[(StoredPage, u16)],
     ocr: bool,
@@ -4711,11 +4748,11 @@ fn build_pdf(
     meta: &PdfMeta,
     password: Option<&str>,
     log: &Log,
-) -> Result<(Vec<u8>, Vec<Vec<TextLine>>), String> {
-    let texts: Vec<Vec<TextLine>> = if ocr || keep_text {
+) -> Result<BuiltPdf, String> {
+    let (texts, run) = if ocr || keep_text {
         read_texts(pages, log)
     } else {
-        vec![Vec::new(); pages.len()]
+        (vec![Vec::new(); pages.len()], TextRun::default())
     };
     let encoded = encode_pages(pages, compression, log);
     let none = Vec::new();
@@ -4746,7 +4783,7 @@ fn build_pdf(
     };
     let bytes = write_pdf_with(&pdf_pages, meta, protection)
         .map_err(|e| tf("error.pdf_failed", &[("error", &e.to_string())]))?;
-    Ok((bytes, if keep_text { texts } else { Vec::new() }))
+    Ok((bytes, if keep_text { texts } else { Vec::new() }, run))
 }
 
 /// How each page goes into the PDF with `compression` (see `lectoscan_doc::mrc`), several pages
@@ -4850,13 +4887,38 @@ fn build_jpegs(pages: &[(StoredPage, u16)]) -> Result<Vec<Vec<u8>>, String> {
         .collect()
 }
 
+/// The log's warning when a PDF should get text but nothing can read it (see
+/// [`Core::note_text_run`]).
+#[cfg(windows)]
+const OCR_MISSING: &str = "text recognition is not available: no Windows text recognition \
+     language is installed (Settings, Time & language, Language & region); PDFs are saved \
+     without text";
+#[cfg(not(windows))]
+const OCR_MISSING: &str = "text recognition is not available: install Tesseract with a \
+     language (such as tesseract-ocr-deu or tesseract-ocr-eng), it is used from the next scan \
+     on; PDFs are saved without text until then";
+
+/// A PDF's bytes, the text of its pages and how reading them went (see [`build_pdf`]).
+type BuiltPdf = (Vec<u8>, Vec<Vec<TextLine>>, TextRun);
+
+/// How the text recognition of a document went (see [`read_texts`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct TextRun {
+    /// Pages whose text was read (a page without text counts: it was read).
+    read: usize,
+    /// Pages left unread because there is no text recognition (no Tesseract, no language).
+    missing: usize,
+}
+
 /// The text of each page as turned for the PDF, one thread per processor core (at most four:
-/// each reading holds the decoded page). A page that cannot be read has no text; `log` says why.
-fn read_texts(pages: &[(StoredPage, u16)], log: &Log) -> Vec<Vec<TextLine>> {
+/// each reading holds the decoded page), and how many were read. A page that cannot be read has
+/// no text; `log` says why.
+fn read_texts(pages: &[(StoredPage, u16)], log: &Log) -> (Vec<Vec<TextLine>>, TextRun) {
     let threads = std::thread::available_parallelism()
         .map_or(1, |n| n.get())
         .clamp(1, 4);
     let mut out = Vec::with_capacity(pages.len());
+    let mut run = TextRun::default();
     for batch in pages.chunks(threads) {
         std::thread::scope(|scope| {
             let jobs: Vec<_> = batch
@@ -4873,7 +4935,14 @@ fn read_texts(pages: &[(StoredPage, u16)], log: &Log) -> Vec<Vec<TextLine>> {
             for job in jobs {
                 let page = out.len() + 1;
                 let text = match job.join() {
-                    Ok(Ok(text)) => text,
+                    Ok(Ok(Some(text))) => {
+                        run.read += 1;
+                        Some(text)
+                    }
+                    Ok(Ok(None)) => {
+                        run.missing += 1;
+                        None
+                    }
                     Ok(Err(e)) => {
                         log.warn(format!("text recognition, page {page}: {e}"));
                         None
@@ -4887,7 +4956,7 @@ fn read_texts(pages: &[(StoredPage, u16)], log: &Log) -> Vec<Vec<TextLine>> {
             }
         });
     }
-    out
+    (out, run)
 }
 
 /// What [`prepare`] does with each page.
@@ -5765,6 +5834,39 @@ mod tests {
             &serde_json::json!({"conn_user": {"select": {"id": me}}}),
             me
         ));
+    }
+
+    #[test]
+    fn missing_text_recognition_is_told_once_until_it_reads_again() {
+        let base = std::env::temp_dir().join(format!("lectoscan-ocrlog-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let core = Core::new(AppDirs { base: base.clone() });
+        let warnings = || {
+            core.log()
+                .lines()
+                .iter()
+                .filter(|l| l.contains("text recognition is not available"))
+                .count()
+        };
+        let missing = TextRun {
+            read: 0,
+            missing: 2,
+        };
+        let read = TextRun {
+            read: 2,
+            missing: 0,
+        };
+        // not wanted (text recognition off, or JPEG): nothing to say
+        core.note_text_run(false, missing);
+        assert_eq!(warnings(), 0);
+        core.note_text_run(true, missing);
+        core.note_text_run(true, missing);
+        assert_eq!(warnings(), 1, "once, not for every scan");
+        // installed meanwhile: it reads, and should it go missing again it is told again
+        core.note_text_run(true, read);
+        core.note_text_run(true, missing);
+        assert_eq!(warnings(), 2);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
