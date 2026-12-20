@@ -204,7 +204,7 @@ fn origin(version: &str) -> Value {
     json!({
         "name": "Lectoscan",
         "sw_version": version,
-        "support_url": "https://ariazonaa.github.io/lectoscan/guide.html#automation",
+        "support_url": "https://lectoscan.com/guide.html#automation",
     })
 }
 

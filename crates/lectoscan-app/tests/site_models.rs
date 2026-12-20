@@ -135,7 +135,7 @@ fn readme_and_site_list_the_same_models_with_the_same_status() {
 
 #[test]
 fn every_site_page_is_in_the_sitemap_with_its_canonical_address() {
-    const BASE: &str = "https://ariazonaa.github.io/lectoscan/";
+    const BASE: &str = "https://lectoscan.com/";
     let sitemap = read("site/sitemap.xml");
     let mut pages: Vec<String> = std::fs::read_dir(repo().join("site"))
         .expect("site/")

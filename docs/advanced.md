@@ -1,7 +1,7 @@
 # Lectoscan: advanced use
 
 For scripts, servers and going back. The everyday use is in the [README](../README.md) and the
-[guide](https://ariazonaa.github.io/lectoscan/guide.html).
+[guide](https://lectoscan.com/guide.html).
 
 ## Formerly Onyxscan
 
@@ -98,7 +98,7 @@ lectoscan-service --config /var/lib/lectoscan run      # the service itself
 
 Without `--ip` the service searches the network and remembers the address it found. Exit code 2
 means the configuration is wrong (the message says what); systemd does not restart it then. More
-in the [guide](https://ariazonaa.github.io/lectoscan/guide.html#headless).
+in the [guide](https://lectoscan.com/guide.html#headless).
 
 ### Scan from phone, Mac and Linux (AirScan/eSCL)
 
@@ -160,4 +160,4 @@ Only names, page counts, times and profiles go out, never a document's text or a
   `lectoscan/<id>/availability` turns `offline` when Lectoscan stops or goes away (last will).
 
 An automation that notifies when a scan is saved, and more, is in the
-[guide](https://ariazonaa.github.io/lectoscan/guide.html#automation).
+[guide](https://lectoscan.com/guide.html#automation).

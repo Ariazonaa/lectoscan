@@ -1,4 +1,4 @@
-# Publishes the website in site/ to GitHub Pages (https://ariazonaa.github.io/lectoscan/).
+# Publishes the website in site/ to GitHub Pages (https://lectoscan.com/).
 # Pages on a private repository needs a paid plan, so the jobs are skipped while the repository is
 # private. After making it public: Settings > Pages > Source "GitHub Actions", and in Settings >
 # Environments > github-pages also allow the tags `v*` (release runs deploy from the tag).

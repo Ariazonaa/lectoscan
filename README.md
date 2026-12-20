@@ -20,7 +20,7 @@ out, saved as a searchable PDF (or as JPEG images) in the folder of the profile 
 
 ![Demo, about 20 seconds: the Scan button is pressed on the scanner; Lectoscan's small window shows "Scanning", then "Preparing pages", then the invoice's two pages cut to the paper and turned upright, its two blank backs left out; the file is named and saved as a PDF, and a PDF viewer finds a word in it](docs/media/demo.webp)
 
-Website and guide: [ariazonaa.github.io/lectoscan](https://ariazonaa.github.io/lectoscan/)
+Website and guide: [lectoscan.com](https://lectoscan.com/)
 
 Formerly called Onyxscan (up to version 0.1.1); Lectoscan takes over its settings on the first start.
 
@@ -92,7 +92,7 @@ Without Tesseract pages are not turned upright and PDFs have no text layer.
 `lectoscan-service` runs Lectoscan without a window, so the Scan button works with no PC switched on.
 It can also offer the scanner to phones and Macs as an AirScan scanner, and talk to Home Assistant
 over MQTT. Setup, the command line and the API: [docs/advanced.md](docs/advanced.md) and the
-[guide](https://ariazonaa.github.io/lectoscan/guide.html#headless).
+[guide](https://lectoscan.com/guide.html#headless).
 
 ## Building from source
 
