@@ -15,9 +15,6 @@ release notes, which the app also shows in its update note.
 
 ## 0.1.2
 
-Onyxscan is now Lectoscan, with a new logo. The first start takes over Onyxscan's settings,
-pairing, history and saved passwords; old separator sheets and `ONYXSCAN_*` variables keep working.
-
 ### New
 - Scanner info in the settings: model, firmware, sheets scanned, roller set wear (change at 200,000).
 - Save one scan to several places at once (folders and Paperless-ngx), or pick them after the scan.
