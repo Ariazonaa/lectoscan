@@ -561,65 +561,29 @@ impl Core {
         values: &BTreeMap<String, String>,
     ) -> Result<ReviewView, String> {
         let (read, card, edits) = self.doc_review(pages);
-        let mut e = edits.as_deref().cloned().unwrap_or_default();
-        let read_text = |key: &str| value_of(key, &read, card.as_deref());
-        let text = |key: &str| -> Fix<String> {
-            let v = values.get(key)?;
-            if plain_value(v) == plain_value(&read_text(key)) {
-                return None;
-            }
-            Some(plain_value(v))
-        };
-        for (key, v) in values {
-            let same = plain_value(v) == plain_value(&read_text(key));
-            match key.as_str() {
-                "date" => {
-                    e.date = if same {
-                        None
-                    } else {
-                        match plain_value(v) {
-                            None => Some(None),
-                            Some(d) => Some(Some(
-                                parse_date(&d)
-                                    .ok_or_else(|| tf("review.bad_date", &[("value", &d)]))?,
-                            )),
-                        }
-                    };
-                }
-                "amount" => {
-                    e.amount = if same {
-                        None
-                    } else {
-                        match plain_value(v) {
-                            None => Some(None),
-                            Some(a) => Some(Some(
-                                parse_amount(&a)
-                                    .ok_or_else(|| tf("review.bad_amount", &[("value", &a)]))?,
-                            )),
-                        }
-                    };
-                }
-                "sender" => e.sender = text("sender"),
-                "type" => e.doc_type = text("type"),
-                "subject" => e.subject = text("subject"),
-                "shop" => e.shop = text("shop"),
-                "name" => e.name = text("name"),
-                "company" => e.company = text("company"),
-                "email" => e.email = text("email"),
-                "phone" => e.phone = text("phone"),
-                _ => {}
-            }
-        }
-        // a date or amount typed as read (in another form) is no correction either
-        if e.date.as_ref().is_some_and(|d| *d == read.date) {
-            e.date = None;
-        }
-        let read_cents = read.amount.as_deref().and_then(parse_amount);
-        if e.amount.as_ref().is_some_and(|a| *a == read_cents) {
-            e.amount = None;
-        }
+        let e = corrections(&read, card.as_deref(), edits.as_deref(), values, true)?;
         self.store_edits(pages, (!e.is_empty()).then(|| Arc::new(e)));
         Ok(self.review(profile, pages))
+    }
+
+    /// The file name the document of `pages` gets with the window's `values` while they are
+    /// typed (see [`Core::review_set`]): nothing is stored, and a date or amount that cannot be
+    /// read yet (half typed) keeps the value it had, without a message.
+    pub fn review_preview(
+        &self,
+        profile: Option<&str>,
+        pages: &[u64],
+        values: &BTreeMap<String, String>,
+    ) -> String {
+        if pages.is_empty() {
+            return String::new();
+        }
+        let (target, _) = self.review_target(profile);
+        let (mut doc, card, edits) = self.doc_review(pages);
+        let e =
+            corrections(&doc, card.as_deref(), edits.as_deref(), values, false).unwrap_or_default();
+        e.apply_to_parts(&mut doc);
+        self.suggested_in(&target, &doc)
     }
 
     /// Forgets the corrections of the document of `pages`: the values as read again.
@@ -766,6 +730,69 @@ impl Core {
             })
             .collect()
     }
+}
+
+/// The corrections of a document read as `read` (and `card`) with the stored `edits` and the
+/// window's `values` (by key; those not given stay as they are): a value as read counts as not
+/// corrected. A date or amount that cannot be read is refused with a message when `strict`,
+/// else it keeps the value it had.
+fn corrections(
+    read: &DocParts,
+    card: Option<&Card>,
+    edits: Option<&Edits>,
+    values: &BTreeMap<String, String>,
+    strict: bool,
+) -> Result<Edits, String> {
+    let mut e = edits.cloned().unwrap_or_default();
+    let read_text = |key: &str| value_of(key, read, card);
+    let text = |key: &str| -> Fix<String> {
+        let v = values.get(key)?;
+        if plain_value(v) == plain_value(&read_text(key)) {
+            return None;
+        }
+        Some(plain_value(v))
+    };
+    for (key, v) in values {
+        let same = plain_value(v) == plain_value(&read_text(key));
+        match key.as_str() {
+            "date" => match plain_value(v) {
+                _ if same => e.date = None,
+                None => e.date = Some(None),
+                Some(d) => match parse_date(&d) {
+                    Some(day) => e.date = Some(Some(day)),
+                    None if strict => return Err(tf("review.bad_date", &[("value", &d)])),
+                    None => {}
+                },
+            },
+            "amount" => match plain_value(v) {
+                _ if same => e.amount = None,
+                None => e.amount = Some(None),
+                Some(a) => match parse_amount(&a) {
+                    Some(cents) => e.amount = Some(Some(cents)),
+                    None if strict => return Err(tf("review.bad_amount", &[("value", &a)])),
+                    None => {}
+                },
+            },
+            "sender" => e.sender = text("sender"),
+            "type" => e.doc_type = text("type"),
+            "subject" => e.subject = text("subject"),
+            "shop" => e.shop = text("shop"),
+            "name" => e.name = text("name"),
+            "company" => e.company = text("company"),
+            "email" => e.email = text("email"),
+            "phone" => e.phone = text("phone"),
+            _ => {}
+        }
+    }
+    // a date or amount typed as read (in another form) is no correction either
+    if e.date.as_ref().is_some_and(|d| *d == read.date) {
+        e.date = None;
+    }
+    let read_cents = read.amount.as_deref().and_then(parse_amount);
+    if e.amount.as_ref().is_some_and(|a| *a == read_cents) {
+        e.amount = None;
+    }
+    Ok(e)
 }
 
 #[cfg(test)]
@@ -923,6 +950,29 @@ mod tests {
         let start = text.find("<x:xmpmeta").expect("XMP");
         let end = text[start..].find("</x:xmpmeta>").expect("XMP end") + start;
         text[start..end].to_owned()
+    }
+
+    #[test]
+    fn the_preview_names_while_typing_and_stores_nothing() {
+        let (core, _dir) = core("preview", "{dokdatum} {absender} {betreff}", |_| {});
+        let ids = held(&core, Some(letter()), None);
+        // the sender as typed so far
+        let name = core.review_preview(None, &ids, &values(&[("sender", "Beisp")]));
+        assert_eq!(name, "2026-12-08 Beisp Rechnung Nr. 17");
+        let v = core.review(None, &ids);
+        assert_eq!(v.name, "2026-12-08 Musterwerke GmbH Rechnung Nr. 17");
+        assert!(!v.edited);
+        // a date half typed keeps the date it had, without a message; a whole one counts
+        let name = core.review_preview(None, &ids, &values(&[("date", "1.12.")]));
+        assert_eq!(name, "2026-12-08 Musterwerke GmbH Rechnung Nr. 17");
+        let name = core.review_preview(None, &ids, &values(&[("date", "1.12.2026")]));
+        assert_eq!(name, "2026-12-01 Musterwerke GmbH Rechnung Nr. 17");
+        // over a stored correction
+        core.review_set(None, &ids, &values(&[("subject", "Mahnung")]))
+            .unwrap();
+        let name = core.review_preview(None, &ids, &values(&[("sender", "Beispiel AG")]));
+        assert_eq!(name, "2026-12-08 Beispiel AG Mahnung");
+        assert_eq!(core.review_preview(None, &[], &values(&[])), "");
     }
 
     #[tokio::test]

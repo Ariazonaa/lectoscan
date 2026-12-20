@@ -119,6 +119,7 @@
 
   "viewer.label": "Page view",
   "viewer.page": "Page {n} of {total}",
+  "viewer.page_gone": "Blank page, left out",
   "viewer.fit": "Fit",
   "viewer.actual": "100%",
   "viewer.crop": "Crop and straighten",
@@ -244,6 +245,7 @@
   "targets.paperless": "Paperless-ngx",
   "targets.none": "Please tick at least one target",
   "save.target_failed": "Not saved everywhere: {error}.",
+  "save.target_failed_shown": "{error}.",
   "saved.partly_title": "Not saved everywhere",
   "saved.also": "Also saved to:",
   "file.copies": "A copy also goes to: {folders}",

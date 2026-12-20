@@ -132,6 +132,13 @@ async fn a_folder_that_fails_does_not_stop_the_others() {
         note.contains(&dir.join("nas").display().to_string()),
         "{note}"
     );
+    // under the windows' title "Nicht überall gespeichert" the lead-in is not said twice
+    let shown = saved.window_note().unwrap();
+    assert!(!shown.contains("Nicht überall"), "{shown}");
+    assert!(
+        shown.contains(&dir.join("nas").display().to_string()),
+        "{shown}"
+    );
     // listed with the file that was written
     let recent = core.recent();
     assert_eq!(

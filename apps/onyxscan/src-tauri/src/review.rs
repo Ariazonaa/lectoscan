@@ -43,6 +43,18 @@ pub fn review_set(
     st.core.review_set(profile.as_deref(), &pages, &values)
 }
 
+/// The file name the window's values give while they are typed; nothing is stored.
+#[tauri::command]
+pub fn review_preview(
+    st: State<'_, AppState>,
+    quick: bool,
+    pages: Vec<u64>,
+    values: BTreeMap<String, String>,
+) -> String {
+    let profile = profile_of(&st, quick);
+    st.core.review_preview(profile.as_deref(), &pages, &values)
+}
+
 /// The fields as read again.
 #[tauri::command]
 pub fn review_reset(st: State<'_, AppState>, quick: bool, pages: Vec<u64>) -> ReviewView {

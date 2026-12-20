@@ -109,6 +109,16 @@ release notes, which the app also shows in its update note.
   ("Detects the kind"; the full text shows as its tooltip and in the settings), so six profiles
   fit next to Scan at the window's default width. With more profiles than fit, the bar fades out
   at the side where more of them wait.
+- **Large view counts the pages of the file**: "Page 1 of 2" and the previous and next page skip
+  the blank pages that are left out (before, "Page 1 of 4" counted them). A left-out page opened
+  from the strip is still shown, as "Blank page, left out".
+- **Name follows a field while typing**: correcting a field read from the document updates the
+  suggested file name after a short pause, not only on Enter or leaving the field; a date or
+  amount is still checked only then.
+- **"Not saved everywhere" said once**: the result names the folder that failed without
+  repeating the title in front of it.
+- **Small window without a black flash**: it opens once its page is drawn instead of showing an
+  empty black window for a moment while it starts.
 
 ## 0.1.1 – 2026-12-18
 

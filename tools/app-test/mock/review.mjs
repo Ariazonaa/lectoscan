@@ -105,6 +105,12 @@ async function open(browser, page, lang, answers, size) {
     ocr_languages: { system: 'windows', installed: [{ tag: 'de-DE', name: 'Deutsch' }, { tag: 'en-US', name: 'English' }], missing: [] },
     review_get: review(''),
     review_set: review(''),
+    // the name while typing: nothing stored, a date not whole yet stays as it was
+    review_preview: { __fn: `
+      const rv = window.__rv || { values: ${JSON.stringify(READ)} };
+      const v = { ...rv.values, ...args.values };
+      if (!/^\\d{4}-\\d\\d-\\d\\d$/.test(v.date)) v.date = rv.values.date;
+      return [v.date, v.sender, v.subject].join(' ');` },
     review_reset: review('args.reset = true;'),
     review_read_again: review('args.again = true;'),
     page_marks: { __fn: `const all = ${JSON.stringify(MARKS(t))}; return all.filter((m) => args.ids.includes(m.id));` },
@@ -164,6 +170,47 @@ async function main(browser, lang) {
     `${lang} main: the field is marked as corrected`);
   check((await p.locator('#reviewBox input[data-key="sender"]').getAttribute('title')) === t['review.read_as'].replace('{value}', READ.sender),
     `${lang} main: the tooltip says what was read`);
+  // while typing: the name follows after a short pause, nothing is taken yet, no message
+  const setsBefore = (await calls(p, 'review_set')).length;
+  await p.locator('#reviewBox input[data-key="subject"]').focus();
+  await p.keyboard.press('Control+A');
+  await p.keyboard.type('Mahn');
+  await p.waitForFunction(() => document.getElementById('name').value.endsWith(' Mahn'), null, { timeout: 3000 }).catch(() => {});
+  check((await p.locator('#name').inputValue()) === '2026-12-08 Beispiel AG Mahn', `${lang} main: the name follows while typing`);
+  check((await calls(p, 'review_set')).length === setsBefore, `${lang} main: typing alone takes nothing`);
+  check((await calls(p, 'review_preview')).length <= 2, `${lang} main: asked after a pause, not per key`);
+  // Escape while still in the field: the typing and its name go
+  await p.keyboard.press('Escape');
+  await p.waitForFunction(() => document.getElementById('name').value.endsWith(' Rechnung Nr. 17'), null, { timeout: 3000 }).catch(() => {});
+  check((await p.locator('#name').inputValue()) === '2026-12-08 Beispiel AG Rechnung Nr. 17', `${lang} main: Escape brings the name back`);
+  // a date half typed: no message yet, the name keeps the date it had
+  await p.locator('#reviewBox input[data-key="date"]').focus();
+  await p.keyboard.press('Control+A');
+  await p.keyboard.type('2026-1');
+  await p.waitForTimeout(700);
+  check(await p.locator('#reviewBox .rerr').isHidden(), `${lang} main: a half typed date says nothing yet`);
+  check((await p.locator('#name').inputValue()).startsWith('2026-12-08 '), `${lang} main: and keeps the date in the name`);
+  await p.keyboard.press('Escape');
+  check((await calls(p, 'review_set')).length === setsBefore, `${lang} main: still nothing taken`);
+  // the large view counts and steps through the pages of the file: the blank back left out
+  // is skipped, and named as left out when opened from the strip
+  const pageText = (n, total) => t['viewer.page'].replace('{n}', n).replace('{total}', total);
+  await p.locator('#strip .thumb').nth(0).dblclick();
+  await p.waitForSelector('#viewer:not([hidden])');
+  check((await p.locator('#vPage').textContent()) === pageText(1, 2), `${lang} viewer: "${pageText(1, 2)}"`);
+  await p.locator('#vNext').click();
+  check((await p.locator('#vPage').textContent()) === pageText(2, 2), `${lang} viewer: the next page skips the blank back`);
+  check(await p.locator('#vNext').isDisabled(), `${lang} viewer: no page after the last one`);
+  await p.locator('#vPrev').click();
+  check((await p.locator('#vPage').textContent()) === pageText(1, 2), `${lang} viewer: back to the first`);
+  await p.keyboard.press('Escape');
+  await p.locator('#strip .thumb').nth(1).dblclick();
+  await p.waitForSelector('#viewer:not([hidden])');
+  check((await p.locator('#vPage').textContent()) === t['viewer.page_gone'], `${lang} viewer: a left-out page says so`);
+  await p.locator('#vNext').click();
+  check((await p.locator('#vPage').textContent()) === pageText(2, 2), `${lang} viewer: and steps on to the next page of the file`);
+  await p.keyboard.press('Escape');
+  await p.locator('#strip .thumb').nth(0).click();
   // Escape puts back what was typed and not taken yet
   await p.locator('#reviewBox input[data-key="subject"]').fill('Halb getippt');
   await p.locator('#reviewBox input[data-key="subject"]').press('Escape');

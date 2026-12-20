@@ -1093,9 +1093,23 @@ function stagePoint(e) {
   return [e.clientX - r.left, e.clientY - r.top];
 }
 
+// The pages the large view steps through: those that go into the file. Left-out blank pages
+// are skipped; one opened from the strip is still shown, named as left out.
+function viewerKept() {
+  const gone = goneSet();
+  return ui.pages.map((p, i) => i).filter((i) => !gone.has(ui.pages[i].id));
+}
+
+// The page of the file before (d < 0) or after (d > 0) the one shown; -1 when there is none.
+function viewerNeighbour(d) {
+  const kept = viewerKept();
+  if (d < 0) return kept.filter((i) => i < ui.sel).pop() ?? -1;
+  return kept.find((i) => i > ui.sel) ?? -1;
+}
+
 function viewerStep(d) {
-  const i = ui.sel + d;
-  if (viewer.crop || i < 0 || i >= ui.pages.length) return;
+  const i = viewerNeighbour(d);
+  if (viewer.crop || i < 0) return;
   ui.sel = i;
   showViewerPage(true);
   render();
@@ -1107,9 +1121,12 @@ function renderViewer() {
   if (!p) { closeViewer(); return; }
   // the page changed under the view (undone, joined, removed): show the one selected now
   if (!viewer.crop && viewer.id !== p.id) showViewerPage(true);
-  $('vPage').textContent = T('viewer.page', { n: ui.sel + 1, total: ui.pages.length });
-  $('vPrev').disabled = ui.sel === 0 || !!viewer.crop;
-  $('vNext').disabled = ui.sel === ui.pages.length - 1 || !!viewer.crop;
+  // numbered as in the file: left-out blank pages do not count
+  const kept = viewerKept();
+  const at = kept.indexOf(ui.sel);
+  $('vPage').textContent = at >= 0 ? T('viewer.page', { n: at + 1, total: kept.length }) : T('viewer.page_gone');
+  $('vPrev').disabled = viewerNeighbour(-1) < 0 || !!viewer.crop;
+  $('vNext').disabled = viewerNeighbour(1) < 0 || !!viewer.crop;
   $('vCrop').disabled = viewer.busy || ui.editing;
   const crop = !!viewer.crop;
   $('vTools').hidden = crop;

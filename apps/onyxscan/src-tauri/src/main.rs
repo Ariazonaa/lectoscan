@@ -167,7 +167,8 @@ impl From<&SavedParts> for SavedView {
             .filter_map(|p| p.path.as_ref().map(|p| p.display().to_string()))
             .collect();
         let mut notes: Vec<String> = Vec::new();
-        for note in s.parts.iter().filter_map(|p| p.note()) {
+        // the windows' title says "Not saved everywhere" already
+        for note in s.parts.iter().filter_map(|p| p.window_note()) {
             if !notes.contains(&note) {
                 notes.push(note);
             }
@@ -508,6 +509,30 @@ fn quick_height(app: &AppHandle) -> f64 {
     if collecting { base + 120.0 } else { base }
 }
 
+/// The longest a new small window waits hidden for its page to be drawn.
+const QUICK_SHOW_LATEST: std::time::Duration = std::time::Duration::from_millis(2500);
+
+/// Shows the small window of `generation` (see [`AppState::quick_windows`]) if it is still
+/// hidden.
+fn show_quick_now(app: &AppHandle, generation: u64) {
+    let st = app.state::<AppState>();
+    if st.quick_windows.load(Ordering::SeqCst) != generation {
+        return;
+    }
+    if let Some(w) = app.get_webview_window("quick")
+        && !w.is_visible().unwrap_or(true)
+    {
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+/// The small window's page has drawn its first view: the window comes up now.
+#[tauri::command]
+fn quick_ready(app: AppHandle, st: State<'_, AppState>) {
+    show_quick_now(&app, st.quick_windows.load(Ordering::SeqCst));
+}
+
 /// Opens (or refreshes) the small window after a button scan.
 fn show_quick(app: &AppHandle) {
     let st = app.state::<AppState>();
@@ -534,10 +559,19 @@ fn show_quick(app: &AppHandle) {
         .center()
         .theme(Some(tauri::Theme::Dark))
         .background_color(tauri::window::Color(0, 0, 0, 255))
+        // shown once its page is drawn (quick_ready), not as an empty black window while the
+        // web view starts
+        .visible(false)
         .build();
     if let Ok(w) = built {
         let handle = app.clone();
         let generation = st.quick_windows.fetch_add(1, Ordering::SeqCst) + 1;
+        // the page never said so (a script error): shown anyway
+        let late = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(QUICK_SHOW_LATEST).await;
+            show_quick_now(&late, generation);
+        });
         w.on_window_event(move |e| {
             if let WindowEvent::Destroyed = e {
                 let st = handle.state::<AppState>();
@@ -2879,6 +2913,7 @@ fn main() {
             quick_review,
             quick_discard,
             quick_close,
+            quick_ready,
             quick_recent,
             quick_more,
             quick_finish,
@@ -2913,6 +2948,7 @@ fn main() {
             page_edit::pages_add,
             review::review_get,
             review::review_set,
+            review::review_preview,
             review::review_reset,
             review::review_read_again,
             review::page_marks,
