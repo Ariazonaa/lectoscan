@@ -1,11 +1,11 @@
 # Onyxscan
 
-Scan with a **ScanSnap iX1600** over Wi-Fi — without ScanSnap Home, without an account, without a
+Scan with a **ScanSnap iX1600** over Wi-Fi, without ScanSnap Home, without an account, without a
 cloud. On Windows and Linux. The **iX1500** is supported too, untested on a real device yet.
 
 A free, open-source **ScanSnap Home alternative** for the Fujitsu / Ricoh (PFU) ScanSnap iX1600: use
 the **ScanSnap iX1600 on Linux** over Wi-Fi, scan straight into **Paperless-ngx**, and keep the Scan
-button on the scanner working — on a PC, a Raspberry Pi or a NAS.
+button on the scanner working, on a PC, a Raspberry Pi or a NAS.
 
 Onyxscan registers as its own user on the scanner. Press the **Scan button on the touch panel**
 and the pages arrive on your PC: cropped to the paper, turned the right way up, blank backs left
@@ -30,7 +30,7 @@ Website: [ariazonaa.github.io/onyxscan](https://ariazonaa.github.io/onyxscan/)
 ![Demo, about 20 seconds: the Scan button is pressed on the scanner; Onyxscan's small window shows "Scanning", then "Preparing pages", then the invoice's two pages cut to the paper and turned upright, its two blank backs left out; the file is named and saved as a PDF, and a PDF viewer finds a word in it](docs/media/demo.webp)
 
 - **Scan button on the panel** or scanning from the PC; after the button, a small window asks only
-  for the name (or saves right away, or opens the main window — your choice).
+  for the name (or saves right away, or opens the main window, as you choose).
 - **Profiles**: named sets of folder, file name, resolution (150/200/300/600 dpi), colour, grey,
   black and white or automatic, both sides or front only, PDF or JPEG. Automatic decides page by
   page: colour where there is colour, plain text as small black and white (CCITT G4 in the PDF).
@@ -119,7 +119,7 @@ other way round.
 | Model | Status |
 | --- | --- |
 | ScanSnap iX1600 | **Supported** (tested on the device) |
-| ScanSnap iX1500 | **Supported**, untested on a real device — [reports welcome](https://github.com/Ariazonaa/onyxscan/issues/new?template=scanner-report.yml) |
+| ScanSnap iX1500 | **Supported**, untested on a real device, [reports welcome](https://github.com/Ariazonaa/onyxscan/issues/new?template=scanner-report.yml) |
 | ScanSnap iX1300, iX500, iX100, iX2500 | Planned; need captures or a test device |
 | USB-only models (iX1400, iX2400, S1300i, S1100i, SV600) | Later, with a USB transport |
 
@@ -287,14 +287,14 @@ control channel). What Onyxscan knows about it is written down in
 - `crates/onyxscan-proto`: bytes only (frames, SCSI tunnel, status, user list), no networking
 - `crates/onyxscan-net`: connections, pairing, scanning, discovery, and a fake scanner for tests
 - `crates/onyxscan-doc`: cropping, turning, blank pages, text recognition, PDF
-- `crates/onyxscan-app`: settings, profiles, saving, updates, languages — everything without a window
+- `crates/onyxscan-app`: settings, profiles, saving, updates, languages: everything without a window
 - `apps/onyxscan`: the desktop app (Tauri 2)
 - `tools/onyxscan-cli`: the `onyxscan` command, including `onyxscan capture analyse` and `redact` for packet captures; `tools/capture`: recording captures on Windows
 
 ## Roadmap
 
-Where Onyxscan is heading — the best scan app for ScanSnap owners on Windows, Linux, macOS and
-the phone: [docs/roadmap.md](docs/roadmap.md).
+Where Onyxscan is heading, to be the best scan app for ScanSnap owners on Windows, Linux, macOS and
+the phone, is in [docs/roadmap.md](docs/roadmap.md).
 
 ## Built with AI
 

@@ -18,7 +18,7 @@ release notes, which the app also shows in its update note.
 - Double feeds are reported; the pages before them are kept.
 - Keyboard shortcut to scan (off by default).
 - Optional sharper text.
-- ScanSnap iX1500 support (not yet tested on a real device – reports welcome).
+- ScanSnap iX1500 support (not yet tested on a real device, reports welcome).
 
 ### Better
 - Grey documents get a grey colour profile.
