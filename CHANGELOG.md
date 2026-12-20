@@ -101,6 +101,10 @@ release notes, which the app also shows in its update note.
   shadow of its rim. Such holes are now found by that arc and filled together with it, also on
   the page as it comes from the scanner (before the background is whitened), where the shadow is
   faint and thick; dark holes of other scanners are found as before.
+- **Sheets fed without the paper guides cut too**: a sheet lying straight against one side of the
+  feed reaches the scan's border there and stayed uncut (or was cut at its text column). It is
+  now cut at its other three edges, the touching side stays at the border, so nothing of the
+  paper is lost. A turned sheet running off a side, or one wider than the scan, stays as it is.
 
 ## 0.1.1 – 2026-12-18
 
