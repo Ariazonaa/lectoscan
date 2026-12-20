@@ -1,0 +1,70 @@
+# The macOS build, by hand or on every push to the branch macos: tests and clippy on macOS, then
+# the universal app (Apple Silicon and Intel) as a .dmg, ad-hoc signed and not notarized, as a
+# workflow artifact. No release and no update signature here: release.yml makes those.
+name: macOS
+
+on:
+  push:
+    branches: [macos]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Rust toolchain from rust-toolchain.toml, both Mac targets
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup component add clippy rustfmt
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Formatting
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: |
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo clippy --locked -p lectoscan-desktop --all-targets --features fake -- -D warnings
+          cargo clippy --locked -p lectoscan-service --all-targets --features fake -- -D warnings
+      - name: Tests
+        run: cargo test --locked --workspace --no-fail-fast
+      - name: Install the Tauri CLI
+        working-directory: apps/lectoscan
+        run: npm ci --no-audit --no-fund
+      - name: Universal app and .dmg (ad-hoc signed)
+        working-directory: apps/lectoscan
+        run: npx tauri build --target universal-apple-darwin --bundles app,dmg
+      - name: Command line tool and service, universal
+        run: |
+          for p in lectoscan-cli lectoscan-service; do
+            for t in aarch64-apple-darwin x86_64-apple-darwin; do
+              cargo build --release --locked -p "$p" --target "$t"
+            done
+          done
+          mkdir -p cli
+          for bin in lectoscan:lectoscan-cli lectoscan-service:lectoscan-service; do
+            lipo -create -output "cli/${bin#*:}-macos-universal" \
+              "target/aarch64-apple-darwin/release/${bin%%:*}" \
+              "target/x86_64-apple-darwin/release/${bin%%:*}"
+          done
+          lipo -info cli/*
+      - name: The app is universal and signed
+        run: |
+          app=$(ls -d target/universal-apple-darwin/release/bundle/macos/*.app)
+          lipo -info "$app/Contents/MacOS/lectoscan-app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          /usr/libexec/PlistBuddy -c "Print :NSLocalNetworkUsageDescription" "$app/Contents/Info.plist"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: lectoscan-macos
+          path: |
+            target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            cli/*-macos-universal
+          if-no-files-found: error

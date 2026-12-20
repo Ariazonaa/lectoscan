@@ -1,15 +1,29 @@
 //! ScanSnap Home holds the scanner while it runs (the scanner then refuses Lectoscan's
-//! registration). This finds and ends its programs, Windows only.
+//! registration). This finds and ends its programs, on Windows and macOS.
 //!
-//! Only programs whose file lies directly in ScanSnap Home's folder are touched; programs in
-//! subfolders (its WIA service, drivers) and anything elsewhere stay. Nothing is uninstalled and
-//! its autostart is left as it is: after the next sign-in ScanSnap Home runs again.
+//! Windows: only programs whose file lies directly in ScanSnap Home's folder are touched;
+//! programs in subfolders (its WIA service, drivers) and anything elsewhere stay. macOS: the
+//! programs inside an app bundle `ScanSnap Home.app` below the folder (`/Applications`), asked
+//! to quit (SIGTERM). Nothing is uninstalled and its autostart is left as it is: after the next
+//! sign-in ScanSnap Home runs again.
 
 use std::path::{Path, PathBuf};
 
 use crate::i18n::tf;
 
-/// `C:\Program Files (x86)\PFU\ScanSnap\Home` (from `%ProgramFiles(x86)%`).
+/// The name of ScanSnap Home's app bundle on macOS.
+pub const MAC_BUNDLE: &str = "ScanSnap Home.app";
+
+/// Windows: `C:\Program Files (x86)\PFU\ScanSnap\Home` (from `%ProgramFiles(x86)%`); macOS:
+/// `/Applications`, where ScanSnap Home's bundle lies (also in a folder of its own).
+#[cfg(target_os = "macos")]
+pub fn default_dir() -> PathBuf {
+    PathBuf::from("/Applications")
+}
+
+/// Windows: `C:\Program Files (x86)\PFU\ScanSnap\Home` (from `%ProgramFiles(x86)%`); macOS:
+/// `/Applications`, where ScanSnap Home's bundle lies (also in a folder of its own).
+#[cfg(not(target_os = "macos"))]
 pub fn default_dir() -> PathBuf {
     let base = std::env::var_os("ProgramFiles(x86)")
         .map(PathBuf::from)
@@ -219,7 +233,158 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+/// Whether the program file `exe` belongs to ScanSnap Home for macOS: it lies below `dir` inside
+/// an app bundle named [`MAC_BUNDLE`] (the main program and the helpers in the bundle).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn in_mac_bundle(exe: &Path, dir: &Path) -> bool {
+    exe.strip_prefix(dir).is_ok_and(|rest| {
+        let parts: Vec<_> = rest.components().collect();
+        // the bundle is a folder: something lies inside it
+        parts.len() > 1
+            && parts[..parts.len() - 1]
+                .iter()
+                .any(|c| c.as_os_str() == MAC_BUNDLE)
+    })
+}
+
+/// The process IDs and program files in the output of `ps -o pid=,comm=` (macOS writes the
+/// program's full path).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn parse_ps(out: &str) -> Vec<(u32, PathBuf)> {
+    out.lines()
+        .filter_map(|l| {
+            let l = l.trim_start();
+            let (pid, exe) = l.split_once(' ')?;
+            let exe = exe.trim();
+            if !exe.starts_with('/') {
+                return None;
+            }
+            Some((pid.parse().ok()?, PathBuf::from(exe)))
+        })
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+mod imp {
+    use std::path::Path;
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    use crate::i18n::t;
+
+    /// The running programs of ScanSnap Home below `dir` (see [`super::in_mac_bundle`]), never
+    /// Lectoscan itself.
+    pub fn processes_in(dir: &Path) -> Vec<(u32, String)> {
+        // `dir` as given and with links resolved (`/var` is `/private/var`)
+        let real = std::fs::canonicalize(dir).ok();
+        processes_where(|exe| {
+            super::in_mac_bundle(exe, dir)
+                || real
+                    .as_deref()
+                    .is_some_and(|r| super::in_mac_bundle(exe, r))
+        })
+    }
+
+    /// The running programs whose file `exe` takes (`ps`), never this process, with their file
+    /// names.
+    fn processes_where(exe: impl Fn(&Path) -> bool) -> Vec<(u32, String)> {
+        let Ok(out) = Command::new("/bin/ps")
+            .args(["-axww", "-o", "pid=,comm="])
+            .output()
+        else {
+            return Vec::new();
+        };
+        let me = std::process::id();
+        super::parse_ps(&String::from_utf8_lossy(&out.stdout))
+            .into_iter()
+            .filter(|(pid, path)| *pid != me && exe(path))
+            .map(|(pid, path)| {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                (pid, name)
+            })
+            .collect()
+    }
+
+    /// Whether the process `pid` still runs (`kill -0`).
+    fn alive(pid: u32) -> bool {
+        Command::new("/bin/kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+
+    /// Asks the process to quit (SIGTERM) and waits up to 5 s until it is gone.
+    pub fn terminate(pid: u32) -> Result<(), String> {
+        let out = Command::new("/bin/kill")
+            .args(["-TERM", &pid.to_string()])
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            if !alive(pid) {
+                return Ok(());
+            }
+            let said = String::from_utf8_lossy(&out.stderr);
+            return Err(if said.contains("not permitted") {
+                t("ssh.no_rights")
+            } else {
+                said.trim().to_owned()
+            });
+        }
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(5) {
+            if !alive(pid) {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Err(t("ssh.does_not_end"))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// A `sleep` of the system's own, started by a shell that ends at once (like ScanSnap
+        /// Home it is no child of this process, which would keep it as a zombie): found by its
+        /// program file and asked to quit. Nothing is copied and no app bundle is made, so
+        /// nothing reaches Launch Services or Gatekeeper.
+        #[test]
+        fn a_running_program_is_found_and_ended() {
+            let out = Command::new("/bin/sh")
+                .args(["-c", "/bin/sleep 60 >/dev/null 2>&1 & echo $!"])
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap();
+            let pid: u32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
+            let sleep = Path::new("/bin/sleep");
+            let until = Instant::now() + Duration::from_secs(5);
+            while !processes_where(|e| e == sleep)
+                .iter()
+                .any(|(p, _)| *p == pid)
+                && Instant::now() < until
+            {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let found = processes_where(|e| e == sleep);
+            assert!(found.contains(&(pid, "sleep".to_owned())), "{found:?}");
+            assert_eq!(terminate(pid), Ok(()));
+            assert!(!alive(pid));
+            assert!(
+                !processes_where(|e| e == sleep)
+                    .iter()
+                    .any(|(p, _)| *p == pid)
+            );
+            // the bundle rule finds nothing of it
+            assert!(processes_in(Path::new("/bin")).is_empty());
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod imp {
     use std::path::Path;
 

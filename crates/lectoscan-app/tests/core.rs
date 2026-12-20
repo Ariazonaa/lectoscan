@@ -369,7 +369,7 @@ async fn pages_are_cut_to_the_paper_unless_switched_off() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[tokio::test]
 async fn upside_down_pages_come_with_the_turn_that_makes_them_readable() {
     let card = image::load_from_memory(include_bytes!("visitenkarte.jpg")).unwrap();
@@ -398,7 +398,7 @@ async fn upside_down_pages_come_with_the_turn_that_makes_them_readable() {
 
 /// The card upside down is read as turned for the PDF, and its words land in the text layer;
 /// switched off, the PDF has no text.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[tokio::test]
 async fn saved_pdf_has_the_text_layer_unless_switched_off() {
     let card = image::load_from_memory(include_bytes!("visitenkarte.jpg")).unwrap();

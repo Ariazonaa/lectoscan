@@ -1,8 +1,9 @@
 //! File names from the document's own text, end to end: the made-up test pages (the test page
 //! generator's invoice and till receipt) come through the test scanner, are cut, turned and read
-//! like real scans, and the name comes from what the first page says. Windows only, like the
-//! other tests that need text recognition here (Windows OCR is always there).
-#![cfg(windows)]
+//! like real scans, and the name comes from what the first page says. Windows and macOS only,
+//! like the other tests that need text recognition here (their own text recognition is always
+//! there).
+#![cfg(any(windows, target_os = "macos"))]
 
 use std::path::PathBuf;
 use std::sync::Arc;

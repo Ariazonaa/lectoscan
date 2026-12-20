@@ -39,15 +39,25 @@ pub enum AfterSave {
 pub enum Os {
     /// Simple MAPI for e-mails, the PDF program's "print" command for printing.
     Windows,
+    /// Apple Mail for e-mails; printing with `lp` at the path given, when there is one; programs
+    /// to open with are app bundles (`.app`), started with `open -a`.
+    Mac { lp: Option<PathBuf> },
     /// `xdg-email` for e-mails; printing with `lp` at the path given, when there is one.
     Unix { lp: Option<PathBuf> },
 }
 
+/// `open`, which macOS uses to open files, folders and apps.
+pub const MAC_OPEN: &str = "/usr/bin/open";
+
 impl Os {
-    /// This system (on Linux: with `lp` looked up in `PATH`).
+    /// This system (on macOS and Linux: with `lp` looked up in `PATH`).
     pub fn this() -> Os {
         if cfg!(windows) {
             Os::Windows
+        } else if cfg!(target_os = "macos") {
+            Os::Mac {
+                lp: find_program("lp", std::env::var_os("PATH")),
+            }
         } else {
             Os::Unix {
                 lp: find_program("lp", std::env::var_os("PATH")),
@@ -77,6 +87,8 @@ pub enum Launch {
         subject: String,
         files: Vec<PathBuf>,
     },
+    /// macOS: a new e-mail in Apple Mail with `files` attached (`open -a Mail`).
+    AppleMail(Vec<PathBuf>),
 }
 
 /// Carries out a [`Launch`]; the tests use one that only records.
@@ -114,28 +126,34 @@ pub fn plan(
         AfterSave::ShowFolder => vec![Launch::Reveal(first)],
         AfterSave::OpenWith => {
             check_program(program)?;
-            vec![Launch::Run {
-                program: program.to_path_buf(),
-                args: files.iter().map(|f| f.clone().into_os_string()).collect(),
-                wait: false,
-            }]
+            let paths = files.iter().map(|f| f.clone().into_os_string());
+            if matches!(os, Os::Mac { .. }) && is_app_bundle(program) {
+                vec![open_with_app(program, files)]
+            } else {
+                vec![Launch::Run {
+                    program: program.to_path_buf(),
+                    args: paths.collect(),
+                    wait: false,
+                }]
+            }
         }
         AfterSave::Email => match os {
             Os::Windows => vec![Launch::Mail {
                 subject: subject(files),
                 files: files.to_vec(),
             }],
+            Os::Mac { .. } => vec![Launch::AppleMail(files.to_vec())],
             Os::Unix { .. } => vec![xdg_email(&subject(files), files)],
         },
         AfterSave::Print => match os {
             Os::Windows => files.iter().cloned().map(Launch::Print).collect(),
-            Os::Unix { lp: Some(lp) } => vec![Launch::Run {
+            Os::Mac { lp: Some(lp) } | Os::Unix { lp: Some(lp) } => vec![Launch::Run {
                 program: lp.clone(),
                 // the paths are absolute: none can be taken for an option
                 args: files.iter().map(|f| f.clone().into_os_string()).collect(),
                 wait: true,
             }],
-            Os::Unix { lp: None } => return Err(t("after.no_lp")),
+            Os::Mac { lp: None } | Os::Unix { lp: None } => return Err(t("after.no_lp")),
         },
     })
 }
@@ -202,14 +220,37 @@ pub fn check_files(files: &[PathBuf]) -> Result<(), String> {
     }
 }
 
+/// macOS: `open -a <app> <files>`, which opens the files with the app bundle `app`. The paths
+/// are absolute: none can be taken for an option of `open`.
+pub fn open_with_app(app: &Path, files: &[PathBuf]) -> Launch {
+    let mut args: Vec<OsString> = vec!["-a".into(), app.as_os_str().to_owned()];
+    args.extend(files.iter().map(|f| f.clone().into_os_string()));
+    Launch::Run {
+        program: PathBuf::from(MAC_OPEN),
+        args,
+        wait: false,
+    }
+}
+
+/// Whether `path` is an app bundle (a folder `<name>.app`), as macOS keeps its programs.
+pub fn is_app_bundle(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("app"))
+        && path.is_dir()
+}
+
 /// Whether `path` may be started as the program to open documents with: an existing program
 /// file with a full path. On Windows an `.exe` (batch files and shortcuts would run through
-/// other programs); elsewhere an executable file, not a `.desktop` entry.
+/// other programs); on macOS an app bundle or an executable file; elsewhere an executable file,
+/// not a `.desktop` entry.
 pub fn check_program(path: &Path) -> Result<(), String> {
     if path.as_os_str().is_empty() {
         return Err(t("after.program_none"));
     }
     let name = file_name(path);
+    if cfg!(target_os = "macos") && path.is_absolute() && is_app_bundle(path) {
+        return Ok(());
+    }
     if !path.is_absolute() || !path.is_file() {
         return Err(tf("after.program_missing", &[("name", &name)]));
     }
@@ -347,7 +388,7 @@ impl Runner for System {
                 #[cfg(windows)]
                 let opener = "explorer";
                 #[cfg(target_os = "macos")]
-                let opener = "open";
+                let opener = MAC_OPEN;
                 #[cfg(all(unix, not(target_os = "macos")))]
                 let opener = "xdg-open";
                 spawn(command(opener).arg(path), Path::new(opener))
@@ -372,6 +413,10 @@ impl Runner for System {
             Launch::Mail { subject, files } => win::send_mail(&win::Mail::new(subject, files)),
             #[cfg(not(windows))]
             Launch::Print(_) | Launch::Mail { .. } => Err(t("after.not_here")),
+            #[cfg(target_os = "macos")]
+            Launch::AppleMail(files) => apple_mail(files),
+            #[cfg(not(target_os = "macos"))]
+            Launch::AppleMail(_) => Err(t("after.not_here")),
         }
     }
 }
@@ -403,7 +448,27 @@ fn run_waiting(cmd: &mut Command, program: &Path) -> Result<(), String> {
     Err(tf("after.print_failed", &[("error", &said)]))
 }
 
-/// Shows `file` selected in Explorer; elsewhere opens its folder.
+/// A new message in Apple Mail with `files` attached: `open -a Mail` hands it the files, it
+/// opens a new message with them and sends nothing. Waits for `open` (it ends at once) to see
+/// whether Mail is there.
+#[cfg(target_os = "macos")]
+fn apple_mail(files: &[PathBuf]) -> Result<(), String> {
+    let out = command(MAC_OPEN)
+        .args(["-a", "Mail"])
+        .args(files)
+        .output()
+        .map_err(|e| tf("after.no_apple_mail", &[("error", &e.to_string())]))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let mut said = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+    if said.is_empty() {
+        said = out.status.to_string();
+    }
+    Err(tf("after.no_apple_mail", &[("error", &said)]))
+}
+
+/// Shows `file` selected in Explorer or the Finder; elsewhere opens its folder.
 fn reveal(file: &Path) -> Result<(), String> {
     #[cfg(windows)]
     {
@@ -415,7 +480,11 @@ fn reveal(file: &Path) -> Result<(), String> {
             Path::new("explorer"),
         )
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        spawn(command(MAC_OPEN).arg("-R").arg(file), Path::new(MAC_OPEN))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     match file.parent() {
         Some(dir) => System.run(&Launch::Open(dir.to_path_buf())),
         None => Ok(()),

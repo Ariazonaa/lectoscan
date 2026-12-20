@@ -2,7 +2,7 @@
 # The licence policy itself (what may be used) lives in deny.toml.
 
 # the platforms Lectoscan ships for
-targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
+targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-apple-darwin"]
 # only what ends up in the app: no test and no build-script-only crates
 ignore-dev-dependencies = true
 ignore-build-dependencies = true

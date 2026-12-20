@@ -48,10 +48,13 @@ impl Endpoint {
 /// at once. A quick look before a full session: a sleeping scanner is off the network, and the
 /// full open (discovery replies, then registration) would wait several seconds to find out.
 pub async fn reachable(ip: Ipv4Addr, port: u16, wait: Duration) -> bool {
-    matches!(
-        tokio::time::timeout(wait, TcpStream::connect((ip, port))).await,
-        Ok(Ok(_))
-    )
+    match tokio::time::timeout(wait, TcpStream::connect((ip, port))).await {
+        Ok(r) => {
+            crate::lan::note(&r);
+            r.is_ok()
+        }
+        Err(_) => false,
+    }
 }
 
 fn io_err(e: std::io::Error) -> Error {
@@ -61,8 +64,9 @@ fn io_err(e: std::io::Error) -> Error {
 async fn connect(ip: Ipv4Addr, port: u16) -> Result<TcpStream, Error> {
     let s = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect((ip, port)))
         .await
-        .map_err(|_| Error::Timeout(Step::Connect))?
-        .map_err(io_err)?;
+        .map_err(|_| Error::Timeout(Step::Connect))?;
+    crate::lan::note(&s);
+    let s = s.map_err(io_err)?;
     s.set_nodelay(true).map_err(io_err)?;
     Ok(s)
 }

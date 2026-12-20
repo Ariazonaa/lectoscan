@@ -1,4 +1,4 @@
-# A tag v* builds the Windows and Linux packages, signs the update files with the updater key
+# A tag v* builds the Windows, macOS and Linux packages, signs the update files with the updater key
 # (secret TAURI_SIGNING_PRIVATE_KEY, no password) and creates a DRAFT release with latest.json.
 # Nothing reaches users until the draft is published by hand.
 # Before building, the licences job checks licences and advisories (cargo-deny), that
@@ -67,12 +67,13 @@ jobs:
             echo "::error::THIRD_PARTY_NOTICES.md is out of date: run tools/licenses/notices.sh and commit the result"
             exit 1
           fi
-      - name: SBOMs (CycloneDX) of the app for Windows and Linux
+      - name: SBOMs (CycloneDX) of the app for Windows, macOS and Linux
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           mkdir sbom
-          for platform in windows-x86_64:x86_64-pc-windows-msvc linux-x86_64:x86_64-unknown-linux-gnu; do
+          # the universal Mac app holds the same crates for both of its architectures
+          for platform in windows-x86_64:x86_64-pc-windows-msvc linux-x86_64:x86_64-unknown-linux-gnu macos-universal:aarch64-apple-darwin; do
             name="lectoscan-$VERSION-${platform%%:*}.cdx"
             cargo cyclonedx --manifest-path apps/lectoscan/src-tauri/Cargo.toml --format json \
               --spec-version 1.5 --no-build-deps --target "${platform#*:}" --override-filename "$name"
@@ -197,8 +198,72 @@ jobs:
             cli/lectoscan-service-*
           if-no-files-found: error
 
+  macos:
+    needs: [version, licenses]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Rust toolchain from rust-toolchain.toml, both Mac targets
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Tests
+        run: cargo test --locked --workspace
+      - name: Install cargo-auditable
+        run: cargo install --locked cargo-auditable@${{ env.CARGO_AUDITABLE_VERSION }}
+      - name: Install the Tauri CLI
+        working-directory: apps/lectoscan
+        run: npm ci --no-audit --no-fund
+      - name: Build and sign
+        # one app for Apple Silicon and Intel, ad-hoc signed (bundle.macOS.signingIdentity "-"),
+        # not notarized; the update file is the zipped app with its signature
+        working-directory: apps/lectoscan
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+          RUSTC_WORKSPACE_WRAPPER: cargo-auditable
+          CARGO_AUDITABLE_ORIG_ARGS: ${{ env.CARGO_AUDITABLE_ORIG_ARGS_JSON }}
+        run: npx tauri build --target universal-apple-darwin --bundles app,dmg --config "$TAURI_RELEASE_CONFIG"
+      - name: Update file named with its version
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          cd target/universal-apple-darwin/release/bundle/macos
+          mv Lectoscan.app.tar.gz "Lectoscan_${VERSION}_universal.app.tar.gz"
+          mv Lectoscan.app.tar.gz.sig "Lectoscan_${VERSION}_universal.app.tar.gz.sig"
+      - name: Command line tool and headless service, universal
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          for p in lectoscan-cli lectoscan-service; do
+            for t in aarch64-apple-darwin x86_64-apple-darwin; do
+              cargo auditable build --release --locked -p "$p" --target "$t"
+            done
+          done
+          mkdir -p cli
+          lipo -create -output "cli/lectoscan-cli-$VERSION-macos-universal" \
+            target/aarch64-apple-darwin/release/lectoscan target/x86_64-apple-darwin/release/lectoscan
+          lipo -create -output "cli/lectoscan-service-$VERSION-macos-universal" \
+            target/aarch64-apple-darwin/release/lectoscan-service target/x86_64-apple-darwin/release/lectoscan-service
+          lipo -info cli/*
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos
+          path: |
+            target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
+            target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
+            cli/lectoscan-cli-*
+            cli/lectoscan-service-*
+          if-no-files-found: error
+
   release:
-    needs: [version, licenses, windows, linux]
+    needs: [version, licenses, windows, linux, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -239,15 +304,19 @@ jobs:
           url() { echo "https://github.com/$REPO/releases/download/v$VERSION/$1"; }
           entry() { jq -n --arg sig "$(cat "$1.sig")" --arg url "$(url "$1")" '{signature: $sig, url: $url}'; }
           exe=$(ls *-setup.exe); appimage=$(ls *.AppImage); deb=$(ls *.deb); rpm=$(ls *.rpm)
+          mac=$(ls *.app.tar.gz)
           # release notes: this version's section of CHANGELOG.md
           notes=$(awk -v v="$VERSION" '$0 ~ "^## " v "( |$)" {on=1; next} /^## / {on=0} on' ../CHANGELOG.md             | sed '/./,$!d')
           jq -n --arg v "$VERSION" --arg notes "$notes" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --argjson win "$(entry "$exe")" --argjson app "$(entry "$appimage")" \
             --argjson deb "$(entry "$deb")" --argjson rpm "$(entry "$rpm")" \
+            --argjson mac "$(entry "$mac")" \
             '{version: $v, notes: $notes, pub_date: $date, platforms: {
                "windows-x86_64": $win, "windows-x86_64-nsis": $win,
                "linux-x86_64": $app, "linux-x86_64-appimage": $app,
-               "linux-x86_64-deb": $deb, "linux-x86_64-rpm": $rpm }}' > latest.json
+               "linux-x86_64-deb": $deb, "linux-x86_64-rpm": $rpm,
+               "darwin-aarch64": $mac, "darwin-aarch64-app": $mac,
+               "darwin-x86_64": $mac, "darwin-x86_64-app": $mac }}' > latest.json
           printf '%s\n' "$notes" > notes.md
           cp ../THIRD_PARTY_NOTICES.md .
           cat latest.json
@@ -258,5 +327,5 @@ jobs:
         run: |
           cd dist
           gh release create "v$VERSION" --draft --title "Lectoscan $VERSION" --notes-file notes.md \
-            ./*-setup.exe ./*.AppImage ./*.deb ./*.rpm ./*.sig ./*.cdx.json ./lectoscan-cli-* ./lectoscan-service-* THIRD_PARTY_NOTICES.md \
+            ./*-setup.exe ./*.AppImage ./*.deb ./*.rpm ./*.dmg ./*.app.tar.gz ./*.sig ./*.cdx.json ./lectoscan-cli-* ./lectoscan-service-* THIRD_PARTY_NOTICES.md \
             latest.json

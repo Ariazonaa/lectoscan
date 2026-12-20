@@ -702,8 +702,8 @@ pub struct Environment {
     pub webview: Option<String>,
 }
 
-/// The operating system, its version and build: `Windows 11 Pro 24H2 (build 26100.1234)`, or
-/// the Linux distribution's name and the kernel.
+/// The operating system, its version and build: `Windows 11 Pro 24H2 (build 26100.1234)`,
+/// `macOS 15.2 (build 24C101)`, or the Linux distribution's name and the kernel.
 pub fn os_description() -> String {
     let arch = std::env::consts::ARCH;
     let name = os::name().unwrap_or_else(|| std::env::consts::OS.to_owned());
@@ -823,7 +823,51 @@ mod os {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod os {
+    /// The menu bar icon is a template image that macOS draws in the menu bar's own colour.
+    pub(super) fn light_taskbar() -> bool {
+        false
+    }
+
+    /// `macOS 15.2 (build 24C101)` from `sw_vers`.
+    pub(super) fn name() -> Option<String> {
+        let ask = |flag: &str| {
+            std::process::Command::new("/usr/bin/sw_vers")
+                .arg(flag)
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+                .filter(|v| !v.is_empty())
+        };
+        super::mac_name(
+            ask("-productName"),
+            ask("-productVersion"),
+            ask("-buildVersion"),
+        )
+    }
+}
+
+/// The name of a macOS from what `sw_vers` says: `macOS 15.2 (build 24C101)`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn mac_name(
+    product: Option<String>,
+    version: Option<String>,
+    build: Option<String>,
+) -> Option<String> {
+    let mut out = product.unwrap_or_else(|| "macOS".to_owned());
+    if let Some(v) = version {
+        out.push(' ');
+        out.push_str(&v);
+    }
+    if let Some(b) = build {
+        out.push_str(&format!(" (build {b})"));
+    }
+    Some(out)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod os {
     pub(super) fn light_taskbar() -> bool {
         false
@@ -882,6 +926,16 @@ pub(crate) fn report(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn macos_is_named_with_version_and_build() {
+        let s = |v: &str| Some(v.to_owned());
+        assert_eq!(
+            mac_name(s("macOS"), s("15.2"), s("24C101")).as_deref(),
+            Some("macOS 15.2 (build 24C101)")
+        );
+        assert_eq!(mac_name(None, None, None).as_deref(), Some("macOS"));
+    }
 
     #[test]
     fn path_words_are_no_user_names() {

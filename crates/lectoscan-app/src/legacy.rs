@@ -50,10 +50,11 @@ pub unsafe fn adopt_old_env() -> Vec<String> {
 }
 
 /// The app folder of the old name: Windows `%APPDATA%\Onyxscan`, Linux `~/.config/onyxscan`
-/// (next to the folder of [`AppDirs::standard`]).
+/// (next to the folder of [`AppDirs::standard`]). macOS never had the old name; its folder
+/// would be `~/Library/Application Support/Onyxscan`.
 pub fn old_dirs() -> AppDirs {
     let new = AppDirs::standard().base;
-    let name = if cfg!(windows) {
+    let name = if cfg!(any(windows, target_os = "macos")) {
         "Onyxscan"
     } else {
         "onyxscan"
@@ -224,9 +225,12 @@ pub struct OldInstall {
 
 /// The old installation: Windows `<local_app_data>\Onyxscan\onyxscan-app.exe` (the installer's
 /// folder, its uninstaller next to it); Linux `<root>/usr/bin/onyxscan-app` (the `.deb` and
-/// `.rpm` package `onyxscan`). `None` when it is not there.
+/// `.rpm` package `onyxscan`). `None` when it is not there, and always on macOS, where the old
+/// name was never released.
 pub fn old_install(local_app_data: Option<&Path>, root: &Path) -> Option<OldInstall> {
-    if cfg!(windows) {
+    if cfg!(target_os = "macos") {
+        None
+    } else if cfg!(windows) {
         let dir = local_app_data?.join("Onyxscan");
         dir.join("onyxscan-app.exe").is_file().then(|| OldInstall {
             uninstaller: Some(dir.join("uninstall.exe")).filter(|u| u.is_file()),
@@ -278,7 +282,7 @@ mod tests {
         let new = AppDirs::standard().base;
         let old = old_dirs().base;
         assert_eq!(old.parent(), new.parent());
-        assert!(old.ends_with(if cfg!(windows) {
+        assert!(old.ends_with(if cfg!(any(windows, target_os = "macos")) {
             "Onyxscan"
         } else {
             "onyxscan"

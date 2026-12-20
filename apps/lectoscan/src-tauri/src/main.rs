@@ -1,4 +1,5 @@
-//! Lectoscan for Windows: window, notification area and the scanner's button.
+//! Lectoscan for Windows, macOS and Linux: window, notification area (menu bar) and the
+//! scanner's button.
 //!
 //! All scanner work happens in `lectoscan-app`; this file only connects it to Tauri.
 
@@ -9,6 +10,8 @@ mod continuous;
 #[cfg(feature = "fake")]
 mod dev;
 mod hotkey;
+#[cfg(target_os = "macos")]
+mod macos;
 mod main_window;
 mod notify;
 mod page_edit;
@@ -479,6 +482,8 @@ fn set_saving(app: &AppHandle, saving: bool) {
 /// Shows the main window, creating it when it is closed (closed it does not exist: see
 /// [`main_window`]).
 fn show_main(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    macos::dock(app, true);
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
@@ -1613,6 +1618,8 @@ fn apply_language(app: &AppHandle, choice: Language) {
         return;
     }
     texts::set_language(lang);
+    #[cfg(target_os = "macos")]
+    macos::set_menu(app);
     if let Some(menu) = app.try_state::<TrayMenu>() {
         let _ = menu.open.set_text(t("tray.open"));
         let _ = menu.scan.set_text(t("tray.scan"));
@@ -1718,7 +1725,8 @@ impl legacy::AutostartEntry for OwnEntry<'_> {
 /// adds Lectoscan's own when the user wants to start with the system. Never in builds with the
 /// test scanner (see [`TOUCHES_AUTOSTART`]).
 fn move_old_autostart(app: &AppHandle, log: &Log, want: bool) {
-    if !TOUCHES_AUTOSTART {
+    // the old name was never released for macOS
+    if !TOUCHES_AUTOSTART || cfg!(target_os = "macos") {
         return;
     }
     let moved = launcher(legacy::OLD_NAME)
@@ -2016,6 +2024,8 @@ fn webview_name() -> Option<String> {
     let v = tauri::webview_version().ok()?;
     let engine = if cfg!(windows) {
         "WebView2"
+    } else if cfg!(target_os = "macos") {
+        "WebKit"
     } else {
         "WebKitGTK"
     };
@@ -2330,6 +2340,8 @@ async fn choose_program(app: &AppHandle) -> Result<Option<PathBuf>, String> {
     let mut dialog = app.dialog().file().set_title(t("after.pick_title"));
     if cfg!(windows) {
         dialog = dialog.add_filter(t("after.pick_filter"), &["exe"]);
+    } else if cfg!(target_os = "macos") {
+        dialog = dialog.add_filter(t("after.pick_filter"), &["app"]);
     }
     let Some(picked) = dialog.blocking_pick_file() else {
         return Ok(None);
@@ -2826,7 +2838,8 @@ fn ask_quit(window: &tauri::Window, n: usize, scanning: bool) {
 }
 
 /// Whether the tray icon can be seen, so that a hidden main window can be found again.
-/// Always on Windows; on Linux only while a tray host runs (see [`tray_host`]).
+/// Always on Windows and macOS (the menu bar); on Linux only while a tray host runs (see
+/// [`tray_host`]).
 fn tray_visible(app: &AppHandle) -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -2862,7 +2875,8 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
     let mut b = TrayIconBuilder::with_id("main")
         .tooltip("Lectoscan")
         .menu(&menu)
-        .show_menu_on_left_click(false)
+        // macOS: a menu bar item opens its menu on a click; elsewhere a click opens the window
+        .show_menu_on_left_click(cfg!(target_os = "macos"))
         .on_menu_event(|app, ev| match ev.id.as_ref() {
             "open" => show_main(app),
             "scan" => {
@@ -2884,6 +2898,9 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
             }
         })
         .on_tray_icon_event(|tray, ev| {
+            if cfg!(target_os = "macos") {
+                return;
+            }
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
@@ -2893,13 +2910,15 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
                 show_main(tray.app_handle());
             }
         });
-    // the symbol without its tile: light ink on a dark taskbar, dark ink on a light one
-    let ink: &[u8] = if diag::light_taskbar() {
+    // the symbol without its tile: light ink on a dark taskbar, dark ink on a light one; on
+    // macOS the dark ink as a template image, which the menu bar draws in its own colour
+    let ink: &[u8] = if diag::light_taskbar() || cfg!(target_os = "macos") {
         include_bytes!("../icons/tray-dark-ink.png")
     } else {
         include_bytes!("../icons/tray-light-ink.png")
     };
     match tauri::image::Image::from_bytes(ink) {
+        Ok(icon) if cfg!(target_os = "macos") => b = b.icon_templated(icon),
         Ok(icon) => b = b.icon(icon),
         Err(_) => {
             if let Some(icon) = app.default_window_icon() {
@@ -3062,6 +3081,17 @@ fn main() {
                 diag::os_description()
             ));
             log_old_name(&core, &moved, &old_env);
+            #[cfg(target_os = "macos")]
+            {
+                // only the menu bar icon until the main window opens
+                macos::dock(app.handle(), false);
+                macos::set_menu(app.handle());
+                app.handle().on_menu_event(|app, ev| {
+                    if ev.id().as_ref() == macos::QUIT_ID {
+                        tauri::async_runtime::spawn(quit(app.clone()));
+                    }
+                });
+            }
             tray(app)?;
             // registered from the event loop, which the shortcut plugin dispatches to
             let handle = app.handle().clone();
@@ -3142,6 +3172,8 @@ fn main() {
                 }
                 WindowEvent::Destroyed => {
                     lock(&window.app_handle().state::<AppState>().main).closed();
+                    #[cfg(target_os = "macos")]
+                    macos::dock(window.app_handle(), false);
                 }
                 _ => {}
             }
@@ -3242,14 +3274,17 @@ fn main() {
         ])
         .build(tauri::generate_context!())
         .map(|app| {
-            app.run(|_, event| {
+            app.run(|_app, event| {
                 // the last window closing is no reason to end: the Scan button still counts.
                 // Only "Quit" in the tray menu ends Lectoscan (with an exit code).
-                if let tauri::RunEvent::ExitRequested {
-                    code: None, api, ..
-                } = event
-                {
-                    api.prevent_exit();
+                match event {
+                    tauri::RunEvent::ExitRequested {
+                        code: None, api, ..
+                    } => api.prevent_exit(),
+                    // macOS: a click on the app in the Dock or Finder while it runs
+                    #[cfg(target_os = "macos")]
+                    tauri::RunEvent::Reopen { .. } => show_main(_app),
+                    _ => {}
                 }
             })
         })

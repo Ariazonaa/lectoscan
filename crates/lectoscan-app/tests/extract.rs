@@ -1,9 +1,9 @@
 //! Receipts into the receipts list and business cards into vCards, end to end: the made-up test
 //! pages (the test page generator's till receipt and business card) come through the test
 //! scanner, are cut, turned and read like real scans, and saving with a profile that asks for it
-//! writes the list's line or the contact next to the file. Windows only, like the other tests
-//! that need text recognition here (Windows OCR is always there).
-#![cfg(windows)]
+//! writes the list's line or the contact next to the file. Windows and macOS only, like the other
+//! tests that need text recognition here (their own text recognition is always there).
+#![cfg(any(windows, target_os = "macos"))]
 
 use std::path::PathBuf;
 use std::sync::Arc;

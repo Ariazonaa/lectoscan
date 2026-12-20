@@ -9,6 +9,7 @@ mod identity;
 pub mod ix1300;
 pub mod ix2500;
 pub mod ix500;
+pub mod lan;
 mod pair;
 mod session;
 mod transport;

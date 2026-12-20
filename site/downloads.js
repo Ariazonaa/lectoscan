@@ -5,6 +5,8 @@
     deb: /\.deb$/i,
     rpm: /\.rpm$/i,
     appimage: /\.AppImage$/i,
+    mac: /_universal\.dmg$/i,
+    "cli-mac": /^lectoscan-cli-.*macos-universal$/i,
     "cli-win": /^lectoscan-cli-.*windows.*\.exe$/i,
     "cli-linux": /^lectoscan-cli-.*linux[^.]*$/i
   };

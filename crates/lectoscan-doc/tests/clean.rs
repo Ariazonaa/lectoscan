@@ -19,9 +19,9 @@ fn mm(v: f32) -> f32 {
     (v * f32::from(DPI) / 25.4).round()
 }
 
-/// Text recognition can be run (always true on Windows, which has its own OCR).
+/// Text recognition can be run (always true on Windows and macOS, which have their own).
 fn ocr_available() -> bool {
-    if cfg!(windows) {
+    if cfg!(any(windows, target_os = "macos")) {
         return true;
     }
     let ok = std::process::Command::new("tesseract")

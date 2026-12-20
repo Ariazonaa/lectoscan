@@ -71,7 +71,7 @@ pub async fn discover(targets: &[SocketAddr], wait: Duration) -> Vec<(Ipv4Addr, 
             for &t in targets {
                 let ip = local_ip_for(t);
                 for d in Dialect::ALL {
-                    let _ = sock.send_to(&probe_for(d, ip, [0; 6], 0), t).await;
+                    crate::lan::note(&sock.send_to(&probe_for(d, ip, [0; 6], 0), t).await);
                 }
             }
             rounds_sent += 1;

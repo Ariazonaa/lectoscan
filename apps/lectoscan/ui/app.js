@@ -2623,7 +2623,11 @@ function renderOcr() {
   $('ocrAuto').checked = !pick;
   $('ocrPick').checked = pick;
   $('ocrPick').disabled = !pick && !o.installed.length;
-  const auto = { windows: T('settings.ocr.auto_windows'), tesseract: T('settings.ocr.auto_tesseract') }[o.system];
+  const auto = {
+    windows: T('settings.ocr.auto_windows'),
+    macos: T('settings.ocr.auto_macos'),
+    tesseract: T('settings.ocr.auto_tesseract'),
+  }[o.system];
   $('ocrAutoHint').textContent = auto || '';
   $('ocrAutoHint').hidden = !auto;
   // the installed languages, and chosen ones that are no longer installed (to untick them)
@@ -2667,10 +2671,15 @@ function renderOcr() {
         .map((l) => l.tag.replace(/[^A-Za-z0-9-]/g, ''))
         .map((tag) => `Get-WindowsCapability -Online | Where-Object { $_.Name -Like 'Language.OCR*${tag}*' } | Add-WindowsCapability -Online`)
         .join('\n');
+    } else if (o.system === 'macos') {
+      // Vision's languages come with macOS: nothing to install
+      $('ocrLangText').textContent = T('settings.ocr_lang.missing_macos', { languages: names });
+      $('ocrLangCmd').textContent = '';
     } else {
       $('ocrLangText').textContent = T('settings.ocr_lang.missing_tesseract', { languages: names });
       $('ocrLangCmd').textContent = aptInstall(missing.map((l) => l.tag));
     }
+    $('ocrLangCmd').hidden = !$('ocrLangCmd').textContent;
   }
   // how to add more languages
   const add = {

@@ -62,7 +62,7 @@ sends color, the PC converts). Common options go **before** the command, e.g.
 ## Headless (Raspberry Pi, NAS, Docker)
 
 `lectoscan-service` (built from `tools/lectoscan-service`) runs Lectoscan without a window on Linux
-(x86_64 and ARM64), so the Scan button works with no PC switched on: each scan is prepared like in
+(x86_64 and ARM64) and macOS (new, not tested much yet), so the Scan button works with no PC switched on: each scan is prepared like in
 the app and saved right away with the profile chosen on the panel, into the profile's folder (a
 mounted network share works) or to Paperless-ngx. It reconnects on its own, logs to standard output
 (the journal, `docker logs`) with the same redacted log as the app, and a stop lets a running scan
@@ -101,6 +101,35 @@ lectoscan-service --config /var/lib/lectoscan run      # the service itself
 - **Text recognition** needs Tesseract with a language (`tesseract-ocr-deu`, `tesseract-ocr-eng`).
   Without it the log warns once and the PDFs have no text. Installed while the service runs, it is
   used from the next scan on (the service looks for it again every 30 seconds); no restart needed.
+  On macOS the service uses the text recognition built into macOS instead.
+- **macOS**: `lectoscan-service-<version>-macos-universal` runs on Apple Silicon and Intel. It is
+  not notarized: after downloading run `xattr -d com.apple.quarantine lectoscan-service-*` and
+  `chmod +x lectoscan-service-*`. Without `--config` it uses the desktop app's folder
+  `~/Library/Application Support/Lectoscan`, so give it its own one, for example
+  `--config ~/Library/Application\ Support/Lectoscan-Service`. To start it at login, save a
+  LaunchAgent as `~/Library/LaunchAgents/com.lectoscan.service.plist` and load it with
+  `launchctl load ~/Library/LaunchAgents/com.lectoscan.service.plist`:
+
+  ```xml
+  <?xml version="1.0" encoding="UTF-8"?>
+  <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+  <plist version="1.0">
+  <dict>
+    <key>Label</key><string>com.lectoscan.service</string>
+    <key>ProgramArguments</key>
+    <array>
+      <string>/usr/local/bin/lectoscan-service</string>
+      <string>--config</string><string>/Users/you/Library/Application Support/Lectoscan-Service</string>
+      <string>run</string>
+    </array>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+  </dict>
+  </plist>
+  ```
+
+  macOS may ask once whether the service may use the local network: allow it, or it can't reach
+  the scanner.
 
 Without `--ip` the service searches the network and remembers the address it found. Exit code 2
 means the configuration is wrong (the message says what); systemd does not restart it then. More

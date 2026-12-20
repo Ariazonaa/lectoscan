@@ -2,10 +2,11 @@
 //!
 //! Used for the PDF's invisible text layer ([`read_text`]), for the file name from the first page
 //! ([`crate::fields`]) and for finding which way up a page is ([`crate::orient`]). Windows uses
-//! its built-in OCR, other systems the `tesseract` program if it is installed; without it there
-//! is no text recognition and callers carry on without text. The languages are automatic
-//! (Windows: the user's profile languages; Tesseract: German and English) or chosen in the
-//! settings (see [`set_languages`]).
+//! its built-in OCR, macOS its Vision framework, other systems the `tesseract` program if it is
+//! installed; without it there is no text recognition and callers carry on without text. The
+//! languages are automatic (Windows: the user's profile languages; macOS: the user's languages
+//! and German and English; Tesseract: German and English) or chosen in the settings (see
+//! [`set_languages`]).
 
 use std::sync::RwLock;
 
@@ -78,6 +79,8 @@ pub struct OcrLanguage {
 pub enum OcrSystem {
     /// Windows' built-in OCR.
     Windows,
+    /// macOS' text recognition (Vision).
+    Vision,
     /// The `tesseract` program.
     Tesseract,
     /// Nothing: Tesseract is not installed.
@@ -103,7 +106,7 @@ pub const MISSING_RECHECK: std::time::Duration = std::time::Duration::from_secs(
 
 /// Whether a look for Tesseract taken `age` ago is to be taken again: one that can read is kept
 /// (until the languages change), a missing one is looked for again after [`MISSING_RECHECK`].
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
 fn look_again(usable: bool, age: std::time::Duration) -> bool {
     !usable && age >= MISSING_RECHECK
 }
@@ -551,7 +554,465 @@ pub(crate) mod backend {
     }
 }
 
-#[cfg(not(windows))]
+/// The words of a line of text with where each starts and how long it is, counted in UTF-16
+/// code units as macOS counts them in strings (words: runs without white space).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn utf16_words(line: &str) -> Vec<(String, usize, usize)> {
+    let mut out = Vec::new();
+    let mut word = String::new();
+    let mut start = 0;
+    let mut at = 0;
+    for c in line.chars() {
+        if c.is_whitespace() {
+            if !word.is_empty() {
+                out.push((std::mem::take(&mut word), start, at - start));
+            }
+        } else {
+            if word.is_empty() {
+                start = at;
+            }
+            word.push(c);
+        }
+        at += c.len_utf16();
+    }
+    if !word.is_empty() {
+        out.push((word, start, at - start));
+    }
+    out
+}
+
+/// A box in coordinates from 0 to 1 with the origin at the lower left (as macOS' Vision gives
+/// them: `x`, `y`, width, height) in pixels of a `w` x `h` page from its top left corner:
+/// left, top, width, height.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn from_unit_box((x, y, bw, bh): (f64, f64, f64, f64), w: u32, h: u32) -> (f32, f32, f32, f32) {
+    let (w, h) = (f64::from(w), f64::from(h));
+    (
+        (x * w) as f32,
+        ((1.0 - y - bh) * h) as f32,
+        (bw * w) as f32,
+        (bh * h) as f32,
+    )
+}
+
+/// Marks that Vision reads as a word of their own at the start of a line where other
+/// recognisers see none: a logo's mark before the company's name, a list's bullet. Such a "word"
+/// at the start of a line is left out; between words (`Straße 12 • 12345 Stadt`) it stays, the
+/// readers of the page split at it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn is_mark(word: &str) -> bool {
+    !word.is_empty() && word.chars().all(|c| "•·∙●▪■◦‣=|".contains(c))
+}
+
+/// The box (left, top, width, height in pixels of `img`) shrunk to the ink inside it. Vision's
+/// word boxes are as tall as the line with some room around it, other recognisers' boxes end at
+/// the letters; the readers of the page compare print sizes by the boxes' heights. The ink is
+/// what is darker than halfway between the box's darkest and lightest pixel; rows of ink split
+/// by more than an eighth of the box's height count apart (the descenders of the line above),
+/// the run with the most ink stays. A box without contrast stays as it is.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn tighten(
+    img: &GrayImage,
+    (left, top, width, height): (f32, f32, f32, f32),
+) -> (f32, f32, f32, f32) {
+    let (iw, ih) = img.dimensions();
+    let x0 = left.max(0.0).floor() as u32;
+    let y0 = top.max(0.0).floor() as u32;
+    let x1 = ((left + width).ceil().max(0.0) as u32).min(iw);
+    let y1 = ((top + height).ceil().max(0.0) as u32).min(ih);
+    if x1 <= x0 + 1 || y1 <= y0 + 1 {
+        return (left, top, width, height);
+    }
+    let (mut lo, mut hi) = (u8::MAX, u8::MIN);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let v = img.get_pixel(x, y).0[0];
+            lo = lo.min(v);
+            hi = hi.max(v);
+        }
+    }
+    if hi.saturating_sub(lo) < 40 {
+        return (left, top, width, height);
+    }
+    let cut = ((u16::from(lo) + u16::from(hi)) / 2) as u8;
+    let ink_in_row = |y: u32| (x0..x1).filter(|&x| img.get_pixel(x, y).0[0] < cut).count();
+    // runs of rows with ink, joined across small gaps; the one with the most ink wins
+    let gap = ((y1 - y0) / 8).max(1);
+    let mut best: Option<(u32, u32, usize)> = None;
+    let mut run: Option<(u32, u32, usize)> = None;
+    for y in y0..y1 {
+        let n = ink_in_row(y);
+        if n == 0 {
+            continue;
+        }
+        run = match run {
+            Some((a, b, sum)) if y - b <= gap + 1 => Some((a, y, sum + n)),
+            other => {
+                if let Some(r) = other
+                    && best.is_none_or(|b| r.2 > b.2)
+                {
+                    best = Some(r);
+                }
+                Some((y, y, n))
+            }
+        };
+    }
+    if let Some(r) = run
+        && best.is_none_or(|b| r.2 > b.2)
+    {
+        best = Some(r);
+    }
+    let Some((ty, by, _)) = best else {
+        return (left, top, width, height);
+    };
+    let ink_in_col = |x: u32| (ty..=by).any(|y| img.get_pixel(x, y).0[0] < cut);
+    let lx = (x0..x1).find(|&x| ink_in_col(x)).unwrap_or(x0);
+    let rx = (x0..x1).rev().find(|&x| ink_in_col(x)).unwrap_or(x1 - 1);
+    (
+        lx as f32,
+        ty as f32,
+        (rx + 1 - lx) as f32,
+        (by + 1 - ty) as f32,
+    )
+}
+
+/// The languages Vision reads in without a choice: the user's languages (as macOS lists them)
+/// that it supports, then German and English; each as Vision spells it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn automatic_languages(preferred: &[String], supported: &[String]) -> Vec<String> {
+    let mut wanted = preferred.to_vec();
+    wanted.extend(["de-DE".to_owned(), "en-US".to_owned()]);
+    chosen_installed(&wanted, supported)
+}
+
+/// The clockwise turn (0, 90, 180, 270) that makes a page upright, from its lines as read in
+/// whatever direction they run: each line's baseline (from its first letter to its last, in
+/// pixels with y upwards) and its letters. The direction most letters run in wins, when it has
+/// at least [`TURN_MIN_LETTERS`] and twice the letters of any other; lines at a slant (more than
+/// 20 degrees off) do not count. `None` when it cannot be told.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn turn_from_baselines(lines: &[(f64, f64, usize)]) -> Option<u16> {
+    // letters running right, up, left and down: upright, needing a turn of 90 (the page lies on
+    // its right side), upside down, needing 270
+    let mut votes = [0usize; 4];
+    for &(dx, dy, letters) in lines {
+        if letters == 0 || (dx == 0.0 && dy == 0.0) {
+            continue;
+        }
+        let angle = dy.atan2(dx).to_degrees();
+        let quarter = ((angle / 90.0).round() as i64).rem_euclid(4) as usize;
+        let off = (angle - (angle / 90.0).round() * 90.0).abs();
+        if off <= 20.0 {
+            votes[quarter] += letters;
+        }
+    }
+    let (best, &most) = votes.iter().enumerate().max_by_key(|(_, v)| **v)?;
+    let second = votes
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != best)
+        .map(|(_, v)| *v)
+        .max()
+        .unwrap_or(0);
+    (most >= TURN_MIN_LETTERS && most >= 2 * second).then_some([0, 90, 180, 270][best])
+}
+
+/// Letters needed in one direction before [`turn_from_baselines`] tells a turn.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const TURN_MIN_LETTERS: usize = 8;
+
+#[cfg(target_os = "macos")]
+pub(crate) mod backend {
+    //! macOS' own text recognition (the Vision framework, `VNRecognizeTextRequest`): nothing to
+    //! install. It reads line by line; the word boxes come from each line's string ranges.
+
+    use std::sync::OnceLock;
+
+    use image::GrayImage;
+    use objc2::AnyThread as _;
+    use objc2::rc::{Retained, autoreleasepool};
+    use objc2::runtime::NSObjectProtocol as _;
+    use objc2::sel;
+    use objc2_core_foundation::{CFData, CFRetained};
+    use objc2_core_graphics::{
+        CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGImage,
+    };
+    use objc2_foundation::{NSArray, NSDictionary, NSLocale, NSRange, NSString};
+    use objc2_vision::{
+        VNImageRequestHandler, VNRecognizeTextRequest, VNRequest, VNRequestTextRecognitionLevel,
+    };
+
+    use super::{MissingLanguage, OcrError, OcrLanguage, OcrSystem, TextLine, TextWord};
+
+    /// Vision's languages are part of macOS: none can be missing.
+    pub fn missing_languages() -> Vec<MissingLanguage> {
+        Vec::new()
+    }
+
+    /// The name of the language `tag` in the system's language (the tag if unknown).
+    pub fn display_name(tag: &str) -> String {
+        autoreleasepool(|_| {
+            let name = NSLocale::currentLocale()
+                .localizedStringForLocaleIdentifier(&NSString::from_str(tag))
+                .to_string();
+            if name.is_empty() {
+                tag.to_owned()
+            } else {
+                name
+            }
+        })
+    }
+
+    /// The languages Vision reads at its accurate level, as it spells them (`de-DE`), asked
+    /// once: they come with macOS.
+    fn supported() -> &'static [String] {
+        static SUPPORTED: OnceLock<Vec<String>> = OnceLock::new();
+        SUPPORTED.get_or_init(|| {
+            autoreleasepool(|_| {
+                let req = VNRecognizeTextRequest::new();
+                req.setRecognitionLevel(VNRequestTextRecognitionLevel::Accurate);
+                let list = if req.respondsToSelector(sel!(supportedRecognitionLanguagesAndReturnError:)) {
+                    // SAFETY: the request answers the selector (macOS 12 and later).
+                    unsafe { req.supportedRecognitionLanguagesAndReturnError() }.ok()
+                } else {
+                    // macOS 11: the older class method, for the request's revision
+                    #[allow(deprecated)]
+                    // SAFETY: a class method of Vision since macOS 10.15.
+                    unsafe {
+                        VNRecognizeTextRequest::supportedRecognitionLanguagesForTextRecognitionLevel_revision_error(
+                            VNRequestTextRecognitionLevel::Accurate,
+                            req.revision(),
+                        )
+                    }
+                    .ok()
+                };
+                list.map(|l| l.iter().map(|s| s.to_string()).collect())
+                    .unwrap_or_default()
+            })
+        })
+    }
+
+    /// The languages macOS lists for the user, in their order (`de-DE`, `en-GB`).
+    fn preferred() -> Vec<String> {
+        autoreleasepool(|_| {
+            NSLocale::preferredLanguages()
+                .iter()
+                .map(|s| s.to_string())
+                .collect()
+        })
+    }
+
+    /// The languages to read in now: the chosen ones Vision supports, otherwise automatic (see
+    /// [`super::automatic_languages`]). Empty if Vision cannot read at all.
+    fn langs() -> Vec<String> {
+        let supported = supported();
+        let picked = super::chosen_installed(&super::languages(), supported);
+        if !picked.is_empty() {
+            return picked;
+        }
+        let auto = super::automatic_languages(&preferred(), supported);
+        if auto.is_empty() {
+            supported.iter().take(1).cloned().collect()
+        } else {
+            auto
+        }
+    }
+
+    /// Vision and its languages, named in the system's language.
+    pub fn installed() -> (OcrSystem, Vec<OcrLanguage>) {
+        let list = supported()
+            .iter()
+            .map(|tag| OcrLanguage {
+                tag: tag.clone(),
+                name: display_name(tag),
+            })
+            .collect();
+        (OcrSystem::Vision, list)
+    }
+
+    /// Nothing is kept between readings that could change.
+    pub fn forget() {}
+
+    /// Vision reads in at least one language.
+    pub fn available() -> bool {
+        !supported().is_empty()
+    }
+
+    /// A page's turn and its lines as turned by it (see [`reading`]).
+    pub type Turned = (Option<u16>, Vec<TextLine>);
+
+    /// The turn `img` needs (see [`super::turn_from_baselines`]; `None` when it cannot be told)
+    /// and its lines as turned by it: Vision reads text in any direction, so one reading tells
+    /// both, and an upright page is not read again. `None` if Vision cannot read.
+    pub fn reading(img: &GrayImage) -> Result<Option<Turned>, OcrError> {
+        let langs = langs();
+        if langs.is_empty() {
+            return Ok(None);
+        }
+        let seen = observe(img, &langs)?;
+        let turn = super::turn_from_baselines(
+            &seen
+                .iter()
+                .map(|s| (s.baseline.0, s.baseline.1, s.letters))
+                .collect::<Vec<_>>(),
+        );
+        let lines = match turn {
+            Some(t) if t != 0 => read(&super::turned(img, t), &langs, true)?,
+            _ => to_lines(seen, true),
+        };
+        Ok(Some((turn, lines)))
+    }
+
+    /// The lines in `img` with their word boxes, sideways boxes left out; `None` if Vision
+    /// cannot read. Vision takes no resolution.
+    pub fn lines(img: &GrayImage, _dpi: u16) -> Result<Option<Vec<TextLine>>, OcrError> {
+        let langs = langs();
+        if langs.is_empty() {
+            return Ok(None);
+        }
+        read(img, &langs, true).map(Some)
+    }
+
+    /// One line as Vision saw it.
+    struct Seen {
+        /// Its words with their boxes, in pixels from the top left corner.
+        words: Vec<TextWord>,
+        /// From the start of its baseline to its end, in pixels with y upwards.
+        baseline: (f64, f64),
+        /// The letters in it.
+        letters: usize,
+    }
+
+    /// The lines of `img`. `plausible`: words with implausible boxes left out (see
+    /// [`super::implausible`]).
+    fn read(img: &GrayImage, langs: &[String], plausible: bool) -> Result<Vec<TextLine>, OcrError> {
+        Ok(to_lines(observe(img, langs)?, plausible))
+    }
+
+    /// The lines of what Vision saw. `plausible`: words with implausible boxes left out.
+    fn to_lines(seen: Vec<Seen>, plausible: bool) -> Vec<TextLine> {
+        seen.into_iter()
+            .filter_map(|s| {
+                let words: Vec<TextWord> = s
+                    .words
+                    .into_iter()
+                    .filter(|w| !plausible || !super::implausible(&w.text, w.width, w.height))
+                    .collect();
+                (!words.is_empty()).then_some(TextLine { words })
+            })
+            .collect()
+    }
+
+    /// Reads `img` in `langs`; when Vision refuses that mix of languages, in the main language
+    /// alone.
+    fn observe(img: &GrayImage, langs: &[String]) -> Result<Vec<Seen>, OcrError> {
+        match recognize(img, langs) {
+            Err(_) if langs.len() > 1 => recognize(img, &langs[..1]),
+            r => r,
+        }
+    }
+
+    /// `img` as a grey Core Graphics image (its pixels copied).
+    fn cg_image(img: &GrayImage) -> Option<CFRetained<CGImage>> {
+        let (w, h) = img.dimensions();
+        let data = CFData::from_bytes(img.as_raw());
+        let provider = CGDataProvider::with_cf_data(Some(&data))?;
+        let space = CGColorSpace::new_device_gray()?;
+        // SAFETY: 8-bit grey without alpha, one byte per pixel and `w` bytes per row, as the
+        // provider's data holds them; no decode array.
+        unsafe {
+            CGImage::new(
+                w as usize,
+                h as usize,
+                8,
+                8,
+                w as usize,
+                Some(&space),
+                CGBitmapInfo::empty(),
+                Some(&provider),
+                std::ptr::null(),
+                false,
+                CGColorRenderingIntent::RenderingIntentDefault,
+            )
+        }
+    }
+
+    fn recognize(img: &GrayImage, langs: &[String]) -> Result<Vec<Seen>, OcrError> {
+        let (w, h) = img.dimensions();
+        if w == 0 || h == 0 {
+            return Ok(Vec::new());
+        }
+        autoreleasepool(|_| {
+            let image = cg_image(img).ok_or_else(|| OcrError::Ocr("image not taken".into()))?;
+            let req = VNRecognizeTextRequest::new();
+            req.setRecognitionLevel(VNRequestTextRecognitionLevel::Accurate);
+            req.setUsesLanguageCorrection(true);
+            let names: Vec<Retained<NSString>> =
+                langs.iter().map(|l| NSString::from_str(l)).collect();
+            req.setRecognitionLanguages(&NSArray::from_retained_slice(&names));
+            // SAFETY: an empty options dictionary is valid for any option type.
+            let handler = unsafe {
+                VNImageRequestHandler::initWithCGImage_options(
+                    VNImageRequestHandler::alloc(),
+                    &image,
+                    &NSDictionary::new(),
+                )
+            };
+            let request: &VNRequest = &req;
+            handler
+                .performRequests_error(&NSArray::from_slice(&[request]))
+                .map_err(|e| OcrError::Ocr(e.localizedDescription().to_string()))?;
+            let (fw, fh) = (f64::from(w), f64::from(h));
+            let mut out = Vec::new();
+            for obs in req.results().iter().flat_map(|r| r.iter()) {
+                let Some(text) = obs.topCandidates(1).firstObject() else {
+                    continue;
+                };
+                let string = text.string().to_string();
+                // SAFETY: plain properties of the observation.
+                let (start, end) = unsafe { (obs.bottomLeft(), obs.bottomRight()) };
+                let mut words = Vec::new();
+                for (n, (word, at, len)) in super::utf16_words(&string).into_iter().enumerate() {
+                    if n == 0 && super::is_mark(&word) {
+                        continue;
+                    }
+                    // SAFETY: the range lies inside the candidate's string (counted in UTF-16
+                    // code units, as NSString counts).
+                    let Ok(found) =
+                        (unsafe { text.boundingBoxForRange_error(NSRange::new(at, len)) })
+                    else {
+                        continue;
+                    };
+                    // SAFETY: a plain property of the observation.
+                    let b = unsafe { found.boundingBox() };
+                    let (left, top, width, height) = super::tighten(
+                        img,
+                        super::from_unit_box(
+                            (b.origin.x, b.origin.y, b.size.width, b.size.height),
+                            w,
+                            h,
+                        ),
+                    );
+                    words.push(TextWord {
+                        text: word,
+                        left,
+                        top,
+                        width,
+                        height,
+                    });
+                }
+                out.push(Seen {
+                    words,
+                    baseline: ((end.x - start.x) * fw, (end.y - start.y) * fh),
+                    letters: string.chars().filter(|c| c.is_alphabetic()).count(),
+                });
+            }
+            Ok(out)
+        })
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) mod backend {
     //! Tesseract, called as a program: no library to link, and a missing Tesseract only means
     //! that pages are not turned and PDFs get no text layer.
@@ -1159,6 +1620,117 @@ mod tests {
     }
 
     #[test]
+    fn words_are_counted_in_utf16_code_units() {
+        assert_eq!(
+            utf16_words("  Rechnung Nr. 12 "),
+            [
+                ("Rechnung".to_owned(), 2, 8),
+                ("Nr.".to_owned(), 11, 3),
+                ("12".to_owned(), 15, 2)
+            ]
+        );
+        // an emoji takes two code units, an umlaut one
+        assert_eq!(
+            utf16_words("Grüße \u{1F600}x z"),
+            [
+                ("Grüße".to_owned(), 0, 5),
+                ("\u{1F600}x".to_owned(), 6, 3),
+                ("z".to_owned(), 10, 1)
+            ]
+        );
+        assert!(utf16_words(" \t ").is_empty());
+    }
+
+    #[test]
+    fn unit_boxes_from_the_lower_left_become_pixels_from_the_top_left() {
+        // the lower left quarter of a 1000 x 2000 page
+        assert_eq!(
+            from_unit_box((0.0, 0.0, 0.5, 0.5), 1000, 2000),
+            (0.0, 1000.0, 500.0, 1000.0)
+        );
+        // a line near the top
+        assert_eq!(
+            from_unit_box((0.1, 0.9, 0.25, 0.05), 1000, 2000),
+            (100.0, 100.0, 250.0, 100.0)
+        );
+    }
+
+    #[test]
+    fn the_turn_follows_the_direction_the_lines_run_in() {
+        // as Vision saw the made-up business card turned by 0, 90, 180 and 270 degrees
+        let card = |dx: f64, dy: f64| vec![(dx, dy, 12), (dx * 0.8, dy * 0.8, 15), (dx, dy, 30)];
+        assert_eq!(turn_from_baselines(&card(400.0, -3.0)), Some(0));
+        assert_eq!(turn_from_baselines(&card(2.0, -400.0)), Some(270));
+        assert_eq!(turn_from_baselines(&card(-400.0, 5.0)), Some(180));
+        assert_eq!(turn_from_baselines(&card(-1.0, 400.0)), Some(90));
+        // too few letters, a slanted line, a draw
+        assert_eq!(turn_from_baselines(&[(400.0, 0.0, 5)]), None);
+        assert_eq!(turn_from_baselines(&[(400.0, 400.0, 50)]), None);
+        assert_eq!(
+            turn_from_baselines(&[(400.0, 0.0, 20), (-400.0, 0.0, 15)]),
+            None
+        );
+        // a sideways page number does not outvote the text
+        assert_eq!(
+            turn_from_baselines(&[(400.0, 0.0, 120), (0.0, 50.0, 4)]),
+            Some(0)
+        );
+        assert_eq!(turn_from_baselines(&[]), None);
+    }
+
+    #[test]
+    fn boxes_shrink_to_their_ink() {
+        // white, a black word 40 x 10 at (20, 15), and the descender of the line above at the
+        // top of the box
+        let img = GrayImage::from_fn(100, 40, |x, y| {
+            let word = (20..60).contains(&x) && (15..25).contains(&y);
+            let above = (30..34).contains(&x) && y < 2;
+            image::Luma([if word || above { 0 } else { 255 }])
+        });
+        assert_eq!(
+            tighten(&img, (10.0, 0.0, 60.0, 34.0)),
+            (20.0, 15.0, 40.0, 10.0)
+        );
+        // no contrast: as it was
+        let blank = GrayImage::from_pixel(50, 50, image::Luma([200]));
+        assert_eq!(
+            tighten(&blank, (5.0, 5.0, 20.0, 10.0)),
+            (5.0, 5.0, 20.0, 10.0)
+        );
+        // outside the image or empty: as it was
+        assert_eq!(
+            tighten(&img, (200.0, 5.0, 20.0, 10.0)),
+            (200.0, 5.0, 20.0, 10.0)
+        );
+    }
+
+    #[test]
+    fn bullets_and_logo_marks_are_no_words() {
+        for mark in ["•", "·", "=", "■"] {
+            assert!(is_mark(mark), "{mark}");
+        }
+        for word in ["a", "12", "€", "=5", "E-Mail", ""] {
+            assert!(!is_mark(word), "{word}");
+        }
+    }
+
+    #[test]
+    fn vision_reads_the_users_languages_then_german_and_english() {
+        let tags = |t: &[&str]| t.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let supported = tags(&["en-US", "fr-FR", "de-DE", "zh-Hans"]);
+        assert_eq!(
+            automatic_languages(&tags(&["fr-CH", "de-AT"]), &supported),
+            ["fr-FR", "de-DE", "en-US"]
+        );
+        assert_eq!(
+            automatic_languages(&tags(&["ja-JP"]), &supported),
+            ["de-DE", "en-US"],
+            "not supported: left out"
+        );
+        assert!(automatic_languages(&[], &[]).is_empty());
+    }
+
+    #[test]
     fn language_settings_are_plain_tags() {
         for ok in ["de-DE", "deu", "chi_sim", "script/Latin", "zh-Hans-CN"] {
             assert!(valid_language_tag(ok), "{ok}");
@@ -1262,9 +1834,9 @@ mod tests {
 
     /// Reads the sample card on `threads` fresh threads at once, `rounds` times, as the app
     /// does with the pages of a document: each thread in its own languages, while another
-    /// thread changes the settings' languages and lists the installed ones. Windows only: there
-    /// all readings share the system's recogniser in this process.
-    #[cfg(windows)]
+    /// thread changes the settings' languages and lists the installed ones. Windows and macOS:
+    /// there all readings share the system's recogniser in this process.
+    #[cfg(any(windows, target_os = "macos"))]
     fn read_side_by_side(rounds: usize, threads: usize) {
         use std::sync::atomic::{AtomicBool, Ordering};
         let jpeg: &[u8] = include_bytes!("../tests/fixtures/visitenkarte.jpg");
@@ -1307,14 +1879,14 @@ mod tests {
     }
 
     #[test]
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     fn pages_are_read_side_by_side() {
         read_side_by_side(2, 4);
     }
 
     /// `LECTOSCAN_OCR_ROUNDS` rounds (default 50) of eight pages at once.
     #[test]
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[ignore = "slow: run with --ignored"]
     fn many_pages_are_read_side_by_side_again_and_again() {
         let rounds = std::env::var("LECTOSCAN_OCR_ROUNDS")

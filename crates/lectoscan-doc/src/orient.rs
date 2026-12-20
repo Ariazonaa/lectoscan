@@ -3,14 +3,21 @@
 //! The page is read in all four orientations; the one in which the most plausible words are
 //! recognised wins. Only the needed rotation is returned: the JPEG stays as it is and the turn is
 //! applied for display and in the PDF (`/Rotate`). Windows uses its built-in OCR (the user's
-//! profile languages). Other systems use the `tesseract` program if it is installed: first its
-//! own orientation detection, which is several times quicker, and the four readings only when
-//! that is unsure (little text). Without Tesseract pages are not turned. The recognition itself
+//! profile languages). macOS uses its Vision framework, which reads text in any direction: the
+//! direction the lines run in gives the turn. Other systems use the `tesseract` program if it is
+//! installed: first its own orientation detection, which is several times quicker, and the four
+//! readings only when that is unsure (little text). Without Tesseract pages are not turned. The recognition itself
 //! lives in [`crate::ocr`].
 
+// macOS decides by the direction of the lines: the four readings and their scoring stay unused
+#![cfg_attr(target_os = "macos", allow(dead_code))]
+
+#[cfg(not(target_os = "macos"))]
 use image::GrayImage;
 
-use crate::ocr::{TextLine, backend, decode, lines_scaled, scaled_dpi, shrink, turned};
+use crate::ocr::{TextLine, backend, decode, shrink};
+#[cfg(not(target_os = "macos"))]
+use crate::ocr::{lines_scaled, scaled_dpi, turned};
 
 /// Why a page could not be read (the same as for the text layer).
 pub use crate::ocr::OcrError as OrientError;
@@ -51,6 +58,25 @@ pub struct Reading {
 /// (Tesseract's own orientation detection), the page is read once more only with `text`.
 pub fn upright_reading(jpeg: &[u8], dpi: u16, text: bool) -> Result<Reading, OrientError> {
     let img = decode(jpeg)?;
+    #[cfg(target_os = "macos")]
+    {
+        // Vision reads every turn alike: the direction of its lines tells the turn
+        let _ = (dpi, text);
+        Ok(match backend::reading(&shrink(img, MAX_SIDE))? {
+            Some((turn, lines)) => Reading {
+                turn,
+                lines: Some(lines),
+            },
+            None => Reading::default(),
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    readings(img, dpi, text)
+}
+
+/// [`upright_reading`] with Windows OCR or Tesseract on the decoded page.
+#[cfg(not(target_os = "macos"))]
+fn readings(img: GrayImage, dpi: u16, text: bool) -> Result<Reading, OrientError> {
     // Before shrinking: Tesseract's detection misjudges small print at 1800 px.
     if let Some(turn) = backend::orientation(&img, dpi)? {
         let lines = if text {

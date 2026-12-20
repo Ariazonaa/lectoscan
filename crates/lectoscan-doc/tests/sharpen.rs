@@ -253,9 +253,9 @@ fn an_a4_page_takes_little_time() {
     assert!(took < std::time::Duration::from_secs(5), "{took:?}");
 }
 
-/// Tesseract can be run (always true on Windows, which has its own OCR).
+/// Tesseract can be run (always true on Windows and macOS, which have their own).
 fn ocr_available() -> bool {
-    if cfg!(windows) {
+    if cfg!(any(windows, target_os = "macos")) {
         return true;
     }
     std::process::Command::new("tesseract")

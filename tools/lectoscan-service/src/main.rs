@@ -487,7 +487,10 @@ async fn run(cli: &Cli, dir: &Path) -> u8 {
         },
         diag::folder_name(&config::fallback_folder(dir)),
     ));
-    if cfg!(not(windows)) && s.profiles.iter().any(|p| p.ocr || p.auto_rotate) && !tesseract_found()
+    // Windows and macOS read with their own text recognition; elsewhere Tesseract is needed
+    if cfg!(not(any(windows, target_os = "macos")))
+        && s.profiles.iter().any(|p| p.ocr || p.auto_rotate)
+        && !tesseract_found()
     {
         core.log().warn(
             "text recognition: the tesseract program is not installed; PDFs get no text layer \

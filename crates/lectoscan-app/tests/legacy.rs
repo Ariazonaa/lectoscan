@@ -273,6 +273,11 @@ fn the_old_installation_is_found() {
                 package: None
             })
         );
+    } else if cfg!(target_os = "macos") {
+        // the old name was never released for macOS: nothing to look for
+        std::fs::create_dir_all(root.join("usr/bin")).unwrap();
+        std::fs::write(root.join("usr/bin/onyxscan-app"), "").unwrap();
+        assert_eq!(legacy::old_install(None, &root), None);
     } else {
         std::fs::create_dir_all(root.join("usr/bin")).unwrap();
         std::fs::write(root.join("usr/bin/onyxscan-app"), "").unwrap();

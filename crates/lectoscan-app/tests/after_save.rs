@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use lectoscan_app::after_save::{
     AfterSave, Launch, Os, Runner, check_program, click_target, find_program, notification_text,
-    plan, run_all, subject, xdg_email,
+    open_with_app, plan, run_all, subject, xdg_email,
 };
 use lectoscan_app::i18n::{t, tf};
 
@@ -89,6 +89,12 @@ fn unix(lp: bool) -> Os {
     }
 }
 
+fn mac(lp: bool) -> Os {
+    Os::Mac {
+        lp: lp.then(|| PathBuf::from(UNIX_LP)),
+    }
+}
+
 #[test]
 fn nothing_starts_nothing() {
     let d = dir("nothing");
@@ -159,7 +165,8 @@ fn open_with_hands_each_file_as_its_own_argument() {
         args: os_strings(&files),
         wait: false,
     }];
-    for os in [Os::Windows, unix(false)] {
+    // on macOS a program file (not an app bundle) is started as it is, too
+    for os in [Os::Windows, unix(false), mac(false)] {
         assert_eq!(
             plan(AfterSave::OpenWith, &files, &prog, &os),
             Ok(expected.clone())
@@ -304,6 +311,54 @@ fn email_on_linux_asks_xdg_email_with_subject_and_attachments() {
         !args
             .iter()
             .any(|a| a == "--body" || a == "--cc" || a == "--bcc")
+    );
+}
+
+#[test]
+fn email_on_macos_hands_every_file_to_apple_mail() {
+    let d = dir("mail-mac");
+    let files = [file(&d, "Rechnung März.pdf"), file(&d, "Beleg.jpg")];
+    assert_eq!(
+        plan(AfterSave::Email, &files, Path::new(""), &mac(true)),
+        Ok(vec![Launch::AppleMail(files.to_vec())])
+    );
+}
+
+#[test]
+fn print_on_macos_queues_with_lp_or_says_it_is_missing() {
+    let d = dir("print-mac");
+    let files = [file(&d, "A.pdf")];
+    assert_eq!(
+        plan(AfterSave::Print, &files, Path::new(""), &mac(true)),
+        Ok(vec![Launch::Run {
+            program: PathBuf::from(UNIX_LP),
+            args: os_strings(&files),
+            wait: true,
+        }])
+    );
+    assert_eq!(
+        plan(AfterSave::Print, &files, Path::new(""), &mac(false)),
+        Err(t("after.no_lp"))
+    );
+}
+
+#[test]
+fn macos_opens_with_an_app_bundle_through_open() {
+    // only the plan: no app bundle is made, nothing is started
+    let app = Path::new("/Applications/Preview Test.app");
+    let files = [
+        PathBuf::from("/Users/x/Scans/Brief.pdf"),
+        PathBuf::from("/Users/x/Scans/Seite 2.jpg"),
+    ];
+    let mut args: Vec<OsString> = vec!["-a".into(), app.as_os_str().to_owned()];
+    args.extend(os_strings(&files));
+    assert_eq!(
+        open_with_app(app, &files),
+        Launch::Run {
+            program: PathBuf::from(lectoscan_app::after_save::MAC_OPEN),
+            args,
+            wait: false,
+        }
     );
 }
 

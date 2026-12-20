@@ -7,7 +7,8 @@
 
 I have a ScanSnap iX1600 (made by PFU, sold as Fujitsu and now as Ricoh) and wanted to use it without
 ScanSnap Home. Lectoscan is what came out of
-that: a free, open-source ScanSnap Home alternative that scans over Wi-Fi on Windows and Linux.
+that: a free, open-source ScanSnap Home alternative that scans over Wi-Fi on Windows and Linux,
+and now on macOS too (new, not tested much yet).
 No account, no cloud.
 
 You press Scan on the scanner, and a few seconds later the pages are on your PC as a searchable
@@ -45,6 +46,8 @@ Grab the newest version from [Releases](https://github.com/Ariazonaa/lectoscan/r
 
 - **Windows 10/11**: `Lectoscan_<version>_x64-setup.exe`. It installs for your user, no admin
   rights needed.
+- **macOS 12 or newer**, Apple Silicon and Intel: `Lectoscan_<version>_universal.dmg`. New and not
+  tested much yet. Text recognition is built into macOS.
 - **Linux**: `.deb`, `.rpm` or AppImage. Text recognition needs Tesseract. The `.deb` and `.rpm`
   install it for you; on Arch run `pacman -S tesseract tesseract-data-deu tesseract-data-eng`.
 
@@ -53,6 +56,16 @@ Grab the newest version from [Releases](https://github.com/Ariazonaa/lectoscan/r
 The installer isn't signed with a paid certificate yet, so Windows SmartScreen may warn you. Click
 **More info**, then **Run anyway**. Every installer is built on GitHub from this repository, and
 updates are signed: Lectoscan won't install an update whose signature doesn't match.
+
+#### "Lectoscan can't be opened" on a Mac
+
+The Mac app isn't notarized by Apple yet, so macOS blocks it the first time. Drag it into
+Applications and start it once. Then open **System Settings > Privacy & Security** and click
+**Open Anyway**. On macOS 14 and older you can also right-click the app and choose **Open**.
+
+When macOS asks whether Lectoscan may find devices on your local network, click **Allow**.
+Without it Lectoscan can't reach the scanner and says so. You can change it later under
+**System Settings > Privacy & Security > Local Network**.
 
 ## Getting started
 

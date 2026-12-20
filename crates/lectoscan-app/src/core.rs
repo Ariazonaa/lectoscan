@@ -74,7 +74,8 @@ pub struct AppDirs {
 }
 
 impl AppDirs {
-    /// Windows: `%APPDATA%\Lectoscan`; Linux: `~/.config/lectoscan` (or `$XDG_CONFIG_HOME`).
+    /// Windows: `%APPDATA%\Lectoscan`; macOS: `~/Library/Application Support/Lectoscan`;
+    /// Linux: `~/.config/lectoscan` (or `$XDG_CONFIG_HOME`).
     pub fn standard() -> AppDirs {
         #[cfg(windows)]
         let base = std::env::var_os("APPDATA")
@@ -82,7 +83,11 @@ impl AppDirs {
             .or_else(dirs::config_dir)
             .unwrap_or_else(|| PathBuf::from("."))
             .join("Lectoscan");
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        let base = dirs::config_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("Lectoscan");
+        #[cfg(not(any(windows, target_os = "macos")))]
         let base = dirs::config_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join("lectoscan");
@@ -91,6 +96,18 @@ impl AppDirs {
 
     fn identity(&self) -> PathBuf {
         self.base.join("identity.json")
+    }
+
+    /// The folder of the log files: `logs` in the app folder; on macOS for the standard app
+    /// folder `~/Library/Logs/Lectoscan`, where the Console app finds them.
+    pub fn logs(&self) -> PathBuf {
+        #[cfg(target_os = "macos")]
+        if self.base == AppDirs::standard().base
+            && let Some(home) = dirs::home_dir()
+        {
+            return home.join("Library").join("Logs").join("Lectoscan");
+        }
+        self.base.join("logs")
     }
 
     fn scanner(&self) -> PathBuf {
@@ -170,7 +187,8 @@ pub struct OcrLanguageView {
 /// The text recognition's languages for the settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct OcrLanguages {
-    /// What reads the text: `windows`, `tesseract`, or `missing` (no Tesseract installed).
+    /// What reads the text: `windows`, `macos` (Vision), `tesseract`, or `missing` (no
+    /// Tesseract installed).
     pub system: &'static str,
     /// The installed languages.
     pub installed: Vec<OcrLanguageView>,
@@ -185,6 +203,7 @@ pub fn ocr_languages() -> OcrLanguages {
     OcrLanguages {
         system: match system {
             OcrSystem::Windows => "windows",
+            OcrSystem::Vision => "macos",
             OcrSystem::Tesseract => "tesseract",
             OcrSystem::Missing => "missing",
         },
@@ -923,6 +942,11 @@ fn connection_log(c: &Connection) -> String {
         Connection::NotPaired => "not paired".to_owned(),
         Connection::NotSelected => "Lectoscan is not selected on the panel".to_owned(),
         Connection::Busy => "the scanner is busy with another program".to_owned(),
+        Connection::NotFound if lectoscan_net::lan::denied() => {
+            "no scanner found: macOS does not let Lectoscan reach the local network (no route \
+             to host)"
+                .to_owned()
+        }
         Connection::NotFound => "no scanner found or it does not answer".to_owned(),
         Connection::Failed(m) => format!("failed: {m}"),
     }
@@ -964,7 +988,7 @@ impl Core {
             let _ = settings.save(&dirs.base);
         }
         lectoscan_doc::ocr::set_languages(&settings.ocr_languages);
-        let log = Arc::new(Log::new(dirs.base.join("logs")));
+        let log = Arc::new(Log::new(dirs.logs()));
         log.protect_path(&dirs.base);
         protect_folders(&log, &settings);
         if let Ok(text) = std::fs::read_to_string(dirs.identity()) {
@@ -4893,7 +4917,10 @@ fn build_jpegs(pages: &[(StoredPage, u16)]) -> Result<Vec<Vec<u8>>, String> {
 const OCR_MISSING: &str = "text recognition is not available: no Windows text recognition \
      language is installed (Settings, Time & language, Language & region); PDFs are saved \
      without text";
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+const OCR_MISSING: &str = "text recognition is not available: macOS' text recognition (Vision) \
+     reads no language on this Mac; PDFs are saved without text";
+#[cfg(not(any(windows, target_os = "macos")))]
 const OCR_MISSING: &str = "text recognition is not available: install Tesseract with a \
      language (such as tesseract-ocr-deu or tesseract-ocr-eng), it is used from the next scan \
      on; PDFs are saved without text until then";
@@ -5039,9 +5066,13 @@ const PREP_THREADS: usize = 8;
 /// …and at 600 dpi, where a page takes four times that.
 const PREP_THREADS_600: usize = 2;
 
-/// Cores one page's orientation keeps busy: Windows OCR reads the four turns one after the
-/// other, Tesseract side by side (see `lectoscan_doc::ocr`).
-const CORES_PER_PAGE: usize = if cfg!(windows) { 1 } else { 4 };
+/// Cores one page's orientation keeps busy: Windows OCR and macOS' Vision read the four turns
+/// one after the other, Tesseract side by side (see `lectoscan_doc::ocr`).
+const CORES_PER_PAGE: usize = if cfg!(any(windows, target_os = "macos")) {
+    1
+} else {
+    4
+};
 
 /// How many pages are prepared side by side with `cores` processor cores at `dpi`.
 fn prep_threads(cores: usize, dpi: u16) -> usize {
@@ -5461,6 +5492,7 @@ pub fn connection_message(c: &Connection) -> String {
         Connection::NotPaired => t("status.not_paired"),
         Connection::NotSelected => t("status.not_selected"),
         Connection::Busy => t("status.busy"),
+        Connection::NotFound if lectoscan_net::lan::denied() => t("status.local_network"),
         Connection::NotFound => t("status.not_found"),
         Connection::Failed(m) => m.clone(),
     }
