@@ -1,7 +1,7 @@
 //! In-process fake scanner on 127.0.0.1 (ephemeral ports) that speaks the ssNR protocol and can
 //! answer discovery like scanners of the other dialects (see [`FakeReply`]). It plays an iX1600
-//! (the default), an iX1500 or an iX2500 with its HTTPS API (see [`FakeModel`] and
-//! [`ix2500`]).
+//! (the default), an iX1500, an iX2500 with its HTTPS API, or an iX500 or iX100 with the older
+//! `VENS` dialect (see [`FakeModel`], [`ix2500`] and [`ix500`]).
 //!
 //! Options are set on the [`FakeHandle`] and take effect immediately.
 
@@ -23,6 +23,7 @@ use crate::Endpoint;
 
 pub mod ix2500;
 pub use ix2500::FakeApproval;
+pub mod ix500;
 
 const FEEDER_EMPTY_SENSE: [u8; 18] = [
     0xf0, 0, 0x03, 0, 0, 0, 0, 0x0a, 0, 0, 0, 0, 0x80, 0x03, 0, 0, 0, 0,
@@ -65,6 +66,13 @@ pub enum FakeModel {
     /// HTTPS with a test certificate, approval on the "touch panel" (see [`FakeApproval`]), the
     /// Scan button as byte 4 bit 0 of the hardware status for 1.5 s.
     Ix2500,
+    /// The iX500 in the older `VENS` dialect (see [`ix500`]): the 132-byte search reply, the
+    /// registration with the Wi-Fi password `0005` and ScanSnap Home's host ID, duplex sheets
+    /// with the image indices, the Scan button as a UDP notice.
+    Ix500,
+    /// The iX100 like the [`Ix500`](FakeModel::Ix500), with password `0010`, any host ID, the
+    /// front side only and one sheet per feed.
+    Ix100,
 }
 
 struct State {
@@ -151,6 +159,8 @@ struct State {
     presses: u8,
     /// The iX2500's sessions, keys, profiles and job.
     v2: ix2500::V2,
+    /// The iX500's and iX100's password, host table and registration.
+    v1: ix500::V1,
 }
 
 /// One way the fake answers discovery (see [`FakeHandle::answer_as`]). All replies are made up;
@@ -177,6 +187,8 @@ pub enum FakeReply {
     /// `docs/protocol.md` section 2.2; serial and MAC made up), naming the computer selected on
     /// the panel.
     Ix2500,
+    /// Answers the `VENS` probe with the 132-byte reply of the fake iX100 (see [`ix500`]).
+    Ix100,
 }
 
 /// Length, product name, device name, serial number and last MAC byte of a fake reply.
@@ -189,7 +201,7 @@ impl FakeReply {
             FakeReply::Ix1600 | FakeReply::Ix1500 | FakeReply::Unknown | FakeReply::Ix2500 => {
                 *b"ssNR"
             }
-            FakeReply::Ix1300 | FakeReply::Ix500 => *b"VENS",
+            FakeReply::Ix1300 | FakeReply::Ix500 | FakeReply::Ix100 => *b"VENS",
             FakeReply::V2ss => *b"V2ss",
         }
     }
@@ -228,12 +240,13 @@ impl FakeReply {
             FakeReply::Ix2500 => {
                 return lectoscan_proto::ix2500::discovery_reply(ix2500::SERIAL, ix2500::MAC, None);
             }
+            FakeReply::Ix100 => (132, b"ScanSnap iX100  ", b"iX100-TEST000010", b"", 0x10),
         };
         let mut r = vec![0u8; len];
         r[..4].copy_from_slice(&self.answers());
         match self {
             FakeReply::Ix1300 => r[12..16].copy_from_slice(&1u32.to_be_bytes()),
-            FakeReply::Ix500 => {
+            FakeReply::Ix500 | FakeReply::Ix100 => {
                 r[8..10].copy_from_slice(&6u16.to_be_bytes());
                 r[10..12].copy_from_slice(&0x30u16.to_be_bytes());
                 r[12..16].copy_from_slice(&[0xff; 4]);
@@ -348,6 +361,7 @@ impl FakeScanner {
             profile_selected: false,
             presses: 0,
             v2: ix2500::V2::new(),
+            v1: ix500::V1::new(),
         }));
         let tasks = vec![
             serve(control, state.clone(), control_conn),
@@ -383,7 +397,10 @@ impl FakeHandle {
             FakeModel::Ix1600 => FakeReply::Ix1600,
             FakeModel::Ix1500 => FakeReply::Ix1500,
             FakeModel::Ix2500 => FakeReply::Ix2500,
+            FakeModel::Ix500 => FakeReply::Ix500,
+            FakeModel::Ix100 => FakeReply::Ix100,
         }];
+        g.v1.reset_for(model);
     }
     /// Host address and port of the last registration (`0x11`), if any.
     pub fn registered_host(&self) -> Option<SocketAddrV4> {
@@ -432,6 +449,11 @@ impl FakeHandle {
         if s.model == FakeModel::Ix1500 {
             drop(s);
             tokio::spawn(notify_button(self.state.clone(), d));
+            return;
+        }
+        if matches!(s.model, FakeModel::Ix500 | FakeModel::Ix100) {
+            drop(s);
+            self.ix500_button(d);
             return;
         }
         s.button_at = Some(Instant::now() + d);
@@ -788,8 +810,12 @@ fn greeting() -> Vec<u8> {
 }
 
 async fn control_conn(mut s: TcpStream, st: Shared) {
-    if lock(&st).model == FakeModel::Ix2500 {
+    let model = lock(&st).model;
+    if model == FakeModel::Ix2500 {
         return; // the iX2500 refuses its legacy ports (snapctl docs/protocol.md section 1)
+    }
+    if matches!(model, FakeModel::Ix500 | FakeModel::Ix100) {
+        return ix500::control_conn(s, st).await;
     }
     if send(&mut s, &st, &greeting()).await.is_err() {
         return;
@@ -892,8 +918,12 @@ impl Drop for ScanConnGuard {
 }
 
 async fn scan_conn(mut s: TcpStream, st: Shared) {
-    if lock(&st).model == FakeModel::Ix2500 {
+    let model = lock(&st).model;
+    if model == FakeModel::Ix2500 {
         return;
+    }
+    if matches!(model, FakeModel::Ix500 | FakeModel::Ix100) {
+        return ix500::scan_conn(s, st).await;
     }
     let _guard = ScanConnGuard::new(&st);
     if send(&mut s, &st, &greeting()).await.is_err() {
@@ -1086,8 +1116,8 @@ fn scsi(st: &mut State, cdb: &[u8], in_len: usize) -> Option<(u32, Vec<u8>)> {
             let mut d = vec![0u8; in_len.max(36)];
             d[8..16].copy_from_slice(b"FAKE    ");
             d[16..32].copy_from_slice(match st.model {
-                FakeModel::Ix1600 | FakeModel::Ix2500 => b"ScanSnap iX1600 ",
                 FakeModel::Ix1500 => b"ScanSnap iX1500 ",
+                _ => b"ScanSnap iX1600 ",
             });
             d[32..36].copy_from_slice(b"0T00");
             (0, d)
@@ -1194,6 +1224,12 @@ async fn discovery(udp: UdpSocket, ep: Endpoint, state: Shared) {
                     FakeReply::Ix2500 => {
                         let sel = st.v2_selected();
                         lectoscan_proto::ix2500::discovery_reply(ix2500::SERIAL, ix2500::MAC, sel)
+                    }
+                    // the fake iX500/iX100 names who is registered
+                    FakeReply::Ix500 | FakeReply::Ix100
+                        if matches!(st.model, FakeModel::Ix500 | FakeModel::Ix100) =>
+                    {
+                        ix500::discovery_reply(&st, &ep, &buf[..n])
                     }
                     _ => r.bytes(&ep),
                 })

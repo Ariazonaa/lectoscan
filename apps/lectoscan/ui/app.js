@@ -2724,16 +2724,26 @@ const setupStart = () => T('setup.start');
 const setupSelect = () => T('setup.select');
 
 async function setupPair() {
-  setupStep(2, T('setup.pairing'));
   $('setupPair').disabled = true;
   try {
+    // an iX500, iX100 or iX110 refused its password before: keep what was typed (empty: the
+    // factory password again)
+    if (!$('setupPwBox').hidden) await invoke('scanner_password_set', { password: $('setupPw').value });
+    setupStep(2, T('setup.pairing'));
     // the iX2500 asks on its touch panel whether this computer may connect
     if (await invoke('pair_needs_panel')) setupStep(2, T('setup.confirm_panel'));
     const r = await invoke('pair');
+    $('setupPwBox').hidden = true;
+    $('setupPw').value = '';
     if (r.profile_written) setupStep(3, T('setup.ready'));
     else setupStep(2, setupSelect());
   } catch (e) {
     setupStep(1, setupStart(), errText(e));
+    // the scanner wants its Wi-Fi password: ask for it with the factory hint
+    if (await invoke('scanner_password_wanted').catch(() => false)) {
+      $('setupPwBox').hidden = false;
+      $('setupPw').focus();
+    }
   } finally {
     $('setupPair').disabled = false;
   }
@@ -3387,6 +3397,7 @@ function wire() {
 
   // setup
   $('setupPair').onclick = setupPair;
+  $('setupPw').onkeydown = (e) => { if (e.key === 'Enter') setupPair(); };
   $('setupImport').onclick = backupLoad;
   $('setupDone').onclick = () => { ui.view = 'main'; render(); };
 }

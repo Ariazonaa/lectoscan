@@ -47,6 +47,16 @@ pub async fn start(config: &Path) -> Option<Endpoint> {
         h.model(lectoscan_net::fake::FakeModel::Ix2500);
         h.ix2500_approval(lectoscan_net::fake::FakeApproval::After(0));
     }
+    // the older VENS dialect: with its factory password, ScanSnap Home's host ID known
+    match std::env::var("LECTOSCAN_FAKE_MODEL")
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "ix500" => h.model(lectoscan_net::fake::FakeModel::Ix500),
+        "ix100" => h.model(lectoscan_net::fake::FakeModel::Ix100),
+        _ => {}
+    }
     if let Some(dir) = std::env::var_os("LECTOSCAN_FAKE_IMAGES")
         && let Some((images, w, hgt)) = load_images(Path::new(&dir))
     {

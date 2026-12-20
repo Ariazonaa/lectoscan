@@ -734,7 +734,8 @@ async fn refuse_on_ix2500(
     what: &'static str,
 ) -> Result<(), Failure> {
     match lectoscan_net::model_at(endpoint(cli, ip), id.host_mac, None).await {
-        Ok(m) if m.api == lectoscan_proto::model::Api::Https => {
+        // the iX2500 has none of it yet; the iX500, iX100 and iX110 have no users or panel
+        Ok(m) if m.api != lectoscan_proto::model::Api::Ssnr => {
             Err(Failure::Net(Error::NotSupported {
                 model: m.name,
                 what,
@@ -747,6 +748,32 @@ async fn refuse_on_ix2500(
 /// The iX2500 scanners this tool knows (pinned key, approval), next to the identity file.
 fn trust(cli: &Cli) -> Trust {
     Trust::file(cli.identity.with_file_name("lectoscan-ix2500.json"))
+}
+
+/// What the older `VENS` models need: the host IDs that worked, next to the identity file, and
+/// the Wi-Fi password from `LECTOSCAN_SCANNER_PASSWORD` (else the factory one).
+fn vens_access(cli: &Cli) -> lectoscan_net::ix500::Access {
+    lectoscan_net::ix500::Access::file(cli.identity.with_file_name("lectoscan-ix500.json"))
+        .with_password(std::env::var("LECTOSCAN_SCANNER_PASSWORD").ok())
+}
+
+/// "Pairs" with an iX500, iX100 or iX110: one registration with its Wi-Fi password that has to
+/// succeed.
+async fn run_pair_ix500(
+    ep: Endpoint,
+    cli: &Cli,
+    model: &'static lectoscan_proto::Model,
+) -> Result<(), Failure> {
+    let id = own_identity(cli, ep.ip)?;
+    let p = lectoscan_net::ix500::pair(ep, &id, model, &vens_access(cli)).await?;
+    remember_ip(cli, ep.ip);
+    println!(
+        "Paired with the {}: {}.",
+        model.name,
+        p.registered.describe()
+    );
+    println!("Done: `lectoscan scan` and `lectoscan listen` work now.");
+    Ok(())
 }
 
 /// Pairs with an iX2500: pins its key on first use, asks for the approval on the touch panel,
@@ -789,7 +816,8 @@ async fn run_pair_ix2500(ep: Endpoint, cli: &Cli) -> Result<(), Failure> {
 /// Opens a session; if a remembered address does not answer, searches once and retries.
 async fn open_session(cli: &Cli, id: Identity) -> Result<Session, Failure> {
     let (ip, from_memory) = resolve_ip(cli).await?;
-    match Session::open_with(endpoint(cli, ip), id.clone(), None, &trust(cli)).await {
+    let access = vens_access(cli);
+    match Session::open_full(endpoint(cli, ip), id.clone(), None, &trust(cli), &access).await {
         Ok(s) => {
             remember_ip(cli, ip);
             Ok(s)
@@ -800,7 +828,8 @@ async fn open_session(cli: &Cli, id: Identity) -> Result<Session, Failure> {
             let Some(new_ip) = found.into_iter().find(|f| *f != ip) else {
                 return Err(e.into());
             };
-            let s = Session::open_with(endpoint(cli, new_ip), id, None, &trust(cli)).await?;
+            let s =
+                Session::open_full(endpoint(cli, new_ip), id, None, &trust(cli), &access).await?;
             remember_ip(cli, new_ip);
             Ok(s)
         }
@@ -1036,6 +1065,14 @@ async fn real_main(cli: &Cli) -> u8 {
             && m.api == lectoscan_proto::model::Api::Https
         {
             return match run_pair_ix2500(endpoint(cli, ip), cli).await {
+                Ok(()) => 0,
+                Err(f) => fail(f),
+            };
+        }
+        if let Ok(m) = lectoscan_net::model_at(endpoint(cli, ip), mac, None).await
+            && m.api == lectoscan_proto::model::Api::VensOld
+        {
+            return match run_pair_ix500(endpoint(cli, ip), cli, m).await {
                 Ok(()) => 0,
                 Err(f) => fail(f),
             };

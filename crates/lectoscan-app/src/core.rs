@@ -102,6 +102,12 @@ impl AppDirs {
     fn ix2500(&self) -> PathBuf {
         self.base.join("ix2500.json")
     }
+
+    /// The iX500, iX100 and iX110 scanners this computer knows: the host ID they accepted (see
+    /// [`lectoscan_net::ix500::Access`]).
+    fn ix500(&self) -> PathBuf {
+        self.base.join("ix500.json")
+    }
 }
 
 /// Result of trying to reach the scanner.
@@ -442,6 +448,8 @@ pub struct Core {
     paper_watch: Mutex<PaperWatch>,
     /// Set when the session opened: Lectoscan is selected on the panel but has no profile.
     profile_missing: AtomicBool,
+    /// Set when an iX500, iX100 or iX110 refused its Wi-Fi password: the setup asks for it.
+    password_wanted: AtomicBool,
     /// Set when the session opened: the scanner shows this computer with the app's old name
     /// Onyxscan (see [`Core::rename_on_panel`]).
     old_panel_name: AtomicBool,
@@ -704,6 +712,8 @@ fn connection_of(e: &Error) -> Connection {
         Error::NotSelected => Connection::NotSelected,
         // an iX2500 without an approval stored here: the setup pairs it
         Error::NotPaired => Connection::NotPaired,
+        // an iX500 that refuses its Wi-Fi password: the setup asks for it
+        Error::Password { .. } => Connection::NotPaired,
         Error::Busy => Connection::Busy,
         Error::Unreachable(_) | Error::Timeout(_) => Connection::NotFound,
         other => Connection::Failed(net_error(other)),
@@ -946,6 +956,7 @@ impl Core {
             paper: AtomicU8::new(0),
             paper_watch: Mutex::new(PaperWatch::new()),
             profile_missing: AtomicBool::new(false),
+            password_wanted: AtomicBool::new(false),
             old_panel_name: AtomicBool::new(false),
             pages: Mutex::new(BTreeMap::new()),
             next_id: AtomicU64::new(1),
@@ -1322,7 +1333,7 @@ impl Core {
             Kind::PdfPassword => p.pdf_protection == PdfProtection::Password,
             Kind::PaperlessToken => p.destination != Destination::Folder,
             // not a profile's
-            Kind::ApiToken | Kind::MqttPassword => false,
+            Kind::ApiToken | Kind::MqttPassword | Kind::ScannerPassword => false,
         };
         for kind in [Kind::PdfPassword, Kind::PaperlessToken] {
             for p in old.profiles.iter().filter(|p| uses(p, kind)) {
@@ -1335,6 +1346,7 @@ impl Core {
                             Kind::PaperlessToken => "Paperless-ngx token",
                             Kind::ApiToken => "API token",
                             Kind::MqttPassword => "MQTT password",
+                            Kind::ScannerPassword => "scanner password",
                         }
                     ));
                 }
@@ -1622,7 +1634,7 @@ impl Core {
         let ep = self.endpoint(ip);
         let api = self.model().map(|m| m.api);
         (api != Some(Api::Https) && lectoscan_net::reachable(ip, ep.control_port, PROBE_WAIT).await)
-            || (api != Some(Api::Ssnr)
+            || (matches!(api, None | Some(Api::Https))
                 && lectoscan_net::reachable(ip, ep.https_port, PROBE_WAIT).await)
     }
 
@@ -1634,7 +1646,22 @@ impl Core {
     /// Opens a session, naming the model seen last: a scanner that just ended a session does not
     /// answer discovery for a while.
     async fn open_session(&self, ep: Endpoint, id: &Identity) -> Result<Session, Error> {
-        let opened = Session::open_with(ep, id.clone(), self.model(), &self.trust()).await;
+        // the password entered for an iX500 is read from the credential store only when it is
+        // needed: when the model seen last is one, or when the factory password was refused
+        let vens = self.model().is_some_and(|m| m.api == Api::VensOld);
+        let access = self.vens_access(if vens { self.scanner_password() } else { None });
+        let mut opened =
+            Session::open_full(ep, id.clone(), self.model(), &self.trust(), &access).await;
+        if !vens
+            && matches!(opened, Err(Error::Password { entered: false }))
+            && let Some(pw) = self.scanner_password()
+        {
+            let access = self.vens_access(Some(pw));
+            opened = Session::open_full(ep, id.clone(), self.model(), &self.trust(), &access).await;
+        }
+        if let Err(Error::Password { .. }) = &opened {
+            self.password_wanted.store(true, Ordering::SeqCst);
+        }
         if let Err(Error::NotPaired | Error::CertificateChanged { .. }) = &opened {
             // only an iX2500 answers so: remember the model for the setup and the Scanner card
             self.remember_model(&lectoscan_proto::model::IX2500);
@@ -1645,6 +1672,61 @@ impl Core {
             ));
         }
         opened
+    }
+
+    /// What a session with an iX500, iX100 or iX110 needs: the kept host IDs and `password`.
+    fn vens_access(&self, password: Option<String>) -> lectoscan_net::ix500::Access {
+        lectoscan_net::ix500::Access::file(self.dirs.ix500()).with_password(password)
+    }
+
+    /// The Wi-Fi password the user entered for the scanner, if any; a store that cannot be
+    /// read counts as none (the factory password is tried) and is logged.
+    fn scanner_password(&self) -> Option<String> {
+        match self
+            .secrets
+            .get(Kind::ScannerPassword, crate::secrets::SCANNER)
+        {
+            Ok(p) => p.filter(|p| !p.is_empty()),
+            Err(e) => {
+                self.log.warn(format!(
+                    "scanner password not read from the credential store: {e}"
+                ));
+                None
+            }
+        }
+    }
+
+    /// Keeps the Wi-Fi password of an iX500, iX100 or iX110 in the credential store for the
+    /// next pairing and every session; empty removes it (the factory password is used again).
+    pub fn set_scanner_password(&self, password: &str) -> Result<(), String> {
+        let store =
+            |r: Result<(), String>| r.map_err(|e| tf("error.password_store", &[("error", &e)]));
+        if password.is_empty() {
+            store(
+                self.secrets
+                    .delete(Kind::ScannerPassword, crate::secrets::SCANNER),
+            )?;
+        } else {
+            lectoscan_proto::ix500::encode_password(password)
+                .map_err(|_| t("setup.password_invalid"))?;
+            store(
+                self.secrets
+                    .set(Kind::ScannerPassword, crate::secrets::SCANNER, password),
+            )?;
+        }
+        self.password_wanted.store(false, Ordering::SeqCst);
+        self.log.info(if password.is_empty() {
+            "scanner password removed: the factory password is used"
+        } else {
+            "scanner password stored in the credential store"
+        });
+        Ok(())
+    }
+
+    /// Whether the scanner (an iX500, iX100 or iX110) refused its Wi-Fi password at the last
+    /// try: the setup then asks for it.
+    pub fn scanner_password_wanted(&self) -> bool {
+        self.password_wanted.load(Ordering::SeqCst)
     }
 
     fn remember_model(&self, m: &'static Model) {
@@ -1682,6 +1764,10 @@ impl Core {
             self.log
                 .info("scan button: the scanner's hardware status is polled (iX2500)");
         }
+        if let Some(note) = s.registration_note() {
+            self.log.info(format!("{}: {note}", model.name));
+            self.password_wanted.store(false, Ordering::SeqCst);
+        }
         if model.button == lectoscan_proto::model::ButtonSignal::Udp {
             self.log.info(if s.listens_for_button() {
                 "scan button: listening for the scanner's notices (UDP)"
@@ -1692,9 +1778,10 @@ impl Core {
         *self.model.lock().unwrap_or_else(|p| p.into_inner()) = Some(model);
         self.read_counters(&mut s).await;
         *slot = Some(s);
-        if model.api == Api::Https {
+        if model.api != Api::Ssnr {
             // the iX2500 has no user list: its panel lists this computer by the profile pairing
-            // installed (profiles per profile of the app are not supported there yet)
+            // installed (profiles per profile of the app are not supported there yet); the
+            // iX500, iX100 and iX110 have no panel at all
             self.profile_missing.store(false, Ordering::SeqCst);
             self.old_panel_name.store(false, Ordering::SeqCst);
             self.panel_state().seen = None;
@@ -3509,6 +3596,9 @@ impl Core {
         if model.api == Api::Https {
             return self.pair_ix2500(ip, &id, model).await;
         }
+        if model.api == Api::VensOld {
+            return self.pair_ix500(ip, &id, model).await;
+        }
         let wanted = panel::wanted(&self.settings(), &id.prof_id);
         let report =
             lectoscan_net::pair_with_profiles(self.endpoint(ip), &id, &wanted, self.list_backup())
@@ -3568,6 +3658,48 @@ impl Core {
         Ok(PairOutcome {
             profile_written: paired.selected,
         })
+    }
+
+    /// "Pairs" with an iX500, iX100 or iX110: one registration with its Wi-Fi password (the one
+    /// entered, else the factory one) that has to succeed; it keeps the host ID that worked. A
+    /// refused password makes the setup ask for it ([`scanner_password_wanted`]).
+    ///
+    /// [`scanner_password_wanted`]: Self::scanner_password_wanted
+    async fn pair_ix500(
+        &self,
+        ip: Ipv4Addr,
+        id: &Identity,
+        model: &'static Model,
+    ) -> Result<PairOutcome, String> {
+        self.remember_model(model);
+        self.log.info(format!(
+            "pairing with the {}: registration with its Wi-Fi password",
+            model.name
+        ));
+        let access = self.vens_access(self.scanner_password());
+        match lectoscan_net::ix500::pair(self.endpoint(ip), id, model, &access).await {
+            Ok(p) => {
+                self.password_wanted.store(false, Ordering::SeqCst);
+                self.log.info(format!(
+                    "{} paired: {}",
+                    model.name,
+                    p.registered.describe()
+                ));
+                if self.fixed.is_none() {
+                    let _ = self.set_scanner_ip(ip);
+                }
+                // nothing to select on a scanner without a panel: it can scan now
+                Ok(PairOutcome {
+                    profile_written: true,
+                })
+            }
+            Err(e) => {
+                if matches!(e, Error::Password { .. }) {
+                    self.password_wanted.store(true, Ordering::SeqCst);
+                }
+                Err(net_error(&e))
+            }
+        }
     }
 
     /// Whether pairing with the scanner needs a confirmation on its touch panel (iX2500), so the
@@ -3636,7 +3768,7 @@ impl Core {
         if self.scanning.load(Ordering::SeqCst) {
             return Err(t("error.scan_running"));
         }
-        if let Some(m) = self.model().filter(|m| m.api == Api::Https) {
+        if let Some(m) = self.model().filter(|m| m.api != Api::Ssnr) {
             return Err(net_error(&Error::NotSupported {
                 model: m.name,
                 what: "renaming on the panel",
@@ -3687,7 +3819,8 @@ impl Core {
     /// scanner cannot tell, the active profile stays and the log says why.
     async fn follow_panel(&self) {
         let s = self.settings();
-        if !s.panel_profiles {
+        if !s.panel_profiles || self.model().is_some_and(|m| m.api == Api::VensOld) {
+            // no panel at all on the iX500, iX100 and iX110
             return;
         }
         if self.model().is_some_and(|m| !m.panel_choice) {
@@ -3748,9 +3881,10 @@ impl Core {
         if self.scanning.load(Ordering::SeqCst) {
             return PanelSync::Idle;
         }
-        if self.model().is_some_and(|m| m.api == Api::Https) {
+        if self.model().is_some_and(|m| m.api != Api::Ssnr) {
             // the iX2500 lists Lectoscan by the one profile pairing installed; the app's
-            // profiles on its panel are not supported there yet
+            // profiles on its panel are not supported there yet; the iX500, iX100 and iX110
+            // have no panel
             return PanelSync::Idle;
         }
         // cheap while nothing is to do: called between button polls
@@ -4031,6 +4165,9 @@ impl Core {
                         match m.api {
                             Api::Ssnr => "",
                             Api::Https => " search, HTTPS API with a pinned key",
+                            Api::VensOld => {
+                                ", older layout: registration with the Wi-Fi password, no panel"
+                            }
                         },
                         if m.tested {
                             "tested on a real device"

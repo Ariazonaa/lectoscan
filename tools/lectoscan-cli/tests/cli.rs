@@ -660,8 +660,9 @@ fn find_all_prints_every_reply_redacted_with_a_report_hint() {
         assert!(t.contains("unknown ScanSnap (tag XXXX, 48 bytes)"), "{t}");
         assert!(t.contains("interface version 6"), "{t}");
         assert!(t.contains("password set: yes"), "{t}");
-        assert_eq!(t.matches("Lectoscan: supported").count(), 1, "{t}");
-        assert_eq!(t.matches("Lectoscan: not supported yet").count(), 3, "{t}");
+        // the iX1600, and the iX500 since 0.1.3 (untested)
+        assert_eq!(t.matches("Lectoscan: supported").count(), 2, "{t}");
+        assert_eq!(t.matches("Lectoscan: not supported yet").count(), 2, "{t}");
         assert!(
             t.contains(&format!(
                 "scan port {}, control port {}",
@@ -693,18 +694,18 @@ fn find_lists_other_models_as_not_supported() {
         use lectoscan_net::fake::FakeReply;
         let dir = temp_dir("find-other");
         let id = dir.join("id.json");
-        h.answer_as(&[FakeReply::Ix500]);
+        h.answer_as(&[FakeReply::Ix1300]);
         let o = run_with(&ep, &id, &dir.join("out"), &["find"]);
         let t = text(&o);
         assert_eq!(o.status.code(), Some(3), "{t}");
         assert!(
-            t.contains("127.0.0.1  ScanSnap iX500 (VENS, 132-byte reply): not supported yet"),
+            t.contains("127.0.0.1  ScanSnap iX1300 (VENS, 144-byte reply): not supported yet"),
             "{t}"
         );
         assert!(t.contains("lectoscan find --all"), "{t}");
         assert!(!dir.join("scanner.json").exists());
         // the iX1600 answering too: it is listed first and remembered
-        h.answer_as(&[FakeReply::Ix500, FakeReply::Ix1600]);
+        h.answer_as(&[FakeReply::Ix1300, FakeReply::Ix1600]);
         let o = run_with(&ep, &id, &dir.join("out"), &["find"]);
         let t = text(&o);
         assert_eq!(o.status.code(), Some(0), "{t}");

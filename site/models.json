@@ -27,15 +27,24 @@
   },
   {
     "model": "iX500",
-    "status": "planned",
+    "status": "supported",
+    "tested": false,
     "dialect": "VENS",
-    "note": "This model uses 2.4 GHz Wi-Fi."
+    "note": "The code uses the protocol documented by scansnack. Asks for the scanner's Wi-Fi password if it is not the factory one. Tests use a simulated scanner."
   },
   {
     "model": "iX100",
-    "status": "planned",
+    "status": "supported",
+    "tested": false,
     "dialect": "VENS",
-    "note": "This battery-powered model scans one side at a time."
+    "note": "One side, one sheet at a time, 300 dpi. The code uses the protocol documented by scansnack. Tests use a simulated scanner."
+  },
+  {
+    "model": "iX110",
+    "status": "supported",
+    "tested": false,
+    "dialect": "VENS",
+    "note": "Taken to work like the iX100, which it is with USB-C. Tests use a simulated scanner."
   },
   {
     "model": "iX1400",

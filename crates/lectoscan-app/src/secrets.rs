@@ -1,5 +1,6 @@
-//! Secrets of the profiles (PDF passwords, Paperless-ngx API tokens) and of the automation (the
-//! local API's token, the MQTT password), kept in the system's credential store (Windows
+//! Secrets of the profiles (PDF passwords, Paperless-ngx API tokens), of the automation (the
+//! local API's token, the MQTT password) and of the scanner (the Wi-Fi password of an iX500,
+//! iX100 or iX110), kept in the system's credential store (Windows
 //! Credential Manager, the Secret Service on Linux), never in `settings.json`, a backup, the log
 //! or the diagnostics.
 //!
@@ -21,10 +22,16 @@ pub enum Kind {
     ApiToken,
     /// The password for the MQTT broker (one, under [`AUTOMATION`]).
     MqttPassword,
+    /// The Wi-Fi password the user entered for an iX500, iX100 or iX110 (one, under
+    /// [`SCANNER`]); without one the factory password is used.
+    ScannerPassword,
 }
 
 /// The id the automation's secrets ([`Kind::ApiToken`], [`Kind::MqttPassword`]) are kept under.
 pub const AUTOMATION: &str = "automation";
+
+/// The id the scanner's password ([`Kind::ScannerPassword`]) is kept under.
+pub const SCANNER: &str = "scanner";
 
 /// Where the secrets are kept. Errors are plain English (the store's own words); the core puts
 /// them into the user's language.
@@ -49,6 +56,7 @@ fn account(kind: Kind, id: &str) -> String {
         Kind::PaperlessToken => format!("paperless-token:{id}"),
         Kind::ApiToken => format!("api-token:{id}"),
         Kind::MqttPassword => format!("mqtt-password:{id}"),
+        Kind::ScannerPassword => format!("scanner-password:{id}"),
     }
 }
 
@@ -200,6 +208,10 @@ mod tests {
         assert_eq!(
             account(Kind::MqttPassword, AUTOMATION),
             "mqtt-password:automation"
+        );
+        assert_eq!(
+            account(Kind::ScannerPassword, SCANNER),
+            "scanner-password:scanner"
         );
     }
 }

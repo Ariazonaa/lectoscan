@@ -27,8 +27,8 @@ Numbers in square brackets point to the [References](#references).
 | iX1500 | yes, 802.11a/b/g/n/ac [9] | ScanSnap Home | yes, 4.3", user list + profiles | `ssNR` [1] | scansnack [1], panelbeater [4] | **high** |
 | iX2500 | yes, 802.11a/b/g/n/ac/ax, WPA3, "TLS 1.3" [10] | ScanSnap Home | yes, 5", same user selection as iX1500/iX1600 [11] | `ssNR` search, then a JSON API over HTTPS [35] | snapctl [35] | supported since 0.1.3, untested |
 | iX1300 | yes, 802.11a/b/g/n/ac [12] | ScanSnap Home (earlier also ScanSnap Manager [14]) | no, one Scan button | `VENS`, newer layout [5] | ix1300-wifi [5], scansnap-vens [6], panelbeater fork [7] | **high** |
-| iX500 | yes, 802.11b/g/n, 2.4 GHz only [13] | ScanSnap Home now; ScanSnap Manager + ScanSnap Connect Application before [15][16] | no, one Scan button | `VENS`, older layout [2] | scansnack [2], bramheerink/scansnap [17], AirScap [18] | **medium-high** |
-| iX100 / iX110 | yes, 802.11b/g/n, 2.4 GHz [19][20] | ScanSnap Home (earlier ScanSnap Manager [14]) | no, one Scan button; battery, simplex, manual feed | `VENS`, with password [3] | scansnack PR #31 (open) [3], hgjazhgj driver [21] | **medium** |
+| iX500 | yes, 802.11b/g/n, 2.4 GHz only [13] | ScanSnap Home now; ScanSnap Manager + ScanSnap Connect Application before [15][16] | no, one Scan button | `VENS`, older layout [2] | scansnack [2], bramheerink/scansnap [17], AirScap [18], Open ScanSnap [36] | supported since 0.1.3, untested |
+| iX100 / iX110 | yes, 802.11b/g/n, 2.4 GHz [19][20] | ScanSnap Home (earlier ScanSnap Manager [14]) | no, one Scan button; battery, simplex, manual feed | `VENS`, with password [3] | scansnack PR #31 (open) [3], hgjazhgj driver [21] | supported since 0.1.3 (iX110 by guess), untested |
 | iX1400 | no, USB only [11] | ScanSnap Home | no | – | – | none over the network |
 | iX2400 | no, USB only [11] | ScanSnap Home | no | – | – | none over the network |
 | S1300i, S1100i | no, USB only [22] | ScanSnap Home [23] | no | – | – | none over the network |
@@ -240,6 +240,60 @@ host-started scans did; Lectoscan solved this (C2 byte 14).
 - Code changes: as for the iX1300 plus password handling (derive the default from the serial in the
   discovery name, ask otherwise), C2 length 0x20, 132-byte discovery reply, re-register after the
   power-on notice.
+- More sources read on 2026-12-20: AirScap's `protocol.en.md` [18] (MIT) describes the ScanSnap
+  Connect Application's frames: the same password encoding (its example `0700` gives
+  `171136176174`), a 384-byte registration with reserve mode 1, interface version 4, timeout 5 and
+  **no host ID** (zeros at frame offset 108), answered 0 or -3 (**capture**, **code**). Open
+  ScanSnap [36] (MIT, `AGENTS.md`) drives an iX500 (firmware 0U00) over Wi-Fi through its own
+  SANE backend: the registration expires about 40 s after it was made unless the keep-alive probe
+  (seq 1) comes at least every 10 s; `0x12` with the holder's MAC releases it; ScanSnap Home on a
+  Mac uses the MAC shifted left by 16 bits (the MAC and two zero bytes) as host ID; the Scan button
+  showed as a one-poll pulse in `C2` at 0.2 s polling, while no UDP notice to 55265 was seen there
+  (**code**, live). Its USB Wi-Fi set-up writes the host table with the SCSI diagnostic commands
+  `CLR HOSTID ADATA` and `REG HOSTID DATA` (USB only, not usable over Wi-Fi).
+- **Built (2026-12-20), untested on a real device:** `lectoscan_proto::model::IX500`
+  (`Api::VensOld`), the bytes in `lectoscan_proto::ix500`, sessions in `lectoscan_net::ix500`,
+  every fact marked with its source.
+  - Search: the `ssNR` probe first (unchanged for the other models), then the `VENS` probe; a
+    132-byte reply naming `ScanSnap iX500` is a supported scanner. When the model seen last is an
+    iX500, `VENS` goes first.
+  - Registration `0x11`, 96-byte body as scansnack (interface version from the search, `0x1e`,
+    reserve mode 0, password flag, host IP, notice port, encoded password, local time, host ID,
+    bias). The password is the one the user entered (kept in the system's credential store),
+    else the factory one from the serial in the search reply's device name. Host IDs tried in
+    turn while the scanner answers `-7`: the one that worked before (kept per serial number in
+    `ix500.json` in the app folder), the one the search reply names (the host ScanSnap Home
+    registered), the MAC with two zero bytes, Lectoscan's own; then the Connect Application's
+    registration without a host ID (**guess** that it lets a computer in without the USB set-up;
+    AirScap shows it answered 0 on an iX500). `-2`/`-3`: the setup asks for the Wi-Fi password
+    with the hint "last four digits of the serial number"; `-4`: busy; nothing accepted: the
+    setup says to set the scanner up once with ScanSnap Home over USB.
+  - Keep-alive: three `VENS` probes (seq 1, flag `0x1000`, the sending port) 0.5 s apart every
+    10 s. Release `0x12` (extra field 1) when the session closes.
+  - Status: `C2` with 0x20 bytes (feeder byte 3 bit 7, button byte 4 bit 0).
+  - Scan: `C2`, `D5 00 00 00 08 08`, `D8`, `E9`, `D4`, `C2`, `03`, then per sheet `E0`, front and
+    back READs with the image index (0, 2, 4 ... and one more for the back, the header
+    `[index, chunk]` checked), image info with the back's index, `C2`; `D6` on a new connection.
+    150, 200, 300, 600 dpi, automatic size, colour (grey made on the PC), double feed detection
+    on or off (D4 byte 4), pages turned by 180 degrees, simplex drops the back. Page counters with
+    `D9`.
+  - Scan button: the UDP notice `0x01` to the registered port (repeats within 3 s counted once)
+    and the `C2` byte 4 pulse; power off (`0x10`) or on (`0x21`, port 53220): the session ends and
+    the app registers again.
+  - **Not supported on the iX500 yet**: fixed paper sizes (Lectoscan crops on the PC), grey or
+    black and white made on the scanner, long pages, writing the host table (USB only), the
+    battery and power-off settings (`E6`, `EB`), firmware and serial reads (`E7`).
+- **What a tester with an iX500 should try**: `lectoscan find --all` (does it list `ScanSnap
+  iX500 (VENS)`, 132 bytes?), pairing in the app with ScanSnap Home quit (does it ask for the
+  password only when it was changed?), a PC scan simplex and duplex, 150 and 600 dpi, gray, the
+  Scan button, an empty feeder, a second scan right after the first, closing and opening the lid
+  while Lectoscan runs. The diagnostics file names the model as `ScanSnap iX500 (VENS, older
+  layout: ...)` and logs "pairing with the ScanSnap iX500: registration with its Wi-Fi
+  password", then how it registered ("registered as ScanSnap Home does, with the host ID the
+  scanner names, password from the serial number", or "as the ScanSnap Connect Application
+  does (no host ID)") and whether the power-on notice port was free. A refused registration
+  shows as "the scanner refuses the Wi-Fi password", "scanner is busy" (-4) or "the scanner
+  does not know this computer" (every host ID refused with -7).
 
 ### iX100 and iX110: medium
 
@@ -257,6 +311,25 @@ host-started scans did; Lectoscan solved this (C2 byte 14).
   instead of JPEG [21] (**code**, no license). The two projects disagree on details (interface version,
   host key); likely firmware or model differences (**guess**).
 - Code changes: as for the iX500, plus simplex only, manual feed loop with a timeout, no duplex READ.
+- **derived (2026-12-20):** the iX100's 92-byte "reserve payload" in scansnack's write-up is the
+  iX500's 96-byte registration body seen from frame offset 36: its `00 06 1e 00` is the interface
+  version and timeout, its "token" `175134176179` the encoded factory password `4505` (the last
+  four digits of the serial in its example name), its tail `fffff1f0` the bias of UTC+1. hgjazhgj's
+  driver [21] builds the same 128-byte frame and makes up a random host ID, which suggests the
+  iX100 keeps no host table.
+- **Built (2026-12-20), untested on a real device:** `IX100` and `IX110` (the iX110 by guess
+  exactly like the iX100) in `lectoscan_proto::model`, sharing the iX500's code with these
+  differences: only 300 dpi (other resolutions become 300), the captured `E9`/`D4` blocks sent
+  byte for byte, simplex, the scan `D5`, `D8`, `E9`, `D4`, `C2`, `03`, then per sheet `E0`, READ
+  (index 0, the JPEG found between its markers), `C2`, image info (`28 00 80 00 00 00 ...`, dpi
+  at 18/20), `C2`; after each sheet up to 10 s for the next one in the feed slot (`C2` byte 3
+  bit 7 clears), then the release `C2`, `D8`, `D6` on a new connection. Pages are turned by 180
+  degrees as scansnack's iX100 code does by default (not stated in its write-up).
+  **Not supported on the iX100 yet**: other resolutions than 300 dpi, fixed sizes, the page
+  counters, the battery state.
+- **What a tester with an iX100 or iX110 should try**: as for the iX500, plus several sheets fed
+  one after the other (within 10 s each), whether the pages come upright, and the Scan button
+  while no sheet is in the slot.
 
 ### iX1400 and iX2400: none over the network
 
@@ -338,10 +411,11 @@ public issue, or send the original privately (scansnack asks for private capture
 
 | Project | License | Use for Lectoscan (MIT OR Apache-2.0) |
 | --- | --- | --- |
-| elte0/scansnack [1][2][3] | MIT | facts from the write-ups |
+| elte0/scansnack [1][2][3] | MIT | facts from the write-ups; iX1500, iX500 and iX100 byte templates and sequences adapted from its code, credited in `THIRD_PARTY_NOTICES.md` |
 | zer0pwned/ix1300-wifi [5] | MIT (LICENSE file; GitHub shows "other") | facts from PROTOCOL.md |
 | P4suta/scansnap-vens [6] | MIT OR Apache-2.0 | facts |
-| mzyy94/AirScap [18] | MIT | facts |
+| mzyy94/AirScap [18] | MIT | facts; the Connect Application's registration, credited in `THIRD_PARTY_NOTICES.md` |
+| thomergil/open-scansnap [36] | MIT | facts |
 | appositeit/panelbeater [4], amarjandu fork [7] | GPL-2.0 | facts from docs and issues only, no code |
 | bramheerink/scansnap [17] | GPL-2.0 | facts only, no code |
 | hgjazhgj/ScanSnap-ix110-driver [21] | no license | facts only, no code |
@@ -381,6 +455,8 @@ Open-source projects (all read 2026-12-13):
 33. scansnap-gui: https://github.com/jerosch/scansnap-gui
 35. snapctl, the iX2500 over Wi-Fi from Linux, with its protocol description:
     https://github.com/thecodinglab/snapctl (`docs/protocol.md`, commit `5153f31`)
+36. Open ScanSnap (iX500 over Wi-Fi and USB on a Mac, MIT): https://github.com/thomergil/open-scansnap
+    (`AGENTS.md`, "Wi-Fi scan protocol" and "USB Wi-Fi setup", read 2026-12-20)
 
 Vendor (PFU/Ricoh):
 

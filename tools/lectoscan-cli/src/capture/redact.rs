@@ -576,6 +576,25 @@ fn json_start(f: &[u8], at: usize, from: usize) -> Option<(usize, bool)> {
         .map(|p| (from + p, true))
 }
 
+/// The encoded Wi-Fi password in the registration (`0x11`) of the older `VENS` models (body
+/// bytes 20..68, `lectoscan_proto::ix500::registration_body`): its digits become `0`, whatever
+/// its length (a one-character password is only three digits, shorter than the text runs that
+/// are replaced anyway). Returns whether there was one.
+fn blank_vens_password(f: &mut [u8]) -> bool {
+    if f.get(4..8) != Some(b"VENS") || be32(f, 8) != Some(0x11) {
+        return false;
+    }
+    let Some(field) = f.get_mut(CLIENT_HEADER + 20..CLIENT_HEADER + 68) else {
+        return false;
+    };
+    let mut any = false;
+    for c in field.iter_mut().filter(|c| **c != 0) {
+        *c = b'0';
+        any = true;
+    }
+    any
+}
+
 /// Redacts one control frame from `head` on: JSON by key, the rest as binary data. Broken JSON
 /// gets both treatments.
 fn control_frame(
@@ -587,6 +606,9 @@ fn control_frame(
     sum: &mut Summary,
 ) {
     let f = &mut buf.data[span.clone()];
+    if blank_vens_password(f) {
+        sum.count(Kind::Text);
+    }
     match json_start(f, json_at, head) {
         Some((j, complete)) => {
             redact_runs(&mut f[head..j], secrets, sum);
@@ -1233,5 +1255,34 @@ mod tests {
         assert_eq!(&out[..4], b"Q9zz");
         assert!(!contains(&out, &[192, 168, 77, 3]));
         assert!(!contains(&out, b"SERIAL0123456789"));
+    }
+}
+
+#[cfg(test)]
+mod vens_tests {
+    use super::blank_vens_password;
+
+    #[test]
+    fn the_encoded_wifi_password_of_a_vens_registration_is_blanked() {
+        let body =
+            lectoscan_proto::ix500::registration_body(&lectoscan_proto::ix500::Registration {
+                mode: lectoscan_proto::ix500::ReserveMode::Pc,
+                interface_version: 6,
+                host_ip: std::net::Ipv4Addr::new(192, 0, 2, 7),
+                host_port: 55265,
+                password: Some("7".into()),
+                host_id: [0; 8],
+                local_time: (2026, 12, 20, 12, 0, 0),
+                tz_bias_s: 0,
+            })
+            .unwrap();
+        let mut f = lectoscan_proto::ix500::client_frame(0x11, &body, [2, 0, 0, 0, 0, 1], [0; 4]);
+        assert_eq!(&f[52..55], b"178");
+        assert!(blank_vens_password(&mut f));
+        assert_eq!(&f[52..56], b"000\0");
+        // other frames stay as they are
+        let mut ssnr = lectoscan_proto::frame::client_frame(0x11, &[0x31; 96], [0; 6], [0; 4]);
+        assert!(!blank_vens_password(&mut ssnr));
+        assert_eq!(ssnr[52], 0x31);
     }
 }

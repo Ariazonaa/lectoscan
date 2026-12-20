@@ -9,7 +9,7 @@
 use std::net::Ipv4Addr;
 
 use crate::frame::MAGIC;
-use crate::model::Model;
+use crate::model::{Api, Model};
 
 /// Length of the probe datagram.
 pub const PROBE_LEN: usize = 32;
@@ -199,17 +199,22 @@ impl Discovery {
     }
 
     /// The model profile Lectoscan has for this scanner: an `ssNR` reply naming a known model
-    /// (see [`Model::by_name`]). `None` for other dialects and unknown models.
+    /// (see [`Model::by_name`]), or an older 132-byte `VENS` reply naming the iX500, iX100 or
+    /// iX110 (see [`crate::ix500`]). `None` for other dialects and unknown models.
     pub fn known_model(&self) -> Option<&'static Model> {
-        if self.format != ReplyFormat::Ssnr {
-            return None;
-        }
         let name = self.model.as_deref()?;
-        Model::by_name(name).filter(|m| m.dialect == Dialect::Ssnr && name.starts_with("ScanSnap"))
+        let of = |want: fn(&Model) -> bool| {
+            Model::by_name(name).filter(|m| want(m) && name.starts_with("ScanSnap"))
+        };
+        match self.format {
+            ReplyFormat::Ssnr => of(|m| m.dialect == Dialect::Ssnr),
+            ReplyFormat::Vens132 => of(|m| m.api == Api::VensOld),
+            _ => None,
+        }
     }
 
     /// Whether Lectoscan can connect to this scanner: an `ssNR` ScanSnap of a known model
-    /// (iX1600, iX1500). Others are "not supported yet".
+    /// (iX1600, iX1500, iX2500) or an iX500, iX100, iX110. Others are "not supported yet".
     pub fn supported(&self) -> bool {
         self.known_model().is_some()
     }
@@ -475,7 +480,19 @@ mod tests {
         assert_eq!((d.scan_port, d.control_port), (Some(53218), Some(53219)));
         assert_eq!(d.interface_version, Some(6));
         assert_eq!(d.password, None);
-        assert!(!d.supported());
+        assert_eq!(d.known_model(), Some(&crate::model::IX500));
+        assert!(d.supported());
+        // the older layout naming an ssNR model, or no ScanSnap, is not one of them
+        let mut r = vens132();
+        r[104..120].copy_from_slice(b"ScanSnap iX1600 ");
+        assert!(!parse_discovery_reply(&r).unwrap().supported());
+        let mut r = vens132();
+        r[104..120].copy_from_slice(b"iX500           ");
+        assert!(!parse_discovery_reply(&r).unwrap().supported());
+        // and the newer layout naming an iX500 is not read as the older one
+        let mut r = vens144(false);
+        r[104..120].copy_from_slice(b"ScanSnap iX500  ");
+        assert!(!parse_discovery_reply(&r).unwrap().supported());
     }
 
     #[test]
@@ -597,7 +614,9 @@ mod tests {
         let old = parse_discovery_reply(&vens132()).unwrap();
         let unknown = parse_discovery_reply(b"XXXX").unwrap();
         assert!(ssnr.better_than(&vens) && !vens.better_than(&ssnr));
-        assert!(vens.better_than(&old) && old.better_than(&unknown));
+        // the older VENS reply of an iX500 is supported, the iX1300's newer one is not yet
+        assert!(old.better_than(&vens) && old.better_than(&unknown));
+        assert!(vens.better_than(&unknown));
         assert!(!ssnr.better_than(&ssnr));
     }
 }

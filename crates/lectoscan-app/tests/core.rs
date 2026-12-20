@@ -778,12 +778,15 @@ async fn automatic_colour_makes_each_page_colour_grey_or_black_and_white() {
 async fn search_offers_only_ssnr_scanners_and_lists_the_others() {
     let (core, h, dir) = setup("search-dialects", false).await;
     assert_eq!(core.search().await, [std::net::Ipv4Addr::LOCALHOST]);
-    h.answer_as(&[lectoscan_net::fake::FakeReply::Ix500]);
+    h.answer_as(&[lectoscan_net::fake::FakeReply::V2ss]);
     assert!(core.search().await.is_empty());
     let all = core.search_all().await;
     assert_eq!(all.len(), 1, "{all:?}");
     assert!(!all[0].supported());
-    assert_eq!(all[0].reply.model.as_deref(), Some("ScanSnap iX500"));
+    assert_eq!(all[0].reply.model.as_deref(), Some("ScanSnap iX2500"));
+    // the older VENS reply of an iX500 is offered since 0.1.3
+    h.answer_as(&[lectoscan_net::fake::FakeReply::Ix500]);
+    assert_eq!(core.search().await, [std::net::Ipv4Addr::LOCALHOST]);
     let _ = std::fs::remove_dir_all(dir);
 }
 

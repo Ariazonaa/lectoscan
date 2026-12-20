@@ -24,6 +24,16 @@ Public research that made the protocol work easier:
   iX2500 Wi-Fi protocol description (`docs/protocol.md`) the iX2500 support is built from; the scan
   task, the profile archive and the pinned TLS verifier are adapted from its code (credited in
   `THIRD_PARTY_NOTICES.md`)
+- scansnack's iX500 write-up and the iX100 write-up of its pull request #31 are the source of the
+  iX500 and iX100 support; the registration body and the scan blocks are adapted from its code
+  (credited in `THIRD_PARTY_NOTICES.md`)
+- [AirScap](https://github.com/mzyy94/AirScap) (MIT, Copyright (c) 2026 mzyy94), the iX500
+  protocol of the ScanSnap Connect Application: the password encoding and the registration
+  without a host ID (facts, credited in `THIRD_PARTY_NOTICES.md`)
+- [Open ScanSnap](https://github.com/thomergil/open-scansnap) (MIT, Copyright (c) 2026 Thomer Gil),
+  iX500 Wi-Fi notes: keep-alive, release, the host ID on a Mac (facts only, no code copied)
+- [ScanSnap-ix110-driver](https://github.com/hgjazhgj/ScanSnap-ix110-driver) (no licence), iX100
+  registration facts only; no code copied
 - [ix1300-wifi](https://github.com/zer0pwned/ix1300-wifi) (MIT), iX1300 protocol notes (facts
   only, no code copied)
 - [SANE `fujitsu` backend](https://gitlab.com/sane-project/backends), USB command facts (facts
