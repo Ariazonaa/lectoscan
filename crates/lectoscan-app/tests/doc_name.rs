@@ -251,3 +251,113 @@ async fn the_pdf_says_what_the_document_says_about_itself() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A made-up card of 158 x 107 mm lying lengthwise (landscape) at 300 dpi: a headline, a sender
+/// with address, phone and e-mail, a place and date. Drawn with the test page generator's fonts,
+/// then laid onto the light feeder turned by 1 degree, not against the paper guides, with the
+/// dark band of the backing under its trailing edge. `text` false: its blank back.
+fn landscape_card(fonts: &draw::Fonts, text: bool) -> (Vec<u8>, u32, u32) {
+    use draw::{Anchor, Canvas, Face};
+    let mm = |v: f32| (v * 300.0 / 25.4).round();
+    let pt = |v: f32| v * 300.0 / 72.0;
+    let (w, h) = (mm(158.0), mm(107.0));
+    let mut c = Canvas::new(w as u32, h as u32, [250, 249, 246]);
+    if text {
+        let ink = [30, 31, 36];
+        let bold = |s: f32| Face::new(&fonts.bold, pt(s));
+        let sans = |s: f32| Face::new(&fonts.regular, pt(s));
+        c.text(
+            mm(10.0),
+            mm(10.0),
+            "Einladung zum Sommerfest",
+            bold(20.0),
+            ink,
+            Anchor::LeftTop,
+        );
+        let mut y = mm(32.0);
+        for line in [
+            "Musterwerke GmbH",
+            "Lena Beispiel",
+            "Beispielstraße 12",
+            "12345 Musterstadt",
+            "Telefon 0123 456789-21",
+            "lena.beispiel@musterwerke.example",
+        ] {
+            c.text(mm(10.0), y, line, sans(10.0), ink, Anchor::LeftTop);
+            y += pt(14.0);
+        }
+        c.text(
+            w - mm(10.0),
+            mm(32.0),
+            "Musterstadt, 14.11.2026",
+            sans(10.0),
+            ink,
+            Anchor::RightTop,
+        );
+    }
+    let card = c.img;
+    let (iw, ih) = (2608u32, (h + 240.0) as u32);
+    let (cx, cy) = (1230.0f32, 110.0 + h / 2.0);
+    let (s, co) = 1.0f32.to_radians().sin_cos();
+    let img = image::RgbImage::from_fn(iw, ih, |x, y| {
+        let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+        let u = dx * co + dy * s + w / 2.0;
+        let v = -dx * s + dy * co + h / 2.0;
+        let feeder = 237.0 + 4.0 * x as f32 / iw as f32;
+        let g = if (0.0..w).contains(&u) && (0.0..h).contains(&v) {
+            let p = card.get_pixel(u as u32, v as u32).0;
+            return image::Rgb(p);
+        } else if (-4.0..w + 4.0).contains(&u) && (h..h + 18.0).contains(&v) {
+            72.0
+        } else if (0.0..h).contains(&v) && (-28.0..0.0).contains(&u) {
+            feeder - 43.0 * (28.0 + u) / 28.0
+        } else if (0.0..h).contains(&v) && (w..w + 30.0).contains(&u) {
+            205.0 + 36.0 * (u - w) / 30.0
+        } else {
+            feeder
+        };
+        let g = g.round() as u8;
+        image::Rgb([g, g, g])
+    });
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 88)
+        .encode_image(&img)
+        .unwrap();
+    (out, iw, ih)
+}
+
+/// The log's line about the file name from the first page of the last scan.
+fn name_log(core: &Core) -> Vec<String> {
+    core.log()
+        .lines()
+        .into_iter()
+        .filter(|l| l.contains("file name from the document"))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_small_landscape_card_gives_its_text_for_the_name_from_either_side() {
+    // a card printed on one side only, fed either way round: with its text on the back of the
+    // sheet the front is blank (and left out), the name comes from the back
+    let fonts = draw::Fonts::load();
+    let card = landscape_card(&fonts, true);
+    let back = landscape_card(&fonts, false);
+    for (what, front, rear) in [
+        ("text in front", &card, &back),
+        ("text on the back", &back, &card),
+    ] {
+        let (core, h, dir) = setup(&what.replace(' ', "-")).await;
+        let mut s = core.settings();
+        s.dpi = 300;
+        s.name_pattern = "{dokdatum} {absender}".into();
+        core.set_settings(s).unwrap();
+        let ids = scan_sheet(&core, &h, front, rear).await;
+        let name = core.suggested_name(&ids);
+        let log = name_log(&core);
+        eprintln!("{what}: {name} {log:?}");
+        assert!(name.starts_with("2026-11-14 "), "{what}: {name}");
+        assert_eq!(log.len(), 1, "{what}: {log:?}");
+        assert!(log[0].contains("date"), "{what}: {log:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

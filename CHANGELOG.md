@@ -8,6 +8,8 @@ release notes, which the app also shows in its update note.
 ### Fixed
 - The settings explain the button for uninstalling the old Onyxscan again; 0.2.0 only showed "Uninstall" above it.
 - iX1300: starting the scan when paper is put in also works for a sheet in the front slot.
+- Sheets fed without the paper guides no longer keep a dark band of the scanner's backing under the bottom edge or specks of dust beside it; the margin around the paper stays.
+- A sheet printed only on its back now gives its text for the file name too; before, the blank front was read and the log said "no text".
 
 ## 0.2.0
 

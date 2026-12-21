@@ -5170,9 +5170,9 @@ struct Prepared {
 
 /// Cuts a page to its paper, checks whether it is blank, cleans its background, converts it to
 /// grey and finds the turn that makes it readable. A page that cannot be read stays as it is: no
-/// turn, not blank. The `first` page of a scan also gives what the document says about itself:
-/// from the reading for its turn, read again (reduced in size) only when that gave no text and a
-/// pattern needs it.
+/// turn, not blank. The `first` page of a scan (and the back of its first sheet, see
+/// [`prepare_all`]) also gives what the document says about itself: from the reading for its
+/// turn, read again (reduced in size) only when that gave no text and a pattern needs it.
 fn prepare(mut p: Page, opt: Prep, first: bool) -> Prepared {
     let first = first || opt.every_text;
     if opt.upside_down
@@ -5302,7 +5302,12 @@ fn prepare_all(
                         break;
                     };
                     let kept = page.clone();
-                    let done = std::panic::catch_unwind(move || prepare(page, opt, i == 0))
+                    // the first page, and the back of the first sheet: a sheet printed on one
+                    // side only and fed the other way round has its text there (its front is
+                    // blank and left out), and the document's text comes from the first page
+                    // that has it
+                    let first = i == 0 || (i == 1 && page.side == Side::Back);
+                    let done = std::panic::catch_unwind(move || prepare(page, opt, first))
                         .unwrap_or_else(|_| {
                             log.error(format!("page preparation crashed on page {}", i + 1));
                             Prepared {
@@ -5322,9 +5327,6 @@ fn prepare_all(
                                 askew: false,
                             }
                         });
-                    if i == 0 && opt.doc_text {
-                        log.info(doc_text_log(&done));
-                    }
                     out.lock()
                         .unwrap_or_else(|p| p.into_inner())
                         .push((i, done));
@@ -5335,7 +5337,26 @@ fn prepare_all(
     });
     let mut out = out.into_inner().unwrap_or_else(|p| p.into_inner());
     out.sort_by_key(|(i, _)| *i);
-    out.into_iter().map(|(_, p)| p).collect()
+    let out: Vec<Prepared> = out.into_iter().map(|(_, p)| p).collect();
+    if opt.doc_text
+        && let Some(line) = name_page_log(&out)
+    {
+        log.info(line);
+    }
+    out
+}
+
+/// The log's line about the file name from the document (see [`doc_text_log`]): from the first
+/// page of `pages` (in scanner order), or from the back of the first sheet when the first page
+/// is blank and that back is not.
+fn name_page_log(pages: &[Prepared]) -> Option<String> {
+    let first = pages.first()?;
+    match pages.get(1) {
+        Some(back) if first.blank && !back.blank && back.page.side == Side::Back => {
+            Some(doc_text_log(back, ", page 2 (page 1 is blank)"))
+        }
+        _ => Some(doc_text_log(first, "")),
+    }
 }
 
 /// The name of a kind of document in the user's language, for file names.
@@ -5359,8 +5380,9 @@ pub fn doc_type_name(kind: DocType) -> String {
 }
 
 /// What the first page gave for the file name, for the log: which parts were found (never their
-/// text, which can name people), and how long reading it again took.
-fn doc_text_log(p: &Prepared) -> String {
+/// text, which can name people), and how long reading it again took. `page` says which page
+/// that is when it is not the first.
+fn doc_text_log(p: &Prepared, page: &str) -> String {
     let found = p.fields.as_ref().map(|f| {
         [
             ("date", f.date.is_some()),
@@ -5382,10 +5404,10 @@ fn doc_text_log(p: &Prepared) -> String {
     };
     match p.text_read {
         Some(d) => format!(
-            "file name from the document: {what} (read in {:.1} s)",
+            "file name from the document{page}: {what} (read in {:.1} s)",
             d.as_secs_f64()
         ),
-        None => format!("file name from the document: {what}"),
+        None => format!("file name from the document{page}: {what}"),
     }
 }
 
