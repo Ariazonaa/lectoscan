@@ -5,24 +5,25 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; media-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
-  <meta name="theme-color" content="#000000">
-  <title>ScanSnap iX1600 over Wi-Fi on Windows and Linux | Lectoscan</title>
-  <meta name="description" content="Scan without ScanSnap Home. Save searchable PDFs on your PC or send them to Paperless-ngx with Lectoscan.">
+  <meta name="theme-color" content="#2f6bff">
+  <title>ScanSnap over Wi-Fi | Lectoscan</title>
+  <meta name="description" content="Use your ScanSnap without ScanSnap Home and save searchable PDFs on Windows, macOS or Linux.">
   <link rel="canonical" href="https://lectoscan.com/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Lectoscan">
-  <meta property="og:title" content="ScanSnap iX1600 over Wi-Fi on Windows and Linux | Lectoscan">
-  <meta property="og:description" content="Scan without ScanSnap Home. Save searchable PDFs on your PC or send them to Paperless-ngx with Lectoscan.">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:title" content="ScanSnap over Wi-Fi | Lectoscan">
+  <meta property="og:description" content="Use your ScanSnap without ScanSnap Home and save searchable PDFs on Windows, macOS or Linux.">
   <meta property="og:url" content="https://lectoscan.com/">
-  <meta property="og:image" content="https://lectoscan.com/og-image.png">
-  <meta property="og:image:width" content="1280">
-  <meta property="og:image:height" content="640">
-  <meta property="og:image:alt" content="Lectoscan logo and the words ScanSnap iX1600 over Wi-Fi, without ScanSnap Home">
+  <meta property="og:image" content="https://lectoscan.com/og/home.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Lectoscan: Your ScanSnap over Wi-Fi.">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="ScanSnap iX1600 over Wi-Fi on Windows and Linux | Lectoscan">
-  <meta name="twitter:description" content="Scan without ScanSnap Home. Save searchable PDFs on your PC or send them to Paperless-ngx with Lectoscan.">
-  <meta name="twitter:image" content="https://lectoscan.com/og-image.png">
-  <meta name="twitter:image:alt" content="Lectoscan logo and the words ScanSnap iX1600 over Wi-Fi, without ScanSnap Home">
+  <meta name="twitter:title" content="ScanSnap over Wi-Fi | Lectoscan">
+  <meta name="twitter:description" content="Use your ScanSnap without ScanSnap Home and save searchable PDFs on Windows, macOS or Linux.">
+  <meta name="twitter:image" content="https://lectoscan.com/og/home.png">
+  <meta name="twitter:image:alt" content="Lectoscan: Your ScanSnap over Wi-Fi.">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="style.css">
@@ -34,7 +35,7 @@
     "alternateName": "Onyxscan",
     "url": "https://lectoscan.com/",
     "description": "Scan without ScanSnap Home. Save searchable PDFs on your PC or send them to Paperless-ngx with Lectoscan.",
-    "operatingSystem": "Windows 10, Windows 11, Linux",
+    "operatingSystem": "Windows 10, Windows 11, macOS, Linux",
     "applicationCategory": "UtilitiesApplication",
     "isAccessibleForFree": true,
     "offers": {
@@ -47,198 +48,169 @@
       "https://spdx.org/licenses/Apache-2.0.html"
     ],
     "downloadUrl": "https://github.com/Ariazonaa/lectoscan/releases/latest",
-    "image": "https://lectoscan.com/og-image.png"
+    "image": "https://lectoscan.com/og/home.png"
   }
   </script>
-  <script src="downloads.js" defer></script>
-  <script src="demo.js" defer></script>
+  <script defer src="downloads.js"></script>
+  <script defer src="demo.js"></script>
+  <script defer src="models.js"></script>
 </head>
-<body id="top">
+<body>
   <a class="skip" href="#main">Skip to content</a>
-  <header class="mast">
+  <header>
     <div class="wrap bar">
-      <a class="brand" href="#top"><img src="wordmark.svg" alt="Lectoscan" width="916" height="192"></a>
+      <a class="brand" href="./"><img src="wordmark.svg" width="916" height="192" alt="Lectoscan home"></a>
       <nav aria-label="Main">
         <a href="guide.html">Guide</a>
-        <a href="models.html">Scanners</a>
-        <a href="#faq">FAQ</a>
+        <a href="models.html">Models</a>
+        <a href="help.html">Help</a>
+        <a href="changelog.html">Changelog</a>
         <a href="about.html">About</a>
-        <a href="contact.html">Contact</a>
       </nav>
-      <a class="button small" href="https://github.com/Ariazonaa/lectoscan"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" fill="currentColor" d="M12 .7a11.5 11.5 0 0 0-3.63 22.41c.57.1.78-.25.78-.55v-2.14c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.72.08-.7.08-.7 1.16.08 1.76 1.19 1.76 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.29 1.18-3.1-.12-.29-.51-1.46.12-3.05 0 0 .96-.31 3.16 1.18a11.03 11.03 0 0 1 5.76 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.59.24 2.76.12 3.05a4.48 4.48 0 0 1 1.18 3.1c0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.14c0 .31.2.66.79.55A11.5 11.5 0 0 0 12 .7Z"/></svg>GitHub<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+      <a class="button secondary" href="https://github.com/Ariazonaa/lectoscan">GitHub <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
     </div>
   </header>
-  <main id="main">
-    <div class="hero wrap">
-      <div class="intro">
-        <h1>ScanSnap iX1600 <span>over Wi-Fi</span></h1>
-        <p class="lead">Use your scanner on Windows or Linux without ScanSnap Home. Press Scan on the touch panel to save a searchable PDF.</p>
-        <div class="buttons">
-          <a class="button primary" href="#download"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>Download</a>
-          <a class="button" href="guide.html"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C9 4 6 4 2 4.5v14c4-.5 7-.5 10 1.5 3-2 6-2 10-1.5v-14c-4-.5-7-.5-10 1.5v14"/></svg>Setup guide</a>
+  <main id="main" class="home">
+    <section class="wrap hero">
+      <div>
+        <p class="eyebrow"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8a16 16 0 0 1 20 0M5.5 12a10.5 10.5 0 0 1 13 0M9 16a5 5 0 0 1 6 0M12 20h.01"/></svg> Free and open source</p>
+        <h1>Your ScanSnap<br>over Wi-Fi<span>.</span></h1>
+        <p class="lead">Scan without ScanSnap Home. Lectoscan turns paper into searchable PDFs on your computer. No cloud account needed.</p>
+        <div class="actions">
+          <a class="button" id="primary" href="#download"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg> <span>Download Lectoscan</span></a>
+          <a class="button secondary" href="#how"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4v16l13-8z"/></svg> Watch demo</a>
         </div>
-        <p class="fine">Free and <a href="about.html">open source</a> <span>·</span> No account required</p>
+        <div class="platforms" aria-label="All downloads">
+          <a href="#win">Windows</a><a href="#mac">macOS</a><a href="#linux">Linux</a><a href="#docker">Docker</a>
+        </div>
       </div>
       <figure id="screenshots">
-        <a class="preview" href="screenshots/main-en.png" aria-label="Enlarge the screenshot of the main window">
-          <img src="screenshots/main-en.png" width="1280" height="840" fetchpriority="high" alt="Lectoscan's main window after a scan: a two-page invoice cut to the paper, its blank backs marked as left out; on the right the date, sender, type and subject read from the letter, ready to correct, the file name, the folder and Save as PDF.">
+        <a class="screen" href="screenshots/main-en.png">
+          <img src="screenshots/main-en.png" width="1280" height="840" alt="Lectoscan shows a two-page invoice and the file name it read from the first page. Both blank backs are left out.">
         </a>
-        <figcaption>The main window after a scan, with made-up pages</figcaption>
+        <figcaption>
+          <a href="screenshots/main-en.png">Scan preview</a>
+          <a href="screenshots/editor-en.png" data-alt="The page editor with tools for adjusting the crop and angle.">Page editor</a>
+          <a href="screenshots/profile-editor-en.png" data-alt="The profile editor with scan and file settings.">Profiles</a>
+        </figcaption>
       </figure>
-    </div>
-
-    <section class="wrap features" aria-label="Features" id="features">
-      <div>
-        <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H4a1 1 0 0 0-1 1v4m13-5h4a1 1 0 0 1 1 1v4M3 16v4a1 1 0 0 0 1 1h4m8 0h4a1 1 0 0 0 1-1v-4M8 10V8h8v2m-4-2v8m-2 0h4"/></svg>
-        <h2>Local text recognition</h2>
-        <p>Lectoscan uses Windows OCR or Tesseract on Linux to make PDF text searchable on your computer.</p>
-      </div>
-      <div>
-        <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h5m4 0h9"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></svg>
-        <h2>Scanner profiles</h2>
-        <p>Choose a profile on the touch panel. Each profile has its own folder, file name and scan settings.</p>
-      </div>
-      <div>
-        <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18V5a1 1 0 0 1 1-1h5l2 3h8a2 2 0 0 1 2 2v1M3 19l2-8h17l-2 8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/></svg>
-        <h2>Paperless-ngx</h2>
-        <p>Send PDFs to Paperless-ngx and keep a copy in a local folder or on your NAS.</p>
-      </div>
-      <div>
-        <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M6.5 6.5h.3m-.3 11h.3M17 6.5h1m-1 11h1"/></svg>
-        <h2>Headless service</h2>
-        <p>Run Lectoscan on a Raspberry Pi or in Docker. The Scan button works even when your PC is off.</p>
-      </div>
     </section>
-
-    <section class="wrap band" id="how">
-      <div class="heading">
-        <h2>How it works</h2>
-        <a class="more" href="guide.html">Setup guide <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></a>
+    <section class="wrap features" id="features" aria-label="Features">
+      <a href="guide.html#scan">
+        <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5Q3 3 3 5v3m13-5h3q2 0 2 2v3M3 16v3q0 2 2 2h3m8 0h3q2 0 2-2v-3M2 12h20"/></svg>
+        <h2>Searchable PDFs <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></h2>
+        <p>Text recognition runs locally. Find a word in a scanned letter.</p>
+      </a>
+      <a href="guide.html#profiles">
+        <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5h8l2 3h10v12H2z"/></svg>
+        <h2>Automatic filing <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></h2>
+        <p>Name files using the date and sender on the first page.</p>
+      </a>
+      <a href="guide.html#paperless">
+        <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h10l4 4v14H5zM14 3v5h5M9 12h6M9 16h4"/></svg>
+        <h2>Paperless-ngx <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></h2>
+        <p>Send a PDF straight to your server and keep a local copy.</p>
+      </a>
+      <a href="guide.html#headless">
+        <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h18v7H3zM3 14h18v7H3zM7 6.5h.1M7 17.5h.1"/></svg>
+        <h2>Scan without a PC <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></h2>
+        <p>Run Lectoscan on a Raspberry Pi or NAS with Docker.</p>
+      </a>
+    </section>
+    <section class="wrap band split" id="how">
+      <div>
+        <h2>How a scan works</h2>
+        <ol class="steps">
+          <li><strong>Pair once</strong>Open Lectoscan on the same network as your scanner. Click <b>Pair with the scanner</b> and follow the steps for your model.</li>
+          <li><strong>Load the paper and press Scan</strong>Lectoscan straightens the pages, turns them upright and skips blank backs.</li>
+          <li><strong>Save the PDF</strong>Check the suggested name and folder. Open the saved file and search for a word on the page.</li>
+        </ol>
+        <a class="more" href="guide.html#pair">Set up your model <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></a>
       </div>
-      <ol class="steps">
-        <li><h3>Connect to Wi-Fi</h3>
-        <p>Connect your iX1600 to the same network as your computer. Open Lectoscan to find the scanner.</p></li>
-        <li><h3>Pair the scanner</h3>
-          <p>Click <strong>Pair with the scanner</strong>. Tap the user name at the top of the touch panel and select <strong>Lectoscan</strong>.</p></li>
-        <li><h3>Press Scan</h3>
-          <p>Load the paper and press <strong>Scan</strong>. Lectoscan crops the pages and skips blank backs. Check the file name and save.</p></li>
-      </ol>
-      <figure class="demo">
-        <video id="demo" width="960" height="708" autoplay muted loop playsinline aria-label="Demo: the Scan button is pressed on the scanner; Lectoscan's small window shows the scan and the pages, cut to the paper, turned upright, blank backs left out; the PDF is named and saved, then a word is found in it in a PDF viewer">
+      <figure>
+        <video id="demo" controls muted playsinline preload="metadata" width="960" height="708" aria-label="Demo of the scan steps, from pressing Scan to finding a word in the saved PDF">
           <source src="media/demo.mp4" type="video/mp4">
-          <img src="media/demo.webp" width="960" height="708" alt="Demo: the Scan button is pressed on the scanner; Lectoscan's small window shows the scan and the pages; the PDF is named, saved and searched">
+          <a href="media/demo.webp">Watch the animated scan demo</a>
         </video>
-        <figcaption>From the Scan button on the scanner to a searchable PDF, with made-up pages</figcaption>
+        <figcaption>From the Scan button to a searchable invoice, using sample pages.</figcaption>
       </figure>
     </section>
-
     <section class="wrap band split" id="scanners">
       <div>
         <h2>Supported scanners</h2>
-        <p>Lectoscan connects over Wi-Fi. It does not support USB scanning.</p>
-        <a class="more" href="models.html">See the full scanner list <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></a>
+        <p>Lectoscan connects to Fujitsu and Ricoh ScanSnap scanners over Wi-Fi. USB scanning is not supported.</p>
+        <p>“Tested” means someone has scanned with that model. The other models have only been tested in simulation.</p>
+        <a class="more" href="models.html">Model details <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></a>
       </div>
-      <ul class="compat">
-        <li>ScanSnap iX1600 <span><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>Tested</span></li>
-        <li>ScanSnap iX1500 <span><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l3 2"/></svg>Not tested yet</span></li>
-        <li>ScanSnap iX2500 <span><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l3 2"/></svg>Not tested yet</span></li>
-        <li>ScanSnap iX1300 <span><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l3 2"/></svg>Tested</span></li>
-        <li>ScanSnap iX500 <span><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l3 2"/></svg>Not tested yet</span></li>
-        <li>ScanSnap iX100, iX110 <span><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l3 2"/></svg>Not tested yet</span></li>
+      <ul class="model-list" id="model-list">
+        <li>ScanSnap iX1600<span class="tested">Tested</span></li>
+        <li>ScanSnap iX1500<span>Not tested yet</span></li>
+        <li>ScanSnap iX2500<span>Not tested yet</span></li>
+        <li>ScanSnap iX1300<span class="tested">Tested</span></li>
+        <li>ScanSnap iX500<span>Not tested yet</span></li>
+        <li>ScanSnap iX100<span>Not tested yet</span></li>
+        <li>ScanSnap iX110<span>Not tested yet</span></li>
       </ul>
     </section>
-
     <section class="wrap band split" id="download">
       <div>
-        <h2>Download</h2>
-        <p>Choose the 64-bit package for your system. For a Raspberry Pi or NAS, see the <a href="guide.html#headless">service instructions</a>.</p>
-        <a class="more" href="https://github.com/Ariazonaa/lectoscan/releases">Release notes and older versions <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+        <h2>Download Lectoscan</h2>
+        <p>Choose your system. If a link takes you to GitHub, pick the file with the matching extension under Assets.</p>
+        <p>The Mac app is new and has had little testing. See <a href="help.html#macos">how to open it the first time</a>.</p>
+        <p><a id="release" href="https://github.com/Ariazonaa/lectoscan/releases/latest">Latest release</a> · <a href="changelog.html">Changelog</a></p>
+        <p><a href="https://github.com/Ariazonaa/lectoscan/releases">Command line tools and older versions</a></p>
       </div>
-      <div id="downloads">
-        <p id="release" aria-live="polite">Latest release on GitHub</p>
-        <ul class="files">
-          <li><a href="https://github.com/Ariazonaa/lectoscan/releases/latest" data-package="win">
-      <span>Windows 10 and 11<small>Installer (.exe)</small></span><span class="action">View release <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></span>
-    </a></li>
-          <li><a href="https://github.com/Ariazonaa/lectoscan/releases/latest" data-package="mac">
-      <span>macOS 12 or newer (new, not tested much yet)<small>Disk image (.dmg), Apple Silicon and Intel</small></span><span class="action">View release <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></span>
-    </a></li>
-          <li><a href="https://github.com/Ariazonaa/lectoscan/releases/latest" data-package="deb">
-      <span>Debian, Ubuntu, Mint<small>Debian package (.deb)</small></span><span class="action">View release <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></span>
-    </a></li>
-          <li><a href="https://github.com/Ariazonaa/lectoscan/releases/latest" data-package="rpm">
-      <span>Fedora, openSUSE<small>RPM package (.rpm)</small></span><span class="action">View release <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></span>
-    </a></li>
-          <li><a href="https://github.com/Ariazonaa/lectoscan/releases/latest" data-package="appimage">
-      <span>Other Linux distributions<small>AppImage</small></span><span class="action">View release <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></span>
-    </a></li>
-        </ul>
-        <details>
-          <summary>Command line tools</summary>
-          <ul class="files">
-            <li><a href="https://github.com/Ariazonaa/lectoscan/releases/latest" data-package="cli-win">
-      <span>Windows command line<small>lectoscan.exe</small></span><span class="action">View release <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></span>
-    </a></li>
-            <li><a href="https://github.com/Ariazonaa/lectoscan/releases/latest" data-package="cli-mac">
-      <span>macOS command line<small>lectoscan</small></span><span class="action">View release <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></span>
-    </a></li>
-            <li><a href="https://github.com/Ariazonaa/lectoscan/releases/latest" data-package="cli-linux">
-      <span>Linux command line<small>lectoscan</small></span><span class="action">View release <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></span>
-    </a></li>
-          </ul>
-        </details>
+      <div class="downloads" id="downloads">
+        <a id="win" data-package="win" href="https://github.com/Ariazonaa/lectoscan/releases/latest">
+          <span>Windows<small>Windows 10 or 11, x64</small></span>
+          <span>.exe <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></span>
+        </a>
+        <a id="mac" data-package="mac" href="https://github.com/Ariazonaa/lectoscan/releases/latest">
+          <span>macOS<small>12 or newer, Apple Silicon and Intel</small></span>
+          <span>.dmg <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></span>
+        </a>
+        <h3 id="linux">Linux</h3>
+        <a id="deb" data-package="deb" href="https://github.com/Ariazonaa/lectoscan/releases/latest">
+          <span>Debian, Ubuntu, Mint<small>Linux x86-64</small></span>
+          <span>.deb <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></span>
+        </a>
+        <a id="rpm" data-package="rpm" href="https://github.com/Ariazonaa/lectoscan/releases/latest">
+          <span>Fedora, openSUSE<small>Linux x86-64</small></span>
+          <span>.rpm <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></span>
+        </a>
+        <a id="appimage" data-package="appimage" href="https://github.com/Ariazonaa/lectoscan/releases/latest">
+          <span>Other Linux<small>Linux x86-64</small></span>
+          <span>AppImage <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></span>
+        </a>
+        <a id="docker" href="guide.html#headless-docker">
+          <span>Docker<small>ghcr.io/ariazonaa/lectoscan-service</small></span>
+          <span>Setup <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></span>
+        </a>
       </div>
     </section>
-
     <section class="wrap band split" id="faq">
-      <h2>FAQ</h2>
-      <div class="faq">
-        <details>
-          <summary>Can I keep ScanSnap Home installed?</summary>
-          <p>Yes. Lectoscan adds a separate user to the scanner. To switch back, choose your previous user on the panel. The scanner can talk to one program at a time.</p>
-        </details>
-        <details>
-          <summary>Where do my scans go?</summary>
-          <p>Your profile sets the destination. Choose a folder on your PC or a network share. You can also send PDFs to Paperless-ngx. Lectoscan processes the pages locally and does not send them to an AI service.</p>
-        </details>
-        <details>
-          <summary>Can I scan from a Mac or phone?</summary>
-          <p>There is a macOS app now, new and not tested much yet. Without it, run the <a href="guide.html#airscan">AirScan service</a> on a machine on your network and use Image Capture on a Mac or an eSCL app on a phone.</p>
-        </details>
-        <details>
-          <summary>Why can’t I search my PDF on Linux?</summary>
-          <p>Check that <a href="scansnap-ix1600-linux.html#ocr">Tesseract and its language files</a> are installed. Without Tesseract, the PDF contains images of the pages with no text layer.</p>
-        </details>
-        <details>
-          <summary>What happened to Onyxscan?</summary>
-          <p>The project changed its name to Lectoscan in version 0.1.2. The app imports your Onyxscan settings, pairing, history and saved passwords when you open it.</p>
-        </details>
-      </div>
-    </section>
-
-    <section class="wrap band split" id="contact">
+      <h2>Common questions</h2>
       <div>
-        <h2>Contact</h2>
-        <p>Use GitHub Issues for bugs and questions. Send scanner captures privately by <a href="mailto:gh-contact@ariazonaa.net">email</a>.</p>
-      </div>
-      <div class="contact-links">
-        <a class="more" href="https://github.com/Ariazonaa/lectoscan/issues">GitHub Issues <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
-        <a class="more" href="contact.html">Contact and security reports <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></a>
+        <details><summary>Can I keep ScanSnap Home?</summary><p>Yes. On touch-panel models, switch back by choosing your previous user. Only one program can use the scanner at a time. The iX1300 needs <a href="guide.html#ix1300">one setup with ScanSnap Home</a>.</p></details>
+        <details><summary>Can I scan from my phone?</summary><p>Yes. Run the <a href="guide.html#airscan">AirScan service</a> on your network. Use an eSCL app on your phone to start a scan.</p></details>
+        <details><summary>Where do my scans go?</summary><p>Each profile has its own destinations. Save to a folder, a network share or Paperless-ngx. You can also pick a destination after scanning.</p></details>
+        <a class="more" href="help.html">Troubleshooting <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></a>
       </div>
     </section>
   </main>
   <footer>
     <div class="wrap">
-      <div class="links">
-        <a class="brand" href="#top"><img src="wordmark.svg" alt="Lectoscan" width="916" height="192"></a>
-        <a href="scansnap-ix1600-linux.html">iX1600 on Linux</a>
-        <a href="guide.html#headless">Headless service</a>
-        <a href="https://github.com/Ariazonaa/lectoscan">GitHub</a>
-        <a href="https://github.com/Ariazonaa/lectoscan/blob/main/CHANGELOG.md">Changelog</a>
-        <a href="contact.html#security">Security</a>
-        <a href="contact.html">Contact</a>
+      <div class="bar">
+        <a class="brand" href="./"><img src="wordmark.svg" width="916" height="192" alt="Lectoscan home"></a>
+        <nav aria-label="Footer">
+          <a href="scansnap-ix1600-linux.html">iX1600 on Linux</a>
+          <a href="guide.html#headless">Headless service</a>
+          <a href="https://github.com/Ariazonaa/lectoscan">GitHub</a>
+          <a href="contact.html#security">Security</a>
+          <a href="contact.html">Contact</a>
+        </nav>
       </div>
-      <p>MIT or Apache-2.0. Lectoscan is independent of PFU and Ricoh. ScanSnap and ScanSnap Home are trademarks of PFU Limited.</p>
+      <p>MIT or Apache-2.0. Lectoscan is independent of Fujitsu, PFU and Ricoh. ScanSnap is a trademark of PFU.</p>
     </div>
   </footer>
 </body>

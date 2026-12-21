@@ -3,75 +3,87 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; media-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
-  <meta name="theme-color" content="#000000">
-  <title>About the open source project | Lectoscan</title>
-  <meta name="description" content="Read about the MIT and Apache-2.0 licences, code review, use of AI and the change from Onyxscan to Lectoscan.">
+  <meta name="theme-color" content="#2f6bff">
+  <title>Why Lectoscan exists</title>
+  <meta name="description" content="Read how a ScanSnap iX1600 led to a free, open-source alternative to ScanSnap Home.">
   <link rel="canonical" href="https://lectoscan.com/about.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Lectoscan">
-  <meta property="og:title" content="About the open source project | Lectoscan">
-  <meta property="og:description" content="Read about the MIT and Apache-2.0 licences, code review, use of AI and the change from Onyxscan to Lectoscan.">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:title" content="Why Lectoscan exists">
+  <meta property="og:description" content="Read how a ScanSnap iX1600 led to a free, open-source alternative to ScanSnap Home.">
   <meta property="og:url" content="https://lectoscan.com/about.html">
-  <meta property="og:image" content="https://lectoscan.com/og-image.png">
-  <meta property="og:image:width" content="1280">
-  <meta property="og:image:height" content="640">
-  <meta property="og:image:alt" content="Lectoscan logo and the words ScanSnap iX1600 over Wi-Fi, without ScanSnap Home">
+  <meta property="og:image" content="https://lectoscan.com/og/about.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Lectoscan: About Lectoscan">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="About the open source project | Lectoscan">
-  <meta name="twitter:description" content="Read about the MIT and Apache-2.0 licences, code review, use of AI and the change from Onyxscan to Lectoscan.">
-  <meta name="twitter:image" content="https://lectoscan.com/og-image.png">
-  <meta name="twitter:image:alt" content="Lectoscan logo and the words ScanSnap iX1600 over Wi-Fi, without ScanSnap Home">
+  <meta name="twitter:title" content="Why Lectoscan exists">
+  <meta name="twitter:description" content="Read how a ScanSnap iX1600 led to a free, open-source alternative to ScanSnap Home.">
+  <meta name="twitter:image" content="https://lectoscan.com/og/about.png">
+  <meta name="twitter:image:alt" content="Lectoscan: About Lectoscan">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
-  <header class="mast">
+  <header>
     <div class="wrap bar">
-      <a class="brand" href="index.html"><img src="wordmark.svg" alt="Lectoscan" width="916" height="192"></a>
+      <a class="brand" href="./"><img src="wordmark.svg" width="916" height="192" alt="Lectoscan home"></a>
       <nav aria-label="Main">
         <a href="guide.html">Guide</a>
-        <a href="models.html">Scanners</a>
-        <a href="index.html#faq">FAQ</a>
+        <a href="models.html">Models</a>
+        <a href="help.html">Help</a>
+        <a href="changelog.html">Changelog</a>
         <a href="about.html" aria-current="page">About</a>
-        <a href="contact.html">Contact</a>
       </nav>
-      <a class="button small" href="index.html#download"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>Download</a>
+      <a class="button" href="index.html#download"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg> Download</a>
     </div>
   </header>
-  <main id="main">
-    <article class="wrap article">
+  <main id="main" class="wrap">
+    <div class="intro">
       <h1>About Lectoscan</h1>
-      <p class="lead">Lectoscan is a free, open source alternative to ScanSnap Home for Windows and Linux. It talks directly to the scanner over Wi-Fi.</p>
-      <div class="prose">
-        <h2>Source and licence</h2>
-        <p>You can use the <a href="https://github.com/Ariazonaa/lectoscan">source code on GitHub</a> under either the MIT licence or Apache-2.0. The <a href="https://github.com/Ariazonaa/lectoscan/blob/main/CONTRIBUTING.md">contribution guide</a> explains how to submit changes and scanner reports.</p>
-        <p>The project used the name Onyxscan through version 0.1.1. See the <a href="https://github.com/Ariazonaa/lectoscan/blob/main/CHANGELOG.md">changelog</a> for the changes in each release.</p>
-        <h2>Development and testing</h2>
-        <p>The developer used Anthropic’s Claude to help write Lectoscan, reviewed each change and ran the test suite. Hardware tests used a ScanSnap iX1600. The repository includes an <a href="https://github.com/Ariazonaa/lectoscan/blob/main/AI_POLICY.md">AI policy for contributors</a>.</p>
-        <p>Lectoscan runs text recognition locally. It does not send documents to an AI service.</p>
-        <h2>Scanner protocol</h2>
-        <p>The <a href="https://github.com/elte0/scansnack">scansnack project</a> documented the iX1500 protocol. Network captures and tests on an iX1600 showed where the two models differ. See the <a href="https://github.com/Ariazonaa/lectoscan/blob/main/docs/protocol/ix1600-notes.md">iX1600 protocol notes</a>.</p>
-        <p>Lectoscan has no affiliation with Fujitsu, PFU or Ricoh.</p>
-        <a class="more" href="contact.html">Contact the project <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></a>
-      </div>
-    </article>
+      <p class="lead">The developer wanted to use a ScanSnap iX1600 over Wi-Fi without running ScanSnap Home. That’s how Lectoscan started.</p>
+    </div>
+    <div class="reading">
+      <nav class="toc" aria-label="On this page">
+        <strong>On this page</strong>
+        <a href="#project">The project</a>
+        <a href="#privacy">Your scans</a>
+        <a href="#credits">Protocol work</a>
+        <a href="#history">Onyxscan</a>
+      </nav>
+      <article class="article">
+    <h2 id="project">The project</h2>
+        <p>Lectoscan is free and open source. The desktop app uses Rust and Tauri. A separate service lets the Scan button work when your computer is off.</p>
+        <p>The <a href="https://github.com/Ariazonaa/lectoscan">source code</a> is available under MIT or Apache-2.0. Read the <a href="https://github.com/Ariazonaa/lectoscan/blob/main/CONTRIBUTING.md">contribution guide</a> to submit a change or report a scanner test.</p>
+        <h2 id="privacy">Where your scans go</h2>
+        <p>Text recognition runs on your machine. Your profile controls where the files go. Lectoscan never sends your scans to an AI service.</p>
+        <p>The developer used Anthropic’s Claude to help write Lectoscan. Changes went through the test suite. Scanner tests used a real iX1600. Contributors who use AI tools should follow the <a href="https://github.com/Ariazonaa/lectoscan/blob/main/AI_POLICY.md">AI policy</a>.</p>
+        <h2 id="credits">How the scanners talk</h2>
+        <p>The <a href="https://github.com/elte0/scansnack">scansnack</a> project documented the iX1500 protocol. Testing with an iX1600 showed where the two models differ. The developer published the <a href="https://github.com/Ariazonaa/lectoscan/blob/main/docs/protocol/ix1600-notes.md">iX1600 protocol notes</a>.</p>
+        <p>Other models draw on work by <a href="https://github.com/thecodinglab/snapctl">snapctl</a>, <a href="https://github.com/zer0pwned/ix1300-wifi">ix1300-wifi</a> and <a href="https://github.com/P4suta/scansnap-vens">scansnap-vens</a>. See the <a href="https://github.com/Ariazonaa/lectoscan/blob/main/THIRD_PARTY_NOTICES.md">full credits</a>.</p>
+        <h2 id="history">What happened to Onyxscan?</h2>
+        <p>Onyxscan became Lectoscan in version 0.1.2. The first time you open Lectoscan, it copies the old settings if it has none of its own. See the <a href="changelog.html">changelog</a> or <a href="contact.html">contact the project</a>.</p>
+      </article>
+    </div>
   </main>
   <footer>
     <div class="wrap">
-      <div class="links">
-        <a class="brand" href="index.html"><img src="wordmark.svg" alt="Lectoscan" width="916" height="192"></a>
-        <a href="scansnap-ix1600-linux.html">iX1600 on Linux</a>
-        <a href="guide.html#headless">Headless service</a>
-        <a href="https://github.com/Ariazonaa/lectoscan">GitHub</a>
-        <a href="https://github.com/Ariazonaa/lectoscan/blob/main/CHANGELOG.md">Changelog</a>
-        <a href="contact.html#security">Security</a>
-        <a href="contact.html">Contact</a>
+      <div class="bar">
+        <a class="brand" href="./"><img src="wordmark.svg" width="916" height="192" alt="Lectoscan home"></a>
+        <nav aria-label="Footer">
+          <a href="scansnap-ix1600-linux.html">iX1600 on Linux</a>
+          <a href="guide.html#headless">Headless service</a>
+          <a href="https://github.com/Ariazonaa/lectoscan">GitHub</a>
+          <a href="contact.html#security">Security</a>
+          <a href="contact.html">Contact</a>
+        </nav>
       </div>
-      <p>MIT or Apache-2.0. Lectoscan is independent of PFU and Ricoh. ScanSnap and ScanSnap Home are trademarks of PFU Limited.</p>
+      <p>MIT or Apache-2.0. Lectoscan is independent of Fujitsu, PFU and Ricoh. ScanSnap is a trademark of PFU.</p>
     </div>
   </footer>
 </body>

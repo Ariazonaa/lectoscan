@@ -1,21 +1,34 @@
-// Keep the full HTML table for offline readers and file:// previews.
+// Build the replacement off-screen so failed requests leave the static content intact.
+const rows = document.getElementById("model-rows");
+const list = document.getElementById("model-list");
+
+function render(model) {
+  const supported = model.status === "supported";
+  const tested = supported && model.tested !== false;
+  const label = supported ? (tested ? "Tested" : "Not tested yet") :
+    (model.status === "planned" ? "Planned" : "Not supported");
+  const item = document.createElement(rows ? "tr" : "li");
+  if (rows) {
+    const name = document.createElement("th");
+    name.scope = "row";
+    name.textContent = model.model;
+    item.append(name);
+    item.insertCell().textContent = label;
+    item.insertCell().textContent = model.dialect;
+    item.insertCell().textContent = model.note;
+  } else {
+    item.append("ScanSnap " + model.model, document.createElement("span"));
+    item.lastChild.textContent = label;
+  }
+  if (tested) item.children[rows ? 1 : 0].className = "tested";
+  return item;
+}
+
 if (location.protocol !== "file:") fetch("models.json")
   .then(response => response.ok ? response.json() : null)
   .then(models => {
-    if (!Array.isArray(models) || !models.length) return;
-    const labels = { supported: "Tested", planned: "Planned", later: "Not supported" };
-    const rows = models.map(model => {
-      const row = document.createElement("tr");
-      const heading = document.createElement("th");
-      heading.scope = "row";
-      heading.textContent = model.model;
-      row.append(heading);
-      const status = row.insertCell();
-      status.textContent = model.status === "supported" && model.tested === false ? "Not tested yet" : labels[model.status];
-      row.insertCell().textContent = model.dialect;
-      row.insertCell().textContent = model.note;
-      return row;
-    });
-    document.getElementById("model-rows").replaceChildren(...rows);
+    if (!Array.isArray(models)) return;
+    const entries = rows ? models : models.filter(model => model.status === "supported");
+    if (entries.length) (rows || list).replaceChildren(...entries.map(render));
   })
-  .catch(() => { /* The HTML includes all models. */ });
+  .catch(() => { /* The HTML includes the same model data. */ });

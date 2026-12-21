@@ -1,4 +1,5 @@
 User-agent: *
 Allow: /
+Disallow: /REDESIGN-NOTES.md
 
 Sitemap: https://lectoscan.com/sitemap.xml

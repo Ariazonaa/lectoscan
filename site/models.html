@@ -3,89 +3,93 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; media-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
-  <meta name="theme-color" content="#000000">
-  <title>Supported ScanSnap scanners | Lectoscan</title>
-  <meta name="description" content="Check which ScanSnap models work over Wi-Fi. The iX1600 and iX1300 are tested on real scanners. The iX1500, iX2500, iX500, iX100 and iX110 should work but are not tested yet.">
+  <meta name="theme-color" content="#2f6bff">
+  <title>Which ScanSnaps work? | Lectoscan</title>
+  <meta name="description" content="Check which ScanSnap models Lectoscan supports over Wi-Fi and which have been tested on real hardware.">
   <link rel="canonical" href="https://lectoscan.com/models.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Lectoscan">
-  <meta property="og:title" content="Supported ScanSnap scanners | Lectoscan">
-  <meta property="og:description" content="Check which ScanSnap models work over Wi-Fi. The iX1600 and iX1300 are tested on real scanners. The iX1500, iX2500, iX500, iX100 and iX110 should work but are not tested yet.">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:title" content="Which ScanSnaps work? | Lectoscan">
+  <meta property="og:description" content="Check which ScanSnap models Lectoscan supports over Wi-Fi and which have been tested on real hardware.">
   <meta property="og:url" content="https://lectoscan.com/models.html">
-  <meta property="og:image" content="https://lectoscan.com/og-image.png">
-  <meta property="og:image:width" content="1280">
-  <meta property="og:image:height" content="640">
-  <meta property="og:image:alt" content="Lectoscan logo and the words ScanSnap iX1600 over Wi-Fi, without ScanSnap Home">
+  <meta property="og:image" content="https://lectoscan.com/og/models.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Lectoscan: Supported scanners">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Supported ScanSnap scanners | Lectoscan">
-  <meta name="twitter:description" content="Check which ScanSnap models work over Wi-Fi. The iX1600 and iX1300 are tested on real scanners. The iX1500, iX2500, iX500, iX100 and iX110 should work but are not tested yet.">
-  <meta name="twitter:image" content="https://lectoscan.com/og-image.png">
-  <meta name="twitter:image:alt" content="Lectoscan logo and the words ScanSnap iX1600 over Wi-Fi, without ScanSnap Home">
+  <meta name="twitter:title" content="Which ScanSnaps work? | Lectoscan">
+  <meta name="twitter:description" content="Check which ScanSnap models Lectoscan supports over Wi-Fi and which have been tested on real hardware.">
+  <meta name="twitter:image" content="https://lectoscan.com/og/models.png">
+  <meta name="twitter:image:alt" content="Lectoscan: Supported scanners">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="style.css">
-  <script src="models.js" defer></script>
+  <script defer src="models.js"></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
-  <header class="mast">
+  <header>
     <div class="wrap bar">
-      <a class="brand" href="index.html"><img src="wordmark.svg" alt="Lectoscan" width="916" height="192"></a>
+      <a class="brand" href="./"><img src="wordmark.svg" width="916" height="192" alt="Lectoscan home"></a>
       <nav aria-label="Main">
         <a href="guide.html">Guide</a>
-        <a href="models.html" aria-current="page">Scanners</a>
-        <a href="index.html#faq">FAQ</a>
+        <a href="models.html" aria-current="page">Models</a>
+        <a href="help.html">Help</a>
+        <a href="changelog.html">Changelog</a>
         <a href="about.html">About</a>
-        <a href="contact.html">Contact</a>
       </nav>
-      <a class="button small" href="index.html#download"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>Download</a>
+      <a class="button" href="index.html#download"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg> Download</a>
     </div>
   </header>
-  <main id="main">
-    <div class="wrap catalog">
+  <main id="main" class="wrap">
+    <div class="intro">
       <h1>Supported scanners</h1>
-      <p class="lead">The ScanSnap iX1600 and iX1300 work over Wi-Fi. The iX1500, iX2500, iX500, iX100 and iX110 should work too, but nobody has tried them on a real scanner yet.</p>
-
-      <table>
-        <caption class="sr">ScanSnap models, support status and connection protocol</caption>
-        <thead><tr><th scope="col">ScanSnap model</th><th scope="col">Status</th><th scope="col">Protocol</th><th scope="col">Notes</th></tr></thead>
-        <tbody id="model-rows">
-          <tr><th scope="row">iX1600</th><td>Tested</td><td>ssNR</td><td>Pairing, profiles and scanning from the panel and PC have all been tested on an iX1600.</td></tr>
-          <tr><th scope="row">iX1500</th><td>Not tested yet</td><td>ssNR</td><td>The code uses the protocol documented by scansnack. Tests use a simulated scanner.</td></tr>
-          <tr><th scope="row">iX2500</th><td>Not tested yet</td><td>ssNR, HTTPS</td><td>The code uses the protocol documented by snapctl. Tests use a simulated scanner.</td></tr>
-          <tr><th scope="row">iX1300</th><td>Tested</td><td>VENS</td><td>Tested by a user: both feeders, Paperless-ngx, Home Assistant and the jam warning. Set it up once with ScanSnap Home. It detects double feeds by length only.</td></tr>
-          <tr><th scope="row">iX500</th><td>Not tested yet</td><td>VENS</td><td>The code uses the protocol documented by scansnack. Asks for the scanner's Wi-Fi password if it is not the factory one. Tests use a simulated scanner.</td></tr>
-          <tr><th scope="row">iX100</th><td>Not tested yet</td><td>VENS</td><td>One side, one sheet at a time, 300 dpi. The code uses the protocol documented by scansnack. Tests use a simulated scanner.</td></tr>
-          <tr><th scope="row">iX110</th><td>Not tested yet</td><td>VENS</td><td>Taken to work like the iX100, which it is with USB-C. Tests use a simulated scanner.</td></tr>
-          <tr><th scope="row">iX1400</th><td>Not supported</td><td>USB</td><td>USB connection required.</td></tr>
-          <tr><th scope="row">iX2400</th><td>Not supported</td><td>USB</td><td>USB connection required.</td></tr>
-          <tr><th scope="row">S1300i</th><td>Not supported</td><td>USB</td><td>USB connection required.</td></tr>
-          <tr><th scope="row">S1100i</th><td>Not supported</td><td>USB</td><td>USB connection required.</td></tr>
-          <tr><th scope="row">SV600</th><td>Not supported</td><td>USB</td><td>This overhead scanner uses USB.</td></tr>
-        </tbody>
-      </table>
-      <div class="prose">
-        <h2>Hardware tests</h2>
-        <p>If you have an iX1500, iX2500, iX500, iX100 or iX110, <a href="https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml">report your results</a>. Include the firmware version and say if you could pair and scan from the PC and with the Scan button.</p>
-        <p>For a planned Wi-Fi model, a network capture of ScanSnap Home scanning one blank sheet helps identify the protocol. See the <a href="https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner.yml">scanner support form</a> for recording instructions. <a href="contact.html#captures">Send captures privately</a>.</p>
-        <p>Lectoscan cannot scan over USB. The <a href="https://github.com/Ariazonaa/lectoscan/blob/main/docs/scanners-scansnap-wifi.md">protocol notes</a> cover the differences between Wi-Fi models.</p>
-      </div>
+      <p class="lead">Lectoscan uses Wi-Fi. “Tested” means someone has scanned with the real device. “Not tested yet” means support is based on simulations.</p>
+      <a class="more" href="guide.html#pair">Pair your scanner <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></a>
     </div>
+    <table>
+      <caption>ScanSnap compatibility by model</caption>
+      <thead><tr><th scope="col">Model</th><th scope="col">Status</th><th scope="col">Protocol</th><th scope="col">Notes</th></tr></thead>
+      <tbody id="model-rows">
+        <tr><th scope="row">iX1600</th><td class="tested">Tested</td><td>ssNR</td><td>Pairing, profiles and scanning from the panel and PC have all been tested on an iX1600.</td></tr>
+        <tr><th scope="row">iX1500</th><td>Not tested yet</td><td>ssNR</td><td>The code uses the protocol documented by scansnack. Tests use a simulated scanner.</td></tr>
+        <tr><th scope="row">iX2500</th><td>Not tested yet</td><td>ssNR, HTTPS</td><td>The code uses the protocol documented by snapctl. Tests use a simulated scanner.</td></tr>
+        <tr><th scope="row">iX1300</th><td class="tested">Tested</td><td>VENS</td><td>Tested by a user: both feeders, Paperless-ngx, Home Assistant and the jam warning. Set it up once with ScanSnap Home. It detects double feeds by length only.</td></tr>
+        <tr><th scope="row">iX500</th><td>Not tested yet</td><td>VENS</td><td>The code uses the protocol documented by scansnack. Asks for the scanner's Wi-Fi password if it is not the factory one. Tests use a simulated scanner.</td></tr>
+        <tr><th scope="row">iX100</th><td>Not tested yet</td><td>VENS</td><td>One side, one sheet at a time, 300 dpi. The code uses the protocol documented by scansnack. Tests use a simulated scanner.</td></tr>
+        <tr><th scope="row">iX110</th><td>Not tested yet</td><td>VENS</td><td>Taken to work like the iX100, which it is with USB-C. Tests use a simulated scanner.</td></tr>
+        <tr><th scope="row">iX1400</th><td>Not supported</td><td>USB</td><td>USB connection required.</td></tr>
+        <tr><th scope="row">iX2400</th><td>Not supported</td><td>USB</td><td>USB connection required.</td></tr>
+        <tr><th scope="row">S1300i</th><td>Not supported</td><td>USB</td><td>USB connection required.</td></tr>
+        <tr><th scope="row">S1100i</th><td>Not supported</td><td>USB</td><td>USB connection required.</td></tr>
+        <tr><th scope="row">SV600</th><td>Not supported</td><td>USB</td><td>This overhead scanner uses USB.</td></tr>
+      </tbody>
+    </table>
+    <section class="band split">
+      <h2>Have you tried your model?</h2>
+      <div>
+        <p><a href="https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml">Report a hardware test</a> with the model and firmware version. Say if you could pair, scan from the computer and use the Scan button.</p>
+        <p>If your model is missing, see the <a href="https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner.yml">scanner support form</a>. Send captures <a href="contact.html#captures">privately</a>.</p>
+        <p><a href="https://github.com/Ariazonaa/lectoscan/blob/main/docs/scanners-scansnap-wifi.md">Read the Wi-Fi protocol notes</a></p>
+      </div>
+    </section>
   </main>
   <footer>
     <div class="wrap">
-      <div class="links">
-        <a class="brand" href="index.html"><img src="wordmark.svg" alt="Lectoscan" width="916" height="192"></a>
-        <a href="scansnap-ix1600-linux.html">iX1600 on Linux</a>
-        <a href="guide.html#headless">Headless service</a>
-        <a href="https://github.com/Ariazonaa/lectoscan">GitHub</a>
-        <a href="https://github.com/Ariazonaa/lectoscan/blob/main/CHANGELOG.md">Changelog</a>
-        <a href="contact.html#security">Security</a>
-        <a href="contact.html">Contact</a>
+      <div class="bar">
+        <a class="brand" href="./"><img src="wordmark.svg" width="916" height="192" alt="Lectoscan home"></a>
+        <nav aria-label="Footer">
+          <a href="scansnap-ix1600-linux.html">iX1600 on Linux</a>
+          <a href="guide.html#headless">Headless service</a>
+          <a href="https://github.com/Ariazonaa/lectoscan">GitHub</a>
+          <a href="contact.html#security">Security</a>
+          <a href="contact.html">Contact</a>
+        </nav>
       </div>
-      <p>MIT or Apache-2.0. Lectoscan is independent of PFU and Ricoh. ScanSnap and ScanSnap Home are trademarks of PFU Limited.</p>
+      <p>MIT or Apache-2.0. Lectoscan is independent of Fujitsu, PFU and Ricoh. ScanSnap is a trademark of PFU.</p>
     </div>
   </footer>
 </body>
