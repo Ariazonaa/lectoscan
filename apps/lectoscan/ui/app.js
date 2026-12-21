@@ -2472,7 +2472,7 @@ async function loadOldInstall() {
   if (!old) return;
   $('oldInstallText').textContent = old.package
     ? T('settings.old.package', { package: old.package })
-    : T('settings.old.uninstall');
+    : T('settings.old.installed');
   $('oldUninstall').hidden = !old.uninstaller;
   $('oldUninstallText').textContent = '';
 }

@@ -463,7 +463,7 @@
   "settings.device.pinned": "Lectoscan remembers the scanner’s certificate since pairing and only talks to a scanner that shows the same one. After a reset or with a new scanner, forget it and pair again.",
   "settings.device.forget": "Forget the certificate",
   "settings.device.forgotten": "Forgotten. Pair again and confirm on the scanner’s touch panel.",
-  "settings.old.uninstall": "Uninstall",
+  "settings.old.installed": "Onyxscan, the old name of this app, is still installed. You can uninstall the old app now.",
   "settings.old.package": "Onyxscan, the old name of this app, is still installed. Remove the package {package} with your package manager.",
   "settings.old.uninstall": "Uninstall",
   "settings.old.started": "The Onyxscan uninstaller is open.",

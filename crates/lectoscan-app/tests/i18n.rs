@@ -486,3 +486,27 @@ fn no_text_says_pc_where_a_mac_or_linux_computer_reads_it() {
         }
     }
 }
+
+/// No key twice in a language file: JSON parsing keeps only the last value of a duplicate, so a
+/// text would silently get lost (0.2.0 showed "Uninstall" instead of the Onyxscan hint).
+#[test]
+fn no_key_appears_twice_in_a_language_file() {
+    for lang in ["de", "en"] {
+        let path = repo().join(format!("crates/lectoscan-app/locales/{lang}.json"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut seen = BTreeSet::new();
+        let mut twice = Vec::new();
+        for line in text.lines() {
+            let line = line.trim_start();
+            if let Some(rest) = line.strip_prefix('"')
+                && let Some(end) = rest.find("\":")
+            {
+                let key = &rest[..end];
+                if !seen.insert(key.to_string()) {
+                    twice.push(key.to_string());
+                }
+            }
+        }
+        assert!(twice.is_empty(), "{lang}.json has keys twice: {twice:?}");
+    }
+}

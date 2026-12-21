@@ -6,6 +6,7 @@ release notes, which the app also shows in its update note.
 ## 0.2.1
 
 ### Fixed
+- The settings explain the button for uninstalling the old Onyxscan again; 0.2.0 only showed "Uninstall" above it.
 - iX1300: starting the scan when paper is put in also works for a sheet in the front slot.
 
 ## 0.2.0
