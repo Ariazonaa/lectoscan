@@ -1483,12 +1483,13 @@ impl Core {
     }
 
     /// Sends the PDF `pdf` named `name` (without `.pdf`) to the Paperless-ngx of `target`,
-    /// titled with the name.
+    /// titled with the name, created on `date` (the document's own date, when read).
     async fn send_to_paperless(
         &self,
         target: &Target,
         name: &str,
         pdf: &[u8],
+        date: Option<(i32, u8, u8)>,
     ) -> Result<paperless::Sent, paperless::Error> {
         let token = self
             .stored_token(&target.profile)
@@ -1506,6 +1507,7 @@ impl Core {
                 correspondent: &target.paperless_correspondent,
                 document_type: &target.paperless_document_type,
                 tags: &target.paperless_tags,
+                created: date,
             })
             .await
     }
@@ -3273,7 +3275,9 @@ impl Core {
                 .await
                 .map_err(|e| tf("error.pdf_failed", &[("error", &e.to_string())]))??;
                 self.note_text_run(ocr, run);
-                let mut saved = self.deliver_pdf(folder, &name, &bytes, target).await?;
+                let mut saved = self
+                    .deliver_pdf(folder, &name, &bytes, target, doc.date)
+                    .await?;
                 self.extract(&mut saved, target, &texts, &shown);
                 let files = saved.path.iter().cloned().collect();
                 Ok(Written {
@@ -3460,8 +3464,9 @@ impl Core {
     }
 
     /// Puts the built PDF where `target` says: into `folder` (the main folder) and the other
-    /// folders, each under the same name, and to Paperless-ngx. A target that fails does not stop
-    /// the others: the document counts as saved when one took it, and [`Saved::target_errors`]
+    /// folders, each under the same name, and to Paperless-ngx (created on `date`, the document's
+    /// own date when it was read). A target that fails does not stop the others: the document
+    /// counts as saved when one took it, and [`Saved::target_errors`]
     /// names the folders that failed. When the upload fails and no folder took the PDF, it goes
     /// into `folder` (Paperless-ngx only) and the reason is kept; only when nothing took it is it
     /// an error (the pages stay for another try).
@@ -3471,6 +3476,7 @@ impl Core {
         name: &str,
         bytes: &[u8],
         target: &Target,
+        date: Option<(i32, u8, u8)>,
     ) -> Result<Saved, String> {
         let mut saved = Saved::default();
         let mut written: Vec<PathBuf> = Vec::new();
@@ -3490,7 +3496,7 @@ impl Core {
             }
         }
         if target.sends() {
-            match self.send_to_paperless(target, name, bytes).await {
+            match self.send_to_paperless(target, name, bytes, date).await {
                 Ok(sent) => {
                     saved.paperless_task = Some(sent.task);
                     saved.paperless_missing = sent.missing;

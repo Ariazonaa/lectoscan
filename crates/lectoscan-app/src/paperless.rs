@@ -1,13 +1,14 @@
 //! Paperless-ngx as a destination: a small client for its REST API.
 //!
 //! Lectoscan sends a finished PDF with `POST /api/documents/post_document/` (multipart, token
-//! auth); Paperless-ngx answers with the id of the task that consumes it. Correspondent,
-//! document type and tags are given by name and looked up first; a name Paperless-ngx does not
-//! know is left out (and reported), never created; so is a name the token's user may not look up
-//! (a user who may only add documents), and the document is sent without it. `GET
-//! /api/ui_settings/` checks the address and the token and answers with the token's user; a user
-//! without the right to view the UI settings gets 403 there, then `GET /api/profile/` (any valid
-//! token) does (`GET /api/` only redirects to the schema view in Paperless-ngx 3).
+//! auth), with the date read from the document as `created`; Paperless-ngx answers with the id
+//! of the task that consumes it. Correspondent, document type and tags are given by name and
+//! looked up first; a name Paperless-ngx does not know is left out (and reported), never
+//! created; so is a name the token's user may not look up (a user who may only add documents),
+//! and the document is sent without it. `GET /api/ui_settings/` checks the address and the token
+//! and answers with the token's user; a user without the right to view the UI settings gets 403
+//! there, then `GET /api/profile/` (any valid token) does (`GET /api/` only redirects to the
+//! schema view in Paperless-ngx 3).
 //!
 //! The connection: HTTPS unless the user typed `http://`; certificates are checked against the
 //! system's certificate store and an error is an error (no "accept anyway"); no proxy (neither
@@ -154,6 +155,9 @@ pub struct Upload<'a> {
     pub correspondent: &'a str,
     pub document_type: &'a str,
     pub tags: &'a [String],
+    /// The date the document bears (year, month, day), sent as `created`; `None` (or no real
+    /// date): Paperless-ngx finds one itself.
+    pub created: Option<(i32, u8, u8)>,
 }
 
 /// An accepted upload.
@@ -303,6 +307,9 @@ impl Server {
     /// Uploads `doc`; returns the task id and the names that were left out.
     pub async fn upload(&self, doc: &Upload<'_>) -> Result<Sent, Error> {
         let mut fields: Vec<(&str, String)> = vec![("title", doc.title.to_owned())];
+        if let Some(day) = doc.created.and_then(created) {
+            fields.push(("created", day));
+        }
         let mut missing = Vec::new();
         let mut not_allowed = Vec::new();
         let wanted = [
@@ -408,6 +415,13 @@ fn request_error(e: reqwest::Error) -> Error {
         return Error::Timeout;
     }
     Error::Other(cause(&e))
+}
+
+/// `created` as Paperless-ngx takes it, the day only (`2026-11-03`); `None` for no real date.
+fn created((y, m, d): (i32, u8, u8)) -> Option<String> {
+    let month = time::Month::try_from(m).ok()?;
+    ((1..=9999).contains(&y) && time::Date::from_calendar_date(y, month, d).is_ok())
+        .then(|| format!("{y:04}-{m:02}-{d:02}"))
 }
 
 /// A multipart boundary that does not occur in the parts (practically: 32 random-looking hex
@@ -539,6 +553,21 @@ mod tests {
             status_error(StatusCode::BAD_REQUEST),
             Some(Error::Status(400))
         );
+    }
+
+    #[test]
+    fn the_created_date_is_the_day_only_and_only_a_real_one() {
+        assert_eq!(created((2026, 11, 3)).as_deref(), Some("2026-11-03"));
+        assert_eq!(created((2028, 2, 29)).as_deref(), Some("2028-02-29"));
+        for no in [
+            (2026, 2, 29),
+            (2026, 13, 1),
+            (2026, 4, 31),
+            (2026, 1, 0),
+            (0, 1, 1),
+        ] {
+            assert_eq!(created(no), None, "{no:?}");
+        }
     }
 
     #[test]

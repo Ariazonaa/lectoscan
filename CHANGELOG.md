@@ -11,6 +11,7 @@ release notes, which the app also shows in its update note.
 
 ### Better
 - New installs name letters after their date, sender, kind and subject (profile "Document"); existing profiles keep their file names.
+- Scans sent to Paperless-ngx get the date read from the letter as their document date.
 
 ### Fixed
 - The small window grows with the fields read from the letter and the page hints, so the Save button is no longer cut off.
@@ -18,6 +19,7 @@ release notes, which the app also shows in its update note.
 - The log only says "with text recognition" when text was read; without Tesseract it warns once, and Tesseract installed later is used from the next scan on.
 - Test connection works for a Paperless-ngx user who may only add documents; it said the user was not allowed.
 - Scans reach Paperless-ngx when the token's user may not view correspondents, document types or tags: those names are left out and listed, the upload no longer fails.
+- Paperless-ngx no longer logs a warning about the letter's date in the PDF: the date is now stored as the standard field `dc:date`.
 
 ## 0.1.3
 

@@ -184,18 +184,14 @@ pub struct PdfMeta {
     pub created: PdfDate,
     /// When the file was written (`/ModDate`, `xmp:ModifyDate`); `None`: as `created`.
     pub modified: Option<PdfDate>,
-    /// The date the document itself bears (year, month, day), in the XMP as
-    /// `lectoscan:docdate` (see [`XMP_NAMESPACE`]).
+    /// The date the document itself bears (year, month, day), in the XMP as `dc:date` (Dublin
+    /// Core, predefined in PDF/A and known to readers such as pikepdf and Paperless-ngx).
     pub doc_date: Option<(i32, u8, u8)>,
     /// The program that made the document (`/Creator`, `xmp:CreatorTool`).
     pub creator: String,
     /// The program that wrote the PDF (`/Producer`, `pdf:Producer`).
     pub producer: String,
 }
-
-/// The namespace of Lectoscan's own XMP properties (prefix `lectoscan`), described in the file
-/// by a PDF/A extension schema.
-pub const XMP_NAMESPACE: &str = "https://github.com/Ariazonaa/lectoscan/ns/xmp/1.0/";
 
 impl Default for PdfMeta {
     fn default() -> Self {
@@ -640,25 +636,6 @@ fn xml(text: &str) -> String {
     s
 }
 
-/// The PDF/A extension schema that describes `lectoscan:docdate` (PDF/A-2 rule 6.6.2.3.2: every
-/// property outside the predefined schemas is described in the file).
-const XMP_EXTENSION: &str = "  <rdf:Description rdf:about=\"\"\n    \
-     xmlns:pdfaExtension=\"http://www.aiim.org/pdfa/ns/extension/\"\n    \
-     xmlns:pdfaSchema=\"http://www.aiim.org/pdfa/ns/schema#\"\n    \
-     xmlns:pdfaProperty=\"http://www.aiim.org/pdfa/ns/property#\">\n   \
-     <pdfaExtension:schemas><rdf:Bag><rdf:li rdf:parseType=\"Resource\">\n    \
-     <pdfaSchema:schema>Lectoscan document</pdfaSchema:schema>\n    \
-     <pdfaSchema:namespaceURI>{ns}</pdfaSchema:namespaceURI>\n    \
-     <pdfaSchema:prefix>lectoscan</pdfaSchema:prefix>\n    \
-     <pdfaSchema:property><rdf:Seq><rdf:li rdf:parseType=\"Resource\">\n     \
-     <pdfaProperty:name>docdate</pdfaProperty:name>\n     \
-     <pdfaProperty:valueType>Date</pdfaProperty:valueType>\n     \
-     <pdfaProperty:category>external</pdfaProperty:category>\n     \
-     <pdfaProperty:description>The date the document itself bears</pdfaProperty:description>\n    \
-     </rdf:li></rdf:Seq></pdfaSchema:property>\n   \
-     </rdf:li></rdf:Bag></pdfaExtension:schemas>\n  \
-     </rdf:Description>\n";
-
 /// The XMP metadata packet: the same title, author, subject, keywords, dates and programs as
 /// the document information dictionary (PDF/A rule 6.6.3), the document date, and with `pdfa`
 /// the PDF/A identification.
@@ -679,9 +656,6 @@ fn xmp(clean: &CleanMeta, meta: &PdfMeta, pdfa: bool) -> String {
          xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"\n    \
          xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\"",
     );
-    if clean.doc_date.is_some() {
-        out.push_str(&format!("\n    xmlns:lectoscan=\"{XMP_NAMESPACE}\""));
-    }
     out.push_str(">\n");
     if pdfa {
         out.push_str(
@@ -730,13 +704,10 @@ fn xmp(clean: &CleanMeta, meta: &PdfMeta, pdfa: bool) -> String {
     ));
     if let Some(date) = &clean.doc_date {
         out.push_str(&format!(
-            "   <lectoscan:docdate>{date}</lectoscan:docdate>\n"
+            "   <dc:date><rdf:Seq><rdf:li>{date}</rdf:li></rdf:Seq></dc:date>\n"
         ));
     }
     out.push_str("  </rdf:Description>\n");
-    if pdfa && clean.doc_date.is_some() {
-        out.push_str(&XMP_EXTENSION.replace("{ns}", XMP_NAMESPACE));
-    }
     out.push_str(
         " </rdf:RDF>\n\
          </x:xmpmeta>\n\
@@ -1739,15 +1710,19 @@ xref
             "<xmp:ModifyDate>2026-12-14T09:41:00+01:00</xmp:ModifyDate>",
             "<xmp:CreatorTool>Lectoscan 9.9 (test)</xmp:CreatorTool>",
             "<pdf:Producer>Lectoscan 9.9</pdf:Producer>",
-            "<lectoscan:docdate>2026-12-01</lectoscan:docdate>",
-            "xmlns:lectoscan=\"https://github.com/Ariazonaa/lectoscan/ns/xmp/1.0/\"",
-            // the own property is described for PDF/A
-            "<pdfaSchema:namespaceURI>https://github.com/Ariazonaa/lectoscan/ns/xmp/1.0/</pdfaSchema:namespaceURI>",
-            "<pdfaSchema:prefix>lectoscan</pdfaSchema:prefix>",
-            "<pdfaProperty:name>docdate</pdfaProperty:name>",
-            "<pdfaProperty:valueType>Date</pdfaProperty:valueType>",
+            // the document's own date in Dublin Core, which PDF/A and readers such as pikepdf
+            // know without an extension schema
+            "<dc:date><rdf:Seq><rdf:li>2026-12-01</rdf:li></rdf:Seq></dc:date>",
         ] {
             assert!(xmp.contains(want), "{want} in {xmp}");
+        }
+        for absent in [
+            "lectoscan:",
+            "xmlns:lectoscan",
+            "pdfaExtension",
+            "pdfaSchema",
+        ] {
+            assert!(!xmp.contains(absent), "{absent} in {xmp}");
         }
         // the document information says the same
         let info = &objs[reference(&tr, "/Info") - 1].0;
@@ -1816,6 +1791,7 @@ xref
             "dc:description",
             "dc:subject",
             "pdf:Keywords",
+            "dc:date",
             "lectoscan",
             "pdfaExtension",
         ] {
@@ -1833,7 +1809,7 @@ xref
             ..meta()
         };
         let t = text(&write_pdf_with(&[page(&a, 0)], &m, Protection::Archive).unwrap());
-        assert!(!t.contains("lectoscan:docdate"), "{t}");
+        assert!(!t.contains("dc:date"), "{t}");
     }
 
     /// The values of the document information and the XMP for each field: they must say the
@@ -2042,7 +2018,7 @@ xref
         for want in [
             "<rdf:li>Beispiel &amp; Söhne GmbH</rdf:li>",
             "<pdf:Keywords>Rechnung, Büro, 2026-12-01</pdf:Keywords>",
-            "<lectoscan:docdate>2026-12-01</lectoscan:docdate>",
+            "<dc:date><rdf:Seq><rdf:li>2026-12-01</rdf:li></rdf:Seq></dc:date>",
         ] {
             assert!(xmp.contains(want), "{want} in {xmp}");
         }
