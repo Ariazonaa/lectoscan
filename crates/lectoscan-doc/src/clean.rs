@@ -3,7 +3,7 @@
 //! Thin paper lets the print of the other side shine through, mirrored and faint; folds leave
 //! shaded bands, and recycled or old paper is grey or cream. All of it costs JPEG bytes and makes
 //! a page look dirty. Three steps clean it (as Leptonica's background normalisation and common
-//! document pipelines do, see `docs/research-technical.md` §2.3.1):
+//! document pipelines do):
 //!
 //! 1. The paper is estimated at about 1 mm resolution: the light end of each millimetre, the
 //!    lightest of those within [`PAPER_MM`] (wider than any stroke of print); then the squares

@@ -9,7 +9,7 @@ PDF exactly where you want it, without an account, a cloud or a background libra
 Other scanners (eSCL network devices, USB, WIA, SANE) come later as a bonus; the ScanSnap
 experience comes first.
 
-What wins users (from `docs/research-user-voice.md`, `docs/research-competitors.md`): not "more
+What wins users (from our research into user feedback and competing tools): not "more
 features than ScanSnap Home", but **control and longevity**: old models working again, Linux,
 a straight path to the NAS or Paperless-ngx, no account, and software that just keeps working:
 the connection heals itself and updates never break anything. Many miss the old ScanSnap Manager:
@@ -132,8 +132,5 @@ The clever parts of ScanSnap Home, without its weight.
 
 ## Research behind this roadmap
 
-- `docs/research-user-voice.md`: what ScanSnap users hate and wish for
-- `docs/research-competitors.md`: 18 products compared, best-in-class ideas
-- `docs/research-technical.md`: image, OCR, PDF/A, distribution, quality engineering
 - `docs/scansnap-home-features.md`: 141 features of ScanSnap Home
 - `docs/scanners-scansnap-wifi.md`, `docs/scanners-usb.md`, `docs/scanners-other-brands.md`
