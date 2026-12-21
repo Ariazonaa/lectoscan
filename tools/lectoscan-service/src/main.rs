@@ -487,6 +487,7 @@ async fn run(cli: &Cli, dir: &Path) -> u8 {
         },
         diag::folder_name(&config::fallback_folder(dir)),
     ));
+    lectoscan_app::core::warm_up_text_recognition(core.log().clone());
     // Windows and macOS read with their own text recognition; elsewhere Tesseract is needed
     if cfg!(not(any(windows, target_os = "macos")))
         && s.profiles.iter().any(|p| p.ocr || p.auto_rotate)

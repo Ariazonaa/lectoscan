@@ -93,6 +93,51 @@ pub fn installed_languages() -> (OcrSystem, Vec<OcrLanguage>) {
     backend::installed()
 }
 
+/// Loads the text recognition ahead of the first page, where that takes long: macOS' Vision
+/// prepares its accurate recogniser the first time a new version of the program uses it (about
+/// 20 s on an M-series Mac, then it is kept). Reads a small made-up word and returns how long
+/// that took; `None` where nothing is to be loaded (Windows, Tesseract) or nothing can read.
+/// Blocks: call it on a thread of its own.
+pub fn warm_up() -> Option<std::time::Duration> {
+    backend::warm_up()
+}
+
+/// A small made-up word ("SCAN") in black block letters on white, for [`warm_up`].
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn sample_word() -> GrayImage {
+    // 5 x 7 glyphs, one row of bits per line, the leftmost bit first
+    const GLYPHS: [[u8; 7]; 4] = [
+        [
+            0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110,
+        ], // S
+        [
+            0b01111, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b01111,
+        ], // C
+        [
+            0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
+        ], // A
+        [
+            0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001,
+        ], // N
+    ];
+    const SCALE: u32 = 8;
+    const MARGIN: u32 = 40;
+    let w = MARGIN * 2 + GLYPHS.len() as u32 * 6 * SCALE;
+    let h = MARGIN * 2 + 7 * SCALE;
+    GrayImage::from_fn(w, h, |x, y| {
+        let (Some(gx), Some(gy)) = (x.checked_sub(MARGIN), y.checked_sub(MARGIN)) else {
+            return image::Luma([255]);
+        };
+        let (cell, col, row) = (gx / (6 * SCALE), gx % (6 * SCALE) / SCALE, gy / SCALE);
+        let ink = col < 5
+            && row < 7
+            && GLYPHS
+                .get(cell as usize)
+                .is_some_and(|g| g[row as usize] & (0b10000 >> col) != 0);
+        image::Luma([if ink { 0 } else { 255 }])
+    })
+}
+
 /// Whether text can be read now: Windows has a recogniser for the chosen languages (or the
 /// profile's), or Tesseract is installed with a language for them. A missing Tesseract is looked
 /// for again after [`MISSING_RECHECK`], so installing it takes effect without a restart.
@@ -396,6 +441,11 @@ pub(crate) mod backend {
     /// A recogniser for the chosen languages (or the profile's) is installed.
     pub fn available() -> bool {
         !engines().is_empty()
+    }
+
+    /// Windows OCR is ready at once: nothing to load.
+    pub fn warm_up() -> Option<std::time::Duration> {
+        None
     }
 
     /// WinRT needs COM on this thread (see [`crate::com::init`]).
@@ -838,6 +888,17 @@ pub(crate) mod backend {
         !supported().is_empty()
     }
 
+    /// Reads [`super::sample_word`] once, so that Vision prepares its recogniser now.
+    pub fn warm_up() -> Option<std::time::Duration> {
+        let langs = langs();
+        if langs.is_empty() {
+            return None;
+        }
+        let start = std::time::Instant::now();
+        let _ = observe(&super::sample_word(), &langs);
+        Some(start.elapsed())
+    }
+
     /// A page's turn and its lines as turned by it (see [`reading`]).
     pub type Turned = (Option<u16>, Vec<TextLine>);
 
@@ -1101,6 +1162,11 @@ pub(crate) mod backend {
     /// Tesseract is installed with a language to read in.
     pub fn available() -> bool {
         langs().is_some()
+    }
+
+    /// Tesseract starts anew for every page: nothing to load.
+    pub fn warm_up() -> Option<std::time::Duration> {
+        None
     }
 
     /// Asks Tesseract again next time (a language may have been installed).
@@ -1676,6 +1742,20 @@ mod tests {
             Some(0)
         );
         assert_eq!(turn_from_baselines(&[]), None);
+    }
+
+    #[test]
+    fn the_sample_word_is_black_on_white() {
+        let img = sample_word();
+        assert_eq!(img.dimensions(), (80 + 4 * 48, 80 + 56));
+        let black = img.pixels().filter(|p| p.0[0] == 0).count();
+        // S 15, C 13, A 18, N 17 cells of 8 x 8 pixels
+        assert_eq!(black, (15 + 13 + 18 + 17) * 64);
+        assert_eq!(img.get_pixel(0, 0).0[0], 255);
+        // the top left cell of the S is white, the next one black
+        assert_eq!(img.get_pixel(40 + 4, 40 + 4).0[0], 255);
+        assert_eq!(img.get_pixel(40 + 12, 40 + 4).0[0], 0);
+        assert!(cfg!(target_os = "macos") || warm_up().is_none());
     }
 
     #[test]
