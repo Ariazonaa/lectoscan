@@ -6,7 +6,7 @@
 //! On macOS the entry is the truth about starting at login (as the registry on Windows): the
 //! user may also remove it in System Settings. The setting follows it at every start.
 //!
-//! Before 0.1.4 the entry was `Lectoscan.plist` with the label `Lectoscan` and no bundle (written
+//! Before 0.2.0 the entry was `Lectoscan.plist` with the label `Lectoscan` and no bundle (written
 //! by the autostart plugin): [`migrate`] replaces it.
 
 use std::path::PathBuf;
