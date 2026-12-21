@@ -157,12 +157,12 @@ journalctl -u lectoscan -f</code></pre>
           <p>For English and German OCR on Debian, run <code>sudo apt install tesseract-ocr tesseract-ocr-deu tesseract-ocr-eng</code>. Exit code 2 means the configuration needs attention. Check the journal before restarting.</p>
 
           <h3 id="headless-docker">Run in Docker</h3>
-          <p>Build from the root of the <a href="https://github.com/Ariazonaa/lectoscan">source tree</a>. The image includes German and English Tesseract data.</p>
+          <p>Every release comes as a ready-made image for x86 machines and the Raspberry Pi (amd64 and arm64): <code>ghcr.io/ariazonaa/lectoscan-service</code>. It includes German and English Tesseract data. To build it yourself instead, run this from the root of the <a href="https://github.com/Ariazonaa/lectoscan">source tree</a> and use <code>image: lectoscan-service</code> below.</p>
           <pre><code>docker build -f packaging/docker/Dockerfile -t lectoscan-service .</code></pre>
           <p>Use the host network for UDP discovery and the address the scanner calls back. The container runs as UID 10001. Give that user access to both mounted folders. Save this example as <code>compose.yaml</code>.</p>
           <pre><code>services:
   lectoscan:
-    image: lectoscan-service
+    image: ghcr.io/ariazonaa/lectoscan-service:latest
     network_mode: host
     restart: unless-stopped
     stop_grace_period: 2m

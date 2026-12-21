@@ -1,5 +1,7 @@
-# Lectoscan as a service in a container: waits for the Scan button on the ScanSnap iX1600 and saves
+# Lectoscan as a service in a container: waits for the Scan button on the ScanSnap and saves
 # every scan with the profile chosen on its panel. See "Headless" in the guide (site/guide.html).
+#
+# Ready-made image (amd64 and arm64): ghcr.io/ariazonaa/lectoscan-service, see the guide.
 #
 # Build from the repository's root folder (BuildKit, the default of current Docker):
 #   docker build -f packaging/docker/Dockerfile -t lectoscan-service .

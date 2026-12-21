@@ -94,7 +94,9 @@ lectoscan-service --config /var/lib/lectoscan run      # the service itself
   `LECTOSCAN_SCANNER_PASSWORD`; the command-line tool reads `LECTOSCAN_SCANNER_PASSWORD` too.
 - **systemd**: [`packaging/linux/lectoscan.service`](../packaging/linux/lectoscan.service) runs it as
   its own user with `/var/lib/lectoscan` as the configuration folder (install steps at its top).
-- **Docker**: [`packaging/docker/Dockerfile`](../packaging/docker/Dockerfile) builds a small image with
+- **Docker**: the ready-made image `ghcr.io/ariazonaa/lectoscan-service` (amd64 and arm64, so also a
+  Raspberry Pi) comes with every release; [`packaging/docker/Dockerfile`](../packaging/docker/Dockerfile)
+  builds the same yourself. A small image with
   Tesseract (German, English), running as a non-root user (uid 10001), volumes `/config` and
   `/scans`. It needs the host's network (`--network host`): the scanner is found by a UDP
   broadcast and is told the machine's address.

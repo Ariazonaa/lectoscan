@@ -6,6 +6,7 @@ release notes, which the app also shows in its update note.
 ## 0.1.4
 
 ### New
+- A ready-made Docker image for the service, for x86 and the Raspberry Pi: `ghcr.io/ariazonaa/lectoscan-service`.
 - A version for macOS 12 and newer (Apple Silicon and Intel), not tested much yet: the app, the command line tool and the service, with the text recognition built into macOS.
 
 ### Better

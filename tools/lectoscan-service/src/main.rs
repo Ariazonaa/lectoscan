@@ -29,7 +29,7 @@ mod fake;
 #[command(
     name = "lectoscan-service",
     version,
-    about = "Lectoscan without a window: waits for the Scan button on the ScanSnap iX1600 and saves \
+    about = "Lectoscan without a window: waits for the Scan button on the ScanSnap and saves \
              every scan with the profile chosen on its panel"
 )]
 struct Cli {

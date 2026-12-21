@@ -1,0 +1,20 @@
+# The published image: the same runtime as Dockerfile, but with the lectoscan-service binaries of a
+# release (built and checked by release.yml) instead of a build in the container, so both
+# architectures build in seconds. Used by .github/workflows/docker.yml; bin/ holds
+# lectoscan-service-amd64 and lectoscan-service-arm64. To build from source, use Dockerfile.
+FROM debian:bookworm-slim
+ARG TARGETARCH
+# Tesseract turns pages upright and gives PDFs their text layer (German and English); the
+# certificates are for Paperless-ngx over HTTPS
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates tesseract-ocr tesseract-ocr-deu tesseract-ocr-eng \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 10001 --user-group --home-dir /config --shell /usr/sbin/nologin lectoscan \
+    && install -d -o lectoscan -g lectoscan -m 700 /config \
+    && install -d -o lectoscan -g lectoscan -m 755 /scans
+COPY --chmod=755 bin/lectoscan-service-${TARGETARCH} /usr/local/bin/lectoscan-service
+VOLUME ["/config", "/scans"]
+ENV LECTOSCAN_CONFIG=/config
+USER lectoscan
+ENTRYPOINT ["lectoscan-service"]
+CMD ["run"]
