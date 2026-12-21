@@ -61,7 +61,7 @@ fn readme_table(readme: &str) -> BTreeMap<String, String> {
         let mut status = status_in(cells[1]);
         let tested = cells[2].trim();
         if status == "supported" {
-            status += if tested == "Yes" {
+            status += if tested == "Yes" || tested.starts_with("Yes, ") {
                 "/tested"
             } else if tested.starts_with("Not yet") {
                 "/untested"
