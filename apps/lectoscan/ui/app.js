@@ -444,7 +444,7 @@ function renderStrip(gone) {
     label.textContent = out ? T('strip.gone') : String(n);
     b.append(paper, label);
     b.onclick = (e) => {
-      // Ctrl+click (or Shift) adds a page to the one selected, for joining
+      // Ctrl+click (on a Mac Command+click, or Shift) adds a page to the one selected, for joining
       if (e.ctrlKey || e.metaKey || e.shiftKey) { toggleMark(i); return; }
       ui.sel = i;
       ui.marked.clear();
@@ -452,7 +452,7 @@ function renderStrip(gone) {
     };
     b.ondblclick = () => openViewer(i);
     b.onkeydown = (e) => {
-      if ((e.key === ' ' || e.key === 'Enter') && e.ctrlKey) { e.preventDefault(); toggleMark(i); }
+      if ((e.key === ' ' || e.key === 'Enter') && (e.ctrlKey || e.metaKey)) { e.preventDefault(); toggleMark(i); }
     };
     b.ondragstart = (e) => { e.dataTransfer.setData('text/plain', String(i)); };
     b.ondragover = (e) => { e.preventDefault(); b.classList.add('drop'); };
@@ -1430,7 +1430,7 @@ function viewerKey(e) {
   else if (e.key === '-') zoomAt(0.8, 0, 0);
   else if (e.key === '0') fitViewer();
   else if (e.key === '1') zoomAt(1 / viewer.zoom, 0, 0);
-  else if (e.key === 'z' && e.ctrlKey) $('undo').onclick();
+  else if (e.key === 'z' && (e.ctrlKey || e.metaKey)) $('undo').onclick();
   else return;
   e.preventDefault();
 }
@@ -1696,10 +1696,17 @@ function shortcutFrom(e) {
   return [...mods, key].join('+');
 }
 
-// The stored shortcut with the key names of the window's language (Strg, Umschalt).
+// The stored shortcut (`Ctrl+Alt+S`, Win is the Command key on a Mac) as the system writes it:
+// the key names of the window's language (Strg, Umschalt), on a Mac its symbols without plus
+// signs (⌃⌥S).
 function hotkeyText(keys) {
-  const names = { Ctrl: T('settings.hotkey.ctrl'), Shift: T('settings.hotkey.shift') };
-  return (keys || '').split('+').map((k) => names[k] || k).join('+');
+  const names = {
+    Ctrl: T('settings.hotkey.ctrl'),
+    Alt: T('settings.hotkey.alt'),
+    Shift: T('settings.hotkey.shift'),
+    Win: T('settings.hotkey.win'),
+  };
+  return (keys || '').split('+').map((k) => names[k] || k).join(I18N.platform === 'mac' ? '' : '+');
 }
 
 function renderHotkeyState(v) {
@@ -2464,8 +2471,8 @@ async function loadOldInstall() {
   $('oldInstall').hidden = !old;
   if (!old) return;
   $('oldInstallText').textContent = old.package
-    ? T('settings.old.linux', { package: old.package })
-    : T('settings.old.windows');
+    ? T('settings.old.package', { package: old.package })
+    : T('settings.old.uninstall');
   $('oldUninstall').hidden = !old.uninstaller;
   $('oldUninstallText').textContent = '';
 }
@@ -3286,7 +3293,7 @@ function wire() {
     else if (e.key === 'ArrowRight' && ui.sel < ui.pages.length - 1) { ui.sel++; render(); }
     else if (e.key === 'Delete') $('remove').onclick();
     else if (e.key === 'r' || e.key === 'R') $('rotate').onclick();
-    else if (e.key === 'z' && e.ctrlKey) $('undo').onclick();
+    else if (e.key === 'z' && (e.ctrlKey || e.metaKey)) $('undo').onclick();
   });
 
   // recently saved

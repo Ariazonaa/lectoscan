@@ -3,7 +3,8 @@
 // Window texts: the app hands over every text of the active language (crates/lectoscan-app/
 // locales/*.json); T(key, args) fills {name} placeholders. Static texts in the HTML carry
 // data-i18n (text), data-i18n-title, data-i18n-placeholder or data-i18n-aria (aria-label).
-const I18N = { lang: 'de', strings: {} };
+// `platform` (windows, mac, linux) comes along: the texts are already this system's wording.
+const I18N = { lang: 'de', strings: {}, platform: 'windows' };
 
 function T(key, args) {
   const s = I18N.strings[key];

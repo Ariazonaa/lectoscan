@@ -26,12 +26,16 @@ const NAMED: &[&str] = &[
     "Pause",
 ];
 
-/// The modifiers in their written order, each with the spellings accepted for it.
+/// The modifiers in their written order, each with the spellings accepted for it. On a Mac `Win`
+/// is the Command key and `Alt` the Option key (the windows show them as ⌘ and ⌥).
 const MODIFIERS: [(&str, &[&str]); 4] = [
-    ("Ctrl", &["ctrl", "control", "strg"]),
-    ("Alt", &["alt"]),
-    ("Shift", &["shift", "umschalt"]),
-    ("Win", &["win", "super", "meta", "windows"]),
+    ("Ctrl", &["ctrl", "control", "strg", "⌃"]),
+    ("Alt", &["alt", "option", "opt", "⌥"]),
+    ("Shift", &["shift", "umschalt", "⇧"]),
+    (
+        "Win",
+        &["win", "super", "meta", "windows", "cmd", "command", "⌘"],
+    ),
 ];
 
 /// The key's written name, if it is one a shortcut may use.
@@ -143,6 +147,12 @@ mod tests {
         assert_eq!(
             normalize("Ctrl+Alt+numpad3").as_deref(),
             Some("Ctrl+Alt+Numpad3")
+        );
+        // the Mac's names and symbols
+        assert_eq!(normalize("Cmd+Option+S").as_deref(), Some("Alt+Win+S"));
+        assert_eq!(
+            normalize("⌃+⌥+⇧+⌘+K").as_deref(),
+            Some("Ctrl+Alt+Shift+Win+K")
         );
     }
 

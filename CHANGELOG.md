@@ -11,6 +11,7 @@ release notes, which the app also shows in its update note.
 
 ### Better
 - New installs name letters after their date, sender, kind and subject (profile "Document"); existing profiles keep their file names.
+- The texts say "computer" instead of "PC", and on Linux and macOS no longer speak of Windows: start at login, the menu bar and the ⌃⌥⌘ keys on a Mac.
 
 ### Fixed
 - The small window grows with the fields read from the letter and the page hints, so the Save button is no longer cut off.
