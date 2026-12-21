@@ -2,17 +2,14 @@
 
 Lectoscan was built with the help of AI (Anthropic's Claude) and every change was reviewed and
 tested, the scanner parts on a real ScanSnap iX1600. Contributions made with AI tools are welcome
-under the same idea: a human understands, tests and stands behind every change.
+too: try the change and say that a tool helped.
 
 ## Contributions with AI help
 
-- **Allowed, with disclosure.** If an AI tool helped write code, tests, documentation or a
-  translation, say so in the pull request: which tool and what it was used for (e.g. "Claude
-  wrote the first version of the parser, I reviewed and tested it").
-- **A human is responsible for everything submitted.** Whoever opens the pull request has read
-  and understood every line, has run the checks (`cargo fmt --check`, `cargo clippy --workspace
-  --all-targets --all-features -- -D warnings`, `cargo test --workspace --all-features`) and can
-  answer questions about the change without asking the AI again.
+- **Allowed, just say so.** If an AI tool helped, mention it in the pull request. One sentence is
+  enough, e.g. "Claude wrote the fix, I tried it on my iX1500".
+- **Try it before you send it.** You know what the change is for and have seen it work, or say what
+  you could not test. The maintainer runs the checks before a merge.
 - **Especially welcome with AI help:**
   - translations of the user interface, reviewed by someone who speaks the language;
   - documentation and additional tests;
@@ -38,8 +35,9 @@ Findings from automated or AI scanners must be checked by a human before they ar
 
 ## When the rules are not followed
 
-- Missing disclosure or a change that looks unreviewed: we ask first.
-- Repeatedly submitting unreviewed AI output leads to a block from the repository.
+- Something is missing or unclear: we ask.
+- Only mass-produced pull requests that nobody has tried are closed, and accounts that keep sending
+  them are blocked.
 
 ## Maintainers
 

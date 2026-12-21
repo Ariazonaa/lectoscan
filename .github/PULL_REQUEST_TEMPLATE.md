@@ -1,14 +1,13 @@
 ## What and why
 
-<!-- What does this change and why? Link the issue (e.g. "Closes #12"). -->
+<!-- What does this change and why? Link the issue if there is one (e.g. "Closes #12"). -->
 
-## Checklist
+## How you tried it
 
-- [ ] `cargo fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings` and `cargo test --workspace --all-features` pass
-- [ ] New behaviour or the fixed bug has a test
-- [ ] No private data (real scans, identity files, MAC/IP addresses, serial numbers, unredacted captures)
-- [ ] PR title is a conventional commit message (`feat: …`, `fix: …`, `docs: …`)
+<!-- Your scanner and system, or "not tested". A missing test or a red check is fine, say so and I'll help. -->
 
-## AI assistance
+## AI help
 
-<!-- Did an AI tool help? Which one and for what? (see AI_POLICY.md) Write "none" if not. -->
+<!-- One sentence if a tool helped, otherwise "none". -->
+
+Please check that there is no private data in here (real scans, `identity.json`, MAC/IP addresses, serial numbers).

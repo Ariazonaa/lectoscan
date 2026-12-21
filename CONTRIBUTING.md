@@ -39,25 +39,27 @@ Where things live is described in [AGENTS.md](AGENTS.md#layout); protocol knowle
 
 ## Pull requests
 
-Every pull request needs:
+Send what you have. A fix without a test, with only one language or with a red check is still
+useful: I can add the missing parts. Several fixes in one pull request are fine too. No time for a
+pull request? A list of the bugs you found, or a link to your fork, also helps.
 
-- **Green checks**: pull requests are only merged when all of these pass:
-  - `cargo fmt --check`
-  - `cargo clippy --workspace --all-targets --all-features -- -D warnings`
-  - `cargo test --workspace --all-features`
-- **A test** for new behaviour or a fixed bug (write it first, watch it fail).
-- **Conventional commit messages**: `feat: …`, `fix: …`, `docs: …`, `test: …`, `refactor: …`,
-  `build: …`, short, in English. Pull requests are squash-merged, so the PR title becomes the
-  commit message.
-- **Style**: user interface texts in German and English from the language files (see
-  Translations), code comments in English, no emojis, the AMOLED design from `docs/design/`.
+Only two things are not optional:
+
 - **No private data**: no real scans, identity files (`identity.json`), MAC or IP addresses,
   serial numbers or unredacted packet captures, anywhere (code, tests, issues, screenshots).
-- **AI tools** are welcome with disclosure; you stay responsible for every line. Read the
-  [AI policy](AI_POLICY.md).
+- **Say so if an AI tool helped**, one sentence is enough. See the [AI policy](AI_POLICY.md).
 
-The maintainer reviews and merges every pull request. Changes that touch the scanner protocol
-are tested on a real device before a release, by the maintainer or by an owner of that model.
+These things save time if you like doing them:
+
+- run `cargo fmt`, `cargo clippy --workspace --all-targets` and `cargo test --workspace`;
+- add a test for the bug you fixed;
+- put user interface texts into both language files (see Translations). If you only speak one of the
+  languages, leave the other to me;
+- start the title with `feat:`, `fix:` or `docs:`.
+
+The maintainer reviews and merges every pull request and may finish or change it before the merge.
+Changes that touch the scanner protocol are tested on a real device before a release, by the
+maintainer or by an owner of that model.
 
 ## Supporting another scanner model
 
