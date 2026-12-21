@@ -226,7 +226,7 @@ async fn the_pdf_says_what_the_document_says_about_itself() {
             "<pdf:Keywords>Rechnung, {}, 2026-12-08</pdf:Keywords>",
             profile.name
         ),
-        "<lectoscan:docdate>2026-12-08</lectoscan:docdate>",
+        "<dc:date><rdf:Seq><rdf:li>2026-12-08</rdf:li></rdf:Seq></dc:date>",
     ] {
         assert!(x.contains(want), "{want}");
     }
@@ -246,12 +246,7 @@ async fn the_pdf_says_what_the_document_says_about_itself() {
         x.contains(&format!("<rdf:li xml:lang=\"x-default\">{stem}</rdf:li>")),
         "{x}"
     );
-    for absent in [
-        "Musterwerke",
-        "dc:creator",
-        "pdf:Keywords",
-        "lectoscan:docdate",
-    ] {
+    for absent in ["Musterwerke", "dc:creator", "pdf:Keywords", "dc:date"] {
         assert!(!x.contains(absent), "{absent} in {x}");
     }
     let _ = std::fs::remove_dir_all(&dir);

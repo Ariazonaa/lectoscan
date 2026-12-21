@@ -81,7 +81,7 @@ jobs:
           test "$(exiftool -s3 -XMP:Creator samples/metadata.pdf)" = "Beispiel & Söhne GmbH"
           test "$(exiftool -s3 -PDF:Subject samples/metadata.pdf)" = "Ihre Bestellung 4711 vom 28.11.2026"
           test "$(exiftool -s3 -PDF:Keywords samples/metadata.pdf)" = "Rechnung, Büro, 2026-12-01"
-          test "$(exiftool -s3 -XMP:Docdate samples/metadata.pdf)" = "2026-12-01"
+          test "$(exiftool -d %Y-%m-%d -s3 -XMP-dc:Date samples/metadata.pdf)" = "2026-12-01"
           if grep -a -q -e Beispiel -e Bestellung -e 2026-12-01 -e xmpmeta locked/locked-metadata.pdf; then
             echo "::error::metadata in clear in locked-metadata.pdf"; exit 1
           fi

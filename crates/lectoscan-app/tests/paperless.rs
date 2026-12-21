@@ -383,6 +383,10 @@ async fn a_pdf_goes_to_paperless_with_title_token_and_the_known_names() {
         !contains(body, b"name=\"document_type\""),
         "an unknown type is left out"
     );
+    assert!(
+        !contains(body, b"name=\"created\""),
+        "no date read from the document: Paperless-ngx finds one itself"
+    );
     assert!(contains(
         body,
         b"name=\"document\"; filename=\"Strom M\xc3\xa4rz.pdf\"\r\nContent-Type: application/pdf\r\n\r\n%PDF-"
@@ -408,6 +412,39 @@ async fn both_keeps_a_copy_in_the_folder() {
     assert_eq!(saved.path, Some(r.dir.join("out").join("Kopie.pdf")));
     assert_eq!(saved.paperless_task.as_deref(), Some(TASK));
     assert!(saved.paperless_error.is_none());
+    let _ = std::fs::remove_dir_all(&r.dir);
+}
+
+/// The date read from the letter (here: typed in the review, as after reading it) goes along as
+/// the document's `created` date, the day only; the PDF in the folder carries it as `dc:date`.
+#[tokio::test]
+async fn the_letters_date_goes_to_paperless_as_created() {
+    let mock = Mock::start(paperless_like);
+    let r = setup("created").await;
+    to_paperless(&r, &mock.url, Destination::Both);
+    let order = scan(&r).await;
+    let ids: Vec<u64> = order.iter().map(|(id, _)| *id).collect();
+    let mut values = std::collections::BTreeMap::new();
+    values.insert("date".to_owned(), "3.11.2026".to_owned());
+    r.core.review_set(None, &ids, &values).unwrap();
+    let saved = r.core.save_pdf(&order, Some("Brief")).await.unwrap();
+    assert_eq!(saved.paperless_task.as_deref(), Some(TASK));
+    let reqs = mock.requests();
+    let upload = reqs.iter().find(|q| q.method == "POST").expect("an upload");
+    let ct = upload.header("content-type").unwrap();
+    let boundary = ct.strip_prefix("multipart/form-data; boundary=").expect(ct);
+    assert!(
+        contains(
+            &upload.body,
+            format!("name=\"created\"\r\n\r\n2026-11-03\r\n--{boundary}").as_bytes()
+        ),
+        "the letter's date as created"
+    );
+    let pdf = std::fs::read(saved.path.unwrap()).unwrap();
+    assert!(contains(
+        &pdf,
+        b"<dc:date><rdf:Seq><rdf:li>2026-11-03</rdf:li></rdf:Seq></dc:date>"
+    ));
     let _ = std::fs::remove_dir_all(&r.dir);
 }
 
@@ -926,7 +963,8 @@ async fn untrusted_certificates_are_errors() {
 /// `LECTOSCAN_PAPERLESS_URL=http://127.0.0.1:8000 LECTOSCAN_PAPERLESS_TOKEN=<token> cargo test -p
 /// lectoscan-app --test paperless -- --ignored real_paperless`. Creates the correspondent
 /// "Musterwerke GmbH" and the tag "Rechnung" there if missing, scans two made-up pages with the
-/// test scanner, sends them and waits until Paperless-ngx has consumed the document.
+/// test scanner, sends them dated 2026-11-03 and waits until Paperless-ngx has consumed the
+/// document.
 #[tokio::test]
 #[ignore]
 async fn real_paperless_consumes_the_upload() {
@@ -980,6 +1018,11 @@ async fn real_paperless_consumes_the_upload() {
         )
         .unwrap();
     let order = scan(&r).await;
+    // the letter's date, as if read from it
+    let ids: Vec<u64> = order.iter().map(|(id, _)| *id).collect();
+    let mut values = std::collections::BTreeMap::new();
+    values.insert("date".to_owned(), "3.11.2026".to_owned());
+    r.core.review_set(None, &ids, &values).unwrap();
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -1020,6 +1063,10 @@ async fn real_paperless_consumes_the_upload() {
     let d = get(format!("api/documents/{doc}/")).await;
     eprintln!("document {doc}: {d}");
     assert_eq!(d["title"], title.as_str());
+    assert!(
+        d["created"].as_str().unwrap().starts_with("2026-11-03"),
+        "created on the letter's date: {d}"
+    );
     let corr = get("api/correspondents/?name__iexact=Musterwerke%20GmbH".into()).await;
     assert_eq!(d["correspondent"], corr["results"][0]["id"]);
     let tag = get("api/tags/?name__iexact=Rechnung".into()).await;
