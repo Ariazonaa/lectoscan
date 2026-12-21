@@ -103,11 +103,14 @@ async fn nobody_listening_is_unreachable() {
     assert!(matches!(e, Error::Unreachable(_)), "{e:?}");
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn silent_scanner_times_out_and_poisons() {
     let (ep, h) = FakeScanner::start().await;
     h.stall_on(0xC2);
+    // connected in real time: with the clock paused, a connect the system completes a moment
+    // later (macOS) would let the clock jump to its timeout
     let mut c = chan(&ep).await;
+    tokio::time::pause();
     let t0 = tokio::time::Instant::now();
     let e = c.cmd(&cdb::status(0x30), 0x30, &[], T).await.unwrap_err();
     assert!(matches!(e, Error::Timeout(_)), "{e:?}");
@@ -237,11 +240,15 @@ async fn discovery_answers_probe() {
     );
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn control_gives_none_when_the_scanner_stays_silent() {
     let (ep, h) = FakeScanner::start().await;
     h.stall_control(CMD_NAME);
-    let r = control(&ep, &ctl(CMD_NAME, &[]), T).await.unwrap();
+    // in real time with a short wait: with the clock paused, the connect inside `control` could
+    // see its own timeout pass before the system completes it (macOS)
+    let r = control(&ep, &ctl(CMD_NAME, &[]), Duration::from_millis(300))
+        .await
+        .unwrap();
     assert_eq!(r, None);
 }
 
