@@ -19,6 +19,18 @@ cp "$root"/docs/screenshots/*.png "$out/screenshots/"
 cp "$root"/docs/media/* "$out/media/"
 icons="$root/apps/lectoscan/src-tauri/icons"
 cp "$icons/32x32.png" "$out/favicon-32.png"
+# A single ICO directory entry can point directly at the existing PNG.
+"${PYTHON:-python3}" - "$out/favicon-32.png" <<'PY'
+import struct
+import sys
+from pathlib import Path
+
+icon = Path(sys.argv[1])
+png = icon.read_bytes()
+header = struct.pack("<HHH", 0, 1, 1)
+entry = struct.pack("<BBBBHHII", 32, 32, 0, 0, 1, 32, len(png), 22)
+icon.with_name("favicon.ico").write_bytes(header + entry + png)
+PY
 cp "$icons/128x128@2x.png" "$out/apple-touch-icon.png"
 brand="$root/docs/brand"
 cp "$brand/lectoscan-rounded.svg" "$out/favicon.svg"

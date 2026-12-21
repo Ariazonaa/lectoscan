@@ -3,6 +3,7 @@
 import json
 import re
 import sys
+import tomllib
 import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 from pathlib import Path
@@ -16,12 +17,18 @@ class Page(HTMLParser):
     def __init__(self, path):
         super().__init__()
         self.meta = {}
+        self.h1_count = 0
+        self.canonicals = []
         self.ids = set()
         self.urls = []
         self.feed(path.read_text(encoding="utf-8"))
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
+        if tag == "h1":
+            self.h1_count += 1
+        if tag == "link" and a.get("rel") == "canonical":
+            self.canonicals.append(a["href"])
         if "id" in a:
             assert a["id"] not in self.ids, a["id"]
             self.ids.add(a["id"])
@@ -35,10 +42,21 @@ class Page(HTMLParser):
 
 
 pages = {path.name: Page(path) for path in root.glob("*.html")}
-assert {"help.html", "changelog.html", "index.html", "404.html"} <= pages.keys()
+assert {
+    "help.html", "changelog.html", "index.html", "404.html",
+    "scansnap-paperless-ngx.html", "scansnap-raspberry-pi.html",
+    "scansnap-mac.html", "scansnap-ix1300-wifi.html",
+} <= pages.keys()
+sitemap = ET.parse(root / "sitemap.xml").findall(".//{*}loc")
+urls = [loc.text for loc in sitemap]
+assert len(urls) == len(pages) - 1
 models = json.loads((root / "models.json").read_text(encoding="utf-8"))
 images = set()
 for name, page in pages.items():
+    assert page.h1_count == 1, name
+    if name != "404.html":
+        canonical = base if name == "index.html" else base + name
+        assert page.canonicals == [canonical] and canonical in urls, name
     meta = page.meta
     assert meta["theme-color"] == "#2f6bff" and meta["og:locale"] == "en_US", name
     image = meta["og:image"]
@@ -48,6 +66,7 @@ for name, page in pages.items():
     svg = ET.parse((root / image.removeprefix(base)).with_suffix(".svg")).getroot()
     assert (svg.get("width"), svg.get("height")) == ("1200", "630")
     for href in page.urls:
+        assert "index.html#" not in href, (name, href)
         url = urlsplit(urljoin(base + name, href))
         if url.hostname != "lectoscan.com":
             continue
@@ -67,7 +86,15 @@ for name, page in pages.items():
                 pattern = rf'{model["model"]}(?:</th>)?<{cell}[^>]*>{label}</{cell}>'
                 assert re.search(pattern, source), (name, model["model"], label)
     if name == "changelog.html":
-        log = Path(__file__).resolve().parents[2] / "CHANGELOG.md"
+        repo = Path(__file__).resolve().parents[2]
+        log = repo / "CHANGELOG.md"
+        manifest = tomllib.loads((repo / "Cargo.toml").read_text(encoding="utf-8"))
+        current = tuple(map(int, manifest["workspace"]["package"]["version"].split(".")))
         for version in re.findall(r"^## (\S+)", log.read_text(encoding="utf-8"), re.M):
-            assert f'id="v{version}"' in source, version
+            released = tuple(map(int, version.split("."))) <= current
+            assert (f"v{version}" in page.ids) == released, version
+
+icon = (root / "favicon.ico").read_bytes()
+assert icon.startswith(b"\x00\x00\x01\x00\x01\x00")
+assert icon[22:] == (root / "favicon-32.png").read_bytes()
 print(f"Checked {len(pages)} pages and preview sources.")

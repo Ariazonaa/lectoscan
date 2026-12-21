@@ -6,22 +6,22 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; media-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#2f6bff">
-  <title>ScanSnap over Wi-Fi | Lectoscan</title>
-  <meta name="description" content="Use your ScanSnap without ScanSnap Home and save searchable PDFs on Windows, macOS or Linux.">
+  <title>Free ScanSnap Home Alternative for Wi-Fi Scanning | Lectoscan</title>
+  <meta name="description" content="Scan over Wi-Fi on Windows, Linux or macOS with free, open-source Lectoscan. Save searchable PDFs or send them to Paperless-ngx. Check your model first.">
   <link rel="canonical" href="https://lectoscan.com/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Lectoscan">
   <meta property="og:locale" content="en_US">
-  <meta property="og:title" content="ScanSnap over Wi-Fi | Lectoscan">
-  <meta property="og:description" content="Use your ScanSnap without ScanSnap Home and save searchable PDFs on Windows, macOS or Linux.">
+  <meta property="og:title" content="Free ScanSnap Home Alternative for Wi-Fi Scanning | Lectoscan">
+  <meta property="og:description" content="Scan over Wi-Fi on Windows, Linux or macOS with free, open-source Lectoscan. Save searchable PDFs or send them to Paperless-ngx. Check your model first.">
   <meta property="og:url" content="https://lectoscan.com/">
   <meta property="og:image" content="https://lectoscan.com/og/home.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Lectoscan: Your ScanSnap over Wi-Fi.">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="ScanSnap over Wi-Fi | Lectoscan">
-  <meta name="twitter:description" content="Use your ScanSnap without ScanSnap Home and save searchable PDFs on Windows, macOS or Linux.">
+  <meta name="twitter:title" content="Free ScanSnap Home Alternative for Wi-Fi Scanning | Lectoscan">
+  <meta name="twitter:description" content="Scan over Wi-Fi on Windows, Linux or macOS with free, open-source Lectoscan. Save searchable PDFs or send them to Paperless-ngx. Check your model first.">
   <meta name="twitter:image" content="https://lectoscan.com/og/home.png">
   <meta name="twitter:image:alt" content="Lectoscan: Your ScanSnap over Wi-Fi.">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -30,25 +30,29 @@
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
-    "@type": "SoftwareApplication",
-    "name": "Lectoscan",
-    "alternateName": "Onyxscan",
-    "url": "https://lectoscan.com/",
-    "description": "Scan without ScanSnap Home. Save searchable PDFs on your PC or send them to Paperless-ngx with Lectoscan.",
-    "operatingSystem": "Windows 10, Windows 11, macOS, Linux",
-    "applicationCategory": "UtilitiesApplication",
-    "isAccessibleForFree": true,
-    "offers": {
-      "@type": "Offer",
-      "price": "0",
-      "priceCurrency": "USD"
-    },
-    "license": [
-      "https://spdx.org/licenses/MIT.html",
-      "https://spdx.org/licenses/Apache-2.0.html"
-    ],
-    "downloadUrl": "https://github.com/Ariazonaa/lectoscan/releases/latest",
-    "image": "https://lectoscan.com/og/home.png"
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": "https://lectoscan.com/#website",
+        "url": "https://lectoscan.com/",
+        "name": "Lectoscan"
+      },
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://lectoscan.com/#app",
+        "name": "Lectoscan",
+        "alternateName": "Onyxscan",
+        "url": "https://lectoscan.com/",
+        "description": "Scan over Wi-Fi with compatible ScanSnap scanners and save searchable PDFs locally or send them to Paperless-ngx.",
+        "applicationCategory": "UtilitiesApplication",
+        "operatingSystem": ["Windows 10", "Windows 11", "Linux", "macOS 12 or later"],
+        "isAccessibleForFree": true,
+        "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
+        "license": ["https://spdx.org/licenses/MIT.html", "https://spdx.org/licenses/Apache-2.0.html"],
+        "installUrl": "https://lectoscan.com/guide.html#install",
+        "image": "https://lectoscan.com/og/home.png"
+      }
+    ]
   }
   </script>
   <script defer src="downloads.js"></script>
@@ -74,8 +78,9 @@
     <section class="wrap hero">
       <div>
         <p class="eyebrow"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8a16 16 0 0 1 20 0M5.5 12a10.5 10.5 0 0 1 13 0M9 16a5 5 0 0 1 6 0M12 20h.01"/></svg> Free and open source</p>
-        <h1>Your ScanSnap<br>over Wi-Fi<span>.</span></h1>
-        <p class="lead">Scan without ScanSnap Home. Lectoscan turns paper into searchable PDFs on your computer. No cloud account needed.</p>
+        <h1>A free ScanSnap Home alternative</h1>
+        <p class="lead">Press Scan on your ScanSnap and save a searchable PDF over Wi-Fi. Lectoscan runs on Windows, Linux and macOS. The Mac app is new and has had limited testing.</p>
+        <p>Tested on the iX1600 and iX1300. The iX1300 needs <a href="/scansnap-ix1300-wifi.html">ScanSnap Home once for setup</a>. <a href="/models.html">Check your ScanSnap model</a>.</p>
         <div class="actions">
           <a class="button" id="primary" href="#download"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg> <span>Download Lectoscan</span></a>
           <a class="button secondary" href="#how"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4v16l13-8z"/></svg> Watch demo</a>
@@ -106,14 +111,14 @@
         <h2>Automatic filing <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></h2>
         <p>Name files using the date and sender on the first page.</p>
       </a>
-      <a href="guide.html#paperless">
+      <a href="/scansnap-paperless-ngx.html">
         <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h10l4 4v14H5zM14 3v5h5M9 12h6M9 16h4"/></svg>
-        <h2>Paperless-ngx <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></h2>
+        <h2>Scan to Paperless-ngx <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></h2>
         <p>Send a PDF straight to your server and keep a local copy.</p>
       </a>
-      <a href="guide.html#headless">
+      <a href="/scansnap-raspberry-pi.html">
         <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h18v7H3zM3 14h18v7H3zM7 6.5h.1M7 17.5h.1"/></svg>
-        <h2>Scan without a PC <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></h2>
+        <h2>Scan with your computer off <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></h2>
         <p>Run Lectoscan on a Raspberry Pi or NAS with Docker.</p>
       </a>
     </section>
@@ -137,9 +142,10 @@
     </section>
     <section class="wrap band split" id="scanners">
       <div>
-        <h2>Supported scanners</h2>
+        <h2>ScanSnap Wi-Fi compatibility</h2>
         <p>Lectoscan connects to Fujitsu and Ricoh ScanSnap scanners over Wi-Fi. USB scanning is not supported.</p>
         <p>“Tested” means someone has scanned with that model. The other models have only been tested in simulation.</p>
+        <p><a href="/scansnap-ix1600-linux.html">Use the iX1600 on Linux</a></p>
         <a class="more" href="models.html">Model details <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></a>
       </div>
       <ul class="model-list" id="model-list">
@@ -154,9 +160,10 @@
     </section>
     <section class="wrap band split" id="download">
       <div>
-        <h2>Download Lectoscan</h2>
+        <h2>Download Lectoscan for Windows, macOS or Linux</h2>
         <p>Choose your system. If a link takes you to GitHub, pick the file with the matching extension under Assets.</p>
-        <p>The Mac app is new and has had little testing. See <a href="help.html#macos">how to open it the first time</a>.</p>
+        <p>The Windows installer runs for your user without administrator rights. You can <a href="/guide.html#profiles">import ScanSnap Home profiles</a>.</p>
+        <p><a href="/scansnap-mac.html">Set up your Mac</a> for Wi-Fi scanning.</p>
         <p><a id="release" href="https://github.com/Ariazonaa/lectoscan/releases/latest">Latest release</a> · <a href="changelog.html">Changelog</a></p>
         <p><a href="https://github.com/Ariazonaa/lectoscan/releases">Command line tools and older versions</a></p>
       </div>
@@ -182,7 +189,7 @@
           <span>Other Linux<small>Linux x86-64</small></span>
           <span>AppImage <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></span>
         </a>
-        <a id="docker" href="guide.html#headless-docker">
+        <a id="docker" href="/scansnap-raspberry-pi.html#docker">
           <span>Docker<small>ghcr.io/ariazonaa/lectoscan-service</small></span>
           <span>Setup <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></span>
         </a>
@@ -191,9 +198,10 @@
     <section class="wrap band split" id="faq">
       <h2>Common questions</h2>
       <div>
-        <details><summary>Can I keep ScanSnap Home?</summary><p>Yes. On touch-panel models, switch back by choosing your previous user. Only one program can use the scanner at a time. The iX1300 needs <a href="guide.html#ix1300">one setup with ScanSnap Home</a>.</p></details>
+        <details><summary>Can I keep ScanSnap Home?</summary><p>Yes. Only one program can use the scanner at a time. On the iX1600, select your old user on the touch panel to switch back.</p></details>
+        <details><summary>Do I need a cloud account?</summary><p>No. Lectoscan can recognize text locally and save PDFs to a folder. You can also choose a network share or your Paperless-ngx server.</p></details>
         <details><summary>Can I scan from my phone?</summary><p>Yes. Run the <a href="guide.html#airscan">AirScan service</a> on your network. Use an eSCL app on your phone to start a scan.</p></details>
-        <details><summary>Where do my scans go?</summary><p>Each profile has its own destinations. Save to a folder, a network share or Paperless-ngx. You can also pick a destination after scanning.</p></details>
+        <details><summary>Where do my scans go?</summary><p>Each <a href="/guide.html#profiles">scan profile</a> has its own destinations. You can also pick a destination after scanning.</p></details>
         <a class="more" href="help.html">Troubleshooting <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></a>
       </div>
     </section>
@@ -210,7 +218,7 @@
           <a href="contact.html">Contact</a>
         </nav>
       </div>
-      <p>MIT or Apache-2.0. Lectoscan is independent of Fujitsu, PFU and Ricoh. ScanSnap is a trademark of PFU.</p>
+      <p><a href="/about.html#history">Formerly Onyxscan</a>. MIT or Apache-2.0. Lectoscan is independent of Fujitsu, PFU and Ricoh. ScanSnap is a trademark of PFU.</p>
     </div>
   </footer>
 </body>

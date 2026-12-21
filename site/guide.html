@@ -6,22 +6,22 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; media-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#2f6bff">
-  <title>Set up your ScanSnap | Lectoscan</title>
-  <meta name="description" content="Pair your scanner, send PDFs to Paperless-ngx or set up Lectoscan on a Raspberry Pi.">
+  <title>Set Up Your ScanSnap over Wi-Fi | Lectoscan Guide</title>
+  <meta name="description" content="Install Lectoscan, pair your ScanSnap by model and save a searchable PDF. Set up profiles, split stacks and choose a folder or Paperless-ngx.">
   <link rel="canonical" href="https://lectoscan.com/guide.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Lectoscan">
   <meta property="og:locale" content="en_US">
-  <meta property="og:title" content="Set up your ScanSnap | Lectoscan">
-  <meta property="og:description" content="Pair your scanner, send PDFs to Paperless-ngx or set up Lectoscan on a Raspberry Pi.">
+  <meta property="og:title" content="Set Up Your ScanSnap over Wi-Fi | Lectoscan Guide">
+  <meta property="og:description" content="Install Lectoscan, pair your ScanSnap by model and save a searchable PDF. Set up profiles, split stacks and choose a folder or Paperless-ngx.">
   <meta property="og:url" content="https://lectoscan.com/guide.html">
   <meta property="og:image" content="https://lectoscan.com/og/guide.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Lectoscan: Set up your ScanSnap">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Set up your ScanSnap | Lectoscan">
-  <meta name="twitter:description" content="Pair your scanner, send PDFs to Paperless-ngx or set up Lectoscan on a Raspberry Pi.">
+  <meta name="twitter:title" content="Set Up Your ScanSnap over Wi-Fi | Lectoscan Guide">
+  <meta name="twitter:description" content="Install Lectoscan, pair your ScanSnap by model and save a searchable PDF. Set up profiles, split stacks and choose a folder or Paperless-ngx.">
   <meta name="twitter:image" content="https://lectoscan.com/og/guide.png">
   <meta name="twitter:image:alt" content="Lectoscan: Set up your ScanSnap">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -40,12 +40,12 @@
         <a href="changelog.html">Changelog</a>
         <a href="about.html">About</a>
       </nav>
-      <a class="button" href="index.html#download"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg> Download</a>
+      <a class="button" href="/#download"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg> Download</a>
     </div>
   </header>
   <main id="main" class="wrap">
     <div class="intro">
-      <h1>Set up Lectoscan</h1>
+      <h1>Set up your ScanSnap with Lectoscan</h1>
       <p class="lead">Start with your scanner model. Once you can save a PDF, choose where the next scan should go.</p>
     </div>
     <div class="reading">
@@ -63,15 +63,15 @@
         <a href="#updates">Update Lectoscan</a>
       </nav>
       <article class="article">
-    <h2 id="install">Install the app</h2>
-        <p><a href="index.html#download">Download Lectoscan</a> for your computer. Connect the scanner to Wi-Fi and put the computer on the same local network.</p>
+        <h2 id="install">Install the app</h2>
+        <p><a href="/#download">Download Lectoscan</a> for your computer. Connect the scanner to Wi-Fi and put the computer on the same local network.</p>
         <ul>
           <li><strong>Windows 10 or 11</strong>. Run the x64 installer. It installs for your user without administrator rights. See <a href="help.html#windows">SmartScreen</a> if Windows blocks it.</li>
-          <li><strong>macOS 12 or later</strong>. Open the disk image and drag Lectoscan into Applications. Follow the <a href="help.html#macos">first launch instructions</a>. Allow access to your local network. The Mac app has had little testing so far.</li>
+          <li><strong>macOS 12 or later</strong>. Open the disk image and drag Lectoscan into Applications. Follow the <a href="help.html#macos">first launch instructions</a>. Allow access to your local network. The <a href="/scansnap-mac.html">Mac app</a> has had limited testing so far.</li>
           <li><strong>Linux</strong>. Open the .deb or .rpm package, or make the AppImage executable. Check <a href="scansnap-ix1600-linux.html#ocr">Tesseract and language files</a> for searchable text.</li>
         </ul>
-        <h2 id="pair">Pair your scanner</h2>
-        <p>Find your model below. The <a href="models.html">scanner list</a> shows which ones have been tested on hardware.</p>
+        <h2 id="pair">Pair your ScanSnap by model</h2>
+        <p><a href="/models.html">Compare tested models</a> and find yours below. Using an iX1600? <a href="/scansnap-ix1600-linux.html">Try the Linux walkthrough</a>.</p>
         <h3 id="touch">iX1600, iX1500 and iX2500</h3>
         <ol>
           <li>Quit ScanSnap Home. Start Lectoscan and wait for your scanner to appear.</li>
@@ -84,15 +84,11 @@
           <li>Open Lectoscan and click <strong>Pair with the scanner</strong>. It uses the existing computer entry without changing it.</li>
           <li>Load paper in the top chute or front slot. There is no panel user to choose.</li>
         </ol>
-        <p>Lectoscan cannot pair with a password-protected iX1300 yet.</p>
+        <p>Lectoscan cannot pair with a password-protected iX1300 yet. <a href="/scansnap-ix1300-wifi.html">Check the Wi-Fi setup and test both feeders</a>.</p>
         <h3 id="ix500">iX500, iX100 and iX110</h3>
-        <ol>
-          <li>Connect the scanner to a 2.4 GHz network. Quit ScanSnap Home.</li>
-          <li>Start Lectoscan and click <strong>Pair with the scanner</strong>.</li>
-          <li>If asked, enter the scanner’s Wi-Fi password. Lectoscan tries the factory password automatically.</li>
-        </ol>
+        <p>The iX500, iX100 and iX110 use 2.4 GHz Wi-Fi. Connect the scanner, quit ScanSnap Home and click <strong>Pair with the scanner</strong> in Lectoscan. Lectoscan tries the factory password and asks for the scanner’s Wi-Fi password if needed. These models still need hardware tests.</p>
         <p>On the iX100 and iX110, feed one sheet at a time. These models scan one side at 300 dpi.</p>
-        <p><a href="help.html#network">Scanner missing or busy?</a></p>
+        <p>Is the <a href="/help.html#network">scanner missing</a> or <a href="/help.html#busy">busy</a>?</p>
 
         <h2 id="scan">Scan and save a PDF</h2>
         <ol>
@@ -101,54 +97,27 @@
           <li>For another stack, choose <strong>Continue scanning</strong>. Press <strong>Finish</strong> after the last stack.</li>
           <li>Check the suggested file name and folder. Save the PDF and search it for a word on the page.</li>
         </ol>
+        <p><a href="#paperless">Upload to Paperless-ngx</a> or <a href="#headless-docker">run the service in Docker</a> for your next scan.</p>
         <a href="screenshots/editor-en.png"><img src="screenshots/editor-en.png" width="1280" height="840" loading="lazy" alt="Open the full-size page editor with its crop and rotation controls"></a>
 
-        <h2 id="profiles">Set up profiles</h2>
-        <p>Open <strong>Settings &gt; Profiles</strong>. Edit a profile to set its folder, file name and scan settings. Choose PDF for a document or JPEG for separate images. On Windows, <strong>Import from ScanSnap Home</strong> shows differences before you copy profiles.</p>
+        <h2 id="profiles">Import or create scan profiles</h2>
+        <p>Open <strong>Settings &gt; Profiles</strong>. Edit a profile to set its folder, file name and scan settings. Choose PDF for a document or JPEG for separate images.</p>
         <p>For invoices, try <code>{docdate}_{sender}_{nr}</code>. Lectoscan reads the date and sender from the first page and adds a running number. If it cannot find a date, it uses the scan date. You can correct the fields before saving.</p>
         <p>For a list of purchases, enable <strong>Read receipts</strong>. Each receipt adds a row to <code>receipts.csv</code>. For contacts, <strong>Read business cards</strong> saves a vCard.</p>
         <a href="screenshots/profile-editor-en.png"><img src="screenshots/profile-editor-en.png" width="1280" height="840" loading="lazy" alt="Open the full-size profile editor with scan settings and file options"></a>
-        <h3 id="split">Split a stack into documents</h3>
+        <h3>Can I import ScanSnap Home profiles?</h3>
+        <p>On Windows, open <strong>Settings &gt; Profiles &gt; Import from ScanSnap Home</strong>. Review the differences before copying profiles.</p>
+        <h2 id="split">Split a stack into separate PDFs</h2>
         <p>In a PDF profile, open <strong>Split into documents</strong>. Choose a file per sheet, a fixed page count or separator sheets. For separators, put a blank sheet or a <a href="https://github.com/Ariazonaa/lectoscan/raw/main/docs/separator-sheet.pdf">printed QR separator</a> between documents. Lectoscan discards the separator. When scanning both sides, a blank back alone won’t split the file.</p>
 
         <h2 id="paperless">Send scans to Paperless-ngx</h2>
-        <p>If you already use a consume folder, set it as the profile folder. For direct uploads, follow these steps.</p>
-        <ol>
-          <li>In Lectoscan, open <strong>Settings &gt; Profiles &gt; Edit &gt; Add Paperless</strong>. Keep a folder in the destination list for a local copy.</li>
-          <li>Enter the HTTPS address of your Paperless-ngx server. Plain HTTP exposes the token.</li>
-          <li>In Paperless-ngx, open <strong>My Profile</strong>. Copy the API token for a user who can add documents. Paste it into Lectoscan.</li>
-          <li>Optionally enter a correspondent, document type or tags. Use existing names that the token’s user can see.</li>
-          <li>Click <strong>Test connection</strong>. Save the profile, scan a letter with it and check Paperless-ngx for the file name as the title.</li>
-        </ol>
-        <p>Lectoscan sends the date it reads from the letter and uses PDF/A. If the upload fails, look in the profile folder for the PDF.</p>
+        <p>Set the profile folder to your consume folder, or open <strong>Settings &gt; Profiles &gt; Edit &gt; Add Paperless</strong> for direct upload. Enter your HTTPS server address and an API token for a user who can add documents. Click <strong>Test connection</strong> and save the profile.</p>
+        <p><a href="/scansnap-paperless-ngx.html">Check the upload, document date and tags</a>. If the upload fails, look in the profile folder for the PDF.</p>
 
         <h2 id="headless">Scan with the computer off</h2>
-        <p>Run <code>lectoscan-service</code> on a Raspberry Pi or NAS. The service saves each scan immediately. If it can’t write to the destination, look in <code>unsaved</code> inside the configuration folder.</p>
+        <p>Run <code>lectoscan-service</code> on a <a href="/scansnap-raspberry-pi.html">Raspberry Pi or NAS</a>. The service saves each scan immediately. If it can’t write to the destination, look in <code>unsaved/</code> inside the configuration folder.</p>
         <h3 id="headless-docker">Run the Docker image</h3>
-        <p>The image runs on amd64 and arm64. It includes Tesseract for English and German. Use the host network so the service can find the scanner. Read the <a href="#airscan">AirScan access note</a> before starting it on a shared network.</p>
-        <ol>
-          <li>Create <code>/srv/lectoscan</code> and <code>/srv/scans</code> on the host. Give the container user (UID 10001) read and write access to both.</li>
-          <li>In the desktop app’s settings, click <strong>Back up</strong>. Copy the backup to <code>/srv/lectoscan/backup.json</code>. Quit the desktop app.</li>
-          <li>Save this as <code>compose.yaml</code> on the host.</li>
-        </ol>
-        <pre><code>services:
-  lectoscan:
-    image: ghcr.io/ariazonaa/lectoscan-service:latest
-    network_mode: host
-    restart: unless-stopped
-    stop_grace_period: 2m
-    volumes:
-      - /srv/lectoscan:/config
-      - /srv/scans:/scans</code></pre>
-        <p>In the same directory, import the profiles. The folder path here is the one inside the container.</p>
-        <pre><code>docker compose run --rm lectoscan import /config/backup.json --folder /scans</code></pre>
-        <p>Without a backup, skip the import and put <code>{"folder": "/scans", "language": "en"}</code> in <code>/srv/lectoscan/settings.json</code>.</p>
-        <p>Put passwords and Paperless tokens in <code>/srv/lectoscan/secrets.json</code>, owned by the service user with mode <code>600</code>. See the <a href="https://github.com/Ariazonaa/lectoscan/blob/main/docs/advanced.md">configuration examples</a> for the fields.</p>
-        <pre><code>docker compose run --rm lectoscan check
-docker compose run --rm lectoscan pair</code></pre>
-        <p>On a touch panel, select <strong>Lectoscan</strong> and repeat the pairing command to publish the profiles. Start the service, press Scan and check <code>/srv/scans</code>.</p>
-        <pre><code>docker compose up -d
-docker compose logs lectoscan</code></pre>
+        <p>Use host networking and give the container user write access to <code>/config</code> and <code>/scans</code>. Read the <a href="#airscan">AirScan access note</a> before starting. Follow the <a href="/scansnap-raspberry-pi.html#docker">Docker Compose example</a> to import profiles, add secrets, pair the scanner and test the Scan button.</p>
         <h3 id="headless-systemd">Run directly on Linux</h3>
         <p>Download the <a href="https://github.com/Ariazonaa/lectoscan/releases">service for your processor</a>. Follow the install steps in the <a href="https://github.com/Ariazonaa/lectoscan/blob/main/packaging/linux/lectoscan.service">systemd unit</a>. Give the service user access to the scan folder. Install Tesseract and the languages you need.</p>
 
@@ -156,18 +125,18 @@ docker compose logs lectoscan</code></pre>
         <p><strong>AirScan has no password.</strong> Anyone on your local network can scan paper in the feeder and retrieve that scan. On a shared network, disable AirScan with <code>LECTOSCAN_ESCL=off</code> on the service.</p>
         <ol>
           <li>Start the service on a trusted network. Connect your device to that network and load the paper.</li>
-          <li>On a phone, open an eSCL app such as Mopria Scan on Android. On a Mac, open Image Capture or choose <strong>File &gt; Import from Scanner</strong> in Preview.</li>
+          <li>On a phone, open an eSCL app such as Mopria Scan on Android. On a Mac, open <a href="/scansnap-mac.html#airscan">Image Capture</a> or choose <strong>File &gt; Import from Scanner</strong> in Preview.</li>
           <li>Choose the scanner, for example <strong>ScanSnap iX1600 (Lectoscan)</strong>. Select PDF for the stack or JPEG for each page. Start the scan.</li>
         </ol>
         <p>The device receives the files. The service keeps no copy. Linux clients can use <code>sane-airscan</code>. Discovery uses UDP 5353 and the service normally listens on TCP 8080.</p>
 
-        <h2 id="automation">Use Home Assistant</h2>
+        <h2 id="automation">Connect a ScanSnap to Home Assistant with MQTT</h2>
         <h3 id="automation-mqtt">Connect over MQTT</h3>
         <p>In the desktop app, open <strong>Settings &gt; Automation &gt; Home Assistant (MQTT)</strong>. Enter your broker address and credentials. Use <code>mqtts://</code> for TLS. Restrict publish access because publishers can start scans.</p>
         <p>For the service, set the environment variables below. Replace <code>broker</code> with your broker host. Put <code>mqtt_password</code> in <code>secrets.json</code>.</p>
         <pre><code>LECTOSCAN_MQTT=mqtt://broker:1883
 LECTOSCAN_MQTT_USER=lectoscan</code></pre>
-        <p>Find the <strong>Lectoscan</strong> device in Home Assistant. Check the feeder status, load paper and press the button for a profile. The device reports the last saved file. Use <code>scan_saved</code> or <code>scan_failed</code> for automations.</p>
+        <p>Find the <strong>Lectoscan</strong> device in Home Assistant. Check the feeder status and the last saved file. Load paper and press a profile button in Home Assistant. Use <code>scan_saved</code> for a notification and <code>scan_failed</code> to flag a problem.</p>
         <details>
           <summary>Get a notification when a scan is saved</summary>
           <p>Use this Home Assistant automation. Select your scan event entity in the automation editor.</p>
@@ -206,7 +175,7 @@ actions:
           <a href="contact.html">Contact</a>
         </nav>
       </div>
-      <p>MIT or Apache-2.0. Lectoscan is independent of Fujitsu, PFU and Ricoh. ScanSnap is a trademark of PFU.</p>
+      <p><a href="/about.html#history">Formerly Onyxscan</a>. MIT or Apache-2.0. Lectoscan is independent of Fujitsu, PFU and Ricoh. ScanSnap is a trademark of PFU.</p>
     </div>
   </footer>
 </body>

@@ -6,22 +6,22 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; media-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#2f6bff">
-  <title>ScanSnap troubleshooting | Lectoscan</title>
-  <meta name="description" content="Find a missing scanner, get past installation warnings or check a double feed.">
+  <title>ScanSnap Not Found or Busy? | Lectoscan Help</title>
+  <meta name="description" content="Check Wi-Fi discovery, release a busy scanner and allow local network access on a Mac. Find help with installation warnings and double feeds.">
   <link rel="canonical" href="https://lectoscan.com/help.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Lectoscan">
   <meta property="og:locale" content="en_US">
-  <meta property="og:title" content="ScanSnap troubleshooting | Lectoscan">
-  <meta property="og:description" content="Find a missing scanner, get past installation warnings or check a double feed.">
+  <meta property="og:title" content="ScanSnap Not Found or Busy? | Lectoscan Help">
+  <meta property="og:description" content="Check Wi-Fi discovery, release a busy scanner and allow local network access on a Mac. Find help with installation warnings and double feeds.">
   <meta property="og:url" content="https://lectoscan.com/help.html">
   <meta property="og:image" content="https://lectoscan.com/og/help.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Lectoscan: When a scan goes wrong">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="ScanSnap troubleshooting | Lectoscan">
-  <meta name="twitter:description" content="Find a missing scanner, get past installation warnings or check a double feed.">
+  <meta name="twitter:title" content="ScanSnap Not Found or Busy? | Lectoscan Help">
+  <meta name="twitter:description" content="Check Wi-Fi discovery, release a busy scanner and allow local network access on a Mac. Find help with installation warnings and double feeds.">
   <meta name="twitter:image" content="https://lectoscan.com/og/help.png">
   <meta name="twitter:image:alt" content="Lectoscan: When a scan goes wrong">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -40,36 +40,40 @@
         <a href="changelog.html">Changelog</a>
         <a href="about.html">About</a>
       </nav>
-      <a class="button" href="index.html#download"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg> Download</a>
+      <a class="button" href="/#download"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg> Download</a>
     </div>
   </header>
   <main id="main" class="wrap">
     <div class="intro">
-      <h1>When something doesn’t work</h1>
+      <h1>ScanSnap troubleshooting for Lectoscan</h1>
       <p class="lead">Start with the message you see or the step where scanning stopped.</p>
     </div>
     <div class="reading">
       <nav class="toc" aria-label="On this page">
         <strong>On this page</strong>
+        <a href="#discovery">Where to start</a>
         <a href="#network">Scanner not found</a>
         <a href="#busy">Scanner busy</a>
         <a href="#windows">Windows SmartScreen</a>
         <a href="#macos">Mac won’t open the app</a>
         <a href="#feed">Double feed</a>
+        <a href="#saving">Missing PDF</a>
         <a href="#log">Send a log</a>
       </nav>
       <article class="article">
-    <h2 id="network">Lectoscan can’t find my scanner</h2>
+        <h2 id="discovery">Can Lectoscan see the scanner?</h2>
+        <p>If it never appears, check the <a href="#network">local network, VPN and Mac permissions</a>. If it appears but is <a href="#busy">busy</a>, quit ScanSnap Home, check other computers and wait for any AirScan job to finish.</p>
+        <h2 id="network">ScanSnap not found on Wi-Fi</h2>
         <ol>
           <li>Check the <a href="models.html">model list</a>. Lectoscan uses Wi-Fi. A USB cable alone won’t work.</li>
           <li>Connect both devices to the same local network. The iX500, iX100 and iX110 use 2.4 GHz Wi-Fi.</li>
           <li>If you use a VPN, check whether it allows local network access. Try the search again on your local network without the VPN.</li>
           <li>On a Mac, open <strong>System Settings &gt; Privacy &amp; Security &gt; Local Network</strong>. Allow Lectoscan to find devices.</li>
-          <li>Search again in settings. If discovery still fails, enter the scanner’s IP address and <a href="guide.html#pair">pair your model</a>.</li>
+          <li>Search again in settings. If discovery still fails, enter the scanner’s IP address. <a href="/guide.html#pair">Check the setup for your model</a>.</li>
         </ol>
-        <h2 id="busy">ScanSnap Home holds the scanner</h2>
+        <h2 id="busy">The scanner is busy</h2>
         <p>Only one program can use the scanner at a time. Quit ScanSnap Home. If another computer or a Lectoscan service is using the scanner, stop that session. Wait for any AirScan job to finish.</p>
-        <p>On a touch panel, tap the current user at the top and select <strong>Lectoscan</strong>. On the iX1300, <a href="guide.html#ix1300">finish the one-time setup</a> in ScanSnap Home before quitting it.</p>
+        <p>On a touch panel, tap the current user at the top and select <strong>Lectoscan</strong>. On the iX1300, <a href="/scansnap-ix1300-wifi.html">finish the one-time setup</a> in ScanSnap Home before quitting it.</p>
 
         <h2 id="windows">“Windows protected your PC”</h2>
         <p>Windows SmartScreen may warn you because the installer lacks a paid signing certificate. Check that the installer came from <a href="https://github.com/Ariazonaa/lectoscan/releases">Lectoscan’s GitHub releases</a>. If you trust that download, click <strong>More info</strong>, then <strong>Run anyway</strong>.</p>
@@ -84,16 +88,20 @@
           <li>Click <strong>Allow</strong> when macOS asks about local network access.</li>
         </ol>
 
+        <p><a href="#network">Check Mac network access</a> if the scanner is missing. See <a href="/scansnap-mac.html">how to scan on a Mac</a> with Lectoscan or Image Capture.</p>
         <h2 id="feed">Two sheets went through together</h2>
         <p>After a double feed warning, Lectoscan keeps the pages it received before the warning. Check the last page, separate the remaining sheets and use <strong>Continue scanning</strong> to add missing pages. Check their order before saving.</p>
         <ul>
-          <li><strong>iX1300</strong> detects double feeds by length only. Two sheets lined up exactly can look like one. Check the page count even if there was no warning.</li>
           <li><strong>iX1600</strong> users can check the page thumbnails after a warning. A blank back marked as left out is separate from a double feed.</li>
           <li><strong>iX1500, iX2500 and iX500</strong> have only been tested with simulated scanners. Double feed warnings are unconfirmed on these devices. Compare the pages with the originals.</li>
           <li><strong>iX100 and iX110</strong> take one sheet at a time. Feed each side separately.</li>
         </ul>
+        <h3>Can the iX1300 miss a double feed?</h3>
+        <p>Yes. It checks length only. Two aligned sheets can look like one, so compare the page count with the original.</p>
+        <h2 id="saving">Where is my PDF?</h2>
+        <p>If a <a href="/scansnap-paperless-ngx.html#verify">Paperless-ngx upload failed</a>, check the profile folder. If the service could not save the file, check <a href="/scansnap-raspberry-pi.html#check">the service log and <code>unsaved/</code></a>.</p>
         <h2 id="log">Send a log</h2>
-        <p>After the problem occurs, open <strong>Settings &gt; Report a problem</strong> to get the log. Review it before sharing. Send it <a href="contact.html#captures">by private email</a> with your scanner model, operating system and Lectoscan version. Describe what you tried and what happened.</p>
+        <p>After the problem occurs, open <strong>Settings &gt; Report a problem</strong> to get the log. Review it before sharing. <a href="/contact.html#captures">Send a log privately</a> with your scanner model, operating system and Lectoscan version. Describe what you tried and what happened.</p>
         <p>Keep personal documents, network captures and device identifiers out of public issues.</p>
       </article>
     </div>
@@ -110,7 +118,7 @@
           <a href="contact.html">Contact</a>
         </nav>
       </div>
-      <p>MIT or Apache-2.0. Lectoscan is independent of Fujitsu, PFU and Ricoh. ScanSnap is a trademark of PFU.</p>
+      <p><a href="/about.html#history">Formerly Onyxscan</a>. MIT or Apache-2.0. Lectoscan is independent of Fujitsu, PFU and Ricoh. ScanSnap is a trademark of PFU.</p>
     </div>
   </footer>
 </body>

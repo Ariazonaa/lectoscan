@@ -18,6 +18,8 @@ on:
       - "apps/lectoscan/src-tauri/icons/**"
       - "tools/site/**"
       - "README.md"
+      - "CHANGELOG.md"
+      - "Cargo.toml"
       - ".github/workflows/pages.yml"
   release:
     types: [published]

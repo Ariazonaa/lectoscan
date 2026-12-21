@@ -2,6 +2,7 @@
 
 import re
 import sys
+import tomllib
 from html import escape
 from pathlib import Path
 
@@ -12,12 +13,14 @@ def inline(text):
                   f"<code>{m[1]}</code>" if m[1] else f"<strong>{m[2]}</strong>", text)
 
 
-def render(markdown):
+def render(markdown, current):
     releases = re.split(r"^## (.+)$", markdown, flags=re.M)
     if len(releases) < 3:
         raise ValueError("No version headings found")
     for title, body in zip(releases[1::2], releases[2::2]):
         version, *date = title.split(maxsplit=2)
+        if tuple(map(int, version.split("."))) > current:
+            continue
         yield f'<section class="split" id="v{escape(version)}">'
         yield f"<h2>{escape(version)}"
         if date:
@@ -46,9 +49,12 @@ def render(markdown):
         yield "</div></section>"
 
 
-log = Path(__file__).resolve().parents[2] / "CHANGELOG.md"
+repo = Path(__file__).resolve().parents[2]
+log = repo / "CHANGELOG.md"
+manifest = tomllib.loads((repo / "Cargo.toml").read_text(encoding="utf-8"))
+current = tuple(map(int, manifest["workspace"]["package"]["version"].split(".")))
 page = Path(sys.argv[1])
 before, rest = page.read_text(encoding="utf-8").split("<!-- releases -->")
 _, after = rest.split("<!-- /releases -->")
-content = "\n      ".join(render(log.read_text(encoding="utf-8")))
+content = "\n      ".join(render(log.read_text(encoding="utf-8"), current))
 page.write_text(before + content + after, encoding="utf-8")

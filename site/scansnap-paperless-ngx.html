@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; media-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#2f6bff">
+  <title>ScanSnap to Paperless-ngx over Wi-Fi | Lectoscan</title>
+  <meta name="description" content="Use a consume folder or upload PDFs directly from Lectoscan. Test a restricted token, check the document date and find your scan if the upload fails.">
+  <link rel="canonical" href="https://lectoscan.com/scansnap-paperless-ngx.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Lectoscan">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:title" content="ScanSnap to Paperless-ngx over Wi-Fi | Lectoscan">
+  <meta property="og:description" content="Use a consume folder or upload PDFs directly from Lectoscan. Test a restricted token, check the document date and find your scan if the upload fails.">
+  <meta property="og:url" content="https://lectoscan.com/scansnap-paperless-ngx.html">
+  <meta property="og:image" content="https://lectoscan.com/og/scansnap-paperless-ngx.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Lectoscan: ScanSnap to Paperless-ngx">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="ScanSnap to Paperless-ngx over Wi-Fi | Lectoscan">
+  <meta name="twitter:description" content="Use a consume folder or upload PDFs directly from Lectoscan. Test a restricted token, check the document date and find your scan if the upload fails.">
+  <meta name="twitter:image" content="https://lectoscan.com/og/scansnap-paperless-ngx.png">
+  <meta name="twitter:image:alt" content="Lectoscan: ScanSnap to Paperless-ngx">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="./"><img src="wordmark.svg" width="916" height="192" alt="Lectoscan home"></a>
+      <nav aria-label="Main">
+        <a href="guide.html">Guide</a>
+        <a href="models.html">Models</a>
+        <a href="help.html">Help</a>
+        <a href="changelog.html">Changelog</a>
+        <a href="about.html">About</a>
+      </nav>
+      <a class="button" href="/#download"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg> Download</a>
+    </div>
+  </header>
+  <main id="main" class="wrap">
+    <div class="intro">
+      <h1>Send ScanSnap documents to Paperless-ngx</h1>
+      <p class="lead">Choose one route for each profile. Lectoscan can save PDFs in a consume folder or upload them to your server over HTTPS. Using both for the same server can send the same letter twice.</p>
+    </div>
+    <div class="reading">
+      <nav class="toc" aria-label="On this page">
+        <strong>On this page</strong>
+        <a href="#folder">Consume folder</a>
+        <a href="#upload">Direct upload</a>
+        <a href="#token">Test the connection</a>
+        <a href="#verify">Check one letter</a>
+        <a href="#split">Split a stack</a>
+      </nav>
+      <article class="article">
+        <h2 id="folder">Save to a consume folder</h2>
+        <p>Use this route if the computer running Lectoscan can already write to your consume folder. For a network share, mount it on that computer first.</p>
+        <ol>
+          <li>Open <strong>Settings &gt; Profiles</strong> and edit the profile you use for letters.</li>
+          <li>Choose PDF and set the profile folder to the consume folder. Leave Paperless off the list of upload destinations.</li>
+          <li>Save the profile and scan a letter. On an iX1600, you can select the profile on the touch panel and press <strong>Scan</strong>.</li>
+        </ol>
+        <h2 id="upload">Upload directly to the Paperless-ngx API</h2>
+        <p>Choose direct upload to send a correspondent, document type or tags with the PDF. You can keep a local copy in a separate folder outside the consume folder.</p>
+        <ol>
+          <li>Open <strong>Settings &gt; Profiles &gt; Edit &gt; Add Paperless</strong>. Lectoscan uses PDF/A-2u for uploads. A profile with a PDF password cannot upload to Paperless-ngx.</li>
+          <li>Enter the HTTPS address of your server. Lectoscan checks the certificate against the certificates your operating system trusts. Plain HTTP exposes the token.</li>
+          <li>Use a dedicated account with permission to add documents. Copy its API token from <strong>My Profile</strong> and paste it into Lectoscan.</li>
+          <li>For optional fields, enter existing names that the account can see. Keep a folder in the destination list if you want a local copy of every scan.</li>
+        </ol>
+        <a href="screenshots/profile-editor-en.png"><img src="screenshots/profile-editor-en.png" width="1280" height="840" loading="lazy" alt="Profile editor showing two folders alongside Paperless-ngx and the fields for the server address and correspondent"></a>
+        <h2 id="token">Test a restricted account</h2>
+        <p>Click <strong>Test connection</strong>. Lectoscan checks the token at <code>/api/ui_settings/</code>. Since <a href="/changelog.html#v0.2.0">0.2.0</a>, this works even for a user who can only add documents. If that user cannot view correspondents, types or tags, Lectoscan lists the names it skipped and still uploads the PDF.</p>
+        <h2 id="verify">Check one letter</h2>
+        <p>Save the profile and scan a dated letter. Look for the file name as the title, then check the optional fields and the document date. Lectoscan sends the date it reads from the letter and stores it in the PDF as <code>dc:date</code>.</p>
+        <ul>
+          <li>If Lectoscan shows a task ID but the letter is missing, check the server’s task list. The ID confirms that the server accepted the upload.</li>
+          <li>If the upload fails, look for the PDF in the profile folder. If that save fails too, the pages stay in the app window.</li>
+          <li>If the headless service cannot save the scan, check <code>unsaved/</code> in its configuration folder.</li>
+        </ul>
+        <h2 id="split">Send each letter as a separate PDF</h2>
+        <p>In <a href="/guide.html#split">Split into documents</a>, choose one file per sheet, a fixed page count or separator sheets. For letters of different lengths, put a blank sheet or a <a href="https://github.com/Ariazonaa/lectoscan/raw/main/docs/separator-sheet.pdf">printed QR separator</a> between letters. Lectoscan leaves the separator out.</p>
+        <p>To scan with your computer off, <a href="/scansnap-raspberry-pi.html#docker">run the service in Docker</a>. Supply the token separately in <code>secrets.json</code> with mode <code>600</code> or set <code>LECTOSCAN_PAPERLESS_TOKEN</code>.</p>
+      </article>
+    </div>
+  </main>
+  <footer>
+    <div class="wrap">
+      <div class="bar">
+        <a class="brand" href="./"><img src="wordmark.svg" width="916" height="192" alt="Lectoscan home"></a>
+        <nav aria-label="Footer">
+          <a href="scansnap-ix1600-linux.html">iX1600 on Linux</a>
+          <a href="guide.html#headless">Headless service</a>
+          <a href="https://github.com/Ariazonaa/lectoscan">GitHub</a>
+          <a href="contact.html#security">Security</a>
+          <a href="contact.html">Contact</a>
+        </nav>
+      </div>
+      <p><a href="/about.html#history">Formerly Onyxscan</a>. MIT or Apache-2.0. Lectoscan is independent of Fujitsu, PFU and Ricoh. ScanSnap is a trademark of PFU.</p>
+    </div>
+  </footer>
+</body>
+</html>

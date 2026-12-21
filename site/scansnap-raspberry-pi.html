@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; media-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#2f6bff">
+  <title>ScanSnap on Raspberry Pi or NAS with Docker | Lectoscan</title>
+  <meta name="description" content="Run a ScanSnap Wi-Fi scan server on a Raspberry Pi or NAS. Import profiles, pair the scanner and test the Scan button with Docker or systemd.">
+  <link rel="canonical" href="https://lectoscan.com/scansnap-raspberry-pi.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Lectoscan">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:title" content="ScanSnap on Raspberry Pi or NAS with Docker | Lectoscan">
+  <meta property="og:description" content="Run a ScanSnap Wi-Fi scan server on a Raspberry Pi or NAS. Import profiles, pair the scanner and test the Scan button with Docker or systemd.">
+  <meta property="og:url" content="https://lectoscan.com/scansnap-raspberry-pi.html">
+  <meta property="og:image" content="https://lectoscan.com/og/scansnap-raspberry-pi.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Lectoscan: ScanSnap on Raspberry Pi">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="ScanSnap on Raspberry Pi or NAS with Docker | Lectoscan">
+  <meta name="twitter:description" content="Run a ScanSnap Wi-Fi scan server on a Raspberry Pi or NAS. Import profiles, pair the scanner and test the Scan button with Docker or systemd.">
+  <meta name="twitter:image" content="https://lectoscan.com/og/scansnap-raspberry-pi.png">
+  <meta name="twitter:image:alt" content="Lectoscan: ScanSnap on Raspberry Pi">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="./"><img src="wordmark.svg" width="916" height="192" alt="Lectoscan home"></a>
+      <nav aria-label="Main">
+        <a href="guide.html">Guide</a>
+        <a href="models.html">Models</a>
+        <a href="help.html">Help</a>
+        <a href="changelog.html">Changelog</a>
+        <a href="about.html">About</a>
+      </nav>
+      <a class="button" href="/#download"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg> Download</a>
+    </div>
+  </header>
+  <main id="main" class="wrap">
+    <div class="intro">
+      <h1>Run a ScanSnap Wi-Fi scan server on a Raspberry Pi or NAS</h1>
+      <p class="lead">Leave your Raspberry Pi or NAS on and press Scan on the scanner. The service saves each scan immediately, even when your desktop is off.</p>
+    </div>
+    <div class="reading">
+      <nav class="toc" aria-label="On this page">
+        <strong>On this page</strong>
+        <a href="#nas">What stays on?</a>
+        <a href="#docker">Docker Compose</a>
+        <a href="#profiles">Profiles and secrets</a>
+        <a href="#pair">Pair and start</a>
+        <a href="#systemd">Linux with systemd</a>
+        <a href="#check">Check a scan</a>
+        <a href="#airscan">AirScan and MQTT</a>
+      </nav>
+      <article class="article">
+        <h2 id="nas">What stays on?</h2>
+        <p><strong>ScanSnap → Wi-Fi → Lectoscan service → mounted folder or <a href="/scansnap-paperless-ngx.html">Paperless-ngx</a></strong></p>
+        <p>Run <code>lectoscan-service</code> on the machine that stays on. It runs without a window. Configure it with a desktop backup or settings files.</p>
+        <p>To save to a NAS, mount the share on the service host before scanning and give the service user write access. You can run the container on the NAS itself if it supports host networking.</p>
+        <p><strong>AirScan has no password.</strong> Anyone on the local network can scan paper in the feeder and retrieve that scan. On a shared network, set <code>LECTOSCAN_ESCL=off</code> before starting the service. The example below includes this setting.</p>
+        <h2 id="docker">Run the service with Docker Compose</h2>
+        <p>The image runs on amd64 and arm64 and includes Tesseract for English and German. Host networking lets Lectoscan discover the scanner by UDP broadcast on port 52217 and give it the host’s address.</p>
+        <p>Create <code>/srv/lectoscan</code> and <code>/srv/scans</code> on the host. Give the container user (UID 10001) read and write access to both. Save this as <code>compose.yaml</code> and run the commands below from the same directory.</p>
+        <pre><code>services:
+  lectoscan:
+    image: ghcr.io/ariazonaa/lectoscan-service:latest
+    network_mode: host
+    environment:
+      - LECTOSCAN_ESCL=off
+    restart: unless-stopped
+    stop_grace_period: 2m
+    volumes:
+      - /srv/lectoscan:/config
+      - /srv/scans:/scans</code></pre>
+        <h2 id="profiles">Set up profiles and secrets</h2>
+        <p>In the desktop app’s settings, click <strong>Back up</strong>. Copy the backup to <code>/srv/lectoscan/backup.json</code> and quit the app. Import it using the folder path inside the container.</p>
+        <pre><code>docker compose run --rm lectoscan import /config/backup.json --folder /scans</code></pre>
+        <p>Without a backup, skip the import. Put <code>{"folder": "/scans", "language": "en"}</code> in <code>/srv/lectoscan/settings.json</code> for the four standard profiles.</p>
+        <p>Supply passwords and Paperless-ngx tokens separately. Make the service user the owner of <code>/srv/lectoscan/secrets.json</code> and set its mode to <code>600</code>. The service refuses a file that other users can read. See the <a href="https://github.com/Ariazonaa/lectoscan/blob/main/docs/advanced.md#headless-raspberry-pi-nas-docker">example for per-profile tokens</a>.</p>
+        <h2 id="pair">Pair the scanner and start the container</h2>
+        <p>Run <code>check</code> to validate settings, profiles and secrets. It does not contact the scanner. Before pairing, follow the <a href="/guide.html#pair">instructions for your model</a>. The <a href="/scansnap-ix1300-wifi.html">iX1300 needs one setup with ScanSnap Home</a>.</p>
+        <pre><code>docker compose run --rm lectoscan check
+docker compose run --rm lectoscan pair</code></pre>
+        <p>On an iX1600, select <strong>Lectoscan</strong> on the touch panel and repeat the pairing command to publish the profiles. On an iX2500, confirm pairing on the panel. Scanners without a panel have no user to select.</p>
+        <pre><code>docker compose up -d
+docker compose logs lectoscan</code></pre>
+        <h2 id="systemd">Run directly on Linux with systemd</h2>
+        <p>For a native installation, download <a href="https://github.com/Ariazonaa/lectoscan/releases">lectoscan-service for ARM64 or x86_64</a>. Install Tesseract and the languages you need. Follow the installation steps in the <a href="https://github.com/Ariazonaa/lectoscan/blob/main/packaging/linux/lectoscan.service">systemd unit</a>. On shared networks, uncomment <code>Environment=LECTOSCAN_ESCL=off</code> before installing the unit.</p>
+        <p>Give the service user access to the scan folder. Use <code>/var/lib/lectoscan</code> for configuration. As the service user, import the backup, supply secrets and run <code>check</code> and <code>pair</code> with that configuration folder. Start the service with <code>systemctl enable --now lectoscan</code> as root.</p>
+        <p>If PDFs have no searchable text, check Tesseract and its language files. The Linux service looks for Tesseract again every 30 seconds, so you can install it without restarting the service.</p>
+        <h2 id="check">Test the Scan button</h2>
+        <ol>
+          <li>Load one sheet and press <strong>Scan</strong> on the scanner. For the Docker folder example, check <code>/srv/scans</code> on the host. For uploads, check the <a href="/scansnap-paperless-ngx.html#verify">document title and date</a>.</li>
+          <li>If nothing arrives, check <code>docker compose logs lectoscan</code> or <code>journalctl -u lectoscan -f</code>. Check <a href="/help.html#network">Wi-Fi discovery</a> and quit any <a href="/help.html#busy">other program using the scanner</a>.</li>
+          <li>If the service could not save the file, check write permissions and look in <code>unsaved/</code> inside the configuration folder. With the mounts above, that is <code>/srv/lectoscan/unsaved/</code>.</li>
+        </ol>
+        <h2 id="airscan">Use AirScan or Home Assistant</h2>
+        <p>On a trusted network, remove the AirScan setting and its <code>environment:</code> line from the example to enable <a href="/guide.html#airscan">AirScan (eSCL)</a>. Run <code>docker compose up -d</code> again. Discovery uses UDP 5353. The service normally listens on TCP 8080. Check the log for the port in use.</p>
+        <p>On a host with several networks, use <code>--escl-bind</code> to select the local address. Use <code>--escl-port</code> to choose a port.</p>
+        <p><a href="/guide.html#automation">Connect Home Assistant over MQTT</a> to check whether paper is in the feeder, start a scan with a profile button or get a notification when a scan is saved.</p>
+        <p>For local scripts, set <code>LECTOSCAN_API=on</code> on the service. The <a href="https://github.com/Ariazonaa/lectoscan/blob/main/docs/advanced.md#scripts-and-home-assistant">local API</a> uses a bearer token and streams scan events at <code>/api/v1/events</code>.</p>
+      </article>
+    </div>
+  </main>
+  <footer>
+    <div class="wrap">
+      <div class="bar">
+        <a class="brand" href="./"><img src="wordmark.svg" width="916" height="192" alt="Lectoscan home"></a>
+        <nav aria-label="Footer">
+          <a href="scansnap-ix1600-linux.html">iX1600 on Linux</a>
+          <a href="guide.html#headless">Headless service</a>
+          <a href="https://github.com/Ariazonaa/lectoscan">GitHub</a>
+          <a href="contact.html#security">Security</a>
+          <a href="contact.html">Contact</a>
+        </nav>
+      </div>
+      <p><a href="/about.html#history">Formerly Onyxscan</a>. MIT or Apache-2.0. Lectoscan is independent of Fujitsu, PFU and Ricoh. ScanSnap is a trademark of PFU.</p>
+    </div>
+  </footer>
+</body>
+</html>

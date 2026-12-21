@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; media-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#2f6bff">
+  <title>Use a ScanSnap on Mac without ScanSnap Home | Lectoscan</title>
+  <meta name="description" content="Set up Lectoscan on macOS 12 or later for Wi-Fi scans and local OCR, or use Image Capture through AirScan. The new Mac app has had limited testing.">
+  <link rel="canonical" href="https://lectoscan.com/scansnap-mac.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Lectoscan">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:title" content="Use a ScanSnap on Mac without ScanSnap Home | Lectoscan">
+  <meta property="og:description" content="Set up Lectoscan on macOS 12 or later for Wi-Fi scans and local OCR, or use Image Capture through AirScan. The new Mac app has had limited testing.">
+  <meta property="og:url" content="https://lectoscan.com/scansnap-mac.html">
+  <meta property="og:image" content="https://lectoscan.com/og/scansnap-mac.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Lectoscan: ScanSnap on a Mac">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Use a ScanSnap on Mac without ScanSnap Home | Lectoscan">
+  <meta name="twitter:description" content="Set up Lectoscan on macOS 12 or later for Wi-Fi scans and local OCR, or use Image Capture through AirScan. The new Mac app has had limited testing.">
+  <meta name="twitter:image" content="https://lectoscan.com/og/scansnap-mac.png">
+  <meta name="twitter:image:alt" content="Lectoscan: ScanSnap on a Mac">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="./"><img src="wordmark.svg" width="916" height="192" alt="Lectoscan home"></a>
+      <nav aria-label="Main">
+        <a href="guide.html">Guide</a>
+        <a href="models.html">Models</a>
+        <a href="help.html">Help</a>
+        <a href="changelog.html">Changelog</a>
+        <a href="about.html">About</a>
+      </nav>
+      <a class="button" href="/#download"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg> Download</a>
+    </div>
+  </header>
+  <main id="main" class="wrap">
+    <div class="intro">
+      <h1>Scan over Wi-Fi on a Mac</h1>
+      <p class="lead">Use the Lectoscan app for profiles and searchable PDFs, or start a scan in Image Capture through a running Lectoscan service. The Mac app is new and has had limited testing. The <a href="/scansnap-ix1300-wifi.html">iX1300 needs ScanSnap Home once for setup</a>.</p>
+    </div>
+    <div class="reading">
+      <nav class="toc" aria-label="On this page">
+        <strong>On this page</strong>
+        <a href="#app">Choose how to scan</a>
+        <a href="#install">Install the Mac app</a>
+        <a href="#pdf">Test a PDF</a>
+        <a href="#airscan">Image Capture or Preview</a>
+        <a href="#service">Host the service on a Mac</a>
+      </nav>
+      <article class="article">
+        <figure>
+          <img src="screenshots/mac-main-en.png" width="1410" height="998" loading="lazy" alt="Lectoscan on a Mac: a scanned two-page invoice, cut to the paper, its blank backs left out; on the right the date, sender, type and subject read from the letter and Save as PDF">
+          <figcaption>The Mac app with sample pages.</figcaption>
+        </figure>
+        <h2 id="app">Choose the app or Image Capture</h2>
+        <p>For the scanner’s Scan button, a choice of <a href="/guide.html#profiles">profiles</a> and a preview before saving, install Lectoscan on your Mac. It uses the text recognition built into macOS. You can save to a folder or <a href="/scansnap-paperless-ngx.html">upload to Paperless-ngx</a>.</p>
+        <p>If you already run <code>lectoscan-service</code> on your network, you can start a scan in <a href="#airscan">Image Capture or Preview</a> through AirScan without installing the desktop app. Both routes use Wi-Fi. <a href="/models.html">Check your model</a> before you start.</p>
+        <h2 id="install">Install the universal DMG</h2>
+        <p>The Mac app arrived in <a href="/changelog.html#v0.2.0">0.2.0</a>. It runs on macOS 12 or later on Apple Silicon and Intel. Apple has not notarized it yet.</p>
+        <ol>
+          <li>Download the <a href="/#mac">universal Mac disk image</a>. Open the DMG, drag Lectoscan into Applications and open it there.</li>
+          <li>If you see <a href="/help.html#macos">“Lectoscan” Not Opened</a>, choose <strong>Done</strong>. Verify that the DMG came from the project’s <a href="https://github.com/Ariazonaa/lectoscan/releases">GitHub releases</a> before choosing <strong>Open Anyway</strong> in <strong>System Settings &gt; Privacy &amp; Security</strong>.</li>
+          <li>Click <strong>Allow</strong> when asked about local network access. If the scanner is missing, <a href="/help.html#network">check Local Network permissions</a>.</li>
+        </ol>
+        <h2 id="pdf">Pair and test a searchable PDF</h2>
+        <ol>
+          <li>Put the Mac and scanner on the same local network. Quit ScanSnap Home and <a href="/guide.html#pair">pair your model</a>. On the iX1600, select <strong>Lectoscan</strong> on the touch panel.</li>
+          <li>Choose a document profile. To create your own, open <strong>Settings &gt; Profiles</strong>. Importing ScanSnap Home profiles is available on Windows.</li>
+          <li>Load a letter, press <strong>Scan</strong> and save the PDF. Open it and search for a word you can see on the letter.</li>
+        </ol>
+        <h2 id="airscan">Use Image Capture or Preview through AirScan</h2>
+        <p><strong>Use a trusted network.</strong> AirScan has no password. Anyone on the local network can scan paper in the feeder and retrieve that scan.</p>
+        <ol>
+          <li>Start the <a href="/scansnap-raspberry-pi.html#airscan">service with AirScan enabled</a>. Connect your Mac to the same network and load the paper.</li>
+          <li>Open Image Capture or choose <strong>File &gt; Import from Scanner</strong> in Preview. Select the scanner advertised by the service, for example <strong>ScanSnap iX1600 (Lectoscan)</strong>.</li>
+          <li>Choose PDF for the stack or JPEG for individual pages. Start the scan from the Mac. The files go to the Mac and the service keeps no copy.</li>
+        </ol>
+        <p>If the <a href="/help.html#busy">scanner is busy</a>, wait for the current job to finish or quit the other app holding the scanner.</p>
+        <h2 id="service">Run the service on a Mac</h2>
+        <p>The <a href="https://github.com/Ariazonaa/lectoscan/releases">Mac releases</a> also include the command line tool and a separate universal service. For a Mac that stays on, the service can start at login. Give it its own configuration folder with <code>--config</code> so it does not share the desktop app’s settings. See the <a href="https://github.com/Ariazonaa/lectoscan/blob/main/docs/advanced.md#headless-raspberry-pi-nas-docker">macOS LaunchAgent example</a>.</p>
+        <p><a href="/contact.html#reports">Report a Mac hardware test</a> with your scanner model and macOS version.</p>
+      </article>
+    </div>
+  </main>
+  <footer>
+    <div class="wrap">
+      <div class="bar">
+        <a class="brand" href="./"><img src="wordmark.svg" width="916" height="192" alt="Lectoscan home"></a>
+        <nav aria-label="Footer">
+          <a href="scansnap-ix1600-linux.html">iX1600 on Linux</a>
+          <a href="guide.html#headless">Headless service</a>
+          <a href="https://github.com/Ariazonaa/lectoscan">GitHub</a>
+          <a href="contact.html#security">Security</a>
+          <a href="contact.html">Contact</a>
+        </nav>
+      </div>
+      <p><a href="/about.html#history">Formerly Onyxscan</a>. MIT or Apache-2.0. Lectoscan is independent of Fujitsu, PFU and Ricoh. ScanSnap is a trademark of PFU.</p>
+    </div>
+  </footer>
+</body>
+</html>
