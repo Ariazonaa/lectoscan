@@ -744,7 +744,7 @@ async fn the_program_saves_a_button_scan_and_stops_on_sigterm() {
         "{out}"
     );
     assert!(
-        out.contains("saved 2 pages as PDF") || out.contains("saved 1 pages as PDF"),
+        out.contains("saved 2 pages as PDF") || out.contains("saved 1 page as PDF"),
         "{out}"
     );
     assert!(out.contains("service: stopped"), "{out}");
