@@ -3,9 +3,11 @@
 //! Lectoscan sends a finished PDF with `POST /api/documents/post_document/` (multipart, token
 //! auth); Paperless-ngx answers with the id of the task that consumes it. Correspondent,
 //! document type and tags are given by name and looked up first; a name Paperless-ngx does not
-//! know is left out (and reported), never created. `GET /api/ui_settings/` checks the address and
-//! the token: it needs nothing but a valid token and answers with the token's user (`GET /api/`
-//! only redirects to the schema view in Paperless-ngx 3).
+//! know is left out (and reported), never created; so is a name the token's user may not look up
+//! (a user who may only add documents), and the document is sent without it. `GET
+//! /api/ui_settings/` checks the address and the token and answers with the token's user; a user
+//! without the right to view the UI settings gets 403 there, then `GET /api/profile/` (any valid
+//! token) does (`GET /api/` only redirects to the schema view in Paperless-ngx 3).
 //!
 //! The connection: HTTPS unless the user typed `http://`; certificates are checked against the
 //! system's certificate store and an error is an error (no "accept anyway"); no proxy (neither
@@ -161,6 +163,8 @@ pub struct Sent {
     pub task: String,
     /// Correspondent, document type or tag names Paperless-ngx does not know (left out).
     pub missing: Vec<String>,
+    /// Names the token's user may not look up (403; left out).
+    pub not_allowed: Vec<String>,
 }
 
 /// A Paperless-ngx server reached with one token.
@@ -242,18 +246,32 @@ impl Server {
     }
 
     /// Checks the address and the token: `GET /api/ui_settings/` must answer with the token's
-    /// user and Paperless-ngx's settings.
+    /// user and Paperless-ngx's settings. A user without the right to view them (403 in
+    /// Paperless-ngx 3) may still add documents: then `GET /api/profile/`, which every valid
+    /// token may read, must answer with the user's profile.
     pub async fn check(&self) -> Result<ServerInfo, Error> {
-        let resp = self
+        let (resp, profile) = match self
             .send(self.client.get(self.api("api/ui_settings/")))
-            .await?;
+            .await
+        {
+            Err(Error::Forbidden) => (
+                self.send(self.client.get(self.api("api/profile/"))).await?,
+                true,
+            ),
+            other => (other?, false),
+        };
         let version = resp
             .headers()
             .get("x-version")
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
         let body = Self::json(resp).await?;
-        if body.get("user").is_none() || body.get("settings").is_none() {
+        let known = if profile {
+            body.get("email").is_some()
+        } else {
+            body.get("user").is_some() && body.get("settings").is_some()
+        };
+        if !known {
             return Err(Error::NotPaperless);
         }
         Ok(ServerInfo { version })
@@ -286,6 +304,7 @@ impl Server {
     pub async fn upload(&self, doc: &Upload<'_>) -> Result<Sent, Error> {
         let mut fields: Vec<(&str, String)> = vec![("title", doc.title.to_owned())];
         let mut missing = Vec::new();
+        let mut not_allowed = Vec::new();
         let wanted = [
             ("correspondent", "correspondents", doc.correspondent),
             ("document_type", "document_types", doc.document_type),
@@ -296,9 +315,13 @@ impl Server {
             if name.is_empty() {
                 continue;
             }
-            match self.lookup(endpoint, name).await? {
-                Some(id) => fields.push((field, id.to_string())),
-                None => missing.push(name.to_owned()),
+            match self.lookup(endpoint, name).await {
+                Ok(Some(id)) => fields.push((field, id.to_string())),
+                Ok(None) => missing.push(name.to_owned()),
+                // a user who may add documents but not view tags (or the others): the document
+                // goes without the name, as with a name Paperless-ngx does not know
+                Err(Error::Forbidden) => not_allowed.push(name.to_owned()),
+                Err(e) => return Err(e),
             }
         }
         let boundary = boundary();
@@ -322,7 +345,11 @@ impl Server {
                 .ok_or(Error::NotPaperless)?,
             _ => return Err(Error::NotPaperless),
         };
-        Ok(Sent { task, missing })
+        Ok(Sent {
+            task,
+            missing,
+            not_allowed,
+        })
     }
 }
 

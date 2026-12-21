@@ -643,6 +643,8 @@ pub struct Saved {
     pub paperless_task: Option<String>,
     /// Correspondent, document type or tag names Paperless-ngx does not know (left out).
     pub paperless_missing: Vec<String>,
+    /// Names the token's user may not look up in Paperless-ngx (left out).
+    pub paperless_not_allowed: Vec<String>,
     /// Why sending to Paperless-ngx failed, in the user's language; the PDF is kept at `path`.
     pub paperless_error: Option<String>,
     /// What reading the document as a receipt or business card gave (the line added to the
@@ -699,6 +701,13 @@ impl Saved {
                 text.push_str(&tf(
                     "paperless.missing",
                     &[("names", &self.paperless_missing.join(", "))],
+                ));
+            }
+            if !self.paperless_not_allowed.is_empty() {
+                text.push(' ');
+                text.push_str(&tf(
+                    "paperless.not_allowed",
+                    &[("names", &self.paperless_not_allowed.join(", "))],
                 ));
             }
             parts.push(text);
@@ -3116,16 +3125,21 @@ impl Core {
                 self.remember_saved(&saved, files, name, order.len(), &target);
                 if let Some(task) = &saved.paperless_task {
                     // the task id is redacted like every id; it still tells two uploads apart
+                    let mut left_out = String::new();
+                    if !saved.paperless_missing.is_empty() {
+                        left_out.push_str(&format!(
+                            ", {} names not found there and left out",
+                            saved.paperless_missing.len()
+                        ));
+                    }
+                    if !saved.paperless_not_allowed.is_empty() {
+                        left_out.push_str(&format!(
+                            ", {} names not allowed to look up and left out",
+                            saved.paperless_not_allowed.len()
+                        ));
+                    }
                     self.log.info(format!(
-                        "sent {what} to Paperless-ngx, task {task}{}",
-                        if saved.paperless_missing.is_empty() {
-                            String::new()
-                        } else {
-                            format!(
-                                ", {} names not found there and left out",
-                                saved.paperless_missing.len()
-                            )
-                        }
+                        "sent {what} to Paperless-ngx, task {task}{left_out}"
                     ));
                 }
                 if let Some(path) = &saved.path {
@@ -3464,6 +3478,7 @@ impl Core {
                 Ok(sent) => {
                     saved.paperless_task = Some(sent.task);
                     saved.paperless_missing = sent.missing;
+                    saved.paperless_not_allowed = sent.not_allowed;
                 }
                 Err(e) => {
                     let reason = paperless::error_message(&e);

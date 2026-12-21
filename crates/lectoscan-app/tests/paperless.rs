@@ -187,6 +187,32 @@ fn paperless_like(req: &Request) -> Reply {
     }
 }
 
+/// Answers like Paperless-ngx 3.6.2 for a user who may only add and view documents (as the guide
+/// suggests): its own profile, nothing of the UI settings, correspondents, document types or
+/// tags (403); takes every upload.
+fn add_documents_only(req: &Request) -> Reply {
+    let forbidden = || {
+        Reply::Json(
+            403,
+            vec![("X-Version", "3.6.2")],
+            r#"{"detail":"You do not have permission to perform this action."}"#.into(),
+        )
+    };
+    if req.header("authorization") != Some(&format!("Token {TOKEN}")) {
+        return Reply::Json(401, Vec::new(), r#"{"detail":"Invalid token."}"#.into());
+    }
+    match (req.method.as_str(), req.target.as_str()) {
+        ("GET", "/api/profile/") => Reply::Json(
+            200,
+            vec![("X-Version", "3.6.2")],
+            r#"{"email":"","password":"**********","first_name":"","last_name":"","social_accounts":[],"has_usable_password":true,"is_mfa_enabled":false}"#.into(),
+        ),
+        ("POST", "/api/documents/post_document/") => json(&format!("\"{TASK}\"")),
+        ("GET", t) if t.starts_with("/api/") => forbidden(),
+        _ => Reply::Json(404, Vec::new(), "{}".into()),
+    }
+}
+
 fn temp(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("lectoscan-paperless-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
@@ -309,6 +335,7 @@ async fn a_pdf_goes_to_paperless_with_title_token_and_the_known_names() {
             path: None,
             paperless_task: Some(TASK.into()),
             paperless_missing: vec!["Brief".into()],
+            paperless_not_allowed: Vec::new(),
             paperless_error: None,
             extract_notes: Vec::new(),
             copies: Vec::new(),
@@ -653,6 +680,72 @@ async fn the_connection_check_tells_ok_or_why() {
     r.core
         .log()
         .warn(format!("debug: token {TOKEN} for {}", mock.url));
+    assert_no_secrets(&r, &mock.url);
+    let _ = std::fs::remove_dir_all(&r.dir);
+}
+
+/// Paperless-ngx 3 refuses its UI settings to a user who may only add documents: the check
+/// asks for the user's profile then, and the upload leaves out the names it may not look up
+/// instead of failing.
+#[tokio::test]
+async fn a_user_who_may_only_add_documents_passes_the_check_and_uploads() {
+    let mock = Mock::start(add_documents_only);
+    let r = setup("add-only").await;
+    let id = r.core.settings().profile.clone();
+    let ok = r
+        .core
+        .check_paperless(&mock.url, Some(TOKEN), &id)
+        .await
+        .unwrap();
+    assert_eq!(ok, "Verbindung klappt (Paperless-ngx 3.6.2).");
+    let wrong = r
+        .core
+        .check_paperless(&mock.url, Some("falsch-falsch-falsch"), &id)
+        .await
+        .unwrap_err();
+    assert!(wrong.contains("nimmt den API-Token nicht an"), "{wrong}");
+
+    to_paperless(&r, &mock.url, Destination::Both);
+    let order = scan(&r).await;
+    let saved = r.core.save_pdf(&order, Some("Strom März")).await.unwrap();
+    assert_eq!(saved.paperless_error, None, "{saved:?}");
+    assert_eq!(saved.paperless_task.as_deref(), Some(TASK));
+    assert!(saved.paperless_missing.is_empty(), "{saved:?}");
+    assert_eq!(
+        saved.paperless_not_allowed,
+        ["Stadtwerke", "Brief", "Rechnung", "steuer"]
+    );
+    let note = saved.note().unwrap();
+    assert!(
+        note.contains(TASK) && note.contains("Stadtwerke, Brief, Rechnung, steuer"),
+        "{note}"
+    );
+    assert!(
+        note.contains("anzusehen"),
+        "says which right is missing: {note}"
+    );
+    assert_eq!(pdfs_in(&r.dir.join("out")), ["Strom März.pdf"]);
+    let reqs = mock.requests();
+    let upload = reqs.iter().find(|q| q.method == "POST").expect("an upload");
+    assert!(contains(
+        &upload.body,
+        b"name=\"title\"\r\n\r\nStrom M\xc3\xa4rz\r\n"
+    ));
+    for field in ["correspondent", "document_type", "tags"] {
+        assert!(
+            !contains(&upload.body, format!("name=\"{field}\"").as_bytes()),
+            "{field} is left out"
+        );
+    }
+    assert!(
+        r.core
+            .log()
+            .lines()
+            .iter()
+            .any(|l| l.contains("4 names not allowed to look up")),
+        "{:?}",
+        r.core.log().lines()
+    );
     assert_no_secrets(&r, &mock.url);
     let _ = std::fs::remove_dir_all(&r.dir);
 }

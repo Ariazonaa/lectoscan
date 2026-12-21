@@ -727,6 +727,7 @@
   "error.password_store": "Der Passwortspeicher des Systems ist nicht erreichbar: {error}",
   "paperless.sent": "An Paperless gesendet (Aufgabe {task}).",
   "paperless.missing": "In Paperless nicht gefunden und weggelassen: {names}.",
+  "paperless.not_allowed": "In Paperless nicht abrufbar und weggelassen: {names}. Der Benutzer des Tokens braucht das Recht, Korrespondenten, Dokumenttypen und Tags anzusehen.",
   "paperless.kept_local": "Nicht an Paperless gesendet: {error} Das PDF liegt im Ordner.",
   "receipts.file": "belege.csv",
   "receipts.col.file": "Datei",
