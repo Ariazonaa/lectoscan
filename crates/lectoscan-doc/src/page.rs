@@ -152,20 +152,12 @@ pub fn prepare(jpeg: &[u8], opt: Options) -> Result<Prepared, PageError> {
     let mut img = decode(jpeg)?;
     let mut changed = false;
     let mut cut_by_edges = false;
-    if opt.crop {
-        match crate::crop::crop_or_clear(&img) {
-            crate::crop::Cropped::Cut(cut) => {
-                img = cut;
-                changed = true;
-                cut_by_edges = true;
-            }
-            // not cut (the sheet runs off the scan's side): the shadow line under its end goes
-            crate::crop::Cropped::Cleared(cleared) => {
-                img = cleared;
-                changed = true;
-            }
-            crate::crop::Cropped::Whole => {}
-        }
+    if opt.crop
+        && let Some(cut) = crate::crop::crop_image(&img)
+    {
+        img = cut;
+        changed = true;
+        cut_by_edges = true;
     }
     finish(img, opt, changed, cut_by_edges)
 }

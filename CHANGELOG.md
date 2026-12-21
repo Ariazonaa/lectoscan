@@ -10,7 +10,6 @@ release notes, which the app also shows in its update note.
 - iX1300: starting the scan when paper is put in also works for a sheet in the front slot.
 - Sheets fed without the paper guides no longer keep a dark band of the scanner's backing under the bottom edge or specks of dust beside it; the margin around the paper stays.
 - A sheet printed only on its back now gives its text for the file name too; before, the blank front was read and the log said "no text".
-- Letters on grey recycled paper that is clearly darker than the scanner's background are cut too; a turned sheet running off the side of the scan stays whole, but the black line under its end no longer remains.
 - iX1600: an overlapping sheet, such as one with a sticky note, now shows the double feed warning; the scanner reports it in its status, which 0.2.0 did not read.
 
 ## 0.2.0
