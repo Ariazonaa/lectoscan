@@ -1,5 +1,11 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Question
+    url: https://github.com/Ariazonaa/lectoscan/discussions/categories/q-a
+    about: Ask how to set something up or why something behaves the way it does.
+  - name: Idea or wish
+    url: https://github.com/Ariazonaa/lectoscan/discussions/categories/ideas
+    about: Suggest a feature, others can vote on it.
   - name: Security problem
     url: https://github.com/Ariazonaa/lectoscan/security/advisories/new
     about: Please report security problems privately (see SECURITY.md).
