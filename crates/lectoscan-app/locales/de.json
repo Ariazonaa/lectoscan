@@ -738,7 +738,7 @@
   "error.pdf_password_missing": "Für die Vorlage „{profile}“ ist kein Passwort hinterlegt. Ohne Passwort speichert Lectoscan nichts, die Seiten bleiben da: Passwort in der Vorlage eingeben und noch mal speichern.",
   "error.password_store": "Der Passwortspeicher des Systems ist nicht erreichbar: {error}",
   "paperless.sent": "An Paperless gesendet (Aufgabe {task}).",
-  "paperless.missing": "In Paperless nicht gefunden und weggelassen: {names}.",
+  "paperless.missing": "In Paperless nicht gefunden und weggelassen: {names}. Falls es das dort gibt, sieht der Benutzer des Tokens es nicht: gib es in Paperless für ihn frei.",
   "paperless.not_allowed": "In Paperless nicht abrufbar und weggelassen: {names}. Der Benutzer des Tokens braucht das Recht, Korrespondenten, Dokumenttypen und Tags anzusehen.",
   "paperless.kept_local": "Nicht an Paperless gesendet: {error} Das PDF liegt im Ordner.",
   "receipts.file": "belege.csv",

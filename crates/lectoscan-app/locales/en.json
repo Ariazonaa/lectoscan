@@ -738,7 +738,7 @@
   "error.pdf_password_missing": "No password is stored for the profile “{profile}”. Without it Lectoscan saves nothing and keeps the pages: enter the password in the profile and save again.",
   "error.password_store": "The system's password store is not available: {error}",
   "paperless.sent": "Sent to Paperless (task {task}).",
-  "paperless.missing": "Not found in Paperless and left out: {names}.",
+  "paperless.missing": "Not found in Paperless and left out: {names}. If it exists there, the token's user can't see it: share it with that user in Paperless.",
   "paperless.not_allowed": "Not allowed to look up in Paperless and left out: {names}. The token's user needs the right to view correspondents, document types and tags.",
   "paperless.kept_local": "Not sent to Paperless: {error} The PDF is in the folder.",
   "receipts.file": "receipts.csv",

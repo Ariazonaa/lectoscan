@@ -76,6 +76,7 @@
         <a href="screenshots/profile-editor-en.png"><img src="screenshots/profile-editor-en.png" width="1280" height="840" loading="lazy" alt="Profile editor showing two folders alongside Paperless-ngx and the fields for the server address and correspondent"></a>
         <h2 id="token">Test a restricted account</h2>
         <p>Click <strong>Test connection</strong>. Lectoscan checks the token at <code>/api/ui_settings/</code>. Since <a href="/changelog.html#v0.2.0">0.2.0</a>, this works even for a user who can only add documents. If that user cannot view correspondents, types or tags, Lectoscan lists the names it skipped and still uploads the PDF.</p>
+        <p>If a tag, correspondent or type exists but Lectoscan says it was not found, check its owner in Paperless-ngx. By default only the owner can see it, even if the other user may view tags. Open its permissions with your admin account and give the token's user view access, or clear the owner.</p>
         <h2 id="verify">Check one letter</h2>
         <p>Save the profile and scan a dated letter. Look for the file name as the title, then check the optional fields and the document date. Lectoscan sends the date it reads from the letter and stores it in the PDF as <code>dc:date</code>.</p>
         <ul>

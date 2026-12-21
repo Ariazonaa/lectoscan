@@ -6,6 +6,7 @@ release notes, which the app also shows in its update note.
 ## 0.2.1
 
 ### Fixed
+- Paperless-ngx: when a tag, correspondent or type is not found, the message says it may only be hidden from the token's user.
 - The settings explain the button for uninstalling the old Onyxscan again; 0.2.0 only showed "Uninstall" above it.
 - iX1300: starting the scan when paper is put in also works for a sheet in the front slot.
 - Sheets fed without the paper guides no longer keep a dark band of the scanner's backing under the bottom edge or specks of dust beside it where the shadow line along that edge is clear; the margin around the paper stays, and the paper and its print are never painted over.
