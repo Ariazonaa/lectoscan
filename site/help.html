@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; media-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#2f6bff">
+  <title>ScanSnap troubleshooting | Lectoscan</title>
+  <meta name="description" content="Find a missing scanner, get past installation warnings or check a double feed.">
+  <link rel="canonical" href="https://lectoscan.com/help.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Lectoscan">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:title" content="ScanSnap troubleshooting | Lectoscan">
+  <meta property="og:description" content="Find a missing scanner, get past installation warnings or check a double feed.">
+  <meta property="og:url" content="https://lectoscan.com/help.html">
+  <meta property="og:image" content="https://lectoscan.com/og/help.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Lectoscan: When a scan goes wrong">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="ScanSnap troubleshooting | Lectoscan">
+  <meta name="twitter:description" content="Find a missing scanner, get past installation warnings or check a double feed.">
+  <meta name="twitter:image" content="https://lectoscan.com/og/help.png">
+  <meta name="twitter:image:alt" content="Lectoscan: When a scan goes wrong">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="./"><img src="wordmark.svg" width="916" height="192" alt="Lectoscan home"></a>
+      <nav aria-label="Main">
+        <a href="guide.html">Guide</a>
+        <a href="models.html">Models</a>
+        <a href="help.html" aria-current="page">Help</a>
+        <a href="changelog.html">Changelog</a>
+        <a href="about.html">About</a>
+      </nav>
+      <a class="button" href="index.html#download"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg> Download</a>
+    </div>
+  </header>
+  <main id="main" class="wrap">
+    <div class="intro">
+      <h1>When something doesn’t work</h1>
+      <p class="lead">Start with the message you see or the step where scanning stopped.</p>
+    </div>
+    <div class="reading">
+      <nav class="toc" aria-label="On this page">
+        <strong>On this page</strong>
+        <a href="#network">Scanner not found</a>
+        <a href="#busy">Scanner busy</a>
+        <a href="#windows">Windows SmartScreen</a>
+        <a href="#macos">Mac won’t open the app</a>
+        <a href="#feed">Double feed</a>
+        <a href="#log">Send a log</a>
+      </nav>
+      <article class="article">
+    <h2 id="network">Lectoscan can’t find my scanner</h2>
+        <ol>
+          <li>Check the <a href="models.html">model list</a>. Lectoscan uses Wi-Fi. A USB cable alone won’t work.</li>
+          <li>Connect both devices to the same local network. The iX500, iX100 and iX110 use 2.4 GHz Wi-Fi.</li>
+          <li>If you use a VPN, check whether it allows local network access. Try the search again on your local network without the VPN.</li>
+          <li>On a Mac, open <strong>System Settings &gt; Privacy &amp; Security &gt; Local Network</strong>. Allow Lectoscan to find devices.</li>
+          <li>Search again in settings. If discovery still fails, enter the scanner’s IP address and <a href="guide.html#pair">pair your model</a>.</li>
+        </ol>
+        <h2 id="busy">ScanSnap Home holds the scanner</h2>
+        <p>Only one program can use the scanner at a time. Quit ScanSnap Home. If another computer or a Lectoscan service is using the scanner, stop that session. Wait for any AirScan job to finish.</p>
+        <p>On a touch panel, tap the current user at the top and select <strong>Lectoscan</strong>. On the iX1300, <a href="guide.html#ix1300">finish the one-time setup</a> in ScanSnap Home before quitting it.</p>
+
+        <h2 id="windows">“Windows protected your PC”</h2>
+        <p>Windows SmartScreen may warn you because the installer lacks a paid signing certificate. Check that the installer came from <a href="https://github.com/Ariazonaa/lectoscan/releases">Lectoscan’s GitHub releases</a>. If you trust that download, click <strong>More info</strong>, then <strong>Run anyway</strong>.</p>
+        <p>Lectoscan checks the signature of each update before installing it.</p>
+
+        <h2 id="macos">“Lectoscan” Not Opened</h2>
+        <p>Apple has not notarized Lectoscan yet. If you got the disk image from the project’s <a href="https://github.com/Ariazonaa/lectoscan/releases">GitHub releases</a>, follow these steps.</p>
+        <ol>
+          <li>Choose <strong>Done</strong>. Don’t click <strong>Move to Bin</strong>.</li>
+          <li>Drag Lectoscan to Applications if needed. Open it once from there.</li>
+          <li>Go to <strong>System Settings &gt; Privacy &amp; Security</strong>. Click <strong>Open Anyway</strong>.</li>
+          <li>Click <strong>Allow</strong> when macOS asks about local network access.</li>
+        </ol>
+
+        <h2 id="feed">Two sheets went through together</h2>
+        <p>After a double feed warning, Lectoscan keeps the pages it received before the warning. Check the last page, separate the remaining sheets and use <strong>Continue scanning</strong> to add missing pages. Check their order before saving.</p>
+        <ul>
+          <li><strong>iX1300</strong> detects double feeds by length only. Two sheets lined up exactly can look like one. Check the page count even if there was no warning.</li>
+          <li><strong>iX1600</strong> users can check the page thumbnails after a warning. A blank back marked as left out is separate from a double feed.</li>
+          <li><strong>iX1500, iX2500 and iX500</strong> have only been tested with simulated scanners. Double feed warnings are unconfirmed on these devices. Compare the pages with the originals.</li>
+          <li><strong>iX100 and iX110</strong> take one sheet at a time. Feed each side separately.</li>
+        </ul>
+        <h2 id="log">Send a log</h2>
+        <p>After the problem occurs, open <strong>Settings &gt; Report a problem</strong> to get the log. Review it before sharing. Send it <a href="contact.html#captures">by private email</a> with your scanner model, operating system and Lectoscan version. Describe what you tried and what happened.</p>
+        <p>Keep personal documents, network captures and device identifiers out of public issues.</p>
+      </article>
+    </div>
+  </main>
+  <footer>
+    <div class="wrap">
+      <div class="bar">
+        <a class="brand" href="./"><img src="wordmark.svg" width="916" height="192" alt="Lectoscan home"></a>
+        <nav aria-label="Footer">
+          <a href="scansnap-ix1600-linux.html">iX1600 on Linux</a>
+          <a href="guide.html#headless">Headless service</a>
+          <a href="https://github.com/Ariazonaa/lectoscan">GitHub</a>
+          <a href="contact.html#security">Security</a>
+          <a href="contact.html">Contact</a>
+        </nav>
+      </div>
+      <p>MIT or Apache-2.0. Lectoscan is independent of Fujitsu, PFU and Ricoh. ScanSnap is a trademark of PFU.</p>
+    </div>
+  </footer>
+</body>
+</html>
