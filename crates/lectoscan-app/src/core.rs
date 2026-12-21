@@ -3102,8 +3102,9 @@ impl Core {
         // what was saved; " with text recognition" only when the text was really read
         let what = |text: bool| {
             format!(
-                "{} pages as {}{}{}",
+                "{} {} as {}{}{}",
                 order.len(),
+                if order.len() == 1 { "page" } else { "pages" },
                 match target.format {
                     Format::Pdf => "PDF",
                     Format::Jpeg => "JPEG",
