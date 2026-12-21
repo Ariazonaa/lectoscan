@@ -23,13 +23,16 @@
 //! paper sticks out of the scan at a side turned or at both sides, the page stays as it is. The
 //! cut keeps about 1 mm of the feeder around a straight sheet and 3 mm around a turned one; dark
 //! dirt in that margin of light paper (the dark backing and its shadow under the trailing edge
-//! of a sheet fed without the guides, dust beside it) is painted in the feeder's colour. Grey
-//! recycled paper up to about 28 steps darker than the feeder counts by the shadow lines along
-//! its sides when the scanner's glow lies in front of its leading edge; its faint edges are
-//! looked for once more with a lower threshold. Where a turned sheet runs off the scan's side
-//! the page stays whole, but the dark shadow line under its trailing edge is painted in the
-//! feeder's colour (see [`crop_or_clear`]): after cleaning the background it would stay as a
-//! black line.
+//! of a sheet fed without the guides, dust beside it) is painted in the feeder's colour, but
+//! only what is proven to lie beyond the paper: past a shadow line found along the edge, with
+//! the paper right after it (see [`prove_beyond`]). Nothing on the paper's side of that line is
+//! ever painted, and the cut is never moved onto the paper; where it cannot be proven, the
+//! dirt stays. Grey recycled paper up to about 28 steps darker than the feeder counts by the
+//! shadow lines along both its sides when the scanner's glow lies in front of its leading edge;
+//! its faint edges are looked for once more with a lower threshold. Where a turned sheet runs
+//! off the scan's side the page stays whole, but the dark shadow line under its trailing edge
+//! is painted in the feeder's colour where it is proven the same way (see [`crop_or_clear`]):
+//! after cleaning the background it would stay as a black line.
 
 use image::{GrayImage, Rgb, RgbImage};
 
@@ -100,11 +103,8 @@ const MIN_ENDS_STEP: f32 = 1.5;
 /// (0..255; measured: up to 6). Darker paper or a filled area is not taken for a sheet.
 const MAX_GREY_STEP: f32 = 8.0;
 /// The line under a trailing edge that is cleared in a scan that stays whole (see [`end_line`])
-/// runs along at least this share of the width…
+/// runs along at least this share of the width.
 const END_LINE_RUN: f32 = 0.9;
-/// …and is painted where it is at least this much darker (0..255) than the paper and the feeder:
-/// the JPEG's ringing beside the line darkens the paper's last pixels by up to about 15.
-const END_LINE_STEP: f32 = 20.0;
 /// Darker grey paper, up to this much darker than the feeder (measured: recycled paper 15-20),
 /// counts with the same shadow line along a plain margin when the scanner's glow lies in front
 /// of its leading edge (see [`glow`]): a grey area printed on a page has no such glow around it.
@@ -167,9 +167,12 @@ const MIN_COLOURED: f32 = 0.01;
 const DIRT: f32 = 70.0;
 /// …at least this many of them (full-resolution pixels at 300 dpi).
 const MIN_DIRT: f32 = 4.0;
-/// An edge with dirt in its margin is moved in onto the paper's own end by at most this share
-/// of the scan's width (about 2.5 mm): a soft shadow from the paper down to the dark backing.
-const MAX_PAPER_END: f32 = 0.0113;
+/// What is cleared starts this many px past the innermost pixel of the shadow line: the JPEG's
+/// blur can darken the paper's last pixel or two as much as the line, so those stay.
+const KEEP_BY_LINE: f32 = 2.0;
+/// A margin is cleared only where its shadow line is proven along at least this share of the
+/// edge (see [`prove_beyond`]).
+const MIN_PROVEN: f32 = 0.85;
 /// The dark backing and the shadow under a trailing edge reach at most this share of the scan's
 /// width beyond the paper (about 2.5 mm; measured: 1-2 mm).
 const MAX_BAND: f32 = 0.0113;
@@ -196,13 +199,18 @@ pub fn find_paper(jpeg: &[u8]) -> Result<Option<Paper>, CropError> {
 /// The paper in a decoded scan: looked for in grey first, then (only where that finds nothing
 /// and the scan holds clearly coloured parts) in the colour grey (see [`colour_grey`]). Neutral
 /// pages and everything found in grey come out exactly as before. Where neither finds it, grey
-/// is looked at once more with fainter edges (see [`FAINT_EDGE`]). With it the sides (left,
-/// right, top, bottom) whose margin is cleared of dark dirt (see [`clear_margins`]): only for
-/// light paper found in grey.
-fn locate_rgb(rgb: &RgbImage) -> Option<(Paper, [bool; 4])> {
+/// is looked at once more with fainter edges (see [`FAINT_EDGE`]). With it what of the margins
+/// is proven to lie beyond the paper and may be cleared (see [`clear_margins`]): only for light
+/// paper found in grey.
+fn locate_rgb(rgb: &RgbImage) -> Option<(Paper, Clear)> {
     let luma = image::DynamicImage::ImageRgb8(rgb.clone()).to_luma8();
     locate_with(&luma, EDGE)
-        .or_else(|| Some((locate_with(&colour_grey(rgb, &luma)?, EDGE)?.0, [false; 4])))
+        .or_else(|| {
+            Some((
+                locate_with(&colour_grey(rgb, &luma)?, EDGE)?.0,
+                Clear::default(),
+            ))
+        })
         .or_else(|| locate_with(&luma, FAINT_EDGE))
 }
 
@@ -266,8 +274,8 @@ pub fn crop_image(rgb: &RgbImage) -> Option<RgbImage> {
     let (paper, clear) = locate_rgb(rgb)?;
     let p = with_margin(paper, rgb);
     let mut out = cut(rgb, &p);
-    if clear.contains(&true) {
-        paint_margins(&mut out, rgb, &p, &paper, clear);
+    if clear.beyond.iter().any(Option::is_some) {
+        paint_margins(&mut out, rgb, &p, &clear);
     }
     Some(out)
 }
@@ -292,34 +300,23 @@ pub fn crop_or_clear(rgb: &RgbImage) -> Cropped {
     }
     let gray = image::DynamicImage::ImageRgb8(rgb.clone()).to_luma8();
     for edge in [EDGE, FAINT_EDGE] {
-        if let Some(line) = end_line(&gray, edge) {
+        if let Some(beyond) = end_line(&gray, edge) {
             let mut out = rgb.clone();
-            paint_end(&mut out, &gray, &line);
+            paint_end(&mut out, &beyond);
             return Cropped::Cleared(out);
         }
     }
     Cropped::Whole
 }
 
-/// The shadow line under the trailing edge of a sheet that is not cut (see [`end_line`]).
-struct EndLine {
-    /// The sheet's edges, its trailing end at the paper's own end.
-    e: Edges,
-    /// The trailing end is the bottom (else the top: a scanner that delivers its pages upside
-    /// down, turned before they are cut).
-    bottom: bool,
-    /// Pixels darker than this are the line (the paper and the feeder are lighter).
-    level: f32,
-}
-
 /// The shadow line under the trailing edge of a sheet in a scan that stays whole (the sheet
 /// runs off the scan's side, see [`plain_surroundings`]): the four lines found with the edge
 /// points stronger than `edge` are a sheet's size, the scanner's glow lies in front of one end
-/// (see [`glow_ends`]), and the other end's line runs straight across the whole width; past
-/// the paper's own end there it holds dark dirt no deeper than [`MAX_BAND`] (see
-/// [`clear_margins`]), and from there to the scan's end only the plain feeder. A page without
-/// the feeder around it has no glow; print has paper after it.
-fn end_line(gray: &GrayImage, edge: f32) -> Option<EndLine> {
+/// (see [`glow_ends`]), and the other end's line runs straight across the whole width; past the
+/// paper's end there lies a shadow line proven along the whole width (see [`prove_beyond`]),
+/// and from there to the scan's end only the plain feeder. A page without the feeder around it
+/// has no glow.
+fn end_line(gray: &GrayImage, edge: f32) -> Option<Beyond> {
     let (pts, small) = edge_points(gray, edge);
     if pts.len() < 50 {
         return None;
@@ -333,19 +330,18 @@ fn end_line(gray: &GrayImage, edge: f32) -> Option<EndLine> {
     }
     let lit = glow_ends(&e, &small, full);
     let feeder = feeder_level(&e, &small, full)?;
-    // the trailing end: the glow before the other end, a straight line across and dark dirt
-    // past the paper's end there
-    let (bottom, cleared) = [(3, true), (2, false)]
+    // the trailing end: the glow before the other end, a straight line across and a shadow
+    // line proven past the paper's end there
+    let (bottom, tight, beyond) = [(3, true), (2, false)]
         .into_iter()
         .find_map(|(k, bottom)| {
             if !lit[usize::from(!bottom)] || edge_run(&e, &pts, bin, k) < END_LINE_RUN {
                 return None;
             }
             let tight = tighten(e, gray, [bottom, !bottom]);
-            let (cleared, clear) = clear_margins(tight, gray, feeder);
-            clear[k].then_some((bottom, cleared))
+            Some((bottom, tight, prove_beyond(gray, &tight, k, feeder)?))
         })?;
-    let end = if bottom { cleared.v1 } else { cleared.v0 };
+    let end = if bottom { tight.v1 } else { tight.v0 };
     let out = if bottom { 1.0 } else { -1.0 };
     // past the line: only the plain feeder
     let (s, c) = e.angle.to_radians().sin_cos();
@@ -371,36 +367,16 @@ fn end_line(gray: &GrayImage, edge: f32) -> Option<EndLine> {
     if mean < MIN_BACKGROUND || spread > MAX_BACKGROUND_SPREAD {
         return None;
     }
-    // the paper 5 to 8 mm in from its end
-    let w = full.0;
-    let inside: Vec<f32> = ((0.023 * w) as i32..=(0.036 * w) as i32)
-        .step_by(4)
-        .filter_map(|d| full_line(gray, e.angle, false, end - out * d as f32, e.u0, e.u1))
-        .collect();
-    let paper = median(inside)?;
-    let mut e = cleared;
-    if bottom {
-        e.v1 = end;
-    } else {
-        e.v0 = end;
-    }
-    Some(EndLine {
-        e,
-        bottom,
-        level: paper.min(feeder) - END_LINE_STEP,
-    })
+    Some(beyond)
 }
 
-/// Paints the shadow line `line` (see [`end_line`]) in `rgb` in the feeder's colour: everything
-/// past the paper's end darker than its level, and before it, at most [`MAX_PAPER_END`] in,
-/// what is darker before the first pixel as light as the paper (a turn found a little off
-/// leaves a wedge of the line there). The feeder's colour is that of the scan past the line.
-fn paint_end(rgb: &mut RgbImage, gray: &GrayImage, line: &EndLine) {
-    let EndLine { e, bottom, level } = *line;
+/// Paints in `rgb` what `beyond` (see [`end_line`]) proves to lie past the paper's end in the
+/// feeder's colour, where it is darker than that: the shadow line and the feeder past it. The
+/// feeder's colour is that of the scan past the line.
+fn paint_end(rgb: &mut RgbImage, beyond: &Beyond) {
+    use image::Pixel;
     let (w, h) = (rgb.width() as f32, rgb.height() as f32);
-    let (s, c) = e.angle.to_radians().sin_cos();
-    let out = if bottom { 1.0 } else { -1.0 };
-    let end = if bottom { e.v1 } else { e.v0 };
+    let (s, c) = beyond.angle.to_radians().sin_cos();
     let frame = |x: u32, y: u32| {
         let (dx, dy) = (x as f32 + 0.5 - w / 2.0, y as f32 + 0.5 - h / 2.0);
         (dx * c + dy * s, -dx * s + dy * c)
@@ -408,7 +384,8 @@ fn paint_end(rgb: &mut RgbImage, gray: &GrayImage, line: &EndLine) {
     let mut around: [Vec<u8>; 3] = Default::default();
     for y in (0..rgb.height()).step_by(2) {
         for x in (0..rgb.width()).step_by(2) {
-            if (frame(x, y).1 - end) * out > MAX_BAND * w {
+            let (u, v) = frame(x, y);
+            if beyond.holds(u, v, MAX_BAND * w) {
                 for (a, b) in around.iter_mut().zip(rgb.get_pixel(x, y).0) {
                     a.push(b);
                 }
@@ -422,34 +399,14 @@ fn paint_end(rgb: &mut RgbImage, gray: &GrayImage, line: &EndLine) {
         a.sort_unstable();
         a[a.len() / 2]
     }));
-    let dark = |x: u32, y: u32| f32::from(gray.get_pixel(x, y)[0]) < level;
+    let level = feeder.to_luma()[0];
     for y in 0..rgb.height() {
         for x in 0..rgb.width() {
-            if (frame(x, y).1 - end) * out > 0.0 && dark(x, y) {
+            let (u, v) = frame(x, y);
+            if beyond.holds(u, v, KEEP_BY_LINE) && rgb.get_pixel(x, y).to_luma()[0] < level {
                 rgb.put_pixel(x, y, feeder);
             }
         }
-    }
-    // the wedge before the end, column by column across the whole scan (the side lines found
-    // need not be the paper's)
-    let walk = (MAX_PAPER_END * w).ceil() as i32;
-    let reach = (w * c.abs() + h * s.abs()) / 2.0;
-    let mut u = -reach;
-    while u <= reach {
-        for d in 0..walk {
-            let v = end - out * (d as f32 + 0.5);
-            let x = w / 2.0 + u * c - v * s;
-            let y = h / 2.0 + u * s + v * c;
-            if x < 0.0 || y < 0.0 || x >= w || y >= h {
-                break;
-            }
-            let (x, y) = (x as u32, y as u32);
-            if !dark(x, y) {
-                break;
-            }
-            rgb.put_pixel(x, y, feeder);
-        }
-        u += 0.5;
     }
 }
 
@@ -475,16 +432,12 @@ fn with_margin(mut p: Paper, rgb: &RgbImage) -> Paper {
     p
 }
 
-/// Paints what is darker than the feeder in the margins `clear` (left, right, top, bottom) of
-/// the cut-out `out` (the cut `p` of `rgb` around the paper `paper`, see [`clear_margins`]) in
-/// the feeder's colour: the dark backing under a trailing edge, its shadow, dust. The margin
-/// keeps its size; anything lighter than the feeder (the paper itself where a corner reaches
-/// into the margin) stays as scanned. A turn found a little off (the band's own edge can tilt
-/// it) leaves a thin wedge of the band inside the paper's end: from a cleared top or bottom
-/// inwards, at most [`MAX_PAPER_END`], what is darker than the feeder before the first pixel
-/// as light as it is painted too, column by column. The feeder's colour is that of the scan
+/// Paints in the cut-out `out` (the cut `p` of `rgb`) what `clear` proves to lie beyond the
+/// paper (see [`clear_margins`]) in the feeder's colour, where it is darker than that: the dark
+/// backing under a trailing edge, its shadow, dust. Nothing on the paper's side of a proven
+/// shadow line is touched; the margin keeps its size. The feeder's colour is that of the scan
 /// around the cut (the median of each channel); without enough of it the cut stays as it is.
-fn paint_margins(out: &mut RgbImage, rgb: &RgbImage, p: &Paper, paper: &Paper, clear: [bool; 4]) {
+fn paint_margins(out: &mut RgbImage, rgb: &RgbImage, p: &Paper, clear: &Clear) {
     use image::Pixel;
     let (s, c) = p.angle.to_radians().sin_cos();
     let mut around: [Vec<u8>; 3] = Default::default();
@@ -508,41 +461,22 @@ fn paint_margins(out: &mut RgbImage, rgb: &RgbImage, p: &Paper, paper: &Paper, c
         a[a.len() / 2]
     }));
     let level = feeder.to_luma()[0];
-    let (hw, hh) = (paper.width / 2.0, paper.height / 2.0);
     let (ow, oh) = (out.width() as f32, out.height() as f32);
+    let (um, vm) = clear.centre;
     for (i, j, px) in out.enumerate_pixels_mut() {
-        let (u, v) = (i as f32 + 0.5 - ow / 2.0, j as f32 + 0.5 - oh / 2.0);
-        let beyond = [u < -hw, u > hw, v < -hh, v > hh];
-        if beyond.iter().zip(clear).any(|(&b, c)| b && c) && px.to_luma()[0] < level {
+        // in the frame of the edges found
+        let (u, v) = (
+            i as f32 + 0.5 - ow / 2.0 + um,
+            j as f32 + 0.5 - oh / 2.0 + vm,
+        );
+        if px.to_luma()[0] < level
+            && clear
+                .beyond
+                .iter()
+                .flatten()
+                .any(|b| b.holds(u, v, KEEP_BY_LINE))
+        {
             *px = feeder;
-        }
-    }
-    // the wedge inside: the first pixel inside each edge, and which way is inwards
-    let walk = (MAX_PAPER_END * rgb.width() as f32).ceil() as i32;
-    let first = |half: f32, size: f32, inward: i32| {
-        if inward > 0 {
-            (size / 2.0 - half - 0.5).ceil() as i32
-        } else {
-            (size / 2.0 + half - 0.5).floor() as i32
-        }
-    };
-    for (k, inward) in [(2usize, 1i32), (3, -1)] {
-        if !clear[k] {
-            continue;
-        }
-        let start = first(hh, oh, inward);
-        for x in 0..ow as u32 {
-            for d in 0..walk {
-                let y = start + inward * d;
-                if y < 0 || y >= oh as i32 {
-                    break;
-                }
-                let px = out.get_pixel_mut(x, y as u32);
-                if px.to_luma()[0] >= level {
-                    break;
-                }
-                *px = feeder;
-            }
         }
     }
 }
@@ -742,7 +676,7 @@ fn search(pts: &[(f32, f32)], bin: f32, length: Option<f32>) -> Option<(Edges, u
 
 /// The paper in a grey scan (see [`locate_rgb`]) from the edge points stronger than `edge`, and
 /// the sides whose margin is cleared.
-fn locate_with(gray: &GrayImage, edge: f32) -> Option<(Paper, [bool; 4])> {
+fn locate_with(gray: &GrayImage, edge: f32) -> Option<(Paper, Clear)> {
     let (w, h) = gray.dimensions();
     let (pts, small) = edge_points(gray, edge);
     let bin = small.f;
@@ -772,12 +706,12 @@ fn locate_with(gray: &GrayImage, edge: f32) -> Option<(Paper, [bool; 4])> {
         }
     }
     if let Some((e, _, _)) = four {
-        if let Some((tight, paper, clear)) = light_sheet(e, &pts, &small, gray) {
-            // a band of the backing cleared under an end: its outer edge, a little out of
-            // square with the paper, can have turned the paper found. Looked at again without
-            // the points beyond the paper's end, the paper's own edge there is the line. Where
-            // that look no longer takes the band for the backing (at the new turn it runs on
-            // further: print along the edge), nothing is cleared.
+        if let Some((paper, clear)) = light_sheet(e, &pts, &small, gray) {
+            // a band of the backing proven under an end: its outer edge, a little out of square
+            // with the paper, can have turned the paper found. Looked at again without the
+            // points beyond the paper's end, the paper's own edge there is the line. That look
+            // is taken only when it proves the same ends and is no smaller (nothing of the paper
+            // may go); otherwise the first stays.
             let bin = small.f;
             let (s, c) = paper.angle.to_radians().sin_cos();
             let kept: Vec<(f32, f32)> = pts
@@ -785,10 +719,11 @@ fn locate_with(gray: &GrayImage, edge: f32) -> Option<(Paper, [bool; 4])> {
                 .copied()
                 .filter(|(x, y)| {
                     let v = -x * s + y * c;
-                    !(clear[2] && v < paper.v0 - 2.0 * bin || clear[3] && v > paper.v1 + 2.0 * bin)
+                    !(clear[2].is_some() && v < paper.v0 - 2.0 * bin
+                        || clear[3].is_some() && v > paper.v1 + 2.0 * bin)
                 })
                 .collect();
-            let again = (clear[2] || clear[3])
+            let again = (clear[2].is_some() || clear[3].is_some())
                 .then(|| search(&kept, bin, None))
                 .flatten()
                 .filter(|(a, _, _)| {
@@ -797,12 +732,19 @@ fn locate_with(gray: &GrayImage, edge: f32) -> Option<(Paper, [bool; 4])> {
                         && (a.u1 - a.u0 - (e.u1 - e.u0)).abs() <= 2.0 * bin
                 })
                 .and_then(|(a, _, _)| light_sheet(a, &kept, &small, gray));
+            let same =
+                |a: &[Option<Beyond>; 4]| (2..4).all(|k| a[k].is_some() == clear[k].is_some());
             let (paper, clear) = match again {
-                Some((_, paper, again)) if again[2..] == clear[2..] => (paper, again),
-                Some(_) => (tight, [false; 4]),
-                None => (paper, clear),
+                Some((a, again))
+                    if same(&again)
+                        && a.u1 - a.u0 >= paper.u1 - paper.u0 - 1.0
+                        && a.v1 - a.v0 >= paper.v1 - paper.v0 - 1.0 =>
+                {
+                    (a, again)
+                }
+                _ => (paper, clear),
             };
-            return Some((finish(paper, full)?, clear));
+            return cleared_with(paper, clear, full);
         }
         // darker than the feeder: a plastic card or dark card stock, whose edges are clear
         // steps. It needs neither widening (nothing lighter than the feeder lies around it) nor
@@ -872,20 +814,26 @@ fn locate_with(gray: &GrayImage, edge: f32) -> Option<(Paper, [bool; 4])> {
 }
 
 /// [`finish`] for paper whose margins stay as scanned.
-fn plain(e: Edges, full: (f32, f32)) -> Option<(Paper, [bool; 4])> {
-    Some((finish(e, full)?, [false; 4]))
+fn plain(e: Edges, full: (f32, f32)) -> Option<(Paper, Clear)> {
+    Some((finish(e, full)?, Clear::default()))
+}
+
+/// [`finish`] with what of the margins of `e` is proven to lie beyond the paper.
+fn cleared_with(e: Edges, beyond: [Option<Beyond>; 4], full: (f32, f32)) -> Option<(Paper, Clear)> {
+    let centre = ((e.u0 + e.u1) / 2.0, (e.v0 + e.v1) / 2.0);
+    Some((finish(e, full)?, Clear { centre, beyond }))
 }
 
 /// The four edges `e` found as a sheet of light paper: its ends from the side lines where they
 /// tell (see [`side_ends`]), checked to be paper (see [`is_paper`]), widened and tightened onto
-/// the paper, each margin with dirt in it cleared (see [`clear_margins`]). Returns the edges as
-/// tightened, as cleared, and which margins are cleared.
+/// the paper, and what of each margin with dirt in it is proven to lie beyond the paper (see
+/// [`clear_margins`]).
 fn light_sheet(
     e: Edges,
     pts: &[(f32, f32)],
     small: &Small,
     gray: &GrayImage,
-) -> Option<(Edges, Edges, [bool; 4])> {
+) -> Option<(Edges, [Option<Beyond>; 4])> {
     let full = (gray.width() as f32, gray.height() as f32);
     let (paper, settled) = side_ends(e, pts, small, full);
     if !is_paper(&paper, pts, small, full) {
@@ -893,11 +841,10 @@ fn light_sheet(
     }
     let e = tighten(widen(paper, small, full, settled), gray, [false; 2]);
     let Some(feeder) = feeder_level(&e, small, full) else {
-        return Some((e, e, [false; 4]));
+        return Some((e, Default::default()));
     };
     let e = past_glow(e, gray, feeder);
-    let (cleared, clear) = clear_margins(e, gray, feeder);
-    Some((e, cleared, clear))
+    Some((e, clear_margins(&e, gray, feeder)))
 }
 
 /// Moves each end of grey paper darker than the `feeder` in past what is lighter than the paper
@@ -936,14 +883,15 @@ fn past_glow(e: Edges, gray: &GrayImage, feeder: f32) -> Edges {
     out
 }
 
-/// [`finish`] for light paper: each margin with dirt in it is cleared (see [`clear_margins`]).
-fn cleared(e: Edges, small: &Small, gray: &GrayImage) -> Option<(Paper, [bool; 4])> {
+/// [`finish`] for light paper, with what of each margin with dirt in it is proven to lie
+/// beyond the paper (see [`clear_margins`]).
+fn cleared(e: Edges, small: &Small, gray: &GrayImage) -> Option<(Paper, Clear)> {
     let full = (gray.width() as f32, gray.height() as f32);
     let Some(feeder) = feeder_level(&e, small, full) else {
         return plain(e, full);
     };
-    let (e, clear) = clear_margins(e, gray, feeder);
-    Some((finish(e, full)?, clear))
+    let beyond = clear_margins(&e, gray, feeder);
+    cleared_with(e, beyond, full)
 }
 
 /// Whether the side lines run on to the scan's top and its bottom end: there the paper itself
@@ -1646,86 +1594,218 @@ fn feeder_level(e: &Edges, small: &Small, full: (f32, f32)) -> Option<f32> {
     median(outside)
 }
 
-/// Finds the margins of light paper (`e`, after [`tighten`]) that hold dark dirt: the cut keeps
-/// [`MARGIN`] (or [`STRAIGHT_MARGIN`]) of the feeder beyond each edge, and under a sheet fed
-/// without the paper guides that can hold a band of the dark backing and its shadow under the
-/// trailing edge, or specks of dust beside a side. A margin holds dirt when at least
-/// [`MIN_DIRT`] of its pixels are [`DIRT`] darker than the `feeder` (the shadow ramps along
-/// the sides are lighter). Such an edge is first moved in onto the paper's own end, as
-/// [`paper_ends`] does (at most [`MAX_PAPER_END`]: a soft shadow from the paper down to the
-/// backing is darker than the paper but no edge line), and the margin beyond it is then
-/// painted in the feeder's colour (see [`paint_margins`]). A dark band that runs on beyond
-/// [`MAX_BAND`] from there is left alone: dark print along the paper's edge (a bar of colour)
-/// before the backing, taken for its shadow, would be painted too.
-fn clear_margins(e: Edges, gray: &GrayImage, feeder: f32) -> (Edges, [bool; 4]) {
+/// What of the margins of light paper (`e`, after [`tighten`]) is proven to lie beyond the
+/// paper and may be cleared: the cut keeps [`MARGIN`] (or [`STRAIGHT_MARGIN`]) of the feeder
+/// beyond each edge, and under a sheet fed without the paper guides that can hold a band of the
+/// dark backing and its shadow under the trailing edge, or specks of dust beside a side. Only a
+/// margin with dirt (at least [`MIN_DIRT`] of its pixels [`DIRT`] darker than the `feeder`) is
+/// looked at, and only what [`prove_beyond`] proves is cleared. The edges stay where they are:
+/// the cut is never moved onto the paper.
+fn clear_margins(e: &Edges, gray: &GrayImage, feeder: f32) -> [Option<Beyond>; 4] {
     let w = gray.width() as f32;
     let m = w * if e.angle.abs() < STRAIGHT {
         STRAIGHT_MARGIN
     } else {
         MARGIN
     };
-    let walk = (MAX_PAPER_END * w).ceil() as i32;
     let dark = feeder - DIRT;
     // pixels at 300 dpi (a scan 2608 px wide), as many in a scan of another resolution
     let need = (MIN_DIRT * (w / 2608.0).powi(2)).round().max(2.0) as usize;
-    let quantile = |mut g: Vec<f32>, q: f32| {
-        if g.len() < 32 {
-            return None;
-        }
-        g.sort_by(f32::total_cmp);
-        Some(g[((g.len() - 1) as f32 * q).round() as usize])
-    };
-    let mut out = e;
-    let mut clear = [false; 4];
-    for (k, (side, pos, inward)) in sides(&e).into_iter().enumerate() {
-        let line = |at: f32, step: f32| edge_line(gray, &e, side, at, step);
-        // the plain paper 5 to 8 mm in
-        let (a, b) = ((0.023 * w) as i32, (0.036 * w) as i32);
-        let inside: Vec<f32> = (a..=b)
-            .step_by(4)
-            .filter_map(|d| quantile(line(pos + inward * d as f32, 4.0), 0.5))
-            .collect();
-        let Some(paper) = median(inside) else {
-            continue;
-        };
-        let light =
-            |at: f32| quantile(line(at, 4.0), 0.9).is_none_or(|g| g >= paper - MIN_PAPER_STEP);
-        // the paper's own end: the first line in from the edge along which a tenth of the
-        // paper shows (a line at `at` covers the pixels from `at` to `at + 1`)
-        let Some(d) = (0..=walk).find(|&d| light(pos + inward * d as f32)) else {
-            continue;
-        };
-        let end = if d == 0 {
-            pos
-        } else {
-            pos + inward * d as f32 + (1.0 - inward) / 2.0
-        };
-        // what lies in the margin the cut keeps beyond that end
+    let mut out: [Option<Beyond>; 4] = Default::default();
+    for (k, (side, pos, inward)) in sides(e).into_iter().enumerate() {
         let mut dirt = 0;
         for d in 0..m.ceil() as i32 {
-            dirt += line(end - inward * (d as f32 + 0.5), 1.0)
+            dirt += edge_line(gray, e, side, pos - inward * (d as f32 + 0.5), 1.0)
                 .iter()
                 .filter(|&&g| g < dark)
                 .count();
         }
-        // dark still further out (a tenth of a line) is more than the backing: dark print at the
-        // paper's edge that the backing runs on from, which the paper's end found lies in
-        let past = (MAX_BAND * w).ceil() as i32;
-        let runs_on = (past..past + 4).any(|d| {
-            quantile(line(end - inward * (d as f32 + 0.5), 4.0), 0.1).is_some_and(|g| g < dark)
-        });
-        if dirt < need || runs_on {
-            continue;
-        }
-        clear[k] = true;
-        match k {
-            0 => out.u0 = end,
-            1 => out.u1 = end,
-            2 => out.v0 = end,
-            _ => out.v1 = end,
+        if dirt >= need {
+            out[k] = prove_beyond(gray, e, k, feeder);
         }
     }
-    (out, clear)
+    out
+}
+
+/// What of the scan beyond one edge of the paper is proven to lie beyond the paper: per point
+/// along the edge (1 px apart), the innermost pixel of its shadow line, in the frame of the
+/// edges found (`u` across, `v` along the feed, from the scan's centre).
+#[derive(Debug, Clone, PartialEq)]
+struct Beyond {
+    /// The turn of that frame.
+    angle: f32,
+    /// The edge runs along the paper's length (left, right); else across it (top, bottom).
+    side: bool,
+    /// Outwards along the edge's normal: +1 or -1.
+    out: f32,
+    /// Where along the edge `inner[0]` lies.
+    t0: f32,
+    /// The innermost pixel of the shadow line at each point (on the normal); NaN where it was
+    /// not found.
+    inner: Vec<f32>,
+    /// The line fitted through them: `inner ~ fit.0 + fit.1 * t`.
+    fit: (f32, f32),
+}
+
+impl Beyond {
+    /// Whether the point `u`, `v` lies at least `past` px beyond the shadow line's innermost
+    /// pixel: where it was found, that pixel or the fitted line, whichever lies further out;
+    /// where it was not (print touching the line there, a gap in it), the fitted line, the
+    /// paper's straight end proven along most of the edge; along the edge outside the points
+    /// looked at (the corners) the fitted line 2 px further out.
+    fn holds(&self, u: f32, v: f32, past: f32) -> bool {
+        let (t, n) = if self.side { (v, u) } else { (u, v) };
+        let fit = self.fit.0 + self.fit.1 * t;
+        let k = (t - self.t0).round();
+        let inner = if k >= 0.0 && (k as usize) < self.inner.len() {
+            let b = self.inner[k as usize];
+            if !b.is_nan() && (b - fit) * self.out > 0.0 {
+                b
+            } else {
+                fit
+            }
+        } else {
+            fit + 2.0 * self.out
+        };
+        (n - inner) * self.out >= past - 0.25
+    }
+}
+
+/// What of the paper of `e` and its margins is proven to lie beyond the paper (see [`Beyond`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Clear {
+    /// The centre of the edges, from which the cut is measured.
+    centre: (f32, f32),
+    /// Left, right, top, bottom.
+    beyond: [Option<Beyond>; 4],
+}
+
+/// Proves where the scan beyond edge `k` of `e` (see [`sides`]; `e` after [`tighten`], whose
+/// edge lies on the shadow line) lies beyond the paper. Per point along the edge, from the
+/// plain feeder [`MAX_BAND`] and 1 mm out inwards: of the runs of dark pixels (darker than the
+/// paper and the feeder by [`MIN_SHADOW`]) the innermost one that starts no more than 8 px
+/// inside the edge is the shadow line; 4 light pixels (the paper) follow it, it is no longer
+/// than [`MAX_BAND`], somewhere twice that dark, and its dark core lies no more than 8 px
+/// inside the edge. Its innermost pixel is where the paper begins. Along at least
+/// [`MIN_PROVEN`] of the edge such points must lie on one straight line (2 px at most off it),
+/// or nothing is proven. Print touching the shadow, a line that does not run all along, paper
+/// as dark as the line: not proven, the pixels stay.
+fn prove_beyond(gray: &GrayImage, e: &Edges, k: usize, feeder: f32) -> Option<Beyond> {
+    let (side, pos, inward) = sides(e)[k];
+    let out = -inward;
+    let full = (gray.width() as f32, gray.height() as f32);
+    let w = full.0;
+    let (s, c) = e.angle.to_radians().sin_cos();
+    let px = |t: f32, n: f32| {
+        let (u, v) = if side { (n, t) } else { (t, n) };
+        let x = full.0 / 2.0 + u * c - v * s;
+        let y = full.1 / 2.0 + u * s + v * c;
+        (x >= 0.0 && y >= 0.0 && x < full.0 && y < full.1)
+            .then(|| f32::from(gray.get_pixel(x as u32, y as u32)[0]))
+    };
+    // the plain paper 5 to 8 mm in
+    let (a, b) = ((0.023 * w) as i32, (0.036 * w) as i32);
+    let inside: Vec<f32> = (a..=b)
+        .step_by(4)
+        .filter_map(|d| median(edge_line(gray, e, side, pos + inward * d as f32, 4.0)))
+        .collect();
+    let paper = median(inside)?;
+    let base = paper.min(feeder);
+    let dark = base - MIN_SHADOW;
+    let deep = base - 2.0 * MIN_SHADOW;
+    let band = MAX_BAND * w;
+    // from the far end (as a step count from there) in to a band's width past the edge (a soft
+    // shadow from the paper down to the backing lies partly inside the edge found)
+    let far = band + STRAIGHT_MARGIN * w;
+    let steps = (far + band).ceil() as usize + 4;
+    let edge = far.round() as usize;
+    let at = |t: f32, d: usize| px(t, pos + out * (far - d as f32));
+    let (lo, hi) = if side { (e.v0, e.v1) } else { (e.u0, e.u1) };
+    let (t0, t1) = (lo + 0.02 * (hi - lo), hi - 0.02 * (hi - lo));
+    let mut inner = Vec::new();
+    let mut t = t0;
+    while t <= t1 {
+        let point = || {
+            let g: Vec<f32> = (0..=steps).map(|d| at(t, d)).collect::<Option<_>>()?;
+            if g[0] < dark {
+                return None;
+            }
+            // the dark runs from the feeder in; the shadow line is the innermost one that starts
+            // no more than 8 px inside the edge (dust lies further out, print further in), with
+            // 4 light pixels of the paper right after it
+            let mut runs = Vec::new();
+            let mut d = 0;
+            while d <= steps {
+                if g[d] < dark {
+                    let first = d;
+                    while d <= steps && g[d] < dark {
+                        d += 1;
+                    }
+                    runs.push((first, d - 1));
+                } else {
+                    d += 1;
+                }
+            }
+            let &(first, last) = runs.iter().rev().find(|(f, _)| *f <= edge + 8)?;
+            if last + 4 > steps || g[last + 1..=last + 4].iter().any(|&v| v < dark) {
+                return None;
+            }
+            let run = &g[first..=last];
+            let darkest = run.iter().copied().fold(f32::INFINITY, f32::min);
+            if run.len() as f32 > band || darkest > deep {
+                return None;
+            }
+            // its dark core lies at the edge found or beyond (at most 8 px in: a soft shadow,
+            // a turn a little off); dark print right inside the edge would reach further
+            let core = (darkest + base) / 2.0;
+            let inmost = first + run.iter().rposition(|&v| v < core)?;
+            if inmost > edge + 8 {
+                return None;
+            }
+            Some(pos + out * (far - last as f32))
+        };
+        inner.push(point().unwrap_or(f32::NAN));
+        t += 1.0;
+    }
+    let total = inner.len() as f32;
+    let fit = |pts: &[f32]| {
+        let (mut n, mut st, mut sb, mut stt, mut stb) = (0.0f32, 0.0, 0.0, 0.0, 0.0);
+        for (k, b) in pts.iter().enumerate().filter(|(_, b)| !b.is_nan()) {
+            let t = t0 + k as f32;
+            n += 1.0;
+            st += t;
+            sb += b;
+            stt += t * t;
+            stb += t * b;
+        }
+        let slope = (n * stb - st * sb) / (n * stt - st * st);
+        ((sb - slope * st) / n, slope)
+    };
+    let proven = |pts: &[f32]| pts.iter().filter(|b| !b.is_nan()).count() as f32;
+    if total < 32.0 || proven(&inner) < MIN_PROVEN * total {
+        return None;
+    }
+    // twice: the points far off the first line out, then the line through the rest
+    let mut line = fit(&inner);
+    for _ in 0..2 {
+        for (k, b) in inner.iter_mut().enumerate() {
+            if (*b - (line.0 + line.1 * (t0 + k as f32))).abs() > 2.0 {
+                *b = f32::NAN;
+            }
+        }
+        if proven(&inner) < MIN_PROVEN * total {
+            return None;
+        }
+        line = fit(&inner);
+    }
+    Some(Beyond {
+        angle: e.angle,
+        side,
+        out,
+        t0,
+        inner,
+        fit: line,
+    })
 }
 
 /// The grey along a line parallel to a side of `e` (`side`: at `u = at`, else across at
@@ -1837,13 +1917,23 @@ fn is_paper(e: &Edges, pts: &[(f32, f32)], small: &Small, full: (f32, f32)) -> b
                 Some((i, o)) if i - o >= MIN_SIDE_STEP)
         });
     }
-    let glows = std::cell::OnceCell::new();
-    sides_hold(e, pts, small, full, |pos, inward| {
+    let light = |pos: f32, inward: f32| {
         matches!(side_band(e, small, full, pos, inward), Some((i, o)) if i - o >= MIN_STEP)
             || grey_side(e, small, full, pos, inward)
-            || (*glows.get_or_init(|| glow(e, small, full))
-                && dark_grey_side(e, small, full, pos, inward))
-    })
+    };
+    if sides_hold(e, pts, small, full, light) {
+        return true;
+    }
+    // grey paper darker than the feeder only by both sides, each with the feeder beyond it
+    // (never by one side and a long line at the other: print along the paper's margin, darker
+    // than it, makes the paper next to the other side look darker grey), and the scanner's
+    // glow before it
+    glow(e, small, full)
+        && [(u0, 1.0f32), (u1, -1.0)].iter().all(|&(pos, inward)| {
+            dark_grey_side(e, small, full, pos, inward)
+                || (light(pos, inward)
+                    && matches!(side_band_parts(e, small, full, pos, inward), (_, Some(_))))
+        })
 }
 
 /// Whether a side line at `pos` is the edge of grey paper darker than the feeder (up to
@@ -1877,7 +1967,11 @@ fn dark_grey_side(e: &Edges, small: &Small, full: (f32, f32), pos: f32, inward: 
     let inside: Vec<f32> = (d + 6..=d + 9)
         .filter_map(|k| across(k, &mut margin))
         .collect();
-    let outside: Vec<f32> = (6..=9).filter_map(|k| across(-k, &mut none)).collect();
+    // the feeder beyond it, 1 to 3 mm out (a sheet close to the scan's side leaves less)
+    let outside: Vec<f32> = (3..=9).filter_map(|k| across(-k, &mut none)).collect();
+    if outside.len() < 2 {
+        return false;
+    }
     let (Some(i), Some(o)) = (
         inside.iter().copied().reduce(f32::min),
         outside.iter().copied().reduce(f32::max),
@@ -2786,9 +2880,10 @@ mod tests {
 
     #[test]
     fn a_card_fed_without_the_guides_keeps_no_dark_band_and_no_dust() {
-        // the cut keeps its margin of feeder, but nothing in it is darker than the feeder's
-        // shadows (the band under the trailing edge and the specks are gone), and the card
-        // itself comes out exactly as scanned
+        // the cut keeps its margin of feeder, but the band under the trailing edge and the
+        // specks are gone: at most a hairline of 2 px along the card stays (what lies right
+        // next to the shadow line is kept, see `KEEP_BY_LINE`), and the card itself comes out
+        // exactly as scanned
         let mut bad = Vec::new();
         for deg in [1.2f32, -0.9, 0.0] {
             for soft in [false, true] {
@@ -2839,7 +2934,7 @@ mod tests {
                     grey.width(),
                     grey.height()
                 );
-                if dark > 0 || changed > 0 {
+                if dark as f32 > 2.0 * 1866.0 || changed > 0 {
                     bad.push(what);
                 }
             }
@@ -3527,6 +3622,18 @@ mod tests {
     /// table, the last print 4 mm above the trailing edge. Turned by `deg` around `cx` across.
     /// Returns the sheet (centre, size, turn) and the scan, 2608 x 3696 px.
     fn grey_letter(deg: f32, cx: f32) -> ((f32, f32, f32, f32, f32), RgbImage) {
+        grey_letter_with(deg, cx, 48.0, 222.0)
+    }
+
+    /// [`grey_letter`] with the last print `foot` px before the trailing edge, on paper of grey
+    /// `paper` (its side shadows 19 darker, at most 205).
+    fn grey_letter_with(
+        deg: f32,
+        cx: f32,
+        foot: f32,
+        paper: f32,
+    ) -> ((f32, f32, f32, f32, f32), RgbImage) {
+        let shadow = (paper - 19.0).min(205.0);
         let (iw, ih) = (2608u32, 3696u32);
         let (cy, w, h) = (1840.0f32, 2480.0f32, 3508.0f32);
         let (s, c) = deg.to_radians().sin_cos();
@@ -3539,7 +3646,7 @@ mod tests {
             let across = (-4.0..w + 4.0).contains(&u);
             let side = (-u).max(u - w);
             let g = if along && (0.0..25.0).contains(&side) {
-                203.0 + (feeder - 203.0) * side / 25.0
+                shadow + (feeder - shadow) * side / 25.0
             } else if across && (h..h + 12.0).contains(&v) {
                 80.0
             } else if across && (h + 12.0..h + 20.0).contains(&v) {
@@ -3559,13 +3666,13 @@ mod tests {
                     && u % 26.0 < 16.0;
                 let table = (2800.0..3300.0).contains(&v) && (230.0..2253.0).contains(&u);
                 let rule = table && ((v - 2800.0) % 100.0 < 3.0 || u < 233.0 || u > 2250.0);
-                let foot = (h - 90.0..h - 48.0).contains(&v)
+                let foot = (h - foot - 42.0..h - foot).contains(&v)
                     && (230.0..1800.0).contains(&u)
                     && u % 20.0 < 11.0;
                 if head || body || rule || foot {
                     50.0
                 } else {
-                    222.0
+                    paper
                 }
             };
             let g = g.round() as u8;
@@ -3579,6 +3686,228 @@ mod tests {
         let (s, c) = deg.to_radians().sin_cos();
         let (dx, dy) = (x - cx, y - cy);
         (dx * c + dy * s + w / 2.0, -dx * s + dy * c + h / 2.0)
+    }
+
+    /// What [`crop_or_clear`] does to the sheet (centre, size, turn) in the scan `rgb`: how
+    /// many of its pixels (more than 1.5 px in from its edges, on the scan) come out changed or,
+    /// of its print, are missing from the result. A cut is compared with the same cut taken
+    /// straight from the scan, a page cleared but not cut with the scan itself.
+    fn sheet_changed(rgb: &RgbImage, sheet: (f32, f32, f32, f32, f32)) -> usize {
+        let (painted, cut_off) = sheet_lost(rgb, sheet);
+        painted + cut_off
+    }
+
+    /// [`sheet_changed`] in two: the pixels of the sheet painted or changed, and those of its
+    /// print (darker than 128 on the sheet) cut off. Blank paper outside the cut does not
+    /// count: a sheet whose edges cannot be seen is cut at its print.
+    fn sheet_lost(rgb: &RgbImage, sheet: (f32, f32, f32, f32, f32)) -> (usize, usize) {
+        let (cx, cy, w, h, deg) = sheet;
+        let (s, c) = deg.to_radians().sin_cos();
+        let on_sheet = |x: f32, y: f32| {
+            let (dx, dy) = (x - cx, y - cy);
+            let (u, v) = (dx * c + dy * s + w / 2.0, -dx * s + dy * c + h / 2.0);
+            u > 1.5 && u < w - 1.5 && v > 1.5 && v < h - 1.5
+        };
+        let (iw, ih) = rgb.dimensions();
+        match crop_or_clear(rgb) {
+            Cropped::Whole => (0, 0),
+            Cropped::Cleared(out) => (
+                out.enumerate_pixels()
+                    .filter(|(x, y, p)| {
+                        on_sheet(*x as f32 + 0.5, *y as f32 + 0.5) && *p != rgb.get_pixel(*x, *y)
+                    })
+                    .count(),
+                0,
+            ),
+            Cropped::Cut(out) => {
+                let p = paper_cut(rgb).unwrap();
+                let plain = cut_filled(rgb, &p, Rgb([255, 255, 255]));
+                let (ps, pc) = p.angle.to_radians().sin_cos();
+                let painted = out
+                    .enumerate_pixels()
+                    .filter(|(i, j, px)| {
+                        let (u, v) = (
+                            *i as f32 + 0.5 - p.width / 2.0,
+                            *j as f32 + 0.5 - p.height / 2.0,
+                        );
+                        let (x, y) = (p.cx + u * pc - v * ps, p.cy + u * ps + v * pc);
+                        on_sheet(x, y) && *px != plain.get_pixel(*i, *j)
+                    })
+                    .count();
+                // and what of the sheet's print on the scan lies outside the cut
+                let gray = image::DynamicImage::ImageRgb8(rgb.clone()).to_luma8();
+                let mut cut_off = 0;
+                for y in 0..ih {
+                    for x in 0..iw {
+                        let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+                        if gray.get_pixel(x, y)[0] < 128 && on_sheet(fx, fy) {
+                            let (dx, dy) = (fx - p.cx, fy - p.cy);
+                            let (u, v) = (dx * pc + dy * ps, -dx * ps + dy * pc);
+                            if u.abs() > p.width / 2.0 - 0.5 || v.abs() > p.height / 2.0 - 0.5 {
+                                cut_off += 1;
+                            }
+                        }
+                    }
+                }
+                (painted, cut_off)
+            }
+        }
+    }
+
+    /// A letter (A4) at 150 dpi on the feeder for the safety test: paper of grey `paper` (the
+    /// feeder is 241-245), turned by `deg`, lying `place`: 0 in the middle, 1 with its leftmost
+    /// corner 1 px inside the scan's left border, 2 with it 2 mm beyond. Side shadows (darkest
+    /// at the paper), the glow in front of the leading edge and a dark shadow line (1 mm) under
+    /// the trailing edge. Print 2 mm high: a line `near` mm from each end, a column of marks
+    /// `near` mm from each side, body text in the middle. With `flip` the scan is turned upside
+    /// down (the trailing edge at the top). Returns the sheet (centre, size, turn) and the scan.
+    fn safety_letter(
+        paper: f32,
+        deg: f32,
+        place: u8,
+        near: f32,
+        flip: bool,
+    ) -> ((f32, f32, f32, f32, f32), RgbImage) {
+        let (iw, ih) = (1304u32, 1868u32);
+        let (w, h) = (1240.0f32, 1754.0f32);
+        let mm = |v: f32| v * 150.0 / 25.4;
+        let (s, c) = deg.to_radians().sin_cos();
+        // the leftmost corner's x for a sheet centred at 0
+        let left = -(w / 2.0 * c + h / 2.0 * s.abs());
+        let cx = match place {
+            0 => iw as f32 / 2.0,
+            1 => 1.0 - left,
+            _ => -mm(2.0) - left,
+        };
+        let cy = ih as f32 / 2.0;
+        let shadow = (paper - 19.0).min(205.0);
+        let d = mm(near);
+        let img = RgbImage::from_fn(iw, ih, |x, y| {
+            let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+            let u = dx * c + dy * s + w / 2.0;
+            let v = -dx * s + dy * c + h / 2.0;
+            let feeder = 241.0 + 4.0 * x as f32 / iw as f32;
+            let along = (0.0..h).contains(&v);
+            let across = (-2.0..w + 2.0).contains(&u);
+            let side = (-u).max(u - w);
+            let g = if along && (0.0..12.0).contains(&side) {
+                shadow + (feeder - shadow) * side / 12.0
+            } else if across && (h..h + 6.0).contains(&v) {
+                80.0
+            } else if across && (h + 6.0..h + 10.0).contains(&v) {
+                80.0 + (feeder - 80.0) * (v - h - 6.0) / 4.0
+            } else if (0.0..w).contains(&u) && (-14.0..-4.0).contains(&v) {
+                254.0
+            } else if !(0.0..w).contains(&u) || !(0.0..h).contains(&v) {
+                feeder
+            } else {
+                let tall = mm(2.0);
+                let letters = |t: f32| t % 13.0 < 6.0;
+                let row = |at: f32| (at..at + tall).contains(&v) && (d..w - d).contains(&u);
+                let col = |at: f32| (at..at + tall).contains(&u) && (d..h - d).contains(&v);
+                let print = ((row(d) || row(h - d - tall)) && letters(u))
+                    || ((col(d) || col(w - d - tall)) && letters(v))
+                    || ((h * 0.3..h * 0.7).contains(&v)
+                        && (w * 0.2..w * 0.8).contains(&u)
+                        && (v % 30.0) < 9.0
+                        && letters(u));
+                if print { 40.0 } else { paper }
+            };
+            let g = g.round() as u8;
+            Rgb([g, g, g])
+        });
+        let sheet = (cx, cy, w, h, deg);
+        if flip {
+            let img = image::imageops::flip_vertical(&img);
+            ((cx, ih as f32 - cy, w, h, -deg), img)
+        } else {
+            (sheet, img)
+        }
+    }
+
+    #[test]
+    fn no_print_is_ever_lost_or_lightened() {
+        // paper from white to dark grey, turned both ways, in the middle, touching the scan's
+        // side or beyond it, print 2 to 8 mm from every edge, the trailing edge at either end:
+        // whatever the cut does, nothing on the sheet is painted and none of its print on the
+        // scan is cut off
+        let mut cases = Vec::new();
+        for paper in [240.0f32, 232.0, 224.0, 214.0, 205.0] {
+            for deg in [-1.5f32, -0.7, 0.0, 0.6, 1.5] {
+                for place in [0u8, 1, 2] {
+                    for near in [2.0f32, 4.0, 8.0] {
+                        for flip in [false, true] {
+                            cases.push((paper, deg, place, near, flip));
+                        }
+                    }
+                }
+            }
+        }
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let done = std::sync::Mutex::new(Vec::new());
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..threads {
+                scope.spawn(|| {
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(&(paper, deg, place, near, flip)) = cases.get(i) else {
+                            break;
+                        };
+                        let (sheet, img) = safety_letter(paper, deg, place, near, flip);
+                        let rgb = decode(&encode(&img)).unwrap();
+                        let kind = match crop_or_clear(&rgb) {
+                            Cropped::Cut(_) => "cut",
+                            Cropped::Cleared(_) => "cleared",
+                            Cropped::Whole => "whole",
+                        };
+                        let lost = sheet_lost(&rgb, sheet);
+                        done.lock()
+                            .unwrap()
+                            .push((paper, deg, place, near, flip, kind, lost));
+                    }
+                });
+            }
+        });
+        let done = done.into_inner().unwrap();
+        let count = |k: &str| done.iter().filter(|c| c.5 == k).count();
+        eprintln!(
+            "{} cases: {} cut, {} cleared, {} whole",
+            done.len(),
+            count("cut"),
+            count("cleared"),
+            count("whole")
+        );
+        let bad: Vec<_> = done.iter().filter(|c| c.6 != (0, 0)).collect();
+        assert!(
+            bad.is_empty(),
+            "{} with the sheet changed: {bad:?}",
+            bad.len()
+        );
+    }
+
+    #[test]
+    fn the_first_print_line_near_a_grey_letters_end_stays() {
+        // white and grey paper (up to 20 darker than the feeder), the last print 2 to 5 mm
+        // before the trailing edge (the first line once the page is turned upright), turned a
+        // little, inside the scan: nothing of the sheet is painted, none of its print cut off
+        let mut cases = Vec::new();
+        for paper in [250.0f32, 240.0, 234.0, 222.0] {
+            for deg in [0.3f32, -1.2] {
+                for foot in [24.0f32, 48.0] {
+                    cases.push((paper, deg, foot));
+                }
+            }
+        }
+        std::thread::scope(|scope| {
+            for (paper, deg, foot) in cases {
+                scope.spawn(move || {
+                    let (sheet, img) = grey_letter_with(deg, 1304.0, foot, paper);
+                    let rgb = decode(&encode(&img)).unwrap();
+                    assert_eq!(sheet_changed(&rgb, sheet), 0, "{paper} {deg} {foot}");
+                });
+            }
+        });
     }
 
     #[test]
@@ -3613,7 +3942,7 @@ mod tests {
         // turned 1.5 degrees, a corner 2 mm past the scan's side (also mirrored): where its side
         // leaves the scan cannot be cut to, so the page stays as large as scanned. The shadow
         // line under its trailing edge goes (it would stay as a black line once the background
-        // is cleaned); the sheet itself stays as scanned.
+        // is cleaned), up to a hairline of 2 px next to the sheet; the sheet stays as scanned.
         for deg in [-1.5f32, 1.5] {
             let (s, c) = deg.to_radians().sin_cos();
             // the corner furthest right 24 px past the border
@@ -3650,7 +3979,7 @@ mod tests {
                     }
                 }
                 eprintln!("{what}: {dark} dark pixels after the sheet, {changed} of it changed");
-                assert_eq!(dark, 0, "{what}: the end line stays");
+                assert!(dark as f32 <= 2.0 * 2480.0, "{what}: the end line stays");
                 assert_eq!(changed, 0, "{what}: the sheet changed");
             }
         }
