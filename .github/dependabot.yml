@@ -1,0 +1,13 @@
+# Only the GitHub Actions, once a month. Rust and npm packages are updated by hand after a test
+# on a real scanner; security updates for them come from Dependabot's security alerts.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
