@@ -15,6 +15,8 @@ release notes, which the app also shows in its update note.
 - The small window grows with the fields read from the letter and the page hints, so the Save button is no longer cut off.
 - The buttons under the page in the main window stay on one line in German too; buttons not shown take no room.
 - The log only says "with text recognition" when text was read; without Tesseract it warns once, and Tesseract installed later is used from the next scan on.
+- Test connection works for a Paperless-ngx user who may only add documents; it said the user was not allowed.
+- Scans reach Paperless-ngx when the token's user may not view correspondents, document types or tags: those names are left out and listed, the upload no longer fails.
 
 ## 0.1.3
 
