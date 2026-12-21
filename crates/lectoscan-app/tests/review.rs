@@ -121,13 +121,10 @@ async fn read_again_after_turning_the_page_gives_the_fields() {
     // little differently from the scan's own reading
     eprintln!("read again: {}", v.name);
     assert!(v.name.starts_with("2026-12-08 Muster"), "{}", v.name);
-    // macOS' Vision may take the large logo "Musterwerke" alone for the sender here
-    let ending = if cfg!(target_os = "macos") {
-        " Rechnung Nr. RE-2026-0417"
-    } else {
-        "GmbH Rechnung Nr. RE-2026-0417"
-    };
-    assert!(v.name.ends_with(ending), "{}", v.name);
+    // the large logo letters of the sender come out differently per text recognition (macOS'
+    // Vision takes "Musterwerke" alone, Windows OCR on other machines "Musterw"): only the kind
+    // and subject after it are checked exactly
+    assert!(v.name.ends_with(" Rechnung Nr. RE-2026-0417"), "{}", v.name);
     assert!(!v.edited);
     // saved with the turn: the file has the name read again
     let path = core
