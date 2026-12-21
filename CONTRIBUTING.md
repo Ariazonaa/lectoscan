@@ -57,9 +57,8 @@ These things save time if you like doing them:
   languages, leave the other to me;
 - start the title with `feat:`, `fix:` or `docs:`.
 
-The maintainer reviews and merges every pull request and may finish or change it before the merge.
-Changes that touch the scanner protocol are tested on a real device before a release, by the
-maintainer or by an owner of that model.
+The maintainer merges the pull requests and may finish or change them first. If you own the scanner
+your change is for, please say whether you tried it there.
 
 ## Supporting another scanner model
 
@@ -113,8 +112,8 @@ and `en.json`, flat objects of dotted keys (`"settings.updates.title": "Updates"
 in braces (`{version}`) stay as they are. A new language: copy `en.json`, translate the texts, add
 the language in `crates/lectoscan-app/src/i18n.rs` and to the language choice in the settings, and
 send a pull request; `cargo test` checks that every file has the same keys and placeholders.
-Someone who speaks the language should have read it. AI-assisted translations are fine when
-disclosed and reviewed.
+AI-assisted translations are fine, just say so. Best if someone who speaks the language has had a
+look at it.
 
 ## Licence
 

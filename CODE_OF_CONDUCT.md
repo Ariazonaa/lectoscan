@@ -22,7 +22,7 @@ Not acceptable:
 - sexualised language or imagery, unwelcome advances
 - publishing others' private information (for example addresses, or data from someone's packet
   capture) without their explicit permission
-- repeatedly submitting unreviewed or low-effort content that wastes others' time
+- flooding the project with spam or mass-generated content nobody has tried
 - other conduct that would reasonably be considered inappropriate
 
 ## Scope

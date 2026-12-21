@@ -1,20 +1,17 @@
 # AI policy
 
-Lectoscan was built with the help of AI (Anthropic's Claude) and every change was reviewed and
-tested, the scanner parts on a real ScanSnap iX1600. Contributions made with AI tools are welcome
-too: try the change and say that a tool helped.
+Most of Lectoscan's code is written by AI (Anthropic's Claude). The maintainer decides what gets
+built, tries it on a ScanSnap iX1600 and does not read every line. Automated tests check each
+change. Models marked as untested have not been tried on a real scanner.
 
-## Contributions with AI help
+So nobody here expects you to understand every line either. AI help is welcome.
 
-- **Allowed, just say so.** If an AI tool helped, mention it in the pull request. One sentence is
-  enough, e.g. "Claude wrote the fix, I tried it on my iX1500".
-- **Try it before you send it.** You know what the change is for and have seen it work, or say what
-  you could not test. The maintainer runs the checks before a merge.
-- **Especially welcome with AI help:**
-  - translations of the user interface, reviewed by someone who speaks the language;
-  - documentation and additional tests;
-  - analysing captures of other scanner models, only with a real capture as evidence, and with
-    all private data removed (see below).
+## If you send something
+
+- Say that an AI tool helped. One sentence is enough: "Claude wrote the fix, I tried it on my
+  iX1500".
+- Try it if you can. If you can't, say so, that's fine too.
+- Don't send piles of generated pull requests that nobody has tried. Those get closed.
 
 ## Private data
 
@@ -23,26 +20,15 @@ identity files (`identity.json`), no MAC or IP addresses, no serial numbers, no 
 that still contain them. Redact first, or use the built-in test scanner (cargo feature `fake`)
 and made-up test pages.
 
-## The app itself
-
-Lectoscan never sends scans or document text to AI or cloud services. Text recognition runs
-locally (Windows' built-in OCR, Tesseract on Linux). There is no telemetry.
-
 ## Security
 
-Report security problems privately (see [SECURITY.md](SECURITY.md)), never in a public issue.
-Findings from automated or AI scanners must be checked by a human before they are reported.
+Report security problems privately (see [SECURITY.md](SECURITY.md)), never in a public issue. If a
+tool found it, say so and describe how to reproduce it.
 
-## When the rules are not followed
+## The app itself
 
-- Something is missing or unclear: we ask.
-- Only mass-produced pull requests that nobody has tried are closed, and accounts that keep sending
-  them are blocked.
-
-## Maintainers
-
-The same rules apply to the maintainers: AI-made changes are reviewed and run through all checks,
-and scanner-related changes are tested on a real device before a release.
+Lectoscan never sends scans or document text to AI services. Text recognition runs on your own
+computer. There is no telemetry.
 
 ## AI agents
 
