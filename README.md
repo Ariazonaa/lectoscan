@@ -57,10 +57,10 @@ The installer isn't signed with a paid certificate yet, so Windows SmartScreen m
 **More info**, then **Run anyway**. Every installer is built on GitHub from this repository, and
 updates are signed: Lectoscan won't install an update whose signature doesn't match.
 
-#### "Lectoscan can't be opened" on a Mac
+#### "Lectoscan" Not Opened on a Mac
 
-The Mac app isn't notarized by Apple yet, so macOS blocks it the first time. Drag it into
-Applications and start it once. Then open **System Settings > Privacy & Security** and click
+The Mac app isn't notarized by Apple yet, so macOS blocks it the first time and offers to move it
+to the Bin. Click **Done** instead. Drag it into Applications and start it once. Then open **System Settings > Privacy & Security** and click
 **Open Anyway**. On macOS 14 and older you can also right-click the app and choose **Open**.
 
 When macOS asks whether Lectoscan may find devices on your local network, click **Allow**.
