@@ -3081,6 +3081,8 @@ fn main() {
                 diag::os_description()
             ));
             log_old_name(&core, &moved, &old_env);
+            // the first scan should not wait for the text recognition to load
+            lectoscan_app::core::warm_up_text_recognition(core.log().clone());
             #[cfg(target_os = "macos")]
             {
                 // only the menu bar icon until the main window opens

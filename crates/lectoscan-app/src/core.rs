@@ -196,6 +196,22 @@ pub struct OcrLanguages {
     pub missing: Vec<MissingOcrLanguage>,
 }
 
+/// Loads the system's text recognition in the background so that the first scan does not wait
+/// for it (macOS' Vision prepares its recogniser once per program version, about 20 s; see
+/// `lectoscan_doc::ocr::warm_up`). Logs how long that took when it was noticeable.
+pub fn warm_up_text_recognition(log: Arc<Log>) {
+    std::thread::spawn(move || {
+        if let Some(took) = lectoscan_doc::ocr::warm_up()
+            && took >= Duration::from_secs(1)
+        {
+            log.info(format!(
+                "text recognition loaded in {:.1} s (once per program version)",
+                took.as_secs_f32()
+            ));
+        }
+    });
+}
+
 /// The installed text recognition languages and the missing ones (asked anew: a language may
 /// have been installed meanwhile). Takes a moment: call it off the async threads.
 pub fn ocr_languages() -> OcrLanguages {
