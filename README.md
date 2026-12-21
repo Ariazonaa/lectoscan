@@ -136,7 +136,7 @@ I built Lectoscan with a lot of help from AI (Anthropic's Claude). Every change 
 test suite, and the scanner code was tested on my iX1600. The app itself never sends your scans to
 an AI or any cloud service; text recognition runs on your machine.
 
-Contributing: [CONTRIBUTING.md](CONTRIBUTING.md) · AI tools are fine if you say so:
+Questions and ideas: [Discussions](https://github.com/Ariazonaa/lectoscan/discussions) · Contributing: [CONTRIBUTING.md](CONTRIBUTING.md) · AI tools are fine if you say so:
 [AI_POLICY.md](AI_POLICY.md) · rules for AI agents: [AGENTS.md](AGENTS.md) · security:
 [SECURITY.md](SECURITY.md)
 
