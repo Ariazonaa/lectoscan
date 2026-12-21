@@ -47,6 +47,16 @@ pub enum Error {
         .0.ascq
     )]
     Scanner(Sense),
+    /// The scanner's status reported a double feed after a sheet it read to the end (the
+    /// iX1600: an overlapping sheet, such as one with a sticky note, or sheets stuck together);
+    /// `code` is the status error code (`0x55` seen). The sheet's pages are kept.
+    #[error(
+        "double feed: the scanner reports an overlapping sheet or two sheets at once (status error code {code:02x})"
+    )]
+    Overlap {
+        /// Error code from the status (byte 7).
+        code: u8,
+    },
     /// Unexpected bytes or an unusable channel.
     #[error("protocol error: {0}")]
     Protocol(String),

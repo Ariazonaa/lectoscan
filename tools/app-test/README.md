@@ -58,7 +58,8 @@ Driving the window:
 - On the PC: `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333`, then
   `node cdp.mjs 9333 steps.json` (click, eval, wait, screenshot; `dev_fake` steers the test scanner:
   `pages`, `button`, `jam`, `double` (the `n`-th next sheet is pulled in together with the one
-  behind it: a double feed while the profile detects them), `slow` (each sheet is fed only after `n` ms), `drop` (the connection
+  behind it: a double feed while the profile detects them), `overlap` (the `n`-th next sheet
+  overlaps: it is read to the end and the status reports it, as on the iX1600), `slow` (each sheet is fed only after `n` ms), `drop` (the connection
   drops while the `n`-th next sheet is read), `select`, `deselect`, `busy`, `free`, `noprofile`,
   `panel` (`text`: the `panel_id` of the profile chosen on the panel, which the next Scan button
   press uses), `counters` (the page counters read at the next connect or scan are all `n`, e.g.

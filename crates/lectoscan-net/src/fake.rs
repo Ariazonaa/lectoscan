@@ -37,6 +37,8 @@ const JAM_SENSE: [u8; 18] = [
 const DOUBLE_FEED_SENSE: [u8; 18] = [
     0xf0, 0, 0x03, 0, 0, 0, 0, 0x0a, 0, 0, 0, 0, 0x80, 0x07, 0, 0, 0, 0,
 ];
+/// The status error code the iX1600 showed with the double feed bit after an overlapping sheet.
+const OVERLAP_CODE: u8 = 0x55;
 const EOM_SENSE: [u8; 18] = [
     0xf0, 0, 0x60, 0, 0, 0, 0, 0x0a, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
@@ -108,6 +110,11 @@ struct State {
     double_sheet: Option<u32>,
     /// Set while a detected double feed is not released yet: the C2 status shows it.
     double_feed: bool,
+    /// This sheet (counted like `sheets_fed`) overlaps (see [`FakeHandle::overlap_after`]).
+    overlap_sheet: Option<u32>,
+    /// The status error code shown with the double feed bit after an overlap, until the next
+    /// sheet is fed.
+    overlap_code: Option<u8>,
     /// The last D4 block received.
     mode_block: Option<Vec<u8>>,
     sheets_fed: u32,
@@ -341,6 +348,8 @@ impl FakeScanner {
             jam_sheet: None,
             double_sheet: None,
             double_feed: false,
+            overlap_sheet: None,
+            overlap_code: None,
             mode_block: None,
             sheets_fed: 0,
             tag_pages: false,
@@ -555,6 +564,15 @@ impl FakeHandle {
     pub fn double_feed_after(&self, k: u32) {
         let mut g = lock(&self.state);
         g.double_sheet = Some(g.sheets_fed + k.max(1));
+    }
+    /// The `k`-th sheet fed from now on (1 = the next one) overlaps, once (a sticky note on it,
+    /// or two sheets stuck together all over), as the iX1600 reported it to ScanSnap Home: the
+    /// sheet is fed and read as usual, and with double feed detection on in the D4 block the C2
+    /// status shows the double feed bit (byte 6 bit 0) with error code `0x55` (byte 7) from its
+    /// feed on. The release (D6) leaves that as it is; feeding the next sheet clears it.
+    pub fn overlap_after(&self, k: u32) {
+        let mut g = lock(&self.state);
+        g.overlap_sheet = Some(g.sheets_fed + k.max(1));
     }
     /// The last D4 block the fake received, if any.
     pub fn mode_block(&self) -> Option<Vec<u8>> {
@@ -1022,6 +1040,10 @@ fn scsi(st: &mut State, cdb: &[u8], in_len: usize) -> Option<(u32, Vec<u8>)> {
             if st.double_feed {
                 d[6] |= 0x01;
             }
+            if let Some(code) = st.overlap_code {
+                d[6] |= 0x01;
+                d[7] = code;
+            }
             if st.model == FakeModel::Ix1600 && st.button_at.is_some_and(|t| Instant::now() >= t) {
                 if !st.pulse_only {
                     d[14] = 0x20;
@@ -1041,6 +1063,17 @@ fn scsi(st: &mut State, cdb: &[u8], in_len: usize) -> Option<(u32, Vec<u8>)> {
         0xE0 if st.pages > 0 => {
             st.pages -= 1;
             st.sheets_fed += 1;
+            st.overlap_code = None;
+            if st.overlap_sheet == Some(st.sheets_fed) {
+                st.overlap_sheet = None;
+                let detect = st
+                    .mode_block
+                    .as_ref()
+                    .is_none_or(|b| b.get(4).is_some_and(|&v| v != 0));
+                if detect {
+                    st.overlap_code = Some(OVERLAP_CODE);
+                }
+            }
             if st.double_sheet == Some(st.sheets_fed) && st.pages > 0 {
                 // the sheet behind it comes along
                 st.pages -= 1;

@@ -172,7 +172,8 @@ pub fn start() -> Option<(Endpoint, Dev)> {
 }
 
 /// Steers the fake: `pages n`, `button`, `jam k` (the k-th next sheet jams), `double k` (the
-/// k-th next sheet is pulled in together with the one behind it), `slow ms` (each
+/// k-th next sheet is pulled in together with the one behind it), `overlap k` (the k-th next
+/// sheet overlaps: read to the end, the status reports it), `slow ms` (each
 /// sheet is fed only after this long), `drop k` (the connection drops while the k-th next sheet
 /// is read), `select <host id>`, `deselect`, `busy` / `free` (registration refused as with
 /// ScanSnap Home, or accepted again), `noprofile` (Lectoscan selected, its profile list empty),
@@ -190,6 +191,7 @@ pub fn command(dev: &Dev, action: &str, n: u32, text: &str) -> Result<(), String
         "button" => h.button_after(std::time::Duration::ZERO),
         "jam" => h.jam_after(n),
         "double" => h.double_feed_after(n),
+        "overlap" => h.overlap_after(n),
         "slow" => h.feed_delay(std::time::Duration::from_millis(u64::from(n))),
         "drop" => h.drop_connection_after(n),
         "select" => {

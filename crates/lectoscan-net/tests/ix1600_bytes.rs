@@ -60,10 +60,12 @@ async fn the_ix1600_conversation_is_unchanged() {
     s.read_counters().await.unwrap();
     s.close().await.unwrap();
     let frames = h.frames();
-    assert_eq!(frames.len(), 56, "frame count");
+    // 0.2.1: one status poll (C2, 0x20 bytes) after each of the three sheets, as ScanSnap Home
+    // does with double feed detection on (the overlap check); everything else as before
+    assert_eq!(frames.len(), 59, "frame count");
     assert_eq!(
         format!("{:016x}", digest(&frames)),
-        "67b85783a33466fb",
+        "334ba1782ee9ab12",
         "the iX1600 bytes changed"
     );
 }

@@ -146,10 +146,25 @@ pub fn greeting() -> Vec<u8> {
 
 /// One TCP connection as two packets: all requests, then the greeting and all replies.
 pub fn conn(port: u16, requests: &[Vec<u8>], replies: &[Vec<u8>], ident: u16) -> Vec<Vec<u8>> {
+    let mut from_s = vec![greeting()];
+    from_s.extend_from_slice(replies);
+    conn_from(port, requests, &from_s, ident)
+}
+
+/// As [`conn`], but recorded from the middle of the connection: the greeting is not in it.
+pub fn conn_without_greeting(
+    port: u16,
+    requests: &[Vec<u8>],
+    replies: &[Vec<u8>],
+    ident: u16,
+) -> Vec<Vec<u8>> {
+    conn_from(port, requests, replies, ident)
+}
+
+fn conn_from(port: u16, requests: &[Vec<u8>], replies: &[Vec<u8>], ident: u16) -> Vec<Vec<u8>> {
     let scanner_port = if port > 50100 { 53218 } else { 53219 };
     let to_s: Vec<u8> = requests.concat();
-    let mut from_s = greeting();
-    from_s.extend(replies.concat());
+    let from_s: Vec<u8> = replies.concat();
     vec![
         ether(&ipv4(
             HOST,

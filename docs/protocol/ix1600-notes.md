@@ -186,10 +186,10 @@ Learnt from a capture of ScanSnap Home saving a profile and from failed attempts
   scanner answers again at once. A crumpled sheet and two stacked sheets were fed without error
   (the scanner separated the two); no double-feed sense could be provoked.
 
-## Double feed (2026-12-19, from sources; not seen on the iX1600 yet)
+## Double feed (2026-12-19 from sources; an overlap seen on the iX1600 2026-12-21)
 
 The live test above could not provoke one (the scanner separated two stacked sheets). What
-Lectoscan does, and where each value comes from:
+Lectoscan does, and where each value comes from (the iX1600's own way is in the next section):
 
 | What | Value | Source |
 |---|---|---|
@@ -222,6 +222,41 @@ length. Whether D4 byte 4 really follows that layout is not known: Lectoscan sen
   double feed: two sheets were pulled in at once (sense 3/80/07)` and `scanner status after sense
   3/80/07: double feed bit …, error code …`. With detection off the glued pair should go through
   as one sheet. Another sense than 3/80/07 or no error at all goes into this table.
+
+### Overlap on the iX1600 (2026-12-21, seen on the device)
+
+A sheet with a sticky note on it, scanned once by Lectoscan 0.2.0 (detection on: no error, no
+message on the panel) and then by ScanSnap Home, which said "Überlappendes Dokument wurde erkannt"
+after the sheet (1 page, 1 sheet, offering to continue or finish). ScanSnap Home's traffic, read
+with `lectoscan capture analyse`:
+
+- **No error in the SCSI replies.** `E0` status 0, both READs end with status 2 and REQUEST SENSE
+  0/00/00 with byte 2 `0x60` (EOM and ILI) and the information field (bytes 3..7) holding what the
+  READ fell short by, as for any page (the same in the captures of normal scans). The image info
+  blocks have the usual layout.
+- **The status says it.** After the back's sense ScanSnap Home polls `C2` with 0x20 bytes (it does
+  this after every sheet). Data byte 6 is `0x01` (bit 0, the double feed bit of SANE's layout) and
+  byte 7 `0x55` (error code); in all other captures both are 0.
+- **ScanSnap Home's answer:** instead of the next `E0` it sends `EE 00 00 00 08 00` with 8 bytes out,
+  `00 00 00 55 00 00 00 00` (the error code at byte 3), then `D8`, waits for the user, and releases
+  with `D6`. Meaning of `EE` beyond that: not known.
+- **The flag is sticky.** Bytes 6..7 already read `01 55` in every poll before ScanSnap Home's scan
+  (so probably left from Lectoscan's scan of the same sheet), still after `EE`, `D8` and `D6`, and on
+  the next scan connection. What clears it is not known; ScanSnap Home looks at it only after a
+  sheet.
+- **E9, D4 and F1** were byte-identical to what Lectoscan sends at 300 dpi (D4 byte 4 `0xD0`), so
+  the detection works with Lectoscan's blocks; nothing to change there.
+
+What Lectoscan does since 0.2.1 (iX1600, detection on): after each sheet one `C2` with 0x20 bytes;
+with byte 6 bit 0 set it sends the same `EE` (error code from byte 7 at out byte 3), stops feeding
+and releases with `D6`. All pages so far stay, the last sheet's too, and the app shows the double
+feed warning with the error code. With detection off no `C2` is sent between sheets. The test
+scanner plays this (`overlap_after`): bit and code from the overlapping sheet's feed until the next
+feed, kept over `D6`.
+
+Still to check on the device: a normal sheet right after an overlap warning must scan without one
+(if the sticky flag were not cleared by then, every scan would warn); a real double feed (two
+sheets glued along the leading edge) may still come as sense 3/80/07, or as this status.
 
 ## Several Lectoscan profiles on the panel (2026-12-13, verified on the device)
 

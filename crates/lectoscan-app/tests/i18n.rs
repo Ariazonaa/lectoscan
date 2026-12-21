@@ -375,6 +375,36 @@ fn scanner_errors_read_as_before_in_german_and_plainly_in_english() {
         }),
         "Zwei Blätter auf einmal eingezogen: die Seiten bis dahin bleiben erhalten. Die Blätter wieder einlegen und weiterscannen (Sense 3/80/07)"
     );
+    // an overlap the iX1600 reports in its status after reading the sheet to the end
+    let overlap = Error::Overlap { code: 0x55 };
+    assert_eq!(
+        de(&overlap),
+        "Doppeleinzug erkannt (ein überlappendes Blatt oder zwei Blätter auf einmal): das letzte Blatt prüfen und erneut scannen (Fehlercode 55)"
+    );
+    assert_eq!(
+        en(&overlap),
+        "Double feed detected (an overlapping sheet or two sheets at once): check the last sheet and scan again (error code 55)"
+    );
+    let overlap_kept = "Doppeleinzug erkannt (ein überlappendes Blatt oder zwei Blätter auf einmal): alle Seiten bleiben erhalten, auch die des letzten Blatts. Das letzte Blatt prüfen und weiterscannen (Fehlercode 55)";
+    assert_eq!(net_error_after_pages_in(Lang::De, &overlap), overlap_kept);
+    assert_eq!(
+        net_error_after_pages_in(Lang::En, &overlap),
+        "Double feed detected (an overlapping sheet or two sheets at once): all pages are kept, the last sheet's too. Check the last sheet and continue scanning (error code 55)"
+    );
+    let page = lectoscan_net::Page {
+        side: lectoscan_proto::Side::Front,
+        sheet: 1,
+        jpeg: Vec::new(),
+        width: 1,
+        height: 1,
+    };
+    assert_eq!(
+        de(&Error::Partial {
+            pages: vec![page],
+            cause: Box::new(overlap),
+        }),
+        overlap_kept
+    );
     let partial = Error::Partial {
         pages: Vec::new(),
         cause: Box::new(Error::Scanner(jam)),

@@ -369,6 +369,93 @@ async fn double_feed_keeps_the_sheets_before_it() {
     assert!(!s.status().await.unwrap().double_feed());
 }
 
+/// The out bytes of the scan-channel frames whose CDB starts with `op`.
+fn out_of(h: &FakeHandle, op: u8) -> Vec<Vec<u8>> {
+    h.frames()
+        .into_iter()
+        .filter(|(scan, f)| *scan && f.get(48) == Some(&op))
+        .map(|(_, f)| f.get(64..).unwrap_or_default().to_vec())
+        .collect()
+}
+
+#[tokio::test]
+async fn an_overlap_in_the_status_keeps_the_sheet_and_stops() {
+    // the iX1600 reads the sheet to the end and reports the overlap only in its status
+    let (_ep, h, mut s) = open().await;
+    h.pages(3);
+    h.overlap_after(2);
+    let polls = count(&h, 0xC2);
+    let e = s.scan(MODE, Trigger::Pc).await.unwrap_err();
+    match e {
+        Error::Partial { pages, cause } => {
+            // sheet 2 was read completely and stays, sheet 3 is not fed
+            assert_eq!(
+                pages.iter().map(|p| p.sheet).collect::<Vec<_>>(),
+                vec![1, 1, 2, 2]
+            );
+            assert!(matches!(*cause, Error::Overlap { code: 0x55 }), "{cause:?}");
+            assert!(cause.to_string().contains("double feed"), "{cause}");
+        }
+        other => panic!("expected Partial, got {other:?}"),
+    }
+    assert_eq!(count(&h, 0xE0), 2, "no sheet fed after the overlap");
+    // as ScanSnap Home: the status after each sheet, EE with the error code, then the release
+    let cdbs = h.cdbs();
+    let n = cdbs.len();
+    assert_eq!(cdbs[n - 3], cdb::status(0x20));
+    assert_eq!(cdbs[n - 2], cdb::acknowledge_error());
+    assert_eq!(cdbs[n - 1], cdb::release());
+    assert_eq!(count(&h, 0xC2) - polls, 2, "status after each sheet");
+    assert_eq!(out_of(&h, 0xEE), vec![vec![0, 0, 0, 0x55, 0, 0, 0, 0]]);
+}
+
+#[tokio::test]
+async fn an_overlap_on_the_only_sheet_keeps_its_pages() {
+    let (_ep, h, mut s) = open().await;
+    h.pages(1);
+    h.overlap_after(1);
+    let e = s.scan(MODE, Trigger::Button).await.unwrap_err();
+    match e {
+        Error::Partial { pages, cause } => {
+            assert_eq!(pages.len(), 2, "both sides of the sheet");
+            assert!(matches!(*cause, Error::Overlap { .. }), "{cause:?}");
+        }
+        other => panic!("expected Partial, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn the_status_flag_left_from_an_overlap_does_not_stop_the_next_scan() {
+    // the iX1600 keeps the flag after the release (seen in a capture); a new sheet clears it
+    let (_ep, h, mut s) = open().await;
+    h.pages(1);
+    h.overlap_after(1);
+    assert!(s.scan(MODE, Trigger::Pc).await.is_err());
+    assert!(
+        s.status().await.unwrap().double_feed(),
+        "still shown after D6"
+    );
+    h.pages(2);
+    let pages = s.scan(MODE, Trigger::Pc).await.unwrap();
+    assert_eq!(pages.len(), 4);
+}
+
+#[tokio::test]
+async fn without_detection_no_status_is_asked_between_sheets() {
+    let (_ep, h, mut s) = open().await;
+    h.pages(2);
+    h.overlap_after(1);
+    let before = count(&h, 0xC2);
+    let off = lectoscan_proto::ScanSettings {
+        double_feed: false,
+        ..lectoscan_proto::ScanSettings::DEFAULT
+    };
+    let pages = s.scan(off, Trigger::Pc).await.unwrap();
+    assert_eq!(pages.len(), 4, "the overlap goes through unnoticed");
+    assert_eq!(count(&h, 0xC2), before);
+    assert_eq!(count(&h, 0xEE), 0);
+}
+
 #[tokio::test]
 async fn double_feed_on_the_first_sheet_is_a_plain_error() {
     let (_ep, h, mut s) = open().await;

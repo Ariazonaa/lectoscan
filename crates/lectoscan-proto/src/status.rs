@@ -25,9 +25,10 @@ impl Status {
     }
 
     /// Double feed flag: byte 6 bit 0, in the layout of the Fujitsu "get hardware status" reply
-    /// as the SANE `fujitsu` backend reads it (`get_GHS_double_feed`). That layout matches what
-    /// was seen on the iX1600 for the feeder (byte 3 bit 7) and the button (byte 4 bit 0); the
-    /// bit itself was not seen set yet. False if data is too short.
+    /// as the SANE `fujitsu` backend reads it (`get_GHS_double_feed`). Seen set on the iX1600
+    /// (2026-12-21) after a sheet with a sticky note on it, with error code `0x55`, where
+    /// ScanSnap Home said it detected an overlapping document; the flag stayed set after the
+    /// job was released. False if data is too short.
     pub fn double_feed(&self) -> bool {
         self.0.get(6).is_some_and(|b| b & 0x01 != 0)
     }

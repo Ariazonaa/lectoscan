@@ -183,6 +183,13 @@ pub fn parse_counters(data: &[u8]) -> Option<Counters> {
 }
 
 /// Command descriptor blocks, exactly as the scanner expects them.
+/// The 8 bytes sent with [`cdb::acknowledge_error`]: the status error code at byte 3, the rest
+/// zero, as ScanSnap Home sent them to the iX1600 after an overlap (error code `0x55`, the only
+/// one seen; see `docs/protocol/ix1600-notes.md`, "Double feed").
+pub fn acknowledge_block(error_code: u8) -> [u8; 8] {
+    [0, 0, 0, error_code, 0, 0, 0, 0]
+}
+
 pub mod cdb {
     use super::Side;
 
@@ -263,6 +270,12 @@ pub mod cdb {
     /// REQUEST SENSE.
     pub fn request_sense() -> Vec<u8> {
         vec![0x03, 0, 0, 0, 0x12, 0]
+    }
+    /// Vendor command EE, 8 bytes out (see [`super::acknowledge_block`]): what ScanSnap Home
+    /// sends to the iX1600 after a sheet whose status showed a double feed, before it asks the
+    /// user how to go on. Not sent otherwise.
+    pub fn acknowledge_error() -> Vec<u8> {
+        vec![0xEE, 0, 0, 0, 0x08, 0]
     }
     /// Releases the session (D6).
     pub fn release() -> Vec<u8> {

@@ -728,7 +728,34 @@ impl Ssnr {
                     on_page(page);
                 }
             }
+            if settings.double_feed && model.status_after_sheet {
+                self.overlap_check().await?;
+            }
         }
+    }
+
+    /// After a sheet, as ScanSnap Home on the iX1600: the status (`C2`, 0x20 bytes). An overlap
+    /// shows there only (byte 6 bit 0, error code in byte 7; sense and image info are as for any
+    /// sheet). Then ScanSnap Home sends `EE` with the error code and asks the user how to go on;
+    /// Lectoscan sends the same `EE` and stops, the sheet's pages already handed out.
+    async fn overlap_check(&mut self) -> Result<(), Error> {
+        let r = self.ch()?.cmd(&cdb::status(0x20), 0x20, &[], CMD_T).await?;
+        let st = Status(r.data);
+        if !st.double_feed() {
+            return Ok(());
+        }
+        let code = st.error_code();
+        // its answer changes nothing: the scan stops either way, and D6 follows
+        let _ = self
+            .ch()?
+            .cmd(
+                &cdb::acknowledge_error(),
+                0,
+                &lectoscan_proto::scsi::acknowledge_block(code),
+                CMD_T,
+            )
+            .await;
+        Err(Error::Overlap { code })
     }
 
     /// Reads both sides of one sheet, chunk by chunk and alternating (front 0, back 0, front 1,

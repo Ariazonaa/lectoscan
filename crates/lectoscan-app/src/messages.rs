@@ -14,7 +14,8 @@ pub fn net_error(e: &Error) -> String {
 }
 
 /// The message for an error that stopped a scan after some pages had arrived, in the active
-/// language: as [`net_error`], but a double feed says that the pages so far are kept.
+/// language: as [`net_error`], but a double feed says that the pages so far are kept (after an
+/// overlap the scanner reported in its status, those of the last sheet too).
 pub fn net_error_after_pages(e: &Error) -> String {
     net_error_after_pages_in(language(), e)
 }
@@ -28,6 +29,14 @@ pub fn net_error_after_pages_in(lang: Lang, e: &Error) -> String {
             &[
                 ("text", &text(lang, "net.double_feed_kept")),
                 ("code", &sense_code(sense)),
+            ],
+        ),
+        Error::Overlap { code } => text_f(
+            lang,
+            "net.status_code",
+            &[
+                ("text", &text(lang, "net.overlap_kept")),
+                ("code", &format!("{code:02x}")),
             ],
         ),
         _ => net_error_in(lang, e),
@@ -74,6 +83,13 @@ pub fn net_error_in(lang: Lang, e: &Error) -> String {
                 &[("text", &what), ("code", &sense_code(sense))],
             )
         }
+        Error::Overlap { code } => tf(
+            "net.status_code",
+            &[
+                ("text", &t("net.overlap")),
+                ("code", &format!("{code:02x}")),
+            ],
+        ),
         Error::Protocol(detail) => tf("net.protocol", &[("detail", detail)]),
         Error::ListRejected(code) => tf("net.list_rejected", &[("code", &format!("{code:08x}"))]),
         Error::List(detail) => tf("net.list", &[("detail", detail)]),
@@ -103,6 +119,7 @@ pub fn net_error_in(lang: Lang, e: &Error) -> String {
 
 fn is_double_feed(e: &Error) -> bool {
     matches!(e, Error::Scanner(sense) if sense.is_double_feed())
+        || matches!(e, Error::Overlap { .. })
 }
 
 fn step_text(lang: Lang, step: Step) -> String {

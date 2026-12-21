@@ -143,6 +143,10 @@ pub struct Model {
     pub panel_choice: bool,
     /// Image info read after each side (iX1600) or once per sheet for the side that ended last.
     pub info_per_side: bool,
+    /// With double feed detection on, the status (`C2`, 0x20 bytes) is read after each sheet:
+    /// the iX1600 reports an overlap there (byte 6 bit 0, error code in byte 7) and reads the
+    /// sheet to the end, as a ScanSnap Home capture showed.
+    pub status_after_sheet: bool,
     /// The parameter blocks.
     pub blocks: Blocks,
     /// Height of the scan area in `E9`, 1/1200 inch.
@@ -184,6 +188,7 @@ pub const IX1600: Model = Model {
     select_every_scan: false,
     panel_choice: true,
     info_per_side: true,
+    status_after_sheet: true,
     blocks: Blocks::Ix1600,
     scan_height: 0x45A4,
     scan_width: 0x28D0,
@@ -220,6 +225,7 @@ pub const IX1500: Model = Model {
     panel_choice: false,
     // scanner.py Scanner.scan: one image info per sheet, for the side read last
     info_per_side: false,
+    status_after_sheet: false,
     blocks: Blocks::Ix1500,
     // protocol-ix1500.md "Scan sequence": scan area 0x28D0 x 0x44DC
     scan_height: 0x44DC,
@@ -263,6 +269,7 @@ pub const IX2500: Model = Model {
     // open; `profiles/scan-profile` names it, but Lectoscan does not follow it yet
     panel_choice: false,
     info_per_side: true,
+    status_after_sheet: false,
     blocks: Blocks::Ix1600,
     // protocol.md section 10.1: the window is fixed (10368 x 24240 in 1/1200 inch)
     scan_height: 24240,
@@ -305,6 +312,7 @@ pub const IX1300: Model = Model {
     panel_choice: false,
     // PROTOCOL.md 8.4: the pixel size is read after each side
     info_per_side: true,
+    status_after_sheet: false,
     blocks: Blocks::Ix1600,
     // PROTOCOL.md 8.2: window width 0x2880, automatic length 0xA543 (895.5 mm)
     scan_height: 0xA543,
@@ -349,6 +357,7 @@ pub const IX500: Model = Model {
     panel_choice: false,
     // scanner.py Scanner.scan: one image info per sheet, read with the back's index
     info_per_side: false,
+    status_after_sheet: false,
     blocks: Blocks::Ix1500,
     // scanner.py PAGE_SIZES["auto"]
     scan_height: 0x44DC,
@@ -391,6 +400,7 @@ pub const IX100: Model = Model {
     select_every_scan: false,
     panel_choice: false,
     info_per_side: true,
+    status_after_sheet: false,
     blocks: Blocks::Ix1500,
     // protocol-ix100.md "Window block": 0x2880 x 0xA543
     scan_height: 0xA543,

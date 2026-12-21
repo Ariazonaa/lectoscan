@@ -162,11 +162,19 @@ struct Scan {
     d4: Option<String>,
 }
 
+/// Length of the greeting the scanner sends first on a new connection.
+const GREETING_LEN: usize = 16;
+
 fn scan_channel(s: &Stream, t0: u64, scans: &mut Vec<Scan>) -> Vec<Value> {
     let reqs = frames(&s.to_scanner);
-    let reps: Vec<&[u8]> = frames(&s.from_scanner).into_iter().skip(1).collect();
+    // every SCSI reply is longer than the greeting; a capture started while the connection was
+    // open has no greeting, and its first frame is already the first reply
+    let mut reps = frames(&s.from_scanner);
+    if reps.first().is_some_and(|f| f.len() == GREETING_LEN) {
+        reps.remove(0);
+    }
     let mut events = Vec::new();
-    let mut last_c2: Option<(String, String, usize)> = None;
+    let mut last_c2: Option<(String, String, usize, String)> = None;
     let mut current: Option<usize> = None;
     let mut last_button: Option<u64> = None;
     let mut pos = 0;
@@ -199,17 +207,19 @@ fn scan_channel(s: &Stream, t0: u64, scans: &mut Vec<Scan>) -> Vec<Value> {
         let t = secs(ts, t0);
         let Some(&op) = cdb.first() else { continue };
         if op == 0xc2 {
+            // bytes 6..8: double feed bit and error code (`Status::double_feed`, `error_code`)
             let state = (
                 hex(data.get(3..5).unwrap_or_default()),
                 hex(data.get(16..17).unwrap_or_default()),
                 data.len(),
+                hex(data.get(6..8).unwrap_or_default()),
             );
             if Status(data.clone()).button_requested() || data.get(4).is_some_and(|b| b & 1 != 0) {
                 last_button = Some(ts);
             }
             if last_c2.as_ref() != Some(&state) {
                 events.push(
-                    json!({"t": t, "c2": {"b3_4": state.0, "state": state.1, "len": state.2}}),
+                    json!({"t": t, "c2": {"b3_4": state.0, "state": state.1, "len": state.2, "b6_7": state.3}}),
                 );
                 last_c2 = Some(state);
             }
@@ -231,16 +241,26 @@ fn scan_channel(s: &Stream, t0: u64, scans: &mut Vec<Scan>) -> Vec<Value> {
         ev.insert("out".into(), json!(out.len()));
         ev.insert("status".into(), json!(status));
         ev.insert("data_len".into(), json!(data.len()));
-        if [0xe9, 0xd4, 0xd5, 0xf1].contains(&op) {
+        if [0xe9, 0xd4, 0xd5, 0xf1, 0xee].contains(&op) {
             ev.insert("out_hex".into(), json!(hex(out)));
         }
         if op == 0x03
             && let Some(sn) = parse_sense(&data)
         {
             let eom = if sn.eom { " EOM" } else { "" };
+            // ILI (byte 2 bit 5) with the information field: what a READ fell short by
+            let ili = data.get(2).is_some_and(|b| b & 0x20 != 0);
+            let info = if ili {
+                format!(" ILI info {:08x}", sn.info)
+            } else {
+                String::new()
+            };
             ev.insert(
                 "sense".into(),
-                json!(format!("{}/{:02x}/{:02x}{eom}", sn.key, sn.asc, sn.ascq)),
+                json!(format!(
+                    "{}/{:02x}/{:02x}{eom}{info}",
+                    sn.key, sn.asc, sn.ascq
+                )),
             );
         }
         let read = op == 0x28 && cl >= 6;
@@ -352,8 +372,8 @@ mod tests {
     use super::{Packet, analyse, json};
     use crate::capture::pcap::parse;
     use crate::capture::testcap::{
-        HOST, HOST_ID, MAC, SCANNER, conn, ether, hex, ipv4, json_reply as json_reply_frame,
-        pcapng, reply, scsi, udp,
+        HOST, HOST_ID, MAC, SCANNER, conn, conn_without_greeting, ether, hex, ipv4,
+        json_reply as json_reply_frame, pcapng, reply, scsi, udp,
     };
     use lectoscan_proto::frame::client_frame;
 
@@ -452,6 +472,61 @@ mod tests {
         assert_eq!(cdbs[0], "d50000010808");
         assert_eq!(evs[4]["status"], json!(2));
         assert_eq!(evs[1]["out_hex"], json!(hex_str(&e9())));
+    }
+
+    /// A sheet's end as the iX1600 reports it (made-up sizes): sense with EOM, ILI and the
+    /// residue in the information field, then a status poll showing the double feed bit and an
+    /// error code, then ScanSnap Home's `EE` with that code.
+    fn sheet_end_capture(with_greeting: bool) -> Vec<Packet> {
+        let mut sense = vec![0u8; 18];
+        sense[0] = 0xf0;
+        sense[2] = 0x60;
+        sense[3..7].copy_from_slice(&0x0012_3456u32.to_be_bytes());
+        sense[7] = 0x0a;
+        let mut c2 = vec![0u8; 32];
+        c2[3] = 0x80;
+        c2[6] = 0x01;
+        c2[7] = 0x42;
+        let requests = [
+            scsi(&hex("c2000000000000003000"), 0x30, &[]),
+            scsi(&hex("030000001200"), 18, &[]),
+            scsi(&hex("c2000000000000002000"), 0x20, &[]),
+            scsi(&hex("ee0000000800"), 0, &hex("0000004200000000")),
+        ];
+        let replies = [
+            reply(0, &[0u8; 48]),
+            reply(0, &sense),
+            reply(0, &c2),
+            reply(0, &[]),
+        ];
+        let frames = if with_greeting {
+            conn(50300, &requests, &replies, 40)
+        } else {
+            conn_without_greeting(50300, &requests, &replies, 40)
+        };
+        parse(&pcapng(&frames)).unwrap().packets
+    }
+
+    #[test]
+    fn replies_pair_with_their_requests_without_the_greeting() {
+        for with_greeting in [true, false] {
+            let a = analyse(&sheet_end_capture(with_greeting), &[SCANNER]);
+            let evs = &a.report.scan_events[0];
+            assert_eq!(evs[0]["c2"]["len"], json!(48), "greeting {with_greeting}");
+            assert_eq!(evs[1]["data_len"], json!(18), "greeting {with_greeting}");
+            assert_eq!(evs[2]["c2"]["len"], json!(32), "greeting {with_greeting}");
+        }
+    }
+
+    #[test]
+    fn sense_status_and_ee_show_the_double_feed_bytes() {
+        let a = analyse(&sheet_end_capture(false), &[SCANNER]);
+        let evs = &a.report.scan_events[0];
+        assert_eq!(evs[1]["sense"], json!("0/00/00 EOM ILI info 00123456"));
+        assert_eq!(evs[2]["c2"]["b6_7"], json!("0142"));
+        assert_eq!(evs[0]["c2"]["b6_7"], json!("0000"));
+        assert_eq!(evs[3]["cdb"], json!("ee0000000800"));
+        assert_eq!(evs[3]["out_hex"], json!("0000004200000000"));
     }
 
     #[test]

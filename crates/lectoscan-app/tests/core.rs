@@ -186,6 +186,25 @@ async fn double_feed_keeps_the_pages_before_and_says_so() {
 }
 
 #[tokio::test]
+async fn an_overlap_keeps_the_sheet_read_and_says_so() {
+    // the iX1600 reads an overlapping sheet to the end and reports it in its status
+    let (core, h, dir) = setup("overlap", true).await;
+    core.connect().await;
+    h.pages(3);
+    h.overlap_after(2);
+    let r = core.scan(Trigger::Pc).await;
+    assert_eq!(r.pages.len(), 4, "both sheets, both sides");
+    let e = r.error.unwrap();
+    assert!(
+        e.contains("Doppeleinzug erkannt") && e.contains("auch die des letzten Blatts"),
+        "{e}"
+    );
+    assert!(e.contains("Fehlercode 55"), "{e}");
+    assert_eq!(h.sheets_fed(), 2, "the third sheet stays in the feeder");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn a_profile_can_switch_double_feed_detection_off() {
     let (core, h, dir) = setup("double-off", true).await;
     core.connect().await;
