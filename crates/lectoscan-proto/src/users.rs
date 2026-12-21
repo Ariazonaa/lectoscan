@@ -122,6 +122,17 @@ fn builtin_template() -> Value {
         "scan_limit": 0, "sdk_prof": 0, "use_default": true, "user_id": "", "user_name": NAME})
 }
 
+/// Whether a new profile of ours may start as a copy of `p`: a plain profile with scan settings.
+/// A ScanSnap Cloud profile (the scanner lists one shared with other users under every user) may
+/// not: the copy would carry its account's sign-in data, and an iX1600 was seen accepting such
+/// copies without keeping them.
+fn copyable(p: &Value) -> bool {
+    p.get("scan_info").is_some()
+        && p.get("scloud_info").is_none()
+        && p.get("isScanSnapCloud").and_then(Value::as_bool) != Some(true)
+        && p.get("prof_type").is_none_or(|t| t.as_i64() == Some(0))
+}
+
 fn own_profile(me: &OwnUser, template: &Value, disp_order: i64, name: &str) -> Value {
     let mut p = template.clone();
     if let Some(o) = p.as_object_mut() {
@@ -243,8 +254,8 @@ fn max_disp_order<'a>(profiles: impl IntoIterator<Item = &'a Value>) -> i64 {
 /// Compact JSON for 0x0110: the current list with Lectoscan's user entry in its place (appended if
 /// new). Our profile (the identity's `prof_id`) is added only when our user is the one selected on
 /// the panel, because profiles belong to the selected user. `template` is used for a new profile
-/// when the list has no own profile; otherwise the first existing profile with `scan_info`, else a
-/// built-in one. Other Lectoscan profiles written by [`build_panel_list`] stay as they are.
+/// when the list has no own profile; otherwise the first plain (not cloud) profile with `scan_info`,
+/// else a built-in one. Other Lectoscan profiles written by [`build_panel_list`] stay as they are.
 pub fn build_list(
     current: &Value,
     me: &OwnUser,
@@ -264,9 +275,9 @@ pub fn build_list(
         let tpl = cur
             .profiles
             .iter()
-            .find(|p| is_own_profile(p))
+            .find(|p| is_own_profile(p) && copyable(p))
             .or(template)
-            .or_else(|| others.iter().find(|p| p.get("scan_info").is_some()))
+            .or_else(|| others.iter().find(|p| copyable(p)))
             .cloned()
             .unwrap_or_else(builtin_template);
         let order = max_disp_order(&others) + 1;
@@ -465,7 +476,7 @@ fn panel_profile_value(
 /// our old profiles removed and `profiles` appended in their order, after the others'
 /// `disp_order`. Only when our user is the one selected on the panel (profiles belong to the
 /// selected user); otherwise [`ListError::NotSelected`]. A profile that existed already keeps the
-/// rest of its fields; a new one starts from `template`, else the first profile with
+/// rest of its fields; a new one starts from `template`, else the first plain (not cloud) profile with
 /// `scan_info`, else the built-in one.
 pub fn build_panel_list(
     current: &Value,
@@ -483,7 +494,7 @@ pub fn build_panel_list(
     let ours = |p: &Value| prof_id_of(p).is_some_and(|id| is_own_prof_id(me.prof_id, id));
     let others: Vec<Value> = cur.profiles.iter().filter(|p| !ours(p)).cloned().collect();
     let fallback = template
-        .or_else(|| others.iter().find(|p| p.get("scan_info").is_some()))
+        .or_else(|| others.iter().find(|p| copyable(p)))
         .cloned()
         .unwrap_or_else(builtin_template);
     let first_order = max_disp_order(&others) + 1;
@@ -492,7 +503,7 @@ pub fn build_panel_list(
         let tpl = cur
             .profiles
             .iter()
-            .find(|old| prof_id_of(old) == Some(p.prof_id.as_str()))
+            .find(|old| prof_id_of(old) == Some(p.prof_id.as_str()) && copyable(old))
             .unwrap_or(&fallback);
         let order = first_order + i64::try_from(i).unwrap_or(i64::MAX - first_order);
         out.push(panel_profile_value(
@@ -1032,6 +1043,47 @@ mod tests {
         let info = &out["profiles"][0]["scan_info"][0];
         assert_eq!(info["paper_handling"], "single");
         assert_eq!(info["doc_type"], "document");
+    }
+
+    /// A shared cloud profile, as ScanSnap Home leaves it in every user's list (made up).
+    fn cloud_profile() -> Value {
+        let mut p = profile("p9", "ua");
+        p["prof_type"] = json!(2);
+        p["scloud_info"] = json!({"isCloudEnabled": true, "access_token": "made-up"});
+        p
+    }
+
+    fn assert_plain(p: &Value) {
+        assert_eq!(p["prof_type"], 0, "not a cloud profile");
+        assert!(p.get("scloud_info").is_none(), "no sign-in data copied");
+    }
+
+    #[test]
+    fn a_cloud_profile_is_kept_but_never_copied_into_ours() {
+        let cur = selected_list(json!([cloud_profile()]));
+        let one = parse(&build_list(&cur, &me(), None).unwrap());
+        let set = parse(&build_panel_list(&cur, &me(), &panel_set(), None).unwrap());
+        for out in [&one, &set] {
+            let profiles = out["profiles"].as_array().unwrap();
+            assert_eq!(profiles[0], cloud_profile(), "the other's stays as it is");
+            assert!(profiles.len() > 1);
+            profiles[1..].iter().for_each(assert_plain);
+        }
+    }
+
+    #[test]
+    fn our_profiles_copied_from_a_cloud_profile_before_are_repaired() {
+        let mut bad = cloud_profile();
+        bad["prof_id"] = json!(me().prof_id);
+        bad["user_id"] = json!(me().user_id);
+        let cur = selected_list(json!([bad]));
+        let only = [PanelProfile::new(me().prof_id, "A", 300, true, true)];
+        let one = parse(&build_list(&cur, &me(), None).unwrap());
+        let set = parse(&build_panel_list(&cur, &me(), &only, None).unwrap());
+        for out in [&one, &set] {
+            assert_eq!(out["profiles"].as_array().unwrap().len(), 1);
+            assert_plain(&out["profiles"][0]);
+        }
     }
 
     #[test]

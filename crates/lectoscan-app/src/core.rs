@@ -365,6 +365,9 @@ struct PanelState {
     shown: Option<Vec<PanelProfile>>,
     /// Profiles whose writing failed: not tried again until they change.
     failed: Option<Vec<PanelProfile>>,
+    /// Profiles written, but not found in a list read since. Still missing in the next one, the
+    /// scanner did not keep them: writing them again at every connect would never end.
+    unconfirmed: Option<Vec<PanelProfile>>,
 }
 
 /// Result of pairing.
@@ -3757,6 +3760,7 @@ impl Core {
             let mut p = self.panel_state();
             p.changed = None;
             p.failed = None;
+            p.unconfirmed = Some(wanted.clone());
             p.shown = Some(wanted);
         }
         if self.fixed.is_none() {
@@ -4150,8 +4154,21 @@ impl Core {
             return PanelSync::NotSelected;
         }
         if panel::shows(&list, &wanted, &id.prof_id, s.panel_profiles) {
-            self.panel_state().shown = Some(wanted);
+            let mut p = self.panel_state();
+            p.unconfirmed = None;
+            p.shown = Some(wanted);
             return PanelSync::InSync;
+        }
+        {
+            let mut p = self.panel_state();
+            if p.unconfirmed.as_ref() == Some(&wanted) {
+                let why = "the scanner accepted the profiles but does not show them; not trying again until they change";
+                self.log.warn(format!("panel: {why}"));
+                p.unconfirmed = None;
+                p.shown = None;
+                p.failed = Some(wanted);
+                return PanelSync::Failed(why.into());
+            }
         }
         // as pairing: no session of ours while the list is written
         if let Some(open) = slot.take() {
@@ -4169,6 +4186,7 @@ impl Core {
                     wanted.len()
                 ));
                 p.failed = None;
+                p.unconfirmed = Some(wanted.clone());
                 p.shown = Some(wanted);
                 PanelSync::Written
             }

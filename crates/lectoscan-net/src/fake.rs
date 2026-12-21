@@ -144,6 +144,8 @@ struct State {
     /// Answers 0x0200 with an error (see [`FakeHandle::reject_selected_profile`]).
     reject_selected: bool,
     list_delay: Option<Duration>,
+    /// 0x0110 is accepted but the profiles are not stored (see [`FakeHandle::forget_profiles`]).
+    forget_profiles: bool,
     fail_read_after_write: bool,
     list_written: bool,
     /// `conn_user` + `version` of the user list; profiles are kept per selected host.
@@ -370,6 +372,7 @@ impl FakeScanner {
             reject_list: false,
             reject_selected: false,
             list_delay: None,
+            forget_profiles: false,
             fail_read_after_write: false,
             list_written: false,
             list: json!({"conn_user":{"select":{"id":"0000000000000000","kind":1},"users":[]},"version":3}),
@@ -669,6 +672,10 @@ impl FakeHandle {
     pub fn fail_list_read_after_write(&self) {
         lock(&self.state).fail_read_after_write = true;
     }
+    /// Accepts 0x0110 but keeps the profiles it had.
+    pub fn forget_profiles(&self) {
+        lock(&self.state).forget_profiles = true;
+    }
     /// Delays the answer to 0x0110.
     pub fn delay_list_write(&self, d: Duration) {
         lock(&self.state).list_delay = Some(d);
@@ -842,7 +849,9 @@ async fn list_call(st: &Shared, sub: u16, f: &[u8]) -> Option<Vec<u8>> {
             let mut g = lock(st);
             let sel = selected(&g.list);
             g.list["conn_user"]["users"] = v["conn_user"]["users"].clone();
-            g.profiles.insert(sel, v["profiles"].clone());
+            if !g.forget_profiles {
+                g.profiles.insert(sel, v["profiles"].clone());
+            }
             g.list_written = true;
             Some(json_frame(sub, &[]))
         }

@@ -6,6 +6,8 @@ release notes, which the app also shows in its update note.
 ## 0.2.1
 
 ### Fixed
+- Lectoscan's profiles on the scanner's panel are no longer made from a shared ScanSnap Cloud profile: the scanner did not keep them, and they carried a copy of that account's sign-in data. Thanks to Josh Kerr.
+- Profiles the scanner accepts but does not keep are written once, not again every few seconds. Thanks to Josh Kerr.
 - Paperless-ngx: when a tag, correspondent or type is not found, the message says it may only be hidden from the token's user.
 - The settings explain the button for uninstalling the old Onyxscan again; 0.2.0 only showed "Uninstall" above it.
 - iX1300: starting the scan when paper is put in also works for a sheet in the front slot.

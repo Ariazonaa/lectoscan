@@ -494,3 +494,28 @@ async fn the_old_name_on_the_panel_changes_only_on_request() {
     assert_eq!(writes(&h), written);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn profiles_the_scanner_does_not_keep_are_not_written_again_and_again() {
+    let (core, h, dir) = setup("forgets", OWN_HOST).await;
+    h.forget_profiles();
+    core.connect().await;
+    assert_eq!(core.sync_panel().await, PanelSync::Written);
+    for _ in 0..3 {
+        core.connect().await;
+        let again = core.sync_panel().await;
+        assert_ne!(again, PanelSync::Written);
+    }
+    assert_eq!(writes(&h), 1);
+    assert_eq!(backups(&dir), 1);
+    // a changed profile is a new reason to try, once
+    let mut p = core.settings().profiles[0].clone();
+    p.name = "Neu".into();
+    core.save_profile(p).unwrap();
+    tokio::time::sleep(DELAY + Duration::from_millis(100)).await;
+    assert_eq!(core.sync_panel().await, PanelSync::Written);
+    core.connect().await;
+    assert_ne!(core.sync_panel().await, PanelSync::Written);
+    assert_eq!(writes(&h), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
