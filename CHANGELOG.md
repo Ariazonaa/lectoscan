@@ -15,6 +15,7 @@ release notes, which the app also shows in its update note.
 - The texts say "computer" instead of "PC", and on Linux and macOS no longer speak of Windows: start at login, the menu bar and the ⌃⌥⌘ keys on a Mac.
 
 ### Fixed
+- iX1300: starting the scan when paper is put in also works for a sheet in the front slot.
 - The small window grows with the fields read from the letter and the page hints, so the Save button is no longer cut off.
 - The buttons under the page in the main window stay on one line in German too; buttons not shown take no room.
 - The log only says "with text recognition" when text was read; without Tesseract it warns once, and Tesseract installed later is used from the next scan on.

@@ -434,6 +434,14 @@ impl HwStatus {
     /// over the network its status bits for the button did not change (PROTOCOL.md 2.1).
     pub fn for_app(&self) -> crate::Status {
         let mut d = self.0.clone();
+        // the app takes byte 3 bit 7 clear as "paper in the feeder" (iX1600 rule); on the iX1300
+        // that bit only means "top chute empty", so a sheet in the front slot would go unseen
+        // (GitHub issue #3: starting on paper missed the front slot)
+        if self.paper() == PaperPath::FrontSlot
+            && let Some(b) = d.get_mut(3)
+        {
+            *b &= !0x80;
+        }
         if let Some(b) = d.get_mut(4) {
             *b &= !0x21;
         }
@@ -1034,6 +1042,19 @@ mod tests {
         );
         assert_eq!(w[10..18], [0, 0, 0x28, 0x80, 0, 0, 0xA5, 0x43]);
         assert_eq!((w[18], w[30]), (0x04, 0x01));
+    }
+
+    #[test]
+    fn paper_in_the_front_slot_counts_as_paper_for_the_app() {
+        // issue #3: with "start when paper is put in", a sheet in the front slot was not seen
+        let front = HwStatus(status_reply(PaperPath::FrontSlot, None));
+        assert!(front.for_app().paper_loaded(), "front slot");
+        let top = HwStatus(status_reply(PaperPath::TopChute, None));
+        assert!(top.for_app().paper_loaded(), "top chute");
+        let empty = HwStatus(status_reply(PaperPath::Empty, None));
+        assert!(!empty.for_app().paper_loaded(), "empty");
+        // the scan itself still tells the two paths apart
+        assert_eq!(front.paper(), PaperPath::FrontSlot);
     }
 
     #[test]
