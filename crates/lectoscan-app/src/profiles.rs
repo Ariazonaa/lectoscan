@@ -668,6 +668,11 @@ pub fn choose(profiles: &[Profile], kind: Kind) -> Option<&Profile> {
         .or_else(|| normal().next())
 }
 
+/// The file name of the document profile in new settings: date, sender, kind and subject read
+/// from the letter. When nothing is found it falls back to the scan date, and saving never
+/// overwrites a file of the same name.
+pub const LETTER_PATTERN: &str = "{docdate} {sender} {type} {subject}";
+
 /// The first profiles for settings that have none yet: the four former quick choices, all with
 /// the folder, file name and processing of `s`. `names` are the shown names in this order:
 /// document, grey, photo, front side only (the caller passes them in the user's language).
@@ -679,8 +684,20 @@ pub fn defaults_from(s: &Settings, names: [&str; 4]) -> Vec<Profile> {
         duplex,
         ..Profile::from_settings(s, name)
     };
+    // the document profile names letters after what they say, unless the settings already
+    // have a pattern of their own
+    let letter = |p: Profile| {
+        if p.name_pattern == Settings::default().name_pattern {
+            Profile {
+                name_pattern: LETTER_PATTERN.into(),
+                ..p
+            }
+        } else {
+            p
+        }
+    };
     let mut list = vec![
-        base(names[0], 300, ColorMode::Color, true),
+        letter(base(names[0], 300, ColorMode::Color, true)),
         base(names[1], 300, ColorMode::Gray, true),
         Profile {
             panel_icon: PHOTO_PANEL_ICON,
@@ -696,7 +713,7 @@ pub fn defaults_from(s: &Settings, names: [&str; 4]) -> Vec<Profile> {
         list.insert(0, p);
     } else {
         // settings unlike all four (e.g. grey at 600 dpi): keep them as a profile of their own
-        list.insert(0, Profile::from_settings(s, names[0]));
+        list.insert(0, letter(Profile::from_settings(s, names[0])));
     }
     list
 }
@@ -754,6 +771,29 @@ mod tests {
         let list = defaults_from(&s, NAMES);
         assert_eq!(list[0].name, "Grau");
         assert_eq!(list.len(), 4);
+    }
+
+    #[test]
+    fn the_document_profile_names_letters_after_their_content() {
+        let list = defaults_from(&Settings::default(), NAMES);
+        assert_eq!(list[0].name, "Dokument");
+        assert_eq!(list[0].name_pattern, LETTER_PATTERN);
+        // the others keep the plain pattern
+        assert!(
+            list[1..]
+                .iter()
+                .all(|p| p.name_pattern == "{datum} Scan {nr}")
+        );
+        // a pattern of the user's own stays
+        let own = Settings {
+            name_pattern: "{datum} Post {nr}".into(),
+            ..Settings::default()
+        };
+        assert!(
+            defaults_from(&own, NAMES)
+                .iter()
+                .all(|p| p.name_pattern == "{datum} Post {nr}")
+        );
     }
 
     #[test]

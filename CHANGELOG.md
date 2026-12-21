@@ -8,6 +8,9 @@ release notes, which the app also shows in its update note.
 ### New
 - A version for macOS 12 and newer (Apple Silicon and Intel), not tested much yet: the app, the command line tool and the service, with the text recognition built into macOS.
 
+### Better
+- New installs name letters after their date, sender, kind and subject (profile "Document"); existing profiles keep their file names.
+
 ### Fixed
 - The small window grows with the fields read from the letter and the page hints, so the Save button is no longer cut off.
 - The buttons under the page in the main window stay on one line in German too; buttons not shown take no room.
