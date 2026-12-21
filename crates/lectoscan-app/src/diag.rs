@@ -946,7 +946,7 @@ mod tests {
         ] {
             assert!(!worth_protecting_as_user(w), "{w:?}");
         }
-        for w in ["erika", "Erika Musterfrau", "windoof", "jo"] {
+        for w in ["erika", "Erika Musterfrau", "maxmuster", "jo"] {
             assert!(worth_protecting_as_user(w), "{w:?}");
         }
     }
