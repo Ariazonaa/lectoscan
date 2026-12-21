@@ -3,7 +3,7 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
-## 0.1.4
+## 0.2.0
 
 ### New
 - A ready-made Docker image for the service, for x86 and the Raspberry Pi: `ghcr.io/ariazonaa/lectoscan-service`.
@@ -12,6 +12,7 @@ release notes, which the app also shows in its update note.
 ### Better
 - New installs name letters after their date, sender, kind and subject (profile "Document"); existing profiles keep their file names.
 - Scans sent to Paperless-ngx get the date read from the letter as their document date.
+- The texts say "computer" instead of "PC", and on Linux and macOS no longer speak of Windows: start at login, the menu bar and the ⌃⌥⌘ keys on a Mac.
 
 ### Fixed
 - The small window grows with the fields read from the letter and the page hints, so the Save button is no longer cut off.

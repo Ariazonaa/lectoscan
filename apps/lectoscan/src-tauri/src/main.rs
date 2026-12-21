@@ -52,7 +52,7 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_dialog::{DialogExt as _, MessageDialogButtons, MessageDialogKind};
 
@@ -1585,8 +1585,10 @@ async fn ocr_languages() -> OcrLanguages {
 struct I18nView {
     /// `de` or `en`.
     lang: &'static str,
-    /// Every text by key.
+    /// Every text by key, this system's wording (see `lectoscan_app::i18n::PLATFORM`).
     strings: serde_json::Map<String, serde_json::Value>,
+    /// `windows`, `mac` or `linux`: the windows write keyboard shortcuts the system's way.
+    platform: &'static str,
 }
 
 #[tauri::command]
@@ -1595,6 +1597,7 @@ fn i18n() -> I18nView {
     I18nView {
         lang: lang.code(),
         strings: texts::strings(lang),
+        platform: texts::PLATFORM.unwrap_or("windows"),
     }
 }
 
@@ -1647,7 +1650,8 @@ fn apply_language(app: &AppHandle, choice: Language) {
 /// (a test build once removed the real installation's entry this way).
 const TOUCHES_AUTOSTART: bool = !cfg!(feature = "fake");
 
-/// Whether the system starts Lectoscan.
+/// Whether the system starts Lectoscan (macOS asks its LaunchAgent directly, see [`set_autostart`]).
+#[cfg(not(target_os = "macos"))]
 fn autostart_enabled(app: &AppHandle) -> Result<bool, String> {
     #[cfg(windows)]
     let auto = launcher(&app.package_info().name)?;
@@ -1657,20 +1661,46 @@ fn autostart_enabled(app: &AppHandle) -> Result<bool, String> {
         .map_err(|e| tf("error.autostart", &[("error", &e.to_string())]))
 }
 
+/// macOS: the LaunchAgent `app.lectoscan.desktop` (see `lectoscan_app::launch_agent`).
+#[cfg(target_os = "macos")]
+fn mac_agent(app: &AppHandle) -> Result<lectoscan_app::launch_agent::LaunchAgent, String> {
+    let exe =
+        std::env::current_exe().map_err(|e| tf("error.autostart", &[("error", &e.to_string())]))?;
+    lectoscan_app::launch_agent::LaunchAgent::for_app(
+        &app.config().identifier,
+        exe,
+        &[AUTOSTART_ARG],
+    )
+    .ok_or_else(|| tf("error.autostart", &[("error", "no home folder")]))
+}
+
 /// Turns starting with the system on or off.
 fn set_autostart(app: &AppHandle, want: bool) -> Result<(), String> {
     if !TOUCHES_AUTOSTART {
         return Ok(());
     }
-    #[cfg(windows)]
-    let auto = launcher(&app.package_info().name)?;
-    #[cfg(not(windows))]
-    let auto = app.autolaunch();
-    if auto.is_enabled().unwrap_or(false) != want {
-        let r = if want { auto.enable() } else { auto.disable() };
-        r.map_err(|e| tf("error.autostart", &[("error", &e.to_string())]))?;
+    #[cfg(target_os = "macos")]
+    {
+        use lectoscan_app::legacy::AutostartEntry as _;
+        let agent = mac_agent(app)?;
+        if agent.present().unwrap_or(false) != want {
+            let r = if want { agent.add() } else { agent.remove() };
+            r.map_err(|e| tf("error.autostart", &[("error", &e)]))?;
+        }
+        Ok(())
     }
-    Ok(())
+    #[cfg(not(target_os = "macos"))]
+    {
+        #[cfg(windows)]
+        let auto = launcher(&app.package_info().name)?;
+        #[cfg(not(windows))]
+        let auto = app.autolaunch();
+        if auto.is_enabled().unwrap_or(false) != want {
+            let r = if want { auto.enable() } else { auto.disable() };
+            r.map_err(|e| tf("error.autostart", &[("error", &e.to_string())]))?;
+        }
+        Ok(())
+    }
 }
 
 /// The autostart entry named `name` for this program. Windows: for the current user only. The
@@ -1678,6 +1708,7 @@ fn set_autostart(app: &AppHandle, want: bool) -> Result<(), String> {
 /// Windows Sandbox); that entry would start a per-user installation for every user and outlive
 /// the uninstaller, which removes only the current user's entry. Linux: the desktop file
 /// `~/.config/autostart/<name>.desktop`, as the plugin names it.
+#[cfg(not(target_os = "macos"))]
 fn launcher(name: &str) -> Result<auto_launch::AutoLaunch, String> {
     let exe =
         std::env::current_exe().map_err(|e| tf("error.autostart", &[("error", &e.to_string())]))?;
@@ -1692,8 +1723,10 @@ fn launcher(name: &str) -> Result<auto_launch::AutoLaunch, String> {
 }
 
 /// The autostart entry of the app's old name Onyxscan.
+#[cfg(not(target_os = "macos"))]
 struct OldEntry(auto_launch::AutoLaunch);
 
+#[cfg(not(target_os = "macos"))]
 impl legacy::AutostartEntry for OldEntry {
     fn present(&self) -> Result<bool, String> {
         self.0.is_enabled().map_err(|e| e.to_string())
@@ -1707,8 +1740,10 @@ impl legacy::AutostartEntry for OldEntry {
 }
 
 /// Lectoscan's own autostart entry.
+#[cfg(not(target_os = "macos"))]
 struct OwnEntry<'a>(&'a AppHandle);
 
+#[cfg(not(target_os = "macos"))]
 impl legacy::AutostartEntry for OwnEntry<'_> {
     fn present(&self) -> Result<bool, String> {
         autostart_enabled(self.0)
@@ -1725,18 +1760,34 @@ impl legacy::AutostartEntry for OwnEntry<'_> {
 /// adds Lectoscan's own when the user wants to start with the system. Never in builds with the
 /// test scanner (see [`TOUCHES_AUTOSTART`]).
 fn move_old_autostart(app: &AppHandle, log: &Log, want: bool) {
-    // the old name was never released for macOS
-    if !TOUCHES_AUTOSTART || cfg!(target_os = "macos") {
+    if !TOUCHES_AUTOSTART {
         return;
     }
-    let moved = launcher(legacy::OLD_NAME)
-        .and_then(|old| legacy::move_autostart(&OldEntry(old), &OwnEntry(app), want));
-    match moved {
-        Ok(true) => log.info("autostart: the entry of the old name Onyxscan removed"),
-        Ok(false) => {}
-        Err(e) => log.warn(format!(
-            "autostart: the entry of the old name not moved: {e}"
-        )),
+    // macOS never had the old name; its entry of 0.1.3 (`Lectoscan.plist`) gets the app's label
+    #[cfg(target_os = "macos")]
+    {
+        let _ = want;
+        match mac_agent(app).and_then(|a| lectoscan_app::launch_agent::migrate(&a)) {
+            Ok(true) => {
+                log.info("autostart: the login item of 0.1.3 replaced by app.lectoscan.desktop")
+            }
+            Ok(false) => {}
+            Err(e) => log.warn(format!(
+                "autostart: the login item of 0.1.3 not replaced: {e}"
+            )),
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let moved = launcher(legacy::OLD_NAME)
+            .and_then(|old| legacy::move_autostart(&OldEntry(old), &OwnEntry(app), want));
+        match moved {
+            Ok(true) => log.info("autostart: the entry of the old name Onyxscan removed"),
+            Ok(false) => {}
+            Err(e) => log.warn(format!(
+                "autostart: the entry of the old name not moved: {e}"
+            )),
+        }
     }
 }
 
@@ -3114,8 +3165,23 @@ fn main() {
                 });
             }
             move_old_autostart(app.handle(), core.log(), core.settings().autostart);
-            // The installer removes the autostart entry when it replaces an older version (also
-            // on updates); the setting says what the user wants, so put the entry back.
+            // macOS: the LaunchAgent is the truth (the user may remove it in System Settings, an
+            // update keeps it); the setting and its checkbox follow it
+            #[cfg(target_os = "macos")]
+            if TOUCHES_AUTOSTART && let Ok(agent) = mac_agent(app.handle()) {
+                use lectoscan_app::legacy::AutostartEntry as _;
+                let on = agent.present().unwrap_or(false);
+                if let Ok(true) = core.sync_autostart(on) {
+                    core.log().info(format!(
+                        "autostart: the setting follows the login item ({})",
+                        if on { "on" } else { "off" }
+                    ));
+                }
+            }
+            // Windows and Linux: the installer removes the autostart entry when it replaces an
+            // older version (also on updates); the setting says what the user wants, so put the
+            // entry back.
+            #[cfg(not(target_os = "macos"))]
             if core.settings().autostart {
                 let _ = set_autostart(app.handle(), true);
             }

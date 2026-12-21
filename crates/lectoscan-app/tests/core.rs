@@ -951,3 +951,19 @@ fn the_roller_reminder_starts_at_190000() {
     assert!(roller_due_soon(190_000));
     assert!(roller_due_soon(250_000));
 }
+
+#[tokio::test]
+async fn the_autostart_setting_follows_the_systems_entry() {
+    // macOS: a login item there while settings.json says off (an entry of 0.1.3) turns it on
+    let (core, _h, dir) = setup("autostart-sync", false).await;
+    assert!(!core.settings().autostart);
+    assert_eq!(core.sync_autostart(true), Ok(true));
+    assert!(core.settings().autostart, "the checkbox shows it on");
+    let saved = std::fs::read_to_string(dir.join("settings.json")).unwrap();
+    assert!(saved.contains("\"autostart\": true"), "{saved}");
+    assert_eq!(core.sync_autostart(true), Ok(false), "nothing to change");
+    // removed in System Settings: off again
+    assert_eq!(core.sync_autostart(false), Ok(true));
+    assert!(!core.settings().autostart);
+    let _ = std::fs::remove_dir_all(&dir);
+}

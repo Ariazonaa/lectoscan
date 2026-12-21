@@ -5,7 +5,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use lectoscan_app::i18n::{
-    self, Lang, fill, from_locale, language, set_language, strings, table, text, text_f, text_in,
+    self, Lang, fill, from_locale, language, set_language, strings, strings_on, table, text,
+    text_f, text_in, text_on, variant_base,
 };
 use lectoscan_app::messages::{net_error_after_pages_in, net_error_in};
 use lectoscan_net::{Error, Step};
@@ -190,9 +191,10 @@ fn every_key_used_in_the_code_exists() {
 #[test]
 fn every_key_in_the_files_is_used() {
     let used = used_keys();
+    // a per-system variant counts as used with its base key
     let unused: Vec<_> = keys(Lang::De)
         .into_iter()
-        .filter(|k| !used.contains(k))
+        .filter(|k| !used.contains(variant_base(k).unwrap_or(k)))
         .collect();
     assert!(unused.is_empty(), "keys nobody uses: {unused:?}");
 }
@@ -259,9 +261,13 @@ fn missing_texts_fall_back_to_english_then_german_then_the_key() {
 fn the_windows_get_every_text_of_the_language() {
     for lang in Lang::ALL {
         let s = strings(lang);
-        assert_eq!(s.len(), table(lang).len());
-        for (k, v) in table(lang) {
-            assert_eq!(&s[k], v, "{k}");
+        let base: Vec<&String> = table(lang)
+            .keys()
+            .filter(|k| variant_base(k).is_none())
+            .collect();
+        assert_eq!(s.len(), base.len());
+        for k in base {
+            assert_eq!(s[k.as_str()], text(lang, k), "{k}");
         }
     }
     assert_eq!(strings(Lang::En)["scan.start"], "Scan");
@@ -402,4 +408,81 @@ fn scanner_errors_read_as_before_in_german_and_plainly_in_english() {
         en(&Error::Protocol("reply too short".into())),
         "Protocol error: reply too short"
     );
+}
+
+#[test]
+fn every_system_variant_has_its_base_text_and_the_same_placeholders() {
+    let mut variants = 0;
+    for lang in Lang::ALL {
+        for k in table(lang).keys() {
+            let Some(base) = variant_base(k) else {
+                continue;
+            };
+            variants += 1;
+            let base_text = table(lang)
+                .get(base)
+                .and_then(|v| v.as_str())
+                .unwrap_or_else(|| panic!("{lang:?}: {k} has no base key {base}"));
+            assert_eq!(
+                placeholders(table(lang)[k.as_str()].as_str().unwrap()),
+                placeholders(base_text),
+                "{lang:?}: placeholders of {k} differ from {base}"
+            );
+        }
+    }
+    assert!(variants >= 10, "{variants}");
+}
+
+#[test]
+fn each_system_gets_its_own_wording() {
+    let tables = [table(Lang::De)];
+    let windows = text_on(&tables, "settings.start.autostart", None);
+    let mac = text_on(&tables, "settings.start.autostart", Some("mac"));
+    let linux = text_on(&tables, "settings.start.autostart", Some("linux"));
+    assert!(windows.contains("Windows"), "{windows}");
+    assert!(
+        mac.contains("Menüleiste") && !mac.contains("Windows"),
+        "{mac}"
+    );
+    assert!(!linux.contains("Windows"), "{linux}");
+    // without a variant every system reads the base text
+    assert_eq!(
+        text_on(&tables, "scan.start", Some("mac")),
+        text_on(&tables, "scan.start", None)
+    );
+    // the windows get the variant under the base key and no variant keys
+    let mac_strings = strings_on(Lang::En, Some("mac"));
+    assert_eq!(
+        mac_strings["settings.start.autostart"],
+        "Start at login and wait in the menu bar"
+    );
+    assert_eq!(mac_strings["settings.hotkey.win"], "⌘");
+    assert!(!mac_strings.contains_key("settings.start.autostart.mac"));
+    assert_eq!(strings_on(Lang::En, None)["settings.hotkey.win"], "Win");
+    assert_eq!(
+        strings_on(Lang::De, Some("linux"))["settings.hotkey.win"],
+        "Super"
+    );
+    assert_eq!(variant_base("error.hotkey.mac"), Some("error.hotkey"));
+    assert_eq!(variant_base("settings.old.package"), None);
+    assert_eq!(variant_base("mac"), None);
+}
+
+#[test]
+fn no_text_says_pc_where_a_mac_or_linux_computer_reads_it() {
+    // "PC" only in texts that only Windows shows
+    let windows_only = ["webview.missing"];
+    for lang in Lang::ALL {
+        for (k, v) in table(lang) {
+            let v = v.as_str().unwrap();
+            if windows_only.contains(&k.as_str()) {
+                continue;
+            }
+            assert!(
+                !v.split(|c: char| !c.is_alphanumeric())
+                    .any(|w| w == "PC" || w == "PCs"),
+                "{lang:?}: {k} says PC: {v}"
+            );
+        }
+    }
 }

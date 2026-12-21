@@ -6,6 +6,10 @@
 //! by [`tf`]. A key missing in a language falls back to English, then German, then the key
 //! itself, so a half-finished translation still shows something readable.
 //!
+//! A text that reads differently on one system has a variant for it: `<key>.mac` (macOS) or
+//! `<key>.linux`, next to the base key, which is the Windows text and the fallback (see
+//! [`PLATFORM`]). Lookups and the windows' texts take the variant of this system first.
+//!
 //! The active language is global: set once at start from the settings (`auto` follows the
 //! system, see [`detect`]) and again when the user changes it.
 
@@ -84,18 +88,52 @@ pub fn table(lang: Lang) -> &'static Map<String, Value> {
     &tables[&lang]
 }
 
-/// The text for `key` in `lang`: English if `lang` lacks it, then German, then the key itself.
+/// The suffixes of the per-system variants of a text (see the module documentation).
+pub const VARIANTS: [&str; 2] = ["mac", "linux"];
+
+/// This system's variant suffix: `mac` on macOS, `linux` on Linux, `None` on Windows (whose
+/// texts are the base keys).
+pub const PLATFORM: Option<&str> = if cfg!(target_os = "macos") {
+    Some("mac")
+} else if cfg!(target_os = "linux") {
+    Some("linux")
+} else {
+    None
+};
+
+/// The text for `key` in `lang`: English if `lang` lacks it, then German, then the key itself;
+/// in each language this system's variant first.
 pub fn text(lang: Lang, key: &str) -> String {
     text_in(&[table(lang), table(Lang::En), table(Lang::De)], key)
 }
 
-/// The text for `key` from the first of `tables` that has it, else the key itself.
+/// The text for `key` from the first of `tables` that has it (this system's variant first),
+/// else the key itself.
 pub fn text_in(tables: &[&Map<String, Value>], key: &str) -> String {
+    text_on(tables, key, PLATFORM)
+}
+
+/// Like [`text_in`] for the system with the variant suffix `platform` (`None`: Windows).
+pub fn text_on(tables: &[&Map<String, Value>], key: &str, platform: Option<&str>) -> String {
+    let variant = platform.map(|p| format!("{key}.{p}"));
     tables
         .iter()
-        .find_map(|t| t.get(key).and_then(Value::as_str))
+        .find_map(|t| {
+            variant
+                .as_ref()
+                .and_then(|v| t.get(v))
+                .or_else(|| t.get(key))
+                .and_then(Value::as_str)
+        })
         .unwrap_or(key)
         .to_owned()
+}
+
+/// Whether `key` is a per-system variant (`….mac`, `….linux`); its base key is the rest.
+pub fn variant_base(key: &str) -> Option<&str> {
+    VARIANTS
+        .iter()
+        .find_map(|v| key.strip_suffix(v).and_then(|k| k.strip_suffix('.')))
 }
 
 /// Like [`text`], with the `{name}` placeholders filled from `args`.
@@ -143,18 +181,22 @@ pub fn fill(template: &str, args: &[(&str, &str)]) -> String {
     out
 }
 
-/// Every text of `lang` for the windows, with the fallbacks of [`text`] already applied.
+/// Every text of `lang` for the windows, with the fallbacks of [`text`] already applied and
+/// this system's variants in place of their base keys (the variants themselves left out).
 pub fn strings(lang: Lang) -> Map<String, Value> {
-    let mut all = table(Lang::De).clone();
-    for (k, v) in table(Lang::En) {
-        all.insert(k.clone(), v.clone());
-    }
-    if lang != Lang::En {
-        for (k, v) in table(lang) {
-            all.insert(k.clone(), v.clone());
-        }
-    }
-    all
+    strings_on(lang, PLATFORM)
+}
+
+/// Like [`strings`] for the system with the variant suffix `platform` (`None`: Windows).
+pub fn strings_on(lang: Lang, platform: Option<&str>) -> Map<String, Value> {
+    let tables = [table(lang), table(Lang::En), table(Lang::De)];
+    let mut keys: Vec<&String> = tables.iter().flat_map(|t| t.keys()).collect();
+    keys.sort();
+    keys.dedup();
+    keys.into_iter()
+        .filter(|k| variant_base(k).is_none())
+        .map(|k| (k.clone(), Value::String(text_on(&tables, k, platform))))
+        .collect()
 }
 
 /// The language a system locale such as `de-DE`, `de_AT.UTF-8` or `en-US` asks for: German for

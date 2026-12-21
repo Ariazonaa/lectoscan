@@ -1166,6 +1166,19 @@ impl Core {
         self.store_settings(s).map(|_| ())
     }
 
+    /// Makes the setting "start at login" say what the system does (`on`), where the system's
+    /// entry is the truth (macOS: the LaunchAgent, which the user may also remove in System
+    /// Settings). Saves the settings only when that changes something; returns whether it did.
+    pub fn sync_autostart(&self, on: bool) -> Result<bool, String> {
+        let mut s = self.settings();
+        if s.autostart == on {
+            return Ok(false);
+        }
+        s.autostart = on;
+        self.set_settings(s)?;
+        Ok(true)
+    }
+
     /// The identity's profile ID, if this PC is paired.
     fn identity_prof_id(&self) -> Option<String> {
         Identity::load(self.dirs.identity())
