@@ -1766,7 +1766,8 @@ fn move_old_autostart(app: &AppHandle, log: &Log, want: bool) {
     // macOS never had the old name; its entry of 0.1.3 (`Lectoscan.plist`) gets the app's label
     #[cfg(target_os = "macos")]
     {
-        match mac_agent(app).and_then(|a| lectoscan_app::launch_agent::migrate(&a, want)) {
+        let _ = want;
+        match mac_agent(app).and_then(|a| lectoscan_app::launch_agent::migrate(&a)) {
             Ok(true) => {
                 log.info("autostart: the login item of 0.1.3 replaced by app.lectoscan.desktop")
             }
@@ -3164,8 +3165,23 @@ fn main() {
                 });
             }
             move_old_autostart(app.handle(), core.log(), core.settings().autostart);
-            // The installer removes the autostart entry when it replaces an older version (also
-            // on updates); the setting says what the user wants, so put the entry back.
+            // macOS: the LaunchAgent is the truth (the user may remove it in System Settings, an
+            // update keeps it); the setting and its checkbox follow it
+            #[cfg(target_os = "macos")]
+            if TOUCHES_AUTOSTART && let Ok(agent) = mac_agent(app.handle()) {
+                use lectoscan_app::legacy::AutostartEntry as _;
+                let on = agent.present().unwrap_or(false);
+                if let Ok(true) = core.sync_autostart(on) {
+                    core.log().info(format!(
+                        "autostart: the setting follows the login item ({})",
+                        if on { "on" } else { "off" }
+                    ));
+                }
+            }
+            // Windows and Linux: the installer removes the autostart entry when it replaces an
+            // older version (also on updates); the setting says what the user wants, so put the
+            // entry back.
+            #[cfg(not(target_os = "macos"))]
             if core.settings().autostart {
                 let _ = set_autostart(app.handle(), true);
             }

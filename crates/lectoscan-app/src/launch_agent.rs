@@ -3,6 +3,9 @@
 //! (`app.lectoscan.desktop`) and it names the app bundle in `AssociatedBundleIdentifiers`, so
 //! System Settings > General > Login Items shows it as Lectoscan with its icon.
 //!
+//! On macOS the entry is the truth about starting at login (as the registry on Windows): the
+//! user may also remove it in System Settings. The setting follows it at every start.
+//!
 //! Before 0.1.4 the entry was `Lectoscan.plist` with the label `Lectoscan` and no bundle (written
 //! by the autostart plugin): [`migrate`] replaces it.
 
@@ -115,15 +118,15 @@ impl AutostartEntry for OldAgent {
     }
 }
 
-/// Replaces the entry before 0.1.4 (`Lectoscan.plist` in the entry's folder) by `new` when
-/// starting at login is wanted (`want`); without it the old entry only goes. Returns whether an
-/// old entry was removed.
-pub fn migrate(new: &LaunchAgent, want: bool) -> Result<bool, String> {
+/// Replaces the entry before 0.1.4 (`Lectoscan.plist` in the entry's folder) by `new`: an old
+/// entry means the user turned starting at login on, whatever the settings file says. Returns
+/// whether an old entry was replaced.
+pub fn migrate(new: &LaunchAgent) -> Result<bool, String> {
     let old = new.dir.join(format!("{OLD_LABEL}.plist"));
     if old == new.file() {
         return Ok(false);
     }
-    move_autostart(&OldAgent(old), new, want)
+    move_autostart(&OldAgent(old), new, true)
 }
 
 /// `~/Library/LaunchAgents`.

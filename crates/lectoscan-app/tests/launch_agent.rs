@@ -68,27 +68,24 @@ fn adding_and_removing_writes_the_file() {
 }
 
 #[test]
-fn the_old_entry_is_replaced_when_starting_at_login_is_on() {
-    let a = agent("migrate-on");
+fn the_old_entry_is_replaced_whatever_the_settings_say() {
+    // the old entry means starting at login is on, also when settings.json says it is off
+    let a = agent("migrate");
     let old = write_old(&a);
-    assert_eq!(migrate(&a, true), Ok(true));
+    assert_eq!(migrate(&a), Ok(true));
     assert!(!old.exists(), "the old entry goes");
     assert_eq!(std::fs::read_to_string(a.file()).unwrap(), a.plist());
+    assert_eq!(a.present(), Ok(true), "the checkbox shows it on");
     // nothing old left: nothing changes
-    assert_eq!(migrate(&a, true), Ok(false));
+    assert_eq!(migrate(&a), Ok(false));
     assert!(a.file().is_file());
     let _ = std::fs::remove_dir_all(&a.dir);
 }
 
 #[test]
-fn the_old_entry_only_goes_when_starting_at_login_is_off() {
-    let a = agent("migrate-off");
-    let old = write_old(&a);
-    assert_eq!(migrate(&a, false), Ok(true));
-    assert!(!old.exists());
-    assert!(!a.file().exists(), "no new entry without the setting");
-    // without an old entry nothing is written either
-    assert_eq!(migrate(&a, true), Ok(false));
+fn without_an_old_entry_nothing_is_written() {
+    let a = agent("migrate-none");
+    assert_eq!(migrate(&a), Ok(false));
     assert!(!a.file().exists());
     let _ = std::fs::remove_dir_all(&a.dir);
 }
