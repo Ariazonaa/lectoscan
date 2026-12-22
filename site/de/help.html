@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; media-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#2f6bff">
+  <title>ScanSnap nicht gefunden oder belegt? | Hilfe für Lectoscan</title>
+  <meta name="description" content="Der ScanSnap wird im WLAN nicht gefunden oder ist belegt, Windows oder macOS blockiert die App, zwei Blätter kamen auf einmal: Das kannst du tun.">
+  <link rel="canonical" href="https://lectoscan.com/de/help.html">
+  <link rel="alternate" hreflang="en" href="https://lectoscan.com/help.html">
+  <link rel="alternate" hreflang="de" href="https://lectoscan.com/de/help.html">
+  <link rel="alternate" hreflang="x-default" href="https://lectoscan.com/help.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Lectoscan">
+  <meta property="og:locale" content="de_DE">
+  <meta property="og:title" content="ScanSnap nicht gefunden oder belegt? | Hilfe für Lectoscan">
+  <meta property="og:description" content="Der ScanSnap wird im WLAN nicht gefunden oder ist belegt, Windows oder macOS blockiert die App, zwei Blätter kamen auf einmal: Das kannst du tun.">
+  <meta property="og:url" content="https://lectoscan.com/de/help.html">
+  <meta property="og:image" content="https://lectoscan.com/og/help-de.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Lectoscan: Hilfe beim Scannen">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="ScanSnap nicht gefunden oder belegt? | Hilfe für Lectoscan">
+  <meta name="twitter:description" content="Der ScanSnap wird im WLAN nicht gefunden oder ist belegt, Windows oder macOS blockiert die App, zwei Blätter kamen auf einmal: Das kannst du tun.">
+  <meta name="twitter:image" content="https://lectoscan.com/og/help-de.png">
+  <meta name="twitter:image:alt" content="Lectoscan: Hilfe beim Scannen">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Zum Inhalt springen</a>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="./"><img src="../wordmark.svg" width="916" height="192" alt="Lectoscan Startseite"></a>
+      <nav aria-label="Hauptmenü">
+        <a href="guide.html">Anleitung</a>
+        <a href="help.html" aria-current="page">Hilfe</a>
+        <a href="../models.html">Modelle <span>(englisch)</span></a>
+        <a href="../changelog.html">Änderungen <span>(englisch)</span></a>
+      </nav>
+      <div class="side">
+        <a class="lang" href="../help.html" hreflang="en" lang="en">English</a>
+        <a class="button" href="./#download"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg> Download</a>
+      </div>
+    </div>
+  </header>
+  <main id="main" class="wrap">
+    <div class="intro">
+      <h1>Hilfe, wenn der ScanSnap nicht scannt</h1>
+      <p class="lead">Such die Meldung, die du siehst, oder die Stelle, an der es hängt.</p>
+    </div>
+    <div class="reading">
+      <nav class="toc" aria-label="Auf dieser Seite">
+        <strong>Auf dieser Seite</strong>
+        <a href="#discovery">Wo anfangen?</a>
+        <a href="#network">Scanner nicht gefunden</a>
+        <a href="#busy">Scanner ist belegt</a>
+        <a href="#windows">Windows blockiert das Setup</a>
+        <a href="#macos">Mac öffnet die App nicht</a>
+        <a href="#feed">Zwei Blätter auf einmal</a>
+        <a href="#saving">PDF ist nicht da</a>
+        <a href="#log">Fehler melden</a>
+      </nav>
+      <article class="article">
+        <h2 id="discovery">Findet Lectoscan den Scanner?</h2>
+        <p>Unten links in der Seitenleiste zeigt Lectoscan den Zustand des Scanners.</p>
+        <ul>
+          <li><strong>nicht gefunden</strong>: Prüf <a href="#network">Netzwerk, VPN und die Freigabe am Mac</a>.</li>
+          <li><strong>belegt</strong>: Ein anderes Programm oder ein anderer Computer <a href="#busy">nutzt den Scanner</a>.</li>
+          <li><strong>Lectoscan nicht gewählt</strong>: Tipp am Display des Scanners oben auf den Namen und wähle <strong>Lectoscan</strong>.</li>
+          <li><strong>nicht eingerichtet</strong>: Der Scanner ist noch nicht <a href="guide.html#pair">gekoppelt</a>.</li>
+        </ul>
+        <h2 id="network">„Scanner nicht gefunden“</h2>
+        <ol>
+          <li>Ist der Scanner eingeschaltet und im WLAN? Lectoscan scannt nur per WLAN, ein USB-Kabel allein reicht nicht. Ob dein Modell geht, steht in der <a href="./#scanners">Modellliste</a>.</li>
+          <li>Computer und Scanner müssen im selben lokalen Netzwerk sein. iX500, iX100 und iX110 brauchen ein WLAN mit 2,4 GHz.</li>
+          <li>Du nutzt ein VPN? Schau nach, ob es Zugriff auf das lokale Netzwerk erlaubt. Schalte es zum Testen aus und such noch einmal.</li>
+          <li>Am Mac: Öffne <strong>Systemeinstellungen &gt; Datenschutz &amp; Sicherheit &gt; Lokales Netzwerk</strong> und erlaube Lectoscan den Zugriff.</li>
+          <li>Klick unter <strong>Einstellungen &gt; Scanner</strong> auf <strong>Suchen</strong>. Taucht der Scanner immer noch nicht auf, trag seine IP-Adresse bei <strong>Adresse im WLAN</strong> ein und klick auf <strong>Verbindung testen</strong>.</li>
+        </ol>
+        <h2 id="busy">„Scanner ist belegt“</h2>
+        <p>Es kann immer nur ein Programm den Scanner nutzen. Beende ScanSnap Home. Unter Windows zeigt Lectoscan dafür den Knopf <strong>ScanSnap Home beenden</strong>. Nach dem nächsten Anmelden startet ScanSnap Home wieder.</p>
+        <p>Läuft Lectoscan auf einem zweiten Computer oder als Dienst auf einem Raspberry Pi, beende es dort. Hat gerade jemand über AirScan gescannt, warte, bis der Scan fertig ist.</p>
+        <p>Bei Scannern mit Display muss außerdem <strong>Lectoscan</strong> als Benutzer gewählt sein. Beim iX1300 muss die <a href="guide.html#ix1300">einmalige Einrichtung in ScanSnap Home</a> abgeschlossen sein, bevor du ScanSnap Home beendest.</p>
+
+        <h2 id="windows">„Der Computer wurde durch Windows geschützt“</h2>
+        <p>Diese Warnung kommt von Windows SmartScreen. Das Setup hat kein bezahltes Zertifikat, deshalb kennt Windows den Herausgeber nicht. Prüf, ob du die Datei von den <a href="https://github.com/Ariazonaa/lectoscan/releases">GitHub-Releases von Lectoscan</a> hast. Wenn ja und du ihr vertraust, klick auf <strong>Weitere Informationen</strong> und dann auf <strong>Trotzdem ausführen</strong>.</p>
+        <p>Bei Updates aus der App prüft Lectoscan die Signatur, bevor es sie installiert.</p>
+
+        <h2 id="macos">Der Mac öffnet Lectoscan nicht</h2>
+        <p>Lectoscan ist noch nicht von Apple beglaubigt, deshalb blockiert macOS den ersten Start. Stammt das Image von den <a href="https://github.com/Ariazonaa/lectoscan/releases">GitHub-Releases</a> des Projekts, geh so vor:</p>
+        <ol>
+          <li>Klick in der Meldung auf <strong>Fertig</strong>, nicht auf den Knopf mit dem Papierkorb.</li>
+          <li>Zieh Lectoscan in den Ordner „Programme“, falls es noch nicht dort liegt. Öffne es einmal von dort.</li>
+          <li>Öffne <strong>Systemeinstellungen &gt; Datenschutz &amp; Sicherheit</strong> und scroll zum Bereich „Sicherheit“. Klick auf <strong>Dennoch öffnen</strong> und bestätige mit deinem Anmeldepasswort. Der Knopf ist nach dem Startversuch etwa eine Stunde lang da.</li>
+          <li>Fragt macOS nach dem lokalen Netzwerk, klick auf <strong>Erlauben</strong>. Sonst findet Lectoscan den Scanner nicht.</li>
+        </ol>
+        <p>Mehr zum Scannen am Mac steht auf der <a href="../scansnap-mac.html">Mac-Seite (englisch)</a>.</p>
+
+        <h2 id="feed">„Zwei Blätter auf einmal eingezogen“</h2>
+        <p>Die Seiten bis zur Warnung behält Lectoscan. Sieh dir die letzte Seite an und trenn die restlichen Blätter. Leg sie wieder ein, klick auf <strong>Weiter scannen</strong> und prüf vor dem Speichern die Reihenfolge.</p>
+        <ul>
+          <li><strong>iX1600</strong>: Sieh nach der Warnung die kleinen Seitenbilder unten durch. „fällt weg“ steht dort bei leeren Rückseiten und hat mit dem Doppeleinzug nichts zu tun.</li>
+          <li><strong>iX1500, iX2500 und iX500</strong>: Diese Modelle wurden nur mit einem simulierten Scanner geprüft. Ob die Warnung am echten Gerät kommt, ist offen. Vergleich die Seiten mit dem Original.</li>
+          <li><strong>iX100 und iX110</strong>: Hier kommt immer nur ein Blatt hinein. Vorder- und Rückseite scannst du einzeln.</li>
+        </ul>
+        <h3>Der iX1300 hat zwei Blätter nicht bemerkt</h3>
+        <p>Das kann passieren. Der iX1300 prüft nur die Länge. Liegen zwei Blätter genau übereinander, sehen sie für ihn wie eins aus. Zähl die Seiten nach.</p>
+
+        <h2 id="saving">Wo ist mein PDF?</h2>
+        <p>Unter <strong>Zuletzt gespeichert</strong> stehen die letzten 50 Dokumente. <strong>Im Ordner zeigen</strong> öffnet den Ordner dazu.</p>
+        <p>Ging das Senden an Paperless-ngx schief, liegt das PDF im Hauptordner der Vorlage. Konnte der Dienst auf dem Raspberry Pi oder NAS nicht speichern, sieh in sein Log und in den Ordner <code>unsaved/</code> im Konfigurationsordner.</p>
+        <h3>Im PDF lässt sich nichts suchen</h3>
+        <p>Schau in der Vorlage nach, ob <strong>Text erkennen</strong> eingeschaltet ist. Unter Linux braucht Lectoscan dafür <a href="../scansnap-ix1600-linux.html#ocr">Tesseract mit deutscher Sprachdatei (englisch)</a>. Scann danach eine neue Seite.</p>
+
+        <h2 id="log">Fehler melden</h2>
+        <p>Öffne gleich nach dem Fehler <strong>Einstellungen &gt; Allgemein &gt; Fehler melden</strong> und klick auf <strong>Diagnose speichern</strong>. Adressen, Kennungen, Namen und Ordner sind in der Datei ersetzt. Lies sie trotzdem durch, bevor du sie weitergibst.</p>
+        <p>Schreib dazu, welchen Scanner, welches System und welche Version von Lectoscan du hast, was du gemacht hast und was passiert ist. Du kannst auf Deutsch schreiben, als <a href="https://github.com/Ariazonaa/lectoscan/issues/new/choose">Meldung auf GitHub</a> oder per E-Mail an <a href="mailto:gh-contact@ariazonaa.net">gh-contact@ariazonaa.net</a>.</p>
+        <p>Meldungen auf GitHub sind öffentlich. Private Dokumente, Netzwerkmitschnitte und Seriennummern gehören dort nicht hin.</p>
+      </article>
+    </div>
+  </main>
+  <footer>
+    <div class="wrap">
+      <div class="bar">
+        <a class="brand" href="./"><img src="../wordmark.svg" width="916" height="192" alt="Lectoscan Startseite"></a>
+        <nav aria-label="Fußzeile">
+          <a href="guide.html#headless">Raspberry Pi und NAS</a>
+          <a href="https://github.com/Ariazonaa/lectoscan">GitHub</a>
+          <a href="../about.html">Über Lectoscan <span>(englisch)</span></a>
+          <a href="../contact.html#security">Sicherheit <span>(englisch)</span></a>
+          <a href="../contact.html">Kontakt <span>(englisch)</span></a>
+        </nav>
+      </div>
+      <p>Lectoscan hieß früher Onyxscan. Lizenz: MIT oder Apache-2.0. Lectoscan gehört nicht zu Fujitsu, PFU oder Ricoh. ScanSnap ist eine Marke von PFU.</p>
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,12 +1,15 @@
 // Build the replacement off-screen so failed requests leave the static content intact.
 const rows = document.getElementById("model-rows");
 const list = document.getElementById("model-list");
+const labels = document.documentElement.lang === "de" ?
+  { tested: "Getestet", untested: "Noch nicht getestet", planned: "Geplant", later: "Nicht unterstützt" } :
+  { tested: "Tested", untested: "Not tested yet", planned: "Planned", later: "Not supported" };
 
 function render(model) {
   const supported = model.status === "supported";
   const tested = supported && model.tested !== false;
-  const label = supported ? (tested ? "Tested" : "Not tested yet") :
-    (model.status === "planned" ? "Planned" : "Not supported");
+  const label = supported ? (tested ? labels.tested : labels.untested) :
+    (model.status === "planned" ? labels.planned : labels.later);
   const item = document.createElement(rows ? "tr" : "li");
   if (rows) {
     const name = document.createElement("th");
@@ -24,7 +27,8 @@ function render(model) {
   return item;
 }
 
-if (location.protocol !== "file:") fetch("models.json")
+// Next to this script, also when a page in a subfolder such as de/ loads it.
+if (location.protocol !== "file:") fetch(new URL("models.json", document.currentScript.src))
   .then(response => response.ok ? response.json() : null)
   .then(models => {
     if (!Array.isArray(models)) return;

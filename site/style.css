@@ -29,6 +29,11 @@ header { border-bottom: 1px solid var(--line) }
 .bar { min-height: 84px; justify-content: space-between; gap: 1rem }
 .brand { width: 158px; margin-left: -4px; flex: none }
 .bar nav { gap: clamp(20px, 2.6vw, 42px) }
+.bar nav a, .lang { white-space: nowrap }
+.side { display: flex; align-items: center; gap: 1.1rem; flex: none }
+.lang { font-size: .86rem; color: var(--body); padding-block: .5rem }
+.lang:hover { color: white; box-shadow: inset 0 -2px var(--blue) }
+.bar nav span { color: var(--muted); font-size: .85em; font-weight: 400 }
 .bar a, .platforms a, figcaption a, .features a, .downloads a, .more, .toc a { text-decoration: none }
 .bar nav a, figcaption a, .platforms a, .toc a {
   font-size: .9rem;
@@ -196,6 +201,9 @@ th:first-child, td:nth-child(2), td:nth-child(3) { width: 16%; white-space: nowr
   footer nav { flex-wrap: wrap }
 }
 @media (max-width: 960px) {
+  /* with the language link the menu needs its own line earlier */
+  .bar:has(.side) { flex-wrap: wrap; padding-top: 1rem; gap: .45rem }
+  .bar:has(.side) nav { order: 2; width: 100%; justify-content: space-between }
   .wrap { width: 89% }
   .hero, .split, .reading, .releases .split { grid-template-columns: minmax(0, 1fr); gap: 2.5rem }
   .hero { text-align: center; padding-top: 3.25rem }

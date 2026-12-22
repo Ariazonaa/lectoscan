@@ -1,5 +1,6 @@
 //! The website's model list (`site/models.json`) and the support table in README.md name the same
-//! models with the same status, so the two cannot drift apart; the sitemap lists every page.
+//! models with the same status, so the two cannot drift apart; the sitemap lists every page, and
+//! the German pages in `site/de/` and their English originals point to each other.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -158,25 +159,38 @@ fn readme_and_site_list_the_same_models_with_the_same_status() {
     }
 }
 
-#[test]
-fn every_site_page_is_in_the_sitemap_with_its_canonical_address() {
-    const BASE: &str = "https://lectoscan.com/";
-    let sitemap = read("site/sitemap.xml");
-    let mut pages: Vec<String> = std::fs::read_dir(repo().join("site"))
-        .expect("site/")
-        .filter_map(Result::ok)
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        // the 404 page is not indexed (noindex) and so not in the sitemap
-        .filter(|n| n.ends_with(".html") && n != "404.html")
-        .collect();
+/// The pages in `site/` and `site/de/`, with their path below `site/`.
+fn site_pages() -> Vec<String> {
+    let mut pages = Vec::new();
+    for dir in ["", "de/"] {
+        for entry in std::fs::read_dir(repo().join("site").join(dir)).expect(dir) {
+            let name = entry.expect(dir).file_name().to_string_lossy().into_owned();
+            if name.ends_with(".html") {
+                pages.push(format!("{dir}{name}"));
+            }
+        }
+    }
     pages.sort();
     assert!(pages.contains(&"index.html".to_string()), "site/index.html");
+    pages
+}
+
+/// The public address of a page: `index.html` is the folder's own address.
+fn address(page: &str) -> String {
+    format!(
+        "https://lectoscan.com/{}",
+        page.strip_suffix("index.html").unwrap_or(page)
+    )
+}
+
+#[test]
+fn every_site_page_is_in_the_sitemap_with_its_canonical_address() {
+    let sitemap = read("site/sitemap.xml");
+    let mut pages = site_pages();
+    // the 404 page is not indexed (noindex) and so not in the sitemap
+    pages.retain(|n| n != "404.html");
     for page in &pages {
-        let url = if page == "index.html" {
-            BASE.to_string()
-        } else {
-            format!("{BASE}{page}")
-        };
+        let url = address(page);
         assert!(
             sitemap.contains(&format!("<loc>{url}</loc>")),
             "site/sitemap.xml lacks {url}"
@@ -194,11 +208,53 @@ fn every_site_page_is_in_the_sitemap_with_its_canonical_address() {
     );
 }
 
-/// The `media/...` files a page names (`src="media/demo.mp4"`); `tools/site/assemble.sh` copies
+#[test]
+fn german_pages_and_their_english_originals_point_to_each_other() {
+    let pages = site_pages();
+    assert!(pages.contains(&"de/index.html".to_string()), "site/de/");
+    for page in &pages {
+        let html = read(&format!("site/{page}"));
+        let english = page.strip_prefix("de/").unwrap_or(page);
+        let lang = if english == page { "en" } else { "de" };
+        assert!(
+            html.contains(&format!("<html lang=\"{lang}\">")),
+            "site/{page}: lang=\"{lang}\""
+        );
+        let german = format!("de/{english}");
+        let expect: Vec<String> = if pages.contains(&german) {
+            assert!(
+                pages.iter().any(|p| p == english),
+                "site/{page} has no English original"
+            );
+            [("en", english), ("de", &german), ("x-default", english)]
+                .iter()
+                .map(|(l, p)| {
+                    let url = address(p);
+                    format!("<link rel=\"alternate\" hreflang=\"{l}\" href=\"{url}\">")
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let found: Vec<&str> = html
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.starts_with("<link rel=\"alternate\""))
+            .collect();
+        assert_eq!(found, expect, "site/{page}: hreflang links");
+    }
+}
+
+/// The `media/...` files a page names (`src="media/demo.mp4"`, below `de/` with `../`); `tools/site/assemble.sh` copies
 /// them from `docs/media`.
 fn media_in(html: &str) -> Vec<String> {
-    html.split("src=\"media/")
+    html.split("src=\"")
         .skip(1)
+        .filter_map(|rest| {
+            rest.strip_prefix("../")
+                .unwrap_or(rest)
+                .strip_prefix("media/")
+        })
         .filter_map(|rest| rest.split('"').next())
         .map(str::to_string)
         .collect()
@@ -206,14 +262,8 @@ fn media_in(html: &str) -> Vec<String> {
 
 #[test]
 fn site_media_exist_and_the_pages_may_play_them() {
-    let pages: Vec<String> = std::fs::read_dir(repo().join("site"))
-        .expect("site/")
-        .filter_map(Result::ok)
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n.ends_with(".html"))
-        .collect();
     let mut shown = 0;
-    for page in &pages {
+    for page in &site_pages() {
         let html = read(&format!("site/{page}"));
         for file in media_in(&html) {
             shown += 1;
@@ -254,8 +304,8 @@ fn site_media_exist_and_the_pages_may_play_them() {
 
 #[test]
 fn media_names_in_a_page() {
-    let html = r#"<video><source src="media/demo.mp4" type="video/mp4"><img src="media/demo.webp" alt=""></video><img src="x.png">"#;
-    assert_eq!(media_in(html), ["demo.mp4", "demo.webp"]);
+    let html = r#"<video><source src="media/demo.mp4" type="video/mp4"><img src="media/demo.webp" alt=""></video><img src="x.png"><source src="../media/de.mp4">"#;
+    assert_eq!(media_in(html), ["demo.mp4", "demo.webp", "de.mp4"]);
 }
 
 #[test]
