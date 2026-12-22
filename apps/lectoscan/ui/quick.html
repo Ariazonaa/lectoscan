@@ -14,20 +14,20 @@
   .qbody { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .qscroll { flex: 1; min-height: 0; overflow-y: auto; }
   .qcontent { padding: 6px 18px 16px; display: flex; flex-direction: column; gap: 14px; }
-  .sheets { min-height: 150px; padding: 18px; border-radius: 18px; background: var(--glass); box-shadow: var(--edge); display: flex; gap: 14px; justify-content: center; align-items: center; flex: none; }
-  .sheets img { max-width: 120px; max-height: 128px; border-radius: 4px; box-shadow: 0 6px 18px rgb(0 0 0 / .35); }
+  .sheets { min-height: 150px; padding: 18px; border-radius: 18px; background: var(--panel); box-shadow: var(--panel-edge); display: flex; gap: 14px; justify-content: center; align-items: center; flex: none; }
+  .sheets img { max-width: 120px; max-height: 128px; border-radius: 4px; background: var(--paper); box-shadow: var(--thumb-shadow); }
   .sheets .more { color: var(--muted); }
   .about { margin-top: -6px; font-size: 12px; text-align: center; }
   .end { flex: none; padding: 0 18px 16px; display: flex; flex-direction: column; gap: 8px; }
   .split { display: flex; justify-content: space-between; gap: 12px; }
   .split .link { color: var(--muted); }
-  .split .link:hover { color: #fff; }
+  .split .link:hover { color: var(--strong); }
   .split .red { color: var(--bad); }
   .done { flex: 1; padding: 24px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; gap: 12px; }
   .done .path { color: var(--muted); overflow-wrap: anywhere; white-space: pre-line; }
   .wait { flex: 1; justify-content: center; padding: 24px; }
   .wait .sheet { width: 170px; }
-  .collect { padding: 9px 9px 9px 14px; border-radius: 16px; background: linear-gradient(150deg, rgb(240 70 100 / .26), rgb(255 255 255 / .05)); box-shadow: var(--edge); display: flex; align-items: center; gap: 12px; flex: none; }
+  .collect { padding: 9px 9px 9px 14px; border-radius: 16px; background: var(--tint); box-shadow: var(--tint-edge); display: flex; align-items: center; gap: 12px; flex: none; }
   .collect .ctext { flex: 1; display: flex; flex-direction: column; gap: 1px; }
   .collect small { color: var(--muted); font-size: 12px; }
   .collect .outline { flex: none; }

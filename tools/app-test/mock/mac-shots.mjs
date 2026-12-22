@@ -233,6 +233,7 @@ async function mainWindow(browser, lang) {
     review_set: review(lang, LETTER[lang]),
     hotkey_status: { state: 'active', keys: 'Ctrl+Alt+S' },
     scanner_ip: '192.0.2.41',
+    appearances: [{ id: 'black', name: macStrings(lang)['settings.appearance.black'] }],
     automation_get: { api: false, api_port: 8765, mqtt: false, mqtt_url: '', mqtt_user: '', token: false, connected: false },
     setup_kind: null,
   }, { width: 1280, height: 840 });
@@ -249,25 +250,9 @@ async function mainWindow(browser, lang) {
   await macWording(p, lang, 'main');
   const main = await p.screenshot();
 
-  // the settings, at the cards for text recognition and for the start
+  // the settings with the start card (macOS wording)
   await p.locator('#toSettings').click();
-  await p.waitForTimeout(600);
-  // the text recognition card (macOS wording) and the start card below it when both fit, else
-  // the start card at the bottom
-  const placed = await p.evaluate(() => {
-    const start = document.getElementById('autostart').closest('.card').getBoundingClientRect();
-    const ocr = document.querySelector('h2[data-i18n="settings.ocr.title"]').closest('.card').getBoundingClientRect();
-    const head = document.querySelector('header.top').getBoundingClientRect().bottom;
-    const box = document.getElementById('viewSettings');
-    const scroller = box.scrollHeight > box.clientHeight ? box : document.scrollingElement;
-    const both = start.bottom - ocr.top + head + 20 + 20 <= innerHeight;
-    // both cards in the middle of the room below the header
-    const margin = Math.round((innerHeight - head - (start.bottom - ocr.top)) / 2);
-    scroller.scrollTop += both ? ocr.top - head - margin : start.bottom - innerHeight + 20;
-    document.activeElement.blur();
-    return { both, ocrHeight: Math.round(ocr.height), startHeight: Math.round(start.height), head: Math.round(head) };
-  });
-  console.log(`info ${lang} settings: ${JSON.stringify(placed)}`);
+  await p.evaluate(() => document.activeElement.blur());
   await p.waitForTimeout(400);
   const start = await p.evaluate(() => ({
     autostart: document.getElementById('autostart').checked,

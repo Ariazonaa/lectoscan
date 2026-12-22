@@ -266,7 +266,7 @@ function renderProfiles() {
     b.querySelector('b').textContent = p.name;
     // the automatic profile's line is long: a short one in the bar, the full one as tooltip
     b.querySelector('small').textContent = p.automatic ? T('profiles.bar_automatic') : profileInfo(p);
-    if (p.automatic) b.title = profileInfo(p);
+    b.title = p.automatic ? profileInfo(p) : p.name;
     b.onclick = () => selectProfile(p.id);
     box.append(b);
     if (on) requestAnimationFrame(() => b.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
@@ -623,7 +623,6 @@ function render() {
     : auto ? T('quick.save') : jpeg ? T('file.save_jpeg') : T('file.save');
   $('ocrMain').checked = !!(ui.settings && ui.settings.ocr) && !jpeg;
   $('ocrMain').disabled = ui.saving || jpeg;
-  requestAnimationFrame(fileFade);
 }
 
 // The file panel is longer than the window: its Save button gets a background of its own.
@@ -639,6 +638,7 @@ function showTab(tab) {
     const on = b.dataset.tab === tab;
     b.setAttribute('aria-selected', String(on));
     b.tabIndex = on ? 0 : -1;
+    if (on) $('settingsGrid').setAttribute('aria-labelledby', b.id);
   }
   for (const c of $('settingsGrid').children) c.hidden = c.dataset.tab !== tab;
   $('settingsGrid').parentElement.scrollTop = 0;
@@ -1341,7 +1341,7 @@ function drawCrop() {
   for (let y = 0.5 + (c.cy % 40); y < ch; y += 40) { ctx.moveTo(0, y); ctx.lineTo(cw, y); }
   ctx.stroke();
   // the frame
-  ctx.strokeStyle = colour('--accent');
+  ctx.strokeStyle = colour('--accent-line');
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(pts[0][0], pts[0][1]);
@@ -3326,7 +3326,9 @@ function wire() {
     next.focus();
   };
   showTab('general');
-  window.addEventListener('resize', fileFade);
+  // the panel's room and everything that grows in it (fields read, targets, errors)
+  const grown = new ResizeObserver(fileFade);
+  for (const e of [$('file'), ...$('file').children]) grown.observe(e);
   $('autostart').onchange = () => saveSettings({ autostart: $('autostart').checked });
   initHotkey();
   $('notifySaved').onchange = () => saveSettings({ notify_saved: $('notifySaved').checked });

@@ -1,17 +1,19 @@
 // The themes (ui/appearance.js, their blocks in ui/app.css), headless in Chromium with a made-up
-// app interface, German and English: the main window with pages and the settings in every theme,
-// every other view in black and light, as screenshots, and checks that the choice, the system's preference and a switch at run time show at once.
-// Nothing is read or saved, only the calls are recorded.
+// app interface, German and English: the main window with pages and each tab of the settings in
+// every theme, every other view in black, glass and light, as screenshots; checks that the choice,
+// the system's preference and a switch at run time show at once, that every tool with only an icon
+// has a name and a tooltip, that the keyboard's focus is visible, and that the smallest window
+// holds long texts, many profiles and all fields. Nothing is read or saved, only the calls are
+// recorded.
 //
 // In the Playwright container (any system, no Lectoscan needed):
 //   docker run --rm -v "$PWD:/src" -w /src/tools/app-test/mock mcr.microsoft.com/playwright:v1.66.1-noble \
 //     sh -c 'npm i --no-save --no-audit --no-fund playwright@1.66.1 >/dev/null && node appearance.mjs /tmp/shots'
-// Screenshots go to the folder given (none without one), named <view>-<theme>-<language>.png.
-// Two states of the pages are compared with `node appearance.mjs --compare <before> <after>`: every
-// black picture found in both folders has to be the same, pixel by pixel (the settings are compared
-// without their appearance card). Exit code 1 when a check fails.
+// Screenshots go to the folder given (none without one), named <view>-<theme>-<language>.png:
+// German, in black English too (ALL_VIEWS=1: every view in every theme and both languages).
+// Exit code 1 when a check fails.
 
-import { readFileSync, readdirSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
@@ -19,8 +21,7 @@ import { chromium } from 'playwright';
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, '../../..');
 const ui = join(repo, 'apps/lectoscan/ui');
-const comparing = process.argv[2] === '--compare';
-const shots = comparing ? '' : process.argv[2] || '';
+const shots = process.argv[2] || '';
 if (shots) mkdirSync(shots, { recursive: true });
 const settings = JSON.parse(readFileSync(join(here, 'settings.json'), 'utf8'));
 const texts = (lang) => JSON.parse(readFileSync(join(repo, `crates/lectoscan-app/locales/${lang}.json`), 'utf8'));
@@ -128,32 +129,29 @@ const mainAnswers = (lang, choice) => {
     target_choices: [],
     hotkey_status: { state: 'active', keys: 'Ctrl+Alt+S' },
     scanner_ip: '192.0.2.41',
-    automation_get: { api: true, api_port: 8765, mqtt: false, mqtt_url: '', mqtt_user: '', token: true, connected: false },
+    automation_get: { api: '127.0.0.1:8765', api_port: 8765, mqtt: false, mqtt_url: '', mqtt_user: '', token: true, connected: false },
     recent_list: [
       { id: 7, time: 1797000000, title: NAME, profile: 'pdocs', profile_name: 'Dokumente', pages: 2, files: ['/home/test/Scans/a.pdf'], copies: [], destination: 'folder', paperless_task: null, name: `${NAME}.pdf`, folder: '/home/test/Scans/Dokumente', missing: false },
       { id: 6, time: 1796990000, title: 'Beleg', profile: 'preceipts', profile_name: 'Belege', pages: 1, files: ['/home/test/Scans/b.pdf'], copies: [], destination: 'folder', paperless_task: null, name: 'Beleg.pdf', folder: '/home/test/Scans/Belege', missing: true },
     ],
   };
 };
-const background = (p, sel = 'body') => p.locator(sel).evaluate((e) => getComputedStyle(e).backgroundColor);
+const background = (p) => p.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
 const themeOf = (p) => p.evaluate(() => document.documentElement.dataset.theme);
-const BODY = { black: 'rgb(0, 0, 0)', light: 'rgb(247, 247, 248)' };
-// the views taken in every theme; the others only in black and light
-// (ALL_VIEWS=1: every view in every theme)
-const EVERY = ['main-pages', 'settings'];
-const full = (theme) => theme in BODY || !!process.env.ALL_VIEWS;
+const GROUND = { black: 'rgb(0, 0, 0)', light: 'rgb(244, 244, 246)' };
+// the views taken in every theme; the others only in these
+const TABS = ['general', 'scanner', 'documents', 'automation'];
+const EVERY = ['main-pages', ...TABS.map((tab) => `settings-${tab}`)];
+const all = !!process.env.ALL_VIEWS;
+const full = (theme) => all || ['black', 'glass', 'light'].includes(theme);
+const taken = (lang, theme) => shots && (all || lang === 'de' || theme === 'black');
 
 async function mainWindow(browser, lang, theme) {
-  const shot = async (p, name, whole) => {
-    if (!shots || !(full(theme) || EVERY.includes(name))) return;
+  const shot = async (p, name) => {
+    if (!taken(lang, theme) || !(full(theme) || EVERY.includes(name))) return;
     await p.waitForFunction(() => [...document.images].every((i) => i.complete));
     await p.waitForTimeout(250);
-    if (whole) {
-      const height = await p.evaluate((id) => document.getElementById(id).scrollHeight + 120, whole);
-      await p.setViewportSize({ width: 1280, height });
-    }
     await p.screenshot({ path: join(shots, `${name}-${theme}-${lang}.png`) });
-    if (whole) await p.setViewportSize({ width: 1280, height: 840 });
   };
   const { p, t, errors, context } = await open(browser, 'index.html', lang, theme, mainAnswers(lang, theme), { width: 1280, height: 840 });
   await p.waitForFunction(() => typeof ui !== 'undefined' && ui.settings);
@@ -201,14 +199,14 @@ async function mainWindow(browser, lang, theme) {
   await p.evaluate(() => openSettings());
   await p.waitForTimeout(200);
   const choice = p.locator('#appearance');
-  if (await choice.count()) {
-    check((await choice.inputValue()) === theme, `${lang} ${theme} settings: the choice is shown`);
-    const names = await choice.locator('option').allTextContents();
-    check(names.length > 2 && names.every(Boolean) && names.join() === choices(t).map((c) => c.name).join(), `${lang} ${theme} settings: ${names.join(', ')}`);
+  check((await choice.inputValue()) === theme, `${lang} ${theme} settings: the choice is shown`);
+  const names = await choice.locator('option').allTextContents();
+  check(names.length > 2 && names.every(Boolean) && names.join() === choices(t).map((c) => c.name).join(), `${lang} ${theme} settings: ${names.join(', ')}`);
+  for (const tab of TABS) {
+    await p.locator(`#tab-${tab}`).click();
+    await p.mouse.move(5, 5);
+    await shot(p, `settings-${tab}`);
   }
-  await shot(p, 'settings', 'viewSettings');
-  await p.evaluate(() => { const c = document.getElementById('appearance'); if (c) c.closest('.card').hidden = true; });
-  await shot(p, 'settings-rest', 'viewSettings');
   await p.evaluate(() => openEditor({ ...ui.settings.profiles[0] }));
   await p.waitForSelector('#profEdit:not([hidden])');
   await p.evaluate(() => { const e = document.getElementById('peError'); e.textContent = T('after.program_none'); e.hidden = false; });
@@ -241,7 +239,7 @@ async function quickWindow(browser, lang, theme) {
     quick_save: { __fn: 'return { saved: { path: "/home/test/Scans/x.pdf", paths: ["/home/test/Scans/x.pdf"], copies: [], documents: 1, files: [], pages: 2 }, note: null };' },
   }, { width: 460, height: 960 });
   const shot = async (name) => {
-    if (!shots) return;
+    if (!taken(lang, theme)) return;
     await p.waitForFunction(() => [...document.images].every((i) => i.complete));
     await p.waitForTimeout(250);
     await p.screenshot({ path: join(shots, `${name}-${theme}-${lang}.png`) });
@@ -269,7 +267,7 @@ async function switching(browser) {
     ['system', 'dark', 'black'], ['system', 'light', 'light'],
   ]) {
     const { p, context } = await open(browser, 'index.html', 'en', choice, mainAnswers('en', choice), size, scheme);
-    check((await themeOf(p)) === want && (await background(p)) === BODY[want], `${choice} on a ${scheme} system: ${want}`);
+    check((await themeOf(p)) === want && (await background(p)) === GROUND[want], `${choice} on a ${scheme} system: ${want}`);
     await context.close();
   }
   for (const file of ['index.html', 'quick.html']) {
@@ -300,51 +298,92 @@ async function switching(browser) {
   await context.close();
 }
 
-// Every black picture of `before` against the one of the same name in `after`.
-async function compare(browser, before, after) {
-  const p = await (await browser.newContext()).newPage();
-  const data = (f) => `data:image/png;base64,${readFileSync(f).toString('base64')}`;
-  // the whole settings hold the new card: `settings-rest` is the same view without it
-  const names = readdirSync(before).filter((n) => n.includes('-black-') && !n.startsWith('settings-black'));
-  for (const n of names) {
-    if (!existsSync(join(after, n))) { check(false, `${n}: missing`); continue; }
-    const d = await p.evaluate(async ([a, b]) => {
-      const load = async (src) => {
-        const i = new Image();
-        i.src = src;
-        await i.decode();
-        const c = new OffscreenCanvas(i.width, i.height).getContext('2d');
-        c.drawImage(i, 0, 0);
-        return c.getImageData(0, 0, i.width, i.height);
-      };
-      const [x, y] = [await load(a), await load(b)];
-      if (x.width !== y.width || x.height !== y.height) return `size ${x.width}x${x.height} / ${y.width}x${y.height}`;
-      let diff = 0, most = 0;
-      for (let i = 0; i < x.data.length; i += 4) {
-        const by = Math.max(...[0, 1, 2].map((k) => Math.abs(x.data[i + k] - y.data[i + k])));
-        if (by) diff++;
-        most = Math.max(most, by);
-      }
-      return diff && `${diff} pixels, by up to ${most} of 255`;
-    }, [data(join(before, n)), data(join(after, n))]);
-    check(d === 0, `${n}: ${d === 0 ? 'identical' : `differs (${d})`}`);
-  }
-  check(names.length > 0, `${names.length} black pictures compared`);
+// The smallest window (900 x 640) with the most in it: many profiles with long names, every field
+// read, targets to tick. Save and Scan stay in sight, nothing runs out of the window sideways.
+async function smallest(browser, lang) {
+  const answers = mainAnswers(lang, 'black');
+  const s = answers.settings_get;
+  for (let i = 0; i < 14; i++) s.profiles.push({ ...s.profiles[0], id: `x${i}`, name: `Kontoauszüge und Versicherungen ${i}` });
+  s.profile = 'x13';
+  const { p, errors, context } = await open(browser, 'index.html', lang, 'black', answers, { width: 900, height: 640 });
+  await p.waitForFunction(() => typeof ui !== 'undefined' && ui.settings);
+  const inSight = (sel) => p.evaluate((q) => {
+    const e = document.querySelector(q);
+    const r = e.getBoundingClientRect();
+    const on = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+    return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && e.contains(on);
+  }, sel);
+  check(await inSight('.prof.on'), `${lang} smallest: the chosen one of many profiles in sight`);
+  check(await inSight('.status'), `${lang} smallest: the scanner's state in sight`);
+  check(await inSight('#scanBtn'), `${lang} smallest: Scan in sight without pages`);
+  const many = Array.from({ length: 24 }, (_, i) => page(i + 1, i % 2 ? 'back' : 'front', false));
+  await p.evaluate((pages) => window.__mock.emit('pages-added', { pages, error: null, profile: 'pdocs' }), many);
+  await p.waitForSelector('#reviewBox:not([hidden]) input[data-key="subject"]');
+  // the row at its longest: a page left out, one moved, two chosen for joining
+  await p.locator('#strip .thumb').nth(0).click();
+  await p.locator('#rotate').click();
+  await p.locator('#strip .thumb').nth(2).click({ modifiers: ['Control'] });
+  await p.waitForTimeout(100);
+  for (const sel of ['#saveBtn', '#scanBtn', '#undo', '#joinStack']) check(await inSight(sel), `${lang} smallest: ${sel} in sight`);
+  const at = await p.evaluate(() => {
+    const save = document.getElementById('saveBtn').getBoundingClientRect();
+    return { wide: [...document.querySelectorAll('.side, .stage, .file, .dock, .tools')].filter((e) => {
+      const r = e.getBoundingClientRect();
+      return r.right > innerWidth + 1 || (!e.matches('.dock') && e.scrollWidth > e.clientWidth + 1);
+    }).map((e) => e.className), long: document.getElementById('file').classList.contains('long'),
+    frame: Math.round(document.getElementById('frame').getBoundingClientRect().height), save: Math.round(save.bottom) };
+  });
+  check(at.wide.length === 0 && at.frame > 200, `${lang} smallest: nothing too wide, room for the page ${JSON.stringify(at)}`);
+  if (shots) await p.screenshot({ path: join(shots, `main-smallest-black-${lang}.png`) });
+  check(errors.length === 0, `${lang} smallest: no script errors ${errors.join('; ')}`);
+  await context.close();
 }
 
-// one raster thread and no partial redraws: the same page gives the same picture every time
-const browser = await chromium.launch({ args: ['--num-raster-threads=1', '--disable-partial-raster', '--disable-gpu', '--force-color-profile=srgb'] });
+// The tools that show only an icon: a name for screen readers and a tooltip in the language; the
+// keyboard reaches them, the sidebar and the tabs, and shows where it is.
+async function keyboard(browser, lang) {
+  const { p, t, context } = await open(browser, 'index.html', lang, 'black', mainAnswers(lang, 'black'), { width: 1280, height: 840 });
+  await p.waitForFunction(() => typeof ui !== 'undefined' && ui.settings);
+  await p.evaluate((pages) => window.__mock.emit('pages-added', { pages, error: null, profile: 'pdocs' }), PAGES);
+  await p.waitForSelector('#preview:not([hidden])');
+  const icons = await p.evaluate(() => [...document.querySelectorAll('.icon')].map((b) => [b.id, b.getAttribute('aria-label'), b.title]));
+  const known = new Set(Object.values(t));
+  check(icons.length === 9 && icons.every(([, name, tip]) => name && name === tip && known.has(tip)), `${lang} icons: named, with a tooltip ${JSON.stringify(icons)}`);
+  await p.locator('#toMain').focus();
+  const seen = [];
+  for (let i = 0; i < 40; i++) {
+    await p.keyboard.press('Tab');
+    const at = await p.evaluate(() => {
+      const e = document.activeElement;
+      const c = getComputedStyle(e);
+      return { id: e.id || e.className, ring: c.outlineStyle === 'solid' && parseFloat(c.outlineWidth) >= 2 };
+    });
+    if (at.id === 'saveBtn') { seen.push(at); break; }
+    seen.push(at);
+  }
+  const ids = seen.map((x) => x.id);
+  check(['toRecent', 'toSettings', 'prof', 'rotate', 'scanBtn', 'name', 'saveBtn'].every((id) => ids.includes(id)), `${lang} keyboard: reaches ${ids.join(' ')}`);
+  check(seen.every((x) => x.ring), `${lang} keyboard: the focus is visible ${seen.filter((x) => !x.ring).map((x) => x.id).join(' ')}`);
+  await p.locator('#toSettings').focus();
+  await p.keyboard.press('Enter');
+  await p.locator('#tab-general').focus();
+  await p.keyboard.press('ArrowRight');
+  const tab = await p.evaluate(() => [document.activeElement.id, document.getElementById('settingsGrid').getAttribute('aria-labelledby'), document.getElementById('ip').offsetWidth > 0]);
+  check(tab.join() === 'tab-scanner,tab-scanner,true', `${lang} keyboard: the arrow keys change the tab ${tab}`);
+  await context.close();
+}
+
+const browser = await chromium.launch();
 try {
-  if (comparing) {
-    await compare(browser, process.argv[3], process.argv[4]);
-  } else {
-    for (const lang of ['de', 'en']) for (const theme of THEMES) {
+  for (const lang of ['de', 'en']) {
+    for (const theme of THEMES) {
       await mainWindow(browser, lang, theme);
       if (full(theme)) await quickWindow(browser, lang, theme);
     }
-    // the pages from before the setting have nothing to switch (screenshots to compare with)
-    if (existsSync(join(ui, 'appearance.js'))) await switching(browser);
+    await smallest(browser, lang);
+    await keyboard(browser, lang);
   }
+  await switching(browser);
 } finally {
   await browser.close();
 }

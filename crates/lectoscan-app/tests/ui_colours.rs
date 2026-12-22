@@ -179,6 +179,8 @@ fn every_theme_names_the_same_variables_and_all_used_ones_exist() {
     assert_eq!(black["--bg"], "#000000");
     assert_eq!(black["--accent"], "#2f6bff");
 
+    // the font and the icons' shapes, the same in every theme
+    let shapes = variables(&css, "\nhtml {");
     let mut used = BTreeSet::new();
     for file in ["app.css", "quick.html", "index.html", "app.js", "quick.js"] {
         let src = read(file);
@@ -192,62 +194,213 @@ fn every_theme_names_the_same_variables_and_all_used_ones_exist() {
             }
         }
     }
-    // set on the profile row itself, not colours
-    used.retain(|n| !n.starts_with("--fade-"));
+    // set by each icon's class
+    used.remove("--icon");
     for name in &used {
-        assert!(black.contains_key(name), "{name} is used but not defined");
+        assert!(
+            black.contains_key(name) || shapes.contains_key(name),
+            "{name} is used but not defined"
+        );
     }
-    for name in black.keys().filter(|k| k.starts_with("--")) {
+    for name in black
+        .keys()
+        .chain(shapes.keys())
+        .filter(|k| k.starts_with("--"))
+    {
         assert!(used.contains(name), "{name} is defined but not used");
     }
 }
 
-fn luminance(hex: &str) -> f64 {
-    let n =
-        u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap_or_else(|_| panic!("{hex}"));
-    assert_eq!(hex.len(), 7, "{hex}: write six digits");
-    let part = |shift: u32| {
-        let c = f64::from((n >> shift) & 0xff) / 255.0;
+/// Red, green and blue from 0 to 255, and how opaque.
+type Rgba = [f64; 4];
+
+/// Every colour in a value, also those of a gradient (`#rrggbb`, `rgb(r g b / a)`).
+fn colours(value: &str) -> Vec<Rgba> {
+    let mut found = Vec::new();
+    for (i, _) in value.match_indices('#') {
+        let hex = value.get(i + 1..i + 7).unwrap_or_default();
+        let n = u32::from_str_radix(hex, 16).unwrap_or_else(|_| panic!("{value}: six digits"));
+        let part = |shift: u32| f64::from((n >> shift) & 0xff);
+        found.push([part(16), part(8), part(0), 1.0]);
+    }
+    for (i, _) in value.match_indices("rgb(") {
+        let inner = value[i + 4..].split_once(')').expect("closing bracket").0;
+        let n: Vec<f64> = inner
+            .split([' ', '/'])
+            .filter(|p| !p.is_empty())
+            .map(|p| p.parse().unwrap_or_else(|_| panic!("{value}")))
+            .collect();
+        assert_eq!(n.len(), 4, "{value}: write rgb(r g b / a)");
+        found.push([n[0], n[1], n[2], n[3]]);
+    }
+    found
+}
+
+/// `top` painted on `below`.
+fn over(top: Rgba, below: Rgba) -> Rgba {
+    let mix = |i: usize| top[i] * top[3] + below[i] * (1.0 - top[3]);
+    [mix(0), mix(1), mix(2), 1.0]
+}
+
+/// What can lie behind a text: `layers` (variables, separated by spaces) painted one on the
+/// other. A gradient counts with each of its colours, soft light over the window also as absent.
+fn grounds(v: &BTreeMap<String, String>, layers: &str) -> Vec<Rgba> {
+    let mut below = vec![[0.0, 0.0, 0.0, 1.0]];
+    for layer in layers.split(' ') {
+        let value = &v[layer];
+        if layer == "--backdrop" {
+            let lit: Vec<Rgba> = colours(value)
+                .iter()
+                .flat_map(|t| below.iter().map(|b| over(*t, *b)).collect::<Vec<_>>())
+                .collect();
+            below.extend(lit);
+            continue;
+        }
+        let parts = match value.rsplit_once("), ") {
+            // a gradient over a plain colour
+            Some((gradient, plain)) if gradient.contains("gradient(") => vec![plain, gradient],
+            _ => vec![value.as_str()],
+        };
+        for part in parts {
+            let tops = colours(&format!("{part})"));
+            assert!(!tops.is_empty(), "{layer}: no colour in {part}");
+            below = tops
+                .iter()
+                .flat_map(|t| below.iter().map(|b| over(*t, *b)).collect::<Vec<_>>())
+                .collect();
+        }
+    }
+    below
+}
+
+fn luminance(c: Rgba) -> f64 {
+    let part = |i: usize| {
+        let c = c[i] / 255.0;
         if c <= 0.04045 {
             c / 12.92
         } else {
             ((c + 0.055) / 1.055).powf(2.4)
         }
     };
-    0.2126 * part(16) + 0.7152 * part(8) + 0.0722 * part(0)
+    0.2126 * part(0) + 0.7152 * part(1) + 0.0722 * part(2)
 }
 
-fn contrast(a: &str, b: &str) -> f64 {
+fn contrast(a: Rgba, b: Rgba) -> f64 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
-/// Every text colour on the backgrounds it stands on.
-const TEXT_ON: [(&str, &[&str]); 13] = [
-    ("--placeholder", &["--input"]),
+/// The window with its light, and a panel on it.
+const WINDOW: &str = "--bg --backdrop";
+const PANEL: &str = "--bg --backdrop --panel";
+const GROUP: &str = "--bg --backdrop --panel --group";
+/// A dialog over a page of paper that shines through.
+const DIALOG: &str = "--paper --overlay --dialog";
+const DIALOG_GROUP: &str = "--paper --overlay --dialog --group";
+
+/// Every text colour with what it stands on: layers of variables, from the window up.
+const TEXT_ON: [(&str, &[&str]); 16] = [
     (
         "--text",
-        &["--bg", "--card", "--panel", "--well", "--input", "--viewer"],
+        &[
+            WINDOW,
+            PANEL,
+            GROUP,
+            DIALOG,
+            DIALOG_GROUP,
+            "--raised",
+            "--tint",
+            "--warn",
+            "--solid",
+            "--viewer",
+            "--bg --backdrop --panel --well",
+            "--bg --backdrop --panel --group --well",
+            "--bg --backdrop --panel --fill2",
+            "--bg --backdrop --panel --fill3",
+            "--paper --overlay --dialog --well",
+            "--paper --overlay --dialog --fill3",
+            "--tint --fill3",
+        ],
     ),
     (
         "--strong",
-        &["--bg", "--card", "--panel", "--press", "--chosen"],
+        &[
+            "--bg --backdrop --panel --nav",
+            "--bg --backdrop --panel --fill2",
+            "--bg --backdrop --bar --on",
+            "--paper --overlay --dialog --well --on",
+        ],
     ),
-    ("--soft", &["--bg", "--card", "--press", "--viewer"]),
+    (
+        "--soft",
+        &[
+            WINDOW,
+            PANEL,
+            DIALOG_GROUP,
+            "--raised",
+            "--tint",
+            "--warn",
+            "--viewer --panel",
+            "--bg --backdrop --bar",
+            "--bg --backdrop --panel --group --fill2",
+            "--paper --overlay --dialog --well",
+        ],
+    ),
     (
         "--muted",
         &[
-            "--chosen", "--bg", "--card", "--panel", "--well", "--press", "--viewer",
+            WINDOW,
+            PANEL,
+            GROUP,
+            DIALOG,
+            "--raised",
+            "--tint",
+            "--solid",
+            "--viewer",
+            "--bg --backdrop --panel --fill2",
         ],
     ),
-    ("--dim", &["--bg", "--card", "--well"]),
-    ("--on-primary", &["--primary"]),
-    ("--on-accent", &["--accent-solid"]),
-    ("--accent-text", &["--card", "--accent-bg"]),
-    ("--accent-ink", &["--well"]),
-    ("--bad", &["--bg", "--card", "--well", "--viewer"]),
-    ("--bad-text", &["--bad-bg"]),
-    ("--bad-bg", &["--bad-text"]),
+    (
+        "--dim",
+        &[
+            WINDOW,
+            PANEL,
+            GROUP,
+            DIALOG,
+            DIALOG_GROUP,
+            "--viewer",
+            "--bg --backdrop --panel --fill",
+            "--paper --overlay --dialog --well",
+        ],
+    ),
+    (
+        "--placeholder",
+        &[
+            "--bg --backdrop --panel --well",
+            "--paper --overlay --dialog --well",
+        ],
+    ),
+    ("--on-primary", &["--bg --primary"]),
+    ("--accent-ink", &[WINDOW, PANEL, GROUP, DIALOG]),
+    (
+        "--on-tag",
+        &[
+            "--bg --backdrop --panel --group --tag",
+            "--paper --overlay --dialog --group --tag",
+        ],
+    ),
+    ("--on-flag", &["--flag"]),
+    ("--ok", &[PANEL]),
+    (
+        "--bad",
+        &[
+            WINDOW, PANEL, GROUP, DIALOG, "--viewer", "--solid", "--raised",
+        ],
+    ),
+    ("--bad", &["--bg --backdrop --panel --warn-tag"]),
+    ("--strong", &["--bg --backdrop --panel --fill"]),
+    ("--strong", &["--viewer --panel --fill2"]),
+    ("--text", &["--bg --backdrop --panel --push"]),
 ];
 
 #[test]
@@ -257,27 +410,51 @@ fn texts_keep_the_contrast_of_wcag() {
     for (theme, head) in themes() {
         let v = variables(&css, &head);
         let least = match theme {
-            // white on the accent is 4.4997 in the default look, which stays as it is
+            // white on the accent (the mark on a page) is 4.4997 with the one blue
             "black" => 4.49,
             // AAA
             "contrast" => 7.0,
             _ => 4.5,
         };
-        let mut worst = f64::MAX;
-        for (text, grounds) in TEXT_ON {
-            for ground in grounds {
-                // the card behind shows, checked with it
-                if v[*ground] == "transparent" {
-                    continue;
-                }
-                let c = contrast(&v[text], &v[*ground]);
-                worst = worst.min(c);
-                if c < least {
-                    low.push(format!("{theme}: {text} on {ground}: {c:.2}"));
+        let mut worst = (f64::MAX, String::new());
+        for (text, layers) in TEXT_ON {
+            for layer in layers {
+                for ground in grounds(&v, layer) {
+                    let c = contrast(over(colours(&v[text])[0], ground), ground);
+                    if c < worst.0 {
+                        worst = (c, format!("{text} on {layer}"));
+                    }
+                    if c < least {
+                        low.push(format!("{theme}: {text} on {layer}: {c:.2}"));
+                    }
                 }
             }
         }
-        println!("{theme}: least contrast {worst:.2}");
+        println!("{theme}: least contrast {:.2} ({})", worst.0, worst.1);
     }
+    low.dedup();
     assert!(low.is_empty(), "too low:\n{}", low.join("\n"));
+}
+
+#[test]
+fn colours_are_read_and_mixed() {
+    assert_eq!(colours("#102030"), [[16.0, 32.0, 48.0, 1.0]]);
+    assert_eq!(colours("a(rgb(1 2 3 / .5), #ffffff 45%)").len(), 2);
+    let half = over([255.0, 255.0, 255.0, 0.5], [0.0, 0.0, 0.0, 1.0]);
+    assert_eq!(half, [127.5, 127.5, 127.5, 1.0]);
+    let (white, black) = ([255.0; 4], [0.0, 0.0, 0.0, 1.0]);
+    assert!((contrast(white, black) - 21.0).abs() < 0.01);
+}
+
+#[test]
+fn high_contrast_is_not_translucent() {
+    let css = read("app.css");
+    let v = variables(&css, ":root[data-theme=\"contrast\"] {");
+    for (name, value) in &v {
+        // the shade over what lies outside, the light of the scan and the grid on the paper
+        if !["--overlay", "--crop-shade", "--crop-grid", "--glow"].contains(&name.as_str()) {
+            assert!(!value.contains("rgb("), "{name}: {value}");
+        }
+    }
+    assert_eq!(v["--blur"], "none");
 }
