@@ -34,8 +34,8 @@ Website and guide: [lectoscan.com](https://lectoscan.com/)
 - Receipts end up in a CSV list and business cards as vCards.
 - Before saving you can crop, turn, reorder and join pages, and fix anything that was read wrong.
 - It warns about double feeds and can keep scanning into the same document.
-- On a Raspberry Pi, a NAS or in Docker it runs without a window. Phones and Macs can then scan
-  through it with AirScan.
+- On a Raspberry Pi, a NAS or in Docker it runs without a window.
+- Phones and Macs can scan through it with AirScan, switch it on in the settings.
 - Home Assistant and your own scripts can talk to it over MQTT or a local API.
 - It sits in the notification area, reconnects on its own and updates when you click.
 - English and German, with dark and light themes and a glass one.
