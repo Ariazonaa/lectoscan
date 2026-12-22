@@ -4678,8 +4678,8 @@ mod tests {
 
     #[test]
     fn a_bar_printed_to_a_letters_trailing_edge_stays() {
-        // 1 to 3 mm of black along the end of the paper, the shadow line right under it
-        for bar in [12.0f32, 18.0, 36.0] {
+        // 0.6 to 3 mm of black along the end of the paper, the shadow line right under it
+        for bar in [7.0f32, 9.0, 12.0, 36.0] {
             for (deg, slant) in [(0.0f32, 0.0f32), (-0.6, 0.0), (0.0, 0.8)] {
                 let (sheet, mut img) = handled_letter(245.0, deg, slant, false);
                 let (cx, cy, w, h, ..) = sheet;
@@ -4690,7 +4690,7 @@ mod tests {
                     let u = dx * c + dy * s + w / 2.0;
                     let v = -dx * s + dy * c + h / 2.0;
                     let beyond = v - (h + (u - w / 2.0) * tilt) - 2.0 - 2.0 * (u / 180.0).sin();
-                    if (0.0..w).contains(&u) && (-bar..0.0).contains(&beyond) {
+                    if (30.0..w - 30.0).contains(&u) && (-bar..0.0).contains(&beyond) {
                         *px = Rgb([40, 40, 40]);
                     }
                 }
