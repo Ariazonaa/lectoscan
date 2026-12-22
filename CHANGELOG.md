@@ -3,6 +3,12 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
+## Unreleased
+
+### New
+- New layout of the windows: a sidebar with the pages, the profiles and the scanner's state, the scanned pages in a dock at the bottom, page tools as icons with tooltips, settings in four tabs. Thanks to Josh Kerr.
+- Theme "Glass": translucent panels with a crimson accent, also by Josh Kerr. Black stays the default.
+
 ## 0.2.1
 
 ### New

@@ -243,7 +243,7 @@ function renderStatus() {
   $('statusText').title = c.text;
   $('dot').style.background = scanning || c.saving ? 'var(--accent)'
     : c.state === 'connected' ? 'var(--ok)'
-    : c.state === 'searching' ? 'var(--idle)' : 'var(--bad)';
+    : c.state === 'searching' ? 'var(--dim)' : 'var(--bad)';
 }
 
 let drawnProfiles = '';
@@ -266,24 +266,11 @@ function renderProfiles() {
     b.querySelector('b').textContent = p.name;
     // the automatic profile's line is long: a short one in the bar, the full one as tooltip
     b.querySelector('small').textContent = p.automatic ? T('profiles.bar_automatic') : profileInfo(p);
-    if (p.automatic) b.title = profileInfo(p);
+    b.title = p.automatic ? profileInfo(p) : p.name;
     b.onclick = () => selectProfile(p.id);
     box.append(b);
     if (on) requestAnimationFrame(() => b.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
   }
-  if (!box.onscroll) {
-    box.onscroll = profileFade;
-    window.addEventListener('resize', profileFade);
-  }
-  requestAnimationFrame(profileFade);
-}
-
-// More profiles than fit: the bar fades out at the side where more of them wait.
-function profileFade() {
-  const box = $('profiles');
-  const end = box.scrollWidth - box.clientWidth;
-  box.classList.toggle('more-start', box.scrollLeft > 1);
-  box.classList.toggle('more-end', box.scrollLeft < end - 1);
 }
 
 async function selectProfile(id) {
@@ -497,8 +484,12 @@ function render() {
 
   for (const v of ['viewMain', 'viewSettings', 'viewSetup', 'viewRecent']) $(v).hidden = true;
   $({ main: 'viewMain', settings: 'viewSettings', setup: 'viewSetup', recent: 'viewRecent' }[ui.view]).hidden = false;
-  $('toSettings').hidden = ui.view !== 'main';
-  $('toRecent').hidden = ui.view !== 'main';
+  $('app').dataset.view = ui.view;
+  for (const [id, view] of [['toMain', 'main'], ['toRecent', 'recent'], ['toSettings', 'settings']]) {
+    if (ui.view === view) $(id).setAttribute('aria-current', 'page');
+    else $(id).removeAttribute('aria-current');
+  }
+  $('stage').classList.toggle('pages', has);
 
   // centre area: exactly one of these
   const offline = !scanning && !has && !ui.saved && c.state !== 'connected';
@@ -632,6 +623,25 @@ function render() {
     : auto ? T('quick.save') : jpeg ? T('file.save_jpeg') : T('file.save');
   $('ocrMain').checked = !!(ui.settings && ui.settings.ocr) && !jpeg;
   $('ocrMain').disabled = ui.saving || jpeg;
+}
+
+// The file panel is longer than the window: its Save button gets a background of its own.
+function fileFade() {
+  const box = $('file');
+  box.classList.toggle('long', box.scrollHeight > box.clientHeight + 1);
+}
+
+// The settings show one group of cards at a time.
+function showTab(tab) {
+  ui.tab = tab;
+  for (const b of $('tabs').children) {
+    const on = b.dataset.tab === tab;
+    b.setAttribute('aria-selected', String(on));
+    b.tabIndex = on ? 0 : -1;
+    if (on) $('settingsGrid').setAttribute('aria-labelledby', b.id);
+  }
+  for (const c of $('settingsGrid').children) c.hidden = c.dataset.tab !== tab;
+  $('settingsGrid').parentElement.scrollTop = 0;
 }
 
 // Hand the saved files on (after.js): drawn once per save, so a question or an error stays
@@ -1331,7 +1341,7 @@ function drawCrop() {
   for (let y = 0.5 + (c.cy % 40); y < ch; y += 40) { ctx.moveTo(0, y); ctx.lineTo(cw, y); }
   ctx.stroke();
   // the frame
-  ctx.strokeStyle = colour('--accent');
+  ctx.strokeStyle = colour('--accent-line');
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(pts[0][0], pts[0][1]);
@@ -3302,11 +3312,23 @@ function wire() {
 
   // recently saved
   $('toRecent').onclick = openRecent;
-  $('recentBack').onclick = () => { ui.view = 'main'; ui.recentEdit = null; render(); };
+  $('toMain').onclick = () => { ui.view = 'main'; ui.recentEdit = null; render(); };
 
   // settings
   $('toSettings').onclick = openSettings;
-  $('back').onclick = () => { ui.view = 'main'; render(); };
+  for (const b of $('tabs').children) b.onclick = () => showTab(b.dataset.tab);
+  $('tabs').onkeydown = (e) => {
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (!step) return;
+    const all = [...$('tabs').children];
+    const next = all[(all.findIndex((b) => b.dataset.tab === ui.tab) + step + all.length) % all.length];
+    showTab(next.dataset.tab);
+    next.focus();
+  };
+  showTab('general');
+  // the panel's room and everything that grows in it (fields read, targets, errors)
+  const grown = new ResizeObserver(fileFade);
+  for (const e of [$('file'), ...$('file').children]) grown.observe(e);
   $('autostart').onchange = () => saveSettings({ autostart: $('autostart').checked });
   initHotkey();
   $('notifySaved').onchange = () => saveSettings({ notify_saved: $('notifySaved').checked });

@@ -161,6 +161,45 @@ async function main(browser, lang) {
   await context.close();
 }
 
+// The sidebar leads to every page and back, and the settings' tabs together show every card once.
+async function navigation(browser, lang) {
+  const { p, errors, context } = await open(browser, 'index.html', lang, {
+    settings_get: { ...settings, language: lang },
+    has_identity: true,
+    scanner_ip: '',
+    recent_list: [],
+    suggested_name: 'x',
+    update_known: { version: null, notes: null, updated_from: null },
+    main_ready: { pages: [], start_scan: false, show_recent: false },
+    part_sizes: [],
+    target_choices: [],
+  }, { width: 900, height: 640 });
+  await p.waitForFunction(() => typeof ui !== 'undefined' && ui.settings);
+  for (const [button, view] of [['toRecent', 'viewRecent'], ['toSettings', 'viewSettings'], ['toMain', 'viewMain'], ['toSettings', 'viewSettings']]) {
+    await p.locator(`#${button}`).click();
+    const at = await p.evaluate(() => ({
+      views: [...document.querySelectorAll('.view')].filter((v) => !v.hidden).map((v) => v.id),
+      current: [...document.querySelectorAll('.navitem[aria-current]')].map((b) => b.id),
+    }));
+    check(at.views.join() === view && at.current.join() === button, `${lang} sidebar: ${button} ${JSON.stringify(at)}`);
+  }
+  const seen = [];
+  for (const tab of await p.locator('#tabs button').all()) {
+    await tab.click();
+    const at = await p.evaluate(() => {
+      const body = document.querySelector('#viewSettings .pagebody');
+      return { cards: [...document.querySelectorAll('#settingsGrid > .card')].map((c, i) => (c.hidden ? -1 : i)).filter((i) => i >= 0),
+        wide: body.scrollWidth > body.clientWidth };
+    });
+    check(at.cards.length > 0 && !at.wide, `${lang} settings: a tab with cards that fit the smallest window ${JSON.stringify(at)}`);
+    seen.push(...at.cards);
+  }
+  const all = await p.locator('#settingsGrid > .card').count();
+  check(seen.length === all && new Set(seen).size === all, `${lang} settings: every card in exactly one tab (${seen.length} / ${all})`);
+  check(errors.length === 0, `${lang} sidebar: no script errors ${errors.join('; ')}`);
+  await context.close();
+}
+
 // The small window as the app sizes it: the height the page asks for (quick_fit), at most `screen`.
 async function sized(p, screen) {
   await p.waitForTimeout(150);
@@ -231,6 +270,7 @@ try {
   for (const lang of ['de', 'en']) {
     await main(browser, lang);
     await quick(browser, lang);
+    await navigation(browser, lang);
   }
 } finally {
   await browser.close();

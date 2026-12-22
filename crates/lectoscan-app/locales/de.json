@@ -54,7 +54,7 @@
   "empty.add": "Oder Seiten aus Dateien hinzufügen",
 
   "scan.start": "Scannen",
-  "scan.add": "Anfügen",
+  "scan.add": "Weiter scannen",
   "scan.running": "Scannt …",
   "scan.preparing": "Seiten werden aufbereitet ({done} von {total})",
 
@@ -68,7 +68,7 @@
   "page.drop": "Weglassen",
   "page.undo": "Rückgängig",
   "page.view": "Groß ansehen",
-  "page.add": "Seiten hinzufügen",
+  "page.add": "Seiten aus Dateien hinzufügen",
   "page.join_side": "Nebeneinander verbinden",
   "page.join_stack": "Untereinander verbinden",
   "page.split": "Wieder trennen",
@@ -165,8 +165,8 @@
 
   "profiles.choose": "Vorlage wählen",
   "profiles.title": "Vorlagen",
-  "profiles.hint": "Unten im Hauptfenster oder am Scanner-Display wählen.",
-  "profiles.hint_off": "Unten im Hauptfenster wählen. Die Scan-Taste am Gerät nimmt die zuletzt gewählte.",
+  "profiles.hint": "In der Seitenleiste oder am Scanner-Display wählen.",
+  "profiles.hint_off": "In der Seitenleiste wählen. Die Scan-Taste am Gerät nimmt die zuletzt gewählte.",
   "profiles.on_panel": "Vorlagen am Scanner-Display anzeigen",
   "profiles.on_panel_hint": "Die Scan-Taste am Gerät nimmt dann die Vorlage, die am Display gewählt ist. Aus: Am Display steht nur „Lectoscan“, die Scan-Taste nimmt die zuletzt hier gewählte Vorlage.",
   "settings.ocr_lang.missing": "Windows fehlt die Texterkennung für {languages}. Nachinstallieren: Windows PowerShell als Administrator öffnen und das hier eingeben:",
@@ -435,7 +435,10 @@
   "update.failed": "Update fehlgeschlagen: {error}",
 
   "settings.title": "Einstellungen",
-  "settings.back": "Zurück zum Scannen",
+  "nav.scan": "Scannen",
+  "settings.tab.general": "Allgemein",
+  "settings.tab.documents": "Dokumente",
+  "settings.tab.automation": "Automatisierung",
   "settings.saved": "Gespeichert",
   "settings.scanner.title": "Scanner",
   "settings.scanner.address": "Adresse im WLAN",
@@ -559,6 +562,7 @@
   "settings.language.en": "English",
   "settings.appearance.title": "Darstellung",
   "settings.appearance.black": "Schwarz",
+  "settings.appearance.glass": "Glas",
   "settings.appearance.light": "Hell",
   "settings.appearance.grey": "Dunkelgrau",
   "settings.appearance.warm": "Warmes Hell",

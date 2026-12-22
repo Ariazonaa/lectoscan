@@ -19,9 +19,10 @@ const WINDOWS: [&str; 2] = ["main", "quick"];
 fn look(choice: Appearance) -> Option<(Theme, Color)> {
     Some(match choice {
         Appearance::Black => (Theme::Dark, Color(0, 0, 0, 255)),
-        Appearance::Light => (Theme::Light, Color(0xf7, 0xf7, 0xf8, 255)),
+        Appearance::Glass => (Theme::Dark, Color(0x17, 0x0e, 0x13, 255)),
+        Appearance::Light => (Theme::Light, Color(0xf4, 0xf4, 0xf6, 255)),
         Appearance::Grey => (Theme::Dark, Color(0x1e, 0x1f, 0x22, 255)),
-        Appearance::Warm => (Theme::Light, Color(0xf4, 0xef, 0xe4, 255)),
+        Appearance::Warm => (Theme::Light, Color(0xf1, 0xeb, 0xde, 255)),
         Appearance::Contrast => (Theme::Dark, Color(0, 0, 0, 255)),
         Appearance::System => return None,
     })

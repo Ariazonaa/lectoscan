@@ -54,7 +54,7 @@
   "empty.add": "Or add pages from files",
 
   "scan.start": "Scan",
-  "scan.add": "Add pages",
+  "scan.add": "Scan more",
   "scan.running": "Scanning …",
   "scan.preparing": "Preparing pages ({done} of {total})",
 
@@ -68,7 +68,7 @@
   "page.drop": "Leave out",
   "page.undo": "Undo",
   "page.view": "View large",
-  "page.add": "Add pages",
+  "page.add": "Add pages from files",
   "page.join_side": "Join side by side",
   "page.join_stack": "Join one above the other",
   "page.split": "Split again",
@@ -165,8 +165,8 @@
 
   "profiles.choose": "Choose a profile",
   "profiles.title": "Profiles",
-  "profiles.hint": "Choose one at the bottom of the main window or on the scanner's panel.",
-  "profiles.hint_off": "Choose one at the bottom of the main window. The scanner's Scan button uses the one chosen last.",
+  "profiles.hint": "Choose one in the sidebar or on the scanner's panel.",
+  "profiles.hint_off": "Choose one in the sidebar. The scanner's Scan button uses the one chosen last.",
   "profiles.on_panel": "Show profiles on the scanner's panel",
   "profiles.on_panel_hint": "The scanner's Scan button then uses the profile chosen on its panel. Off: the panel shows only “Lectoscan”, and the Scan button uses the profile chosen here last.",
   "settings.ocr_lang.missing": "Windows has no text recognition installed for {languages}. To add it, open Windows PowerShell as administrator and enter:",
@@ -435,7 +435,10 @@
   "update.failed": "Update failed: {error}",
 
   "settings.title": "Settings",
-  "settings.back": "Back to scanning",
+  "nav.scan": "Scan",
+  "settings.tab.general": "General",
+  "settings.tab.documents": "Documents",
+  "settings.tab.automation": "Automation",
   "settings.saved": "Saved",
   "settings.scanner.title": "Scanner",
   "settings.scanner.address": "Wi-Fi address",
@@ -559,6 +562,7 @@
   "settings.language.en": "English",
   "settings.appearance.title": "Appearance",
   "settings.appearance.black": "Black",
+  "settings.appearance.glass": "Glass",
   "settings.appearance.light": "Light",
   "settings.appearance.grey": "Dark grey",
   "settings.appearance.warm": "Warm light",

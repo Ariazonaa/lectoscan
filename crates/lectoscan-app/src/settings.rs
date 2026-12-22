@@ -52,6 +52,8 @@ pub enum Appearance {
     /// White on true black.
     #[default]
     Black,
+    /// Josh Kerr's look: translucent panels over soft crimson light.
+    Glass,
     /// Dark on near white.
     Light,
     /// Soft light text on dark grey.
@@ -66,8 +68,9 @@ pub enum Appearance {
 
 impl Appearance {
     /// Every choice in the order offered.
-    pub const ALL: [Appearance; 6] = [
+    pub const ALL: [Appearance; 7] = [
         Appearance::Black,
+        Appearance::Glass,
         Appearance::Light,
         Appearance::Grey,
         Appearance::Warm,
@@ -79,6 +82,7 @@ impl Appearance {
     pub fn id(self) -> &'static str {
         match self {
             Appearance::Black => "black",
+            Appearance::Glass => "glass",
             Appearance::Light => "light",
             Appearance::Grey => "grey",
             Appearance::Warm => "warm",
@@ -91,6 +95,7 @@ impl Appearance {
     pub fn title(self) -> String {
         match self {
             Appearance::Black => i18n::t("settings.appearance.black"),
+            Appearance::Glass => i18n::t("settings.appearance.glass"),
             Appearance::Light => i18n::t("settings.appearance.light"),
             Appearance::Grey => i18n::t("settings.appearance.grey"),
             Appearance::Warm => i18n::t("settings.appearance.warm"),
