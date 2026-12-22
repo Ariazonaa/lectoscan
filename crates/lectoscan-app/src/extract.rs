@@ -227,7 +227,7 @@ pub fn add_receipt(folder: &Path, file: &str, r: &Receipt, lang: Lang) -> std::i
     let new = line(&row(file, r, lang), &TEXT_CELLS);
     let key = plain(file);
     let old = match std::fs::read(&path) {
-        Ok(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+        Ok(bytes) => Some(decode(bytes)),
         Err(e) if e.kind() == ErrorKind::NotFound => None,
         Err(e) => return Err(e),
     };
@@ -292,6 +292,22 @@ pub fn list_name(list: &Path, file: &Path) -> String {
 
 /// The characters Windows-1252 has at 0x80 to 0x9F (a space where it has none).
 const CP1252: &str = "€ ‚ƒ„…†‡ˆ‰Š‹Œ Ž  ‘’“”•–—˜™š›œ žŸ";
+
+/// The text of a list: UTF-8, or else Windows-1252 (see [`encode`]).
+fn decode(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).unwrap_or_else(|e| {
+        e.as_bytes()
+            .iter()
+            .map(|&b| match b {
+                0x80..=0x9F => CP1252
+                    .chars()
+                    .nth(usize::from(b - 0x80))
+                    .unwrap_or(char::REPLACEMENT_CHARACTER),
+                _ => char::from(b),
+            })
+            .collect()
+    })
+}
 
 /// `s` as the list is written: UTF-8, or Windows-1252 as Excel saves plain "CSV". `None` when
 /// that has no such character.
@@ -652,6 +668,33 @@ mod tests {
                 "\r\nReceipt.pdf;2026-12-12;08:42;Bäckerei Musterkorn;18.50;EUR;EC;0.82;"
             )
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_list_saved_by_excel_as_plain_csv_keeps_its_umlauts() {
+        let dir = tmp("ansi");
+        let p = add_receipt(&dir, "Beleg 1.pdf", &bakery(), Lang::De).unwrap();
+        // the user corrects a line in Excel and saves: Windows-1252, no byte order mark
+        let ansi = encode(
+            "Datei;Händler;Notiz\r\nBüro.pdf;Bäckerei Größe;12 € – „bar“\r\n",
+            false,
+        )
+        .unwrap();
+        std::fs::write(&p, &ansi).unwrap();
+        add_receipt(&dir, "Beleg 2.pdf", &bakery(), Lang::De).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(
+            text.starts_with(
+                "\u{feff}Datei;Händler;Notiz\r\nBüro.pdf;Bäckerei Größe;12 € – „bar“\r\nBeleg 2.pdf;"
+            ),
+            "{text}"
+        );
+        // its own line is found by a name with an umlaut
+        std::fs::write(&p, &ansi).unwrap();
+        add_receipt(&dir, "Büro.pdf", &bakery(), Lang::De).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert_eq!(text.matches("Büro.pdf").count(), 1, "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
