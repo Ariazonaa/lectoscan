@@ -131,6 +131,8 @@ pub struct Jobs {
     core: Arc<Core>,
     list: Mutex<Vec<Job>>,
     changed: watch::Sender<u64>,
+    /// Whether the scanner feeds for a job right now.
+    scans: watch::Sender<bool>,
 }
 
 impl Jobs {
@@ -139,12 +141,34 @@ impl Jobs {
             core,
             list: Mutex::new(Vec::new()),
             changed: watch::Sender::new(0),
+            scans: watch::Sender::new(false),
         })
     }
 
     /// The core's log.
     pub fn log(&self) -> &Arc<Log> {
         self.core.log()
+    }
+
+    /// A client opened the scanner, starts a scan or fetches pages: paper put in is for it.
+    pub fn client_used(&self) {
+        self.core.network_client_used();
+    }
+
+    /// A client asked for the status.
+    pub fn client_asked(&self) {
+        self.core.network_client_asked();
+    }
+
+    /// Turns true when a job's scan starts and false once the scanner is done with it (building
+    /// a PDF comes after that), for a window that shows it.
+    pub fn scans(&self) -> watch::Receiver<bool> {
+        self.scans.subscribe()
+    }
+
+    /// Whether the scanner reads both sides (also said before the model is known).
+    pub fn duplex(&self) -> bool {
+        self.core.model().is_none_or(|m| m.duplex)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Job>> {
@@ -206,6 +230,7 @@ impl Jobs {
                 },
             );
         }
+        self.scans.send_replace(true);
         self.notify();
         self.core.log().info(format!(
             "eSCL: scan job started: {} dpi, {}, {}, {}{}",
@@ -239,6 +264,7 @@ impl Jobs {
                 photo: req.photo,
             })
             .await;
+        self.scans.send_replace(false);
         let held: Vec<u64> = result.pages.iter().map(|p| p.id).collect();
         // empty back sides stay out of a double-sided scan, as in the app
         let order = save_order(&result.pages, req.duplex);
@@ -404,6 +430,32 @@ impl Jobs {
         Self::scanning(&self.lock())
     }
 
+    /// Whether a job scans, or waits for its client to fetch it.
+    pub fn open(&self) -> bool {
+        self.lock()
+            .iter()
+            .any(|j| matches!(j.phase, Phase::Scanning | Phase::Ready))
+    }
+
+    /// The server stopped: ends every job and forgets its pages. A running scan still finishes,
+    /// `run` then forgets its pages.
+    pub fn close(&self) {
+        let mut list = self.lock();
+        for job in list.iter_mut() {
+            match job.phase {
+                Phase::Scanning => {
+                    job.phase = Phase::Canceled;
+                    job.ended = Some(Instant::now());
+                }
+                Phase::Ready => self.end(job, Phase::Canceled),
+                // a page whose client went away while it was built
+                _ => self.core.discard(&job.held),
+            }
+        }
+        drop(list);
+        self.notify();
+    }
+
     /// The status: processing while any scan runs, stopped while the scanner is not reachable
     /// for Lectoscan (asleep, or held by another program or computer), else idle; the feeder as
     /// the last job or status poll saw it; the jobs, newest first.
@@ -455,7 +507,13 @@ impl Jobs {
                 .ended
                 .is_some_and(|e| now.saturating_duration_since(e) >= KEEP);
             kept += 1;
-            !old && (kept <= KEEP_JOBS || matches!(j.phase, Phase::Scanning | Phase::Ready))
+            let keep =
+                !old && (kept <= KEEP_JOBS || matches!(j.phase, Phase::Scanning | Phase::Ready));
+            if !keep {
+                // a page whose client went away while it was built
+                self.core.discard(&j.held);
+            }
+            keep
         });
     }
 }

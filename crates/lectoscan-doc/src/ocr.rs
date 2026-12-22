@@ -319,10 +319,90 @@ pub(crate) fn shrink(img: GrayImage, max_side: u32) -> GrayImage {
 }
 
 /// A word box drawn upright although the text runs sideways or is a smudge: taller than wide
-/// for two or more characters. Such boxes would give a huge, squeezed text layer.
+/// for two or more characters. Such boxes would give a huge, squeezed text layer. Real narrow
+/// words look the same on their own: [`plausible_lines`] tells them apart by their line.
 fn implausible(text: &str, width: f32, height: f32) -> bool {
     !(width > 0.0 && height > 0.0 && width.is_finite() && height.is_finite())
         || (text.chars().count() >= 2 && height > width)
+}
+
+/// How much taller than the print around it a word taller than wide may be. Measured with
+/// Windows OCR on 15 fonts of 7 to 24 pt: at most 1.35 (brackets, commas), Arial Narrow included.
+const NARROW_MAX_HEIGHT: f32 = 1.6;
+
+/// `lines` without words whose box is [`implausible`]. Words of two or three characters may be
+/// taller than wide (`1,` `1)` `l.` `11`) where the print around them says that they stand
+/// upright: beside a word of their line that is clearly upright (see [`upright`]), on its height
+/// and about as tall; or, in a line without such a word (the numbers of a list), when they are
+/// narrow by their letters, no taller than the page's print, and the nearest long word on the
+/// page is upright too.
+fn plausible_lines(mut lines: Vec<TextLine>) -> Vec<TextLine> {
+    // the words that show which way the text around them runs
+    let clear: Vec<TextWord> = lines
+        .iter()
+        .flat_map(|l| &l.words)
+        .filter(|w| upright(w) || sideways(w))
+        .cloned()
+        .collect();
+    let mut heights: Vec<f32> = clear
+        .iter()
+        .filter(|w| upright(w))
+        .map(|w| w.height)
+        .collect();
+    heights.sort_by(f32::total_cmp);
+    let print = heights.get(heights.len() / 2).copied().unwrap_or(0.0);
+    for line in &mut lines {
+        let all = line.clone();
+        line.words.retain(|w| {
+            !implausible(&w.text, w.width, w.height) || narrow_but_upright(w, &all, &clear, print)
+        });
+    }
+    lines.retain(|l| !l.words.is_empty());
+    lines
+}
+
+/// A word that is clearly upright: three characters or more, wider than tall.
+fn upright(w: &TextWord) -> bool {
+    w.text.chars().count() >= 3 && !implausible(&w.text, w.width, w.height)
+}
+
+/// A word that clearly runs sideways: four characters or more, taller than wide.
+fn sideways(w: &TextWord) -> bool {
+    w.text.chars().count() >= 4 && w.width > 0.0 && w.height > w.width && w.height.is_finite()
+}
+
+/// Whether `w`, a word of `line` taller than wide, is an upright narrow word (see
+/// [`plausible_lines`]). `clear`: the page's words that are clearly upright or sideways,
+/// `print`: the usual height of the upright ones, 0 without any.
+fn narrow_but_upright(w: &TextWord, line: &TextLine, clear: &[TextWord], print: f32) -> bool {
+    // an empty or unusable box stays implausible whatever is read in it
+    if implausible("", w.width, w.height) || !(2..=3).contains(&w.text.chars().count()) {
+        return false;
+    }
+    let (across, middle) = (w.left + w.width / 2.0, w.top + w.height / 2.0);
+    let beside = |top: f32, bottom: f32| (top..=bottom).contains(&middle);
+    let (mut top, mut bottom, mut tallest) = (f32::MAX, f32::MIN, 0.0f32);
+    for o in line.words.iter().filter(|o| upright(o)) {
+        top = top.min(o.top);
+        bottom = bottom.max(o.top + o.height);
+        tallest = tallest.max(o.height);
+    }
+    if tallest > 0.0 {
+        return beside(top, bottom) && w.height <= NARROW_MAX_HEIGHT * tallest.max(print);
+    }
+    let wide = |c: &char| c.is_alphanumeric() && !"1iIljtfr".contains(*c);
+    let distance = |o: &TextWord| {
+        let x = (o.left - across).max(across - o.left - o.width).max(0.0);
+        let y = (o.top - middle).max(middle - o.top - o.height).max(0.0);
+        x.hypot(y)
+    };
+    w.height <= NARROW_MAX_HEIGHT * print
+        && w.text.chars().filter(wide).count() <= 1
+        && line.words.iter().all(|o| beside(o.top, o.top + o.height))
+        && clear
+            .iter()
+            .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+            .is_some_and(upright)
 }
 
 /// A language the user works in for which the system has no text recognition installed.
@@ -528,7 +608,7 @@ pub(crate) mod backend {
     }
 
     /// The lines of an OCR result with their word boxes scaled by `scale`; empty words and
-    /// implausible boxes left out.
+    /// implausible boxes left out (see [`super::plausible_lines`]).
     fn read_lines(result: &OcrResult, scale: f32) -> Result<Vec<TextLine>, OcrError> {
         let mut out = Vec::new();
         for line in result.Lines().map_err(err)? {
@@ -536,7 +616,7 @@ pub(crate) mod backend {
             for word in line.Words().map_err(err)? {
                 let text = word.Text().map_err(err)?.to_string();
                 let r = word.BoundingRect().map_err(err)?;
-                if text.trim().is_empty() || super::implausible(&text, r.Width, r.Height) {
+                if text.trim().is_empty() {
                     continue;
                 }
                 words.push(TextWord {
@@ -547,11 +627,9 @@ pub(crate) mod backend {
                     height: r.Height * scale,
                 });
             }
-            if !words.is_empty() {
-                out.push(TextLine { words });
-            }
+            out.push(TextLine { words });
         }
-        Ok(out)
+        Ok(super::plausible_lines(out))
     }
 
     fn err(e: windows::core::Error) -> OcrError {
@@ -945,23 +1023,23 @@ pub(crate) mod backend {
     }
 
     /// The lines of `img`. `plausible`: words with implausible boxes left out (see
-    /// [`super::implausible`]).
+    /// [`super::plausible_lines`]).
     fn read(img: &GrayImage, langs: &[String], plausible: bool) -> Result<Vec<TextLine>, OcrError> {
         Ok(to_lines(observe(img, langs)?, plausible))
     }
 
     /// The lines of what Vision saw. `plausible`: words with implausible boxes left out.
     fn to_lines(seen: Vec<Seen>, plausible: bool) -> Vec<TextLine> {
-        seen.into_iter()
-            .filter_map(|s| {
-                let words: Vec<TextWord> = s
-                    .words
-                    .into_iter()
-                    .filter(|w| !plausible || !super::implausible(&w.text, w.width, w.height))
-                    .collect();
-                (!words.is_empty()).then_some(TextLine { words })
-            })
-            .collect()
+        let lines = seen
+            .into_iter()
+            .filter(|s| !s.words.is_empty())
+            .map(|s| TextLine { words: s.words })
+            .collect();
+        if plausible {
+            super::plausible_lines(lines)
+        } else {
+            lines
+        }
     }
 
     /// Reads `img` in `langs`; when Vision refuses that mix of languages, in the main language
@@ -1418,13 +1496,7 @@ pub(crate) mod backend {
 
     /// The lines for the text layer: doubtful words and sideways boxes left out.
     fn text_lines(out: &str) -> Vec<TextLine> {
-        let mut lines = parse_tsv(out, MIN_TEXT_CONF);
-        for line in &mut lines {
-            line.words
-                .retain(|w| !super::implausible(&w.text, w.width, w.height));
-        }
-        lines.retain(|l| !l.words.is_empty());
-        lines
+        super::plausible_lines(parse_tsv(out, MIN_TEXT_CONF))
     }
 
     /// Lines from Tesseract's TSV output: level 5 rows (words) grouped by block, paragraph and
@@ -1610,6 +1682,16 @@ pub(crate) mod backend {
                 .collect();
             // the sideways box stays: only the text layer leaves such boxes out
             assert_eq!(words, ["Beispiel", "Straße", "Seitlich"]);
+        }
+
+        #[test]
+        fn text_layer_keeps_narrow_words() {
+            let tsv = "5\t1\t1\t1\t1\t1\t71\t75\t237\t41\t96\tMusterweg\n\
+                       5\t1\t1\t1\t1\t2\t330\t75\t24\t39\t91\t1,\n\
+                       5\t1\t1\t1\t1\t3\t379\t75\t124\t34\t95\t12345\n";
+            let lines = text_lines(tsv);
+            let texts: Vec<&str> = lines[0].words.iter().map(|w| w.text.as_str()).collect();
+            assert_eq!(texts, ["Musterweg", "1,", "12345"]);
         }
 
         #[test]
@@ -1888,6 +1970,141 @@ mod tests {
         assert!(implausible("Wort", 30.0, 100.0));
         assert!(implausible("Wort", 0.0, 30.0));
         assert!(implausible("Wort", f32::NAN, 30.0));
+    }
+
+    /// A line of words at `(text, left, top, width, height)`.
+    fn boxes(words: &[(&str, f32, f32, f32, f32)]) -> TextLine {
+        TextLine {
+            words: words
+                .iter()
+                .map(|&(text, left, top, width, height)| TextWord {
+                    text: text.to_owned(),
+                    left,
+                    top,
+                    width,
+                    height,
+                })
+                .collect(),
+        }
+    }
+
+    /// The words left of `lines`, line by line.
+    fn kept(lines: &[TextLine]) -> Vec<String> {
+        plausible_lines(lines.to_vec())
+            .iter()
+            .map(|l| {
+                let words: Vec<&str> = l.words.iter().map(|w| w.text.as_str()).collect();
+                words.join(" ")
+            })
+            .collect()
+    }
+
+    /// `line` as Tesseract and Vision give text that runs up the page: the same words, their
+    /// boxes on their side, one above the other.
+    fn on_its_side(line: &TextLine) -> TextLine {
+        TextLine {
+            words: line
+                .words
+                .iter()
+                .map(|w| TextWord {
+                    text: w.text.clone(),
+                    left: w.top,
+                    top: 3000.0 - w.left - w.width,
+                    width: w.height,
+                    height: w.width,
+                })
+                .collect(),
+        }
+    }
+
+    /// Boxes as Windows OCR gives them for 11 pt at 300 dpi.
+    fn address() -> TextLine {
+        boxes(&[
+            ("Musterweg", 71.0, 75.0, 237.0, 41.0),
+            ("1,", 330.0, 75.0, 24.0, 39.0),
+            ("12345", 379.0, 75.0, 124.0, 34.0),
+            ("Musterstadt", 525.0, 73.0, 263.0, 36.0),
+        ])
+    }
+
+    #[test]
+    fn narrow_words_stay_in_their_line() {
+        assert_eq!(kept(&[address()]), ["Musterweg 1, 12345 Musterstadt"]);
+        for word in ["1:", "1)", "l.", "I.", "i)", "11", "Il", "7,", "(1)", "11,"] {
+            let line = boxes(&[
+                (word, 70.0, 73.0, 19.0, 44.0),
+                ("Vertrag", 110.0, 75.0, 150.0, 41.0),
+            ]);
+            assert_eq!(kept(&[line]), [format!("{word} Vertrag")]);
+        }
+        // a word of small letters only beside it: the page's print tells the size
+        let line = boxes(&[
+            ("1)", 70.0, 173.0, 30.0, 44.0),
+            ("nur", 110.0, 183.0, 60.0, 25.0),
+        ]);
+        assert_eq!(kept(&[address(), line])[1], "1) nur");
+    }
+
+    #[test]
+    fn narrow_words_in_a_column_of_their_own_stay() {
+        let lines = [
+            address(),
+            boxes(&[("1.", 70.0, 200.0, 18.0, 34.0)]),
+            boxes(&[("11", 70.0, 260.0, 30.0, 34.0)]),
+            boxes(&[("7,", 70.0, 320.0, 28.0, 40.0)]),
+        ];
+        assert_eq!(kept(&lines)[1..], ["1.", "11", "7,"]);
+        // two letters that are never that narrow, or nothing on the page to compare with
+        let lines = [address(), boxes(&[("am", 70.0, 200.0, 25.0, 60.0)])];
+        assert_eq!(kept(&lines).len(), 1);
+        assert!(kept(&[boxes(&[("11", 70.0, 260.0, 30.0, 34.0)])]).is_empty());
+    }
+
+    #[test]
+    fn words_running_sideways_are_left_out() {
+        let side = boxes(&[
+            ("Seite", 100.0, 900.0, 120.0, 34.0),
+            ("am", 240.0, 910.0, 55.0, 24.0),
+            ("im", 315.0, 900.0, 45.0, 34.0),
+            ("Rand", 380.0, 900.0, 110.0, 34.0),
+        ]);
+        assert!(kept(&[on_its_side(&side)]).is_empty());
+        // also on a page of upright text, and without a long word in the line
+        assert_eq!(kept(&[address(), on_its_side(&side)]).len(), 1);
+        let short = boxes(&[
+            ("im", 100.0, 900.0, 45.0, 34.0),
+            ("am", 165.0, 910.0, 55.0, 24.0),
+        ]);
+        assert_eq!(kept(&[address(), on_its_side(&short)]).len(), 1);
+        // a list on its side: its numbers follow the long words next to them
+        let list = [
+            boxes(&[("11", 100.0, 900.0, 40.0, 34.0)]),
+            boxes(&[("Vertrag", 260.0, 900.0, 150.0, 41.0)]),
+        ];
+        let mut lines = vec![address()];
+        lines.extend(list.iter().map(on_its_side));
+        assert_eq!(kept(&lines).len(), 1);
+    }
+
+    #[test]
+    fn smudges_are_left_out() {
+        // a rule or a fold read as letters: much taller than the print, in a line and alone
+        let mut line = address();
+        line.words
+            .push(boxes(&[("ll", 800.0, 10.0, 12.0, 160.0)]).words.remove(0));
+        assert_eq!(kept(&[line]), ["Musterweg 1, 12345 Musterstadt"]);
+        let alone = boxes(&[("1l", 900.0, 300.0, 12.0, 160.0)]);
+        assert_eq!(kept(&[address(), alone]).len(), 1);
+        // of the print's height, but above the line it is counted to
+        let mut line = address();
+        line.words
+            .push(boxes(&[("ll", 800.0, 10.0, 12.0, 34.0)]).words.remove(0));
+        assert_eq!(kept(&[line]), ["Musterweg 1, 12345 Musterstadt"]);
+        // longer words are never that narrow
+        let mut line = address();
+        line.words
+            .push(boxes(&[("Wort", 800.0, 75.0, 20.0, 34.0)]).words.remove(0));
+        assert_eq!(kept(&[line]), ["Musterweg 1, 12345 Musterstadt"]);
     }
 
     #[test]

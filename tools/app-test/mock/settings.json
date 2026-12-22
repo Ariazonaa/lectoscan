@@ -242,5 +242,9 @@
     "mqtt_url": "",
     "mqtt_user": ""
   },
+  "airscan": {
+    "on": false,
+    "port": 0
+  },
   "notify_saved": true
 }

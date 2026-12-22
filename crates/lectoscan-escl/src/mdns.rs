@@ -21,6 +21,8 @@ pub struct Announcement {
     pub uuid: String,
     /// The HTTP server's port.
     pub port: u16,
+    /// The scanner reads both sides.
+    pub duplex: bool,
 }
 
 impl Announcement {
@@ -57,7 +59,7 @@ impl Announcement {
             ("pdl", "application/pdf,image/jpeg".to_owned()),
             ("cs", "color,grayscale,binary".to_owned()),
             ("is", "adf".to_owned()),
-            ("duplex", "T".to_owned()),
+            ("duplex", if self.duplex { "T" } else { "F" }.to_owned()),
             ("UUID", self.uuid.clone()),
             // the same UUID under the key some IPP clients look for
             ("duuid", self.uuid.clone()),
@@ -117,6 +119,7 @@ mod tests {
             name: "ScanSnap iX1600 (Lectoscan)".to_owned(),
             uuid: "4F1C2D3E-0000-4000-8000-00000000ABCD".to_owned(),
             port: 8080,
+            duplex: true,
         }
     }
 
@@ -145,6 +148,11 @@ mod tests {
                 ("duuid", "4F1C2D3E-0000-4000-8000-00000000ABCD"),
             ]
         );
+        let one_side = Announcement {
+            duplex: false,
+            ..announcement()
+        };
+        assert!(one_side.txt().contains(&("duplex", "F".to_owned())));
         // every string fits a TXT record's length byte
         for (k, v) in a.txt() {
             assert!(k.len() + 1 + v.len() <= 255);

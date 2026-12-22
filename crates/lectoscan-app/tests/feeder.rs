@@ -148,6 +148,23 @@ async fn paper_put_in_starts_one_scan_after_resting() {
 }
 
 #[tokio::test]
+async fn paper_put_in_for_a_network_client_is_left_to_it() {
+    let rig = rig("client", true).await;
+    let core = &rig.core;
+    assert!(polls(core, Duration::from_millis(200)).await.is_empty());
+    core.network_client_used();
+    rig.h.pages(2);
+    assert!(polls(core, Duration::from_millis(1800)).await.is_empty());
+    let l = log(core);
+    let said = "paper in the feeder, not scanning: an AirScan device is using the scanner";
+    assert_eq!(l.matches(said).count(), 1, "{l}");
+    // the Scan button still works
+    rig.h.button_after(Duration::ZERO);
+    let seen = polls(core, Duration::from_millis(400)).await;
+    assert!(seen.iter().any(|s| s.0 == Poll::Button), "{seen:?}");
+}
+
+#[tokio::test]
 async fn paper_that_was_there_at_the_start_does_not_scan() {
     let rig = rig("there", true).await;
     rig.h.pages(2);

@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Lectoscan looks for your ScanSnap scanner on the local network and receives your scans from it.</string>
+	<string>Lectoscan looks for your ScanSnap scanner on the local network and receives your scans from it. If you switch on AirScan in the settings, it also offers the scanner to other devices there.</string>
 </dict>
 </plist>

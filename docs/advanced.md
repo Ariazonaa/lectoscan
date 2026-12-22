@@ -158,11 +158,31 @@ and Windows 11 (*Add device* in *Printers & scanners*, best effort). They find i
 - **No password**: eSCL has none. Anyone on the local network can scan (with paper in the feeder)
   and fetch that scan. Nothing else is reachable: no saved files, no settings. Connections from
   outside the local network are refused, as are requests from web pages.
-- Options (also as environment variables): `--escl off` (`LECTOSCAN_ESCL=off`) switches it off;
+- A profile that scans as soon as paper is in the feeder waits while another device is using the
+  scanner: for five minutes after it was opened there or scanned with. Open the scan app and
+  choose the scanner first, then put the paper in. The Scan button always works.
+- Options of the service (also as environment variables): `--escl off` (`LECTOSCAN_ESCL=off`) switches it off;
   `--escl-port` (default 8080, or a free port when 8080 is taken), `--escl-bind <address>` (only
   that address, e.g. the LAN side of a machine with several networks), `--escl-name <name>`,
   `--escl-any-source` (let in clients outside the local network, e.g. over a VPN). The UUID
   clients know the scanner by is kept in `escl.json` in the configuration folder.
+- **In the desktop app** the same is a switch under *Settings > Automation*, off by default. It runs
+  while Lectoscan runs (also in the notification area) and keeps the same rules: the pages go only
+  to the device that asked, not into the window, a folder or *Recently saved*; the window shows that
+  a scan runs. An empty port means 8080 or a free one. The name says which computer offers the
+  scanner, such as "ScanSnap iX1600 (Lectoscan, OFFICE)", so the app and a service in one network
+  can be told apart. Each keeps its own `escl.json`; it is not part of a backup, so another computer
+  shows up as another scanner. After importing a backup AirScan is off until you switch it on; the
+  port is kept.
+- **Windows firewall**: Lectoscan changes no firewall rules. When Windows asks, allow it for private
+  networks only. If no device finds the scanner: the network must be set to *Private* (*Settings >
+  Network & internet*), and Lectoscan ticked for *Private* under *Allow an app through Windows
+  Firewall*. An earlier *Cancel* leaves a rule that blocks it. Changing this needs administrator
+  rights. A VPN that blocks the local network also hides the scanner.
+- **macOS**: allow Lectoscan under *System Settings > Privacy & Security > Local Network* (macOS 15
+  and later), and incoming connections if the macOS firewall is on and asks.
+- **Linux**: open the AirScan port (TCP; choose a fixed one) and UDP 5353, for example
+  `sudo ufw allow 8080/tcp` and `sudo ufw allow 5353/udp`.
 - Multicast DNS needs the host's network in Docker (`--network host`, needed anyway); open TCP
   8080 and UDP 5353 in a firewall on the machine. Avahi on the same machine does not get in the
   way.

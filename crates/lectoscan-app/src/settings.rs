@@ -167,6 +167,9 @@ pub struct Settings {
     /// Scripts and Home Assistant: the local API and MQTT (desktop app; the service takes its
     /// own switches).
     pub automation: Automation,
+    /// Offer the scanner to other devices on the local network (desktop app; the service takes
+    /// its own switches).
+    pub airscan: AirScan,
     /// Continue scanning (see [`Profile::continue_scanning`]): seconds without a new scan after
     /// which the collected document is finished by itself; 0: never.
     pub continue_timeout_secs: u32,
@@ -218,6 +221,18 @@ impl Default for Automation {
     }
 }
 
+/// Scanning from phones, Macs and other computers through Lectoscan (crate `lectoscan-escl`). It
+/// has no password, so it is off until switched on. Kept apart from [`Automation`]: a value one
+/// version cannot read must not take the other's settings with it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AirScan {
+    /// Whether the scanner is offered.
+    pub on: bool,
+    /// The port; 0: the usual one, or a free one when that is taken.
+    pub port: u16,
+}
+
 impl Default for Settings {
     fn default() -> Self {
         // Windows: USERPROFILE first, so a test environment can redirect it
@@ -252,6 +267,7 @@ impl Default for Settings {
             panel_profiles: true,
             ocr_languages: Vec::new(),
             automation: Automation::default(),
+            airscan: AirScan::default(),
             continue_timeout_secs: crate::feeder::DEFAULT_CONTINUE_SECS,
             paper_settle_secs: crate::feeder::DEFAULT_SETTLE_SECS,
             notify_saved: true,
@@ -533,6 +549,45 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn airscan_is_off_until_switched_on() {
+        assert_eq!(Settings::default().airscan, AirScan { on: false, port: 0 });
+        let d = dir("airscan");
+        let read = |text: &str| {
+            std::fs::write(d.join("settings.json"), text).unwrap();
+            Settings::load(&d)
+        };
+        // a version without it; the neighbours stay
+        let s = read(r#"{"dpi": 600, "automation": {"api": true, "api_port": 9000}}"#);
+        assert!(!s.airscan.on);
+        assert!(s.automation.api);
+        // a newer version's or a broken value: off, and nothing else suffers
+        for v in [
+            r#""everyone""#,
+            r#"{"on": "maybe"}"#,
+            r#"{"on": true, "port": 70000}"#,
+            "null",
+        ] {
+            let s = read(&format!(
+                r#"{{"dpi": 600, "automation": {{"api": true}}, "airscan": {v}}}"#
+            ));
+            assert_eq!(s.airscan, AirScan::default(), "{v}");
+            assert!(s.automation.api && s.dpi == 600, "{v}");
+        }
+        // what a newer version adds to it does not switch it off
+        let s = read(r#"{"airscan": {"on": true, "port": 8090, "password": "x"}}"#);
+        assert_eq!(
+            s.airscan,
+            AirScan {
+                on: true,
+                port: 8090
+            }
+        );
+        s.save(&d).unwrap();
+        assert_eq!(Settings::load(&d).airscan, s.airscan);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

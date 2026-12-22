@@ -163,6 +163,7 @@ impl Site {
             make_and_model: self.name.clone(),
             uuid: self.uuid.clone(),
             icon: host.map(|h| format!("http://{h}/eSCL/icon.png")),
+            duplex: self.jobs.duplex(),
         }
     }
 
@@ -180,6 +181,15 @@ impl Site {
         };
         let path = req.uri().path().to_owned();
         let method = req.method().clone();
+        match path.as_str() {
+            "/eSCL/ScannerStatus" => self.jobs.client_asked(),
+            // the icon: a client shows the scanner in its list
+            "/eSCL/ScannerCapabilities" | "/eSCL/ScanJobs" | "/eSCL/icon.png" => {
+                self.jobs.client_used()
+            }
+            p if job_path(p).is_some() => self.jobs.client_used(),
+            _ => {}
+        }
         match (method, path.as_str()) {
             (Method::GET, "/eSCL/ScannerCapabilities") => reply(
                 StatusCode::OK,

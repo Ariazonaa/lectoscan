@@ -141,6 +141,14 @@ async fn a_business_card_becomes_a_vcard_next_to_its_jpegs() {
     assert!(vcf.contains("ORG:Musterwerke"), "{vcf}");
     let note = saved.note().unwrap();
     assert!(note.contains("Karte 1.vcf"), "{note}");
+    // renamed under "Recently saved": the contact goes along
+    let id = core.recent()[0].entry.id;
+    core.recent_rename(id, "Lena").unwrap();
+    assert!(!out.join("Karte 1.vcf").exists());
+    assert_eq!(
+        std::fs::read_to_string(out.join("Lena_01.vcf")).unwrap(),
+        vcf
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -194,5 +202,52 @@ async fn each_receipt_of_a_split_stack_gets_its_own_name_and_line() {
     eprintln!("{text}");
     assert_eq!(text.lines().count(), 3, "header and one line per receipt");
     assert!(text.contains("Bäckerei Musterkorn 18,50-2.pdf;2026-12-12;"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The numbers of a name pattern are used again once a document has another name: a new receipt
+/// must never take the line of the renamed one, not even when the list could not follow then.
+#[tokio::test]
+async fn a_new_receipt_never_takes_the_line_of_a_renamed_one() {
+    let pages = pages();
+    let (core, h, dir) = setup("again", "Scan {nr}").await;
+    let ids = scan_sheet(&core, &h, &pages[4], &pages[5]).await;
+    let p = profile(&core, |p| {
+        p.receipt_csv = true;
+        p.ocr = false;
+    });
+    let list = dir.join("out").join("belege.csv");
+    let files = || -> Vec<String> {
+        std::fs::read_to_string(&list)
+            .unwrap()
+            .lines()
+            .skip(1)
+            .map(|l| l.split(';').next().unwrap().to_owned())
+            .collect()
+    };
+    let read_only = |on: bool| {
+        let mut perm = std::fs::metadata(&list).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        perm.set_readonly(on);
+        std::fs::set_permissions(&list, perm).unwrap();
+    };
+    core.save_as(&[(ids[0], 0)], None, &p).await.unwrap();
+    core.recent_rename(core.recent()[0].entry.id, "Brot")
+        .unwrap();
+    assert_eq!(files(), ["Brot.pdf"]);
+    core.save_as(&[(ids[0], 0)], None, &p).await.unwrap();
+    assert_eq!(files(), ["Brot.pdf", "Scan 1.pdf"]);
+    // the list could not follow: the next receipt catches up first
+    read_only(true);
+    core.recent_rename(core.recent()[0].entry.id, "Milch")
+        .unwrap();
+    assert_eq!(files(), ["Brot.pdf", "Scan 1.pdf"]);
+    // still not writable: the new receipt is not entered over the old line, and says so
+    let saved = core.save_as(&[(ids[0], 0)], None, &p).await.unwrap();
+    assert!(saved.path.unwrap().is_file());
+    assert_eq!(files(), ["Brot.pdf", "Scan 1.pdf"]);
+    read_only(false);
+    core.save_as(&[(ids[0], 0)], None, &p).await.unwrap();
+    assert_eq!(files(), ["Brot.pdf", "Milch.pdf", "Scan 2.pdf"]);
     let _ = std::fs::remove_dir_all(&dir);
 }

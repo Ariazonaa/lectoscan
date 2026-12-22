@@ -2260,6 +2260,7 @@ dependencies = [
  "auto-launch",
  "lectoscan-app",
  "lectoscan-automation",
+ "lectoscan-escl",
  "lectoscan-net",
  "lectoscan-proto",
  "serde",

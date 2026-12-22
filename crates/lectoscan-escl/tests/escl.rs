@@ -10,8 +10,9 @@ use std::time::Duration;
 
 use lectoscan_app::core::{AppDirs, Core};
 use lectoscan_app::secrets::MemoryStore;
-use lectoscan_escl::{Config, Running};
-use lectoscan_net::fake::{FakeHandle, FakeScanner};
+use lectoscan_escl::{Config, Running, StartError};
+use lectoscan_net::Trigger;
+use lectoscan_net::fake::{FakeHandle, FakeModel, FakeScanner};
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -41,6 +42,10 @@ struct Rig {
 }
 
 async fn start(name: &str) -> Rig {
+    start_as(name, FakeModel::Ix1600).await
+}
+
+async fn start_as(name: &str, model: FakeModel) -> Rig {
     let dir = temp(name);
     std::fs::write(dir.join("identity.json"), IDENTITY).unwrap();
     std::fs::write(
@@ -48,7 +53,7 @@ async fn start(name: &str) -> Rig {
         json!({"folder": dir.join("out"), "language": "en"}).to_string(),
     )
     .unwrap();
-    let (ep, h) = FakeScanner::start().await;
+    let (ep, h) = FakeScanner::start_as(model).await;
     let core = Arc::new(
         Core::with_endpoint(AppDirs { base: dir.clone() }, ep)
             .with_secret_store(Arc::new(MemoryStore::default())),
@@ -221,6 +226,39 @@ async fn capabilities_and_status() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_client_that_looks_at_the_scanner_counts_as_using_it() {
+    let rig = start("using").await;
+    assert!(!rig.core.network_client_active());
+    rig.status().await;
+    assert!(!rig.core.network_client_active(), "a status alone");
+    assert_eq!(rig.get("/eSCL/nothing").await.status, 404);
+    assert!(!rig.core.network_client_active(), "an unknown path");
+    rig.get("/eSCL/ScannerCapabilities").await;
+    assert!(rig.core.network_client_active());
+    rig.get("/eSCL/ScannerCapabilities").await;
+    let log = rig.core.log().lines().join("\n");
+    assert_eq!(log.matches("a device opened the scanner").count(), 1);
+    rig.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_icon_in_a_clients_list_counts_too() {
+    let rig = start("using-icon").await;
+    rig.get("/eSCL/icon.png").await;
+    assert!(rig.core.network_client_active());
+    rig.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scan_job_counts_as_using_the_scanner() {
+    let rig = start("using-job").await;
+    let job = rig.job(&settings("image/jpeg", "RGB24", false)).await;
+    assert!(rig.core.network_client_active());
+    rig.fetch_all(&job).await;
+    rig.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn jpeg_one_page_per_request() {
     let rig = start("jpeg").await;
     rig.h.pages(3);
@@ -328,6 +366,127 @@ async fn busy_while_another_computer_holds_the_scanner() {
     assert_eq!(r.status, 503);
     let st = rig.status().await;
     assert!(st.contains("<pwg:State>Stopped</pwg:State>"), "{st}");
+    rig.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn busy_while_the_scanner_is_off() {
+    let rig = start("off").await;
+    rig.h.reject_registration();
+    let r = rig.post(&settings("image/jpeg", "RGB24", false)).await;
+    assert_eq!(r.status, 503);
+    let st = rig.status().await;
+    assert!(st.contains("<pwg:State>Stopped</pwg:State>"), "{st}");
+    // it is back: the next job is taken
+    rig.h.accept_registration();
+    rig.h.pages(1);
+    let job = rig.job(&settings("image/jpeg", "RGB24", false)).await;
+    assert_eq!(rig.fetch_all(&job).await.len(), 1);
+    rig.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scan_of_the_app_and_a_job_never_mix() {
+    let rig = start("app").await;
+    rig.h.pages(2);
+    rig.h.feed_delay(Duration::from_millis(300));
+    let core = rig.core.clone();
+    let scan = tokio::spawn(async move { core.scan(Trigger::Pc).await });
+    while !rig.core.is_scanning() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    // the app scans: the job is refused, the app's pages stay the app's
+    let r = rig.post(&settings("image/jpeg", "RGB24", false)).await;
+    assert_eq!(r.status, 503);
+    let own = scan.await.unwrap();
+    assert!(!own.pages.is_empty() && own.error.is_none());
+    let held = rig.core.held_pages();
+    // the job scans: the app is refused, and hears that a scan runs
+    rig.h.pages(1);
+    let mut scans = rig.server.scans();
+    assert!(!*scans.borrow_and_update());
+    let job = rig.job(&settings("image/jpeg", "RGB24", false)).await;
+    assert!(*scans.borrow_and_update(), "the job's scan is told");
+    while !rig.core.is_scanning() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let refused = rig.core.scan(Trigger::Pc).await;
+    assert!(refused.pages.is_empty() && refused.error.is_some());
+    assert!(rig.server.open(), "nobody fetched it yet");
+    assert_eq!(rig.fetch_all(&job).await.len(), 1);
+    assert!(!*scans.borrow_and_update(), "the end is told");
+    assert!(!rig.server.open());
+    // the job's pages are gone, the app's are all there
+    for _ in 0..100 {
+        if rig.core.held_pages() == held {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(rig.core.held_pages(), held);
+    assert!(own.pages.iter().all(|p| rig.core.page_jpeg(p.id).is_some()));
+    rig.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_forgets_what_nobody_fetched() {
+    // the app switches the server off and goes on running: no page may stay in memory
+    let rig = start("stop-ready").await;
+    rig.h.pages(2);
+    let job = rig.job(&settings("image/jpeg", "RGB24", false)).await;
+    // the first of the two pages is fetched, the scan is over
+    assert_eq!(rig.get(&format!("{job}/NextDocument")).await.status, 200);
+    assert!(rig.core.held_pages() > 0);
+    rig.server.stop().await;
+    wait_released(&rig.core).await;
+    rig.core.shutdown().await;
+    let _ = std::fs::remove_dir_all(&rig.dir);
+
+    // in the middle of a scan: it runs to its end, then its pages go
+    let rig = start("stop-scan").await;
+    rig.h.pages(2);
+    rig.h.feed_delay(Duration::from_millis(300));
+    rig.job(&settings("image/jpeg", "RGB24", false)).await;
+    let mut scans = rig.server.scans();
+    rig.server.stop().await;
+    tokio::time::timeout(Duration::from_secs(30), scans.wait_for(|s| !*s))
+        .await
+        .expect("the scan ends")
+        .unwrap();
+    wait_released(&rig.core).await;
+    assert_eq!(rig.h.sheets_fed(), 2);
+    rig.core.shutdown().await;
+    let _ = std::fs::remove_dir_all(&rig.dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_taken_port_is_named() {
+    let rig = start("port").await;
+    let cfg = Config {
+        bind: Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+        port: Some(rig.server.port),
+        announce: false,
+        ..Config::default()
+    };
+    match lectoscan_escl::start(rig.core.clone(), &rig.dir, &cfg).await {
+        Err(StartError::PortTaken(p)) => assert_eq!(p, rig.server.port),
+        Err(e) => panic!("{e}"),
+        Ok(_) => panic!("two servers on one port"),
+    }
+    rig.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scanner_for_one_side_offers_one_side() {
+    let rig = start_as("simplex", FakeModel::Ix100).await;
+    rig.core.connect().await;
+    let caps = String::from_utf8(rig.get("/eSCL/ScannerCapabilities").await.body).unwrap();
+    assert!(caps.contains("<scan:AdfSimplexInputCaps>"));
+    assert!(!caps.contains("Duplex"), "{caps}");
+    // a client that asks for both sides all the same gets the front
+    rig.h.pages(1);
+    let job = rig.job(&settings("image/jpeg", "RGB24", true)).await;
+    assert_eq!(rig.fetch_all(&job).await.len(), 1);
     rig.stop().await;
 }
 

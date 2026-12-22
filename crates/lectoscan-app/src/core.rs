@@ -28,7 +28,7 @@ use crate::after_save::AfterSave;
 use crate::backup::{self, BackupFile, BackupInfo, IdentityPlan, ImportOutcome, ScannerEntry};
 use crate::diag::{self, Environment, Log, folder_name};
 use crate::extract;
-use crate::feeder::{self, PaperWatch};
+use crate::feeder::{self, NetworkClient, PaperWatch};
 use crate::files::{
     DocParts, NumberedName, file_name_with, numbered_stems, uses_doc_parts, with_doc_parts,
     write_new, write_unique,
@@ -49,6 +49,7 @@ use crate::settings::Settings;
 use crate::split::{self, Mark, Part, Piece, ScanPage};
 
 mod edit;
+mod follow;
 mod review;
 pub use edit::{Frame, FrameView, MAX_FILE_MB, can_add_pdf};
 pub use review::{
@@ -489,6 +490,8 @@ pub struct Core {
     paper: AtomicU8,
     /// When paper put into the feeder starts a scan (see [`Core::poll`]).
     paper_watch: Mutex<PaperWatch>,
+    /// The AirScan device using the scanner, if any: paper put in then is left to it.
+    network_client: Mutex<NetworkClient>,
     /// Set when the session opened: Lectoscan is selected on the panel but has no profile.
     profile_missing: AtomicBool,
     /// Set when an iX500, iX100 or iX110 refused its Wi-Fi password: the setup asks for it.
@@ -528,6 +531,8 @@ pub struct Core {
     paperless_timeout: Duration,
     /// The documents saved last (see [`crate::history`]).
     history: Mutex<History>,
+    /// Held while a receipts list is read and written back: one change at a time.
+    receipts_lock: Mutex<()>,
     /// Told whenever that list changed (the tray menu and the windows follow).
     history_listener: Mutex<Option<HistoryListener>>,
     /// The log said that the text recognition wanted is not there (once, until it reads again;
@@ -682,6 +687,9 @@ pub struct Saved {
     /// The id of the profile it was saved with (for the automatic profile: the document's
     /// own), whose action after saving applies (see [`crate::after_save`]).
     pub profile: String,
+    /// The receipts list and the contact, for when the document is renamed or moved later.
+    #[serde(skip)]
+    pub extras: history::Extras,
 }
 
 impl Saved {
@@ -1029,6 +1037,7 @@ impl Core {
             scanning: AtomicBool::new(false),
             paper: AtomicU8::new(0),
             paper_watch: Mutex::new(PaperWatch::new()),
+            network_client: Mutex::new(NetworkClient::default()),
             profile_missing: AtomicBool::new(false),
             password_wanted: AtomicBool::new(false),
             old_panel_name: AtomicBool::new(false),
@@ -1048,6 +1057,7 @@ impl Core {
             secrets: Arc::new(SystemStore::default()),
             paperless_timeout: paperless::UPLOAD_TIMEOUT,
             history: Mutex::new(History::load(&dirs.base)),
+            receipts_lock: Mutex::new(()),
             history_listener: Mutex::new(None),
             ocr_missing_told: AtomicBool::new(false),
             dirs,
@@ -1226,6 +1236,34 @@ impl Core {
 
     fn panel_state(&self) -> std::sync::MutexGuard<'_, PanelState> {
         self.panel.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn network_client(&self) -> std::sync::MutexGuard<'_, NetworkClient> {
+        self.network_client
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// An AirScan device opened the scanner, started a scan or fetched pages: for a while paper
+    /// put into the feeder is left to it (see [`poll`](Self::poll)).
+    pub fn network_client_used(&self) {
+        let now = Instant::now();
+        let mut c = self.network_client();
+        if !c.active(now) {
+            self.log
+                .info("AirScan: a device opened the scanner, paper put in now is left to it");
+        }
+        c.used(now);
+    }
+
+    /// An AirScan device asked for the scanner's status (see [`NetworkClient::asked`]).
+    pub fn network_client_asked(&self) {
+        self.network_client().asked(Instant::now());
+    }
+
+    /// Whether an AirScan device is using the scanner right now.
+    pub fn network_client_active(&self) -> bool {
+        self.network_client().active(Instant::now())
     }
 
     fn paper_watch(&self) -> std::sync::MutexGuard<'_, PaperWatch> {
@@ -2010,7 +2048,8 @@ impl Core {
     /// panel's Scan button was pressed, [`Poll::Paper`] when paper put into the feeder rested
     /// for the settle time and a profile scans as soon as paper is in (see
     /// [`feeder::PaperWatch`]; once per insertion). Then [`paper_profile`](Self::paper_profile)
-    /// tells whether the profile chosen now is one of them.
+    /// tells whether the profile chosen now is one of them. Paper put in while an AirScan
+    /// device uses the scanner is left to that device.
     pub async fn poll(&self) -> Result<Poll, String> {
         if self.scanning.load(Ordering::SeqCst) {
             return Ok(Poll::Idle);
@@ -2035,7 +2074,15 @@ impl Core {
                 Ok(if st.button_requested() || s.take_button_press() {
                     Poll::Button
                 } else if start && settings.profiles.iter().any(|p| p.scan_on_paper) {
-                    Poll::Paper
+                    if self.network_client_active() {
+                        self.log.info(
+                            "paper in the feeder, not scanning: an AirScan device is using the \
+                             scanner",
+                        );
+                        Poll::Idle
+                    } else {
+                        Poll::Paper
+                    }
                 } else {
                     Poll::Idle
                 })
@@ -3414,6 +3461,8 @@ impl Core {
             // the date, shop and total as the review showed them
             shown.receipt(&mut r);
             let list = extract::receipts_file(lang);
+            saved.extras.list = Some(folder.join(&list));
+            saved.extras.row = extract::list_name(&folder.join(&list), &path);
             // which parts were found, never their text
             let found = [
                 ("date", r.date.is_some()),
@@ -3434,7 +3483,14 @@ impl Core {
                     .extract_notes
                     .push(tf("extract.receipt_empty", &[("file", &list)]));
             } else {
-                match extract::add_receipt(folder, &file, &r, lang) {
+                let _one_at_a_time = self.receipts_lock.lock().unwrap_or_else(|p| p.into_inner());
+                // a renamed document whose line could not follow yet comes first: the new line
+                // must never take the place of its line
+                let added = match self.update_list(&folder.join(&list)) {
+                    Err((waiting, e)) if waiting.contains(&saved.extras.row) => Err(e),
+                    _ => extract::add_receipt(folder, &file, &r, lang),
+                };
+                match added {
                     Ok(_) => {
                         self.log
                             .info(format!("receipt: line added to the list ({found})"));
@@ -3475,6 +3531,7 @@ impl Core {
                         saved
                             .extract_notes
                             .push(tf("extract.card_saved", &[("file", &name)]));
+                        saved.extras.vcard = Some(p);
                     }
                     Err(e) => {
                         self.log
@@ -3600,25 +3657,29 @@ impl Core {
             copies: saved.copies.clone(),
             destination: target.destination(),
             paperless_task: saved.paperless_task.clone(),
+            extras: Some(saved.extras.clone()),
         };
         self.change_history(|h| {
             h.add(entry);
         });
     }
 
+    /// Changes the list of recently saved documents with `f` and stores it.
+    fn store_history<R>(&self, f: impl FnOnce(&mut History) -> R) -> R {
+        let mut h = self.history.lock().unwrap_or_else(|p| p.into_inner());
+        let r = f(&mut h);
+        if let Err(e) = h.save(&self.dirs.base) {
+            self.log.warn(format!(
+                "the list of recently saved documents was not stored: {e}"
+            ));
+        }
+        r
+    }
+
     /// Changes the list of recently saved documents with `f`, stores it and tells the
     /// listener (see [`on_history_change`](Self::on_history_change)).
     fn change_history<R>(&self, f: impl FnOnce(&mut History) -> R) -> R {
-        let r = {
-            let mut h = self.history.lock().unwrap_or_else(|p| p.into_inner());
-            let r = f(&mut h);
-            if let Err(e) = h.save(&self.dirs.base) {
-                self.log.warn(format!(
-                    "the list of recently saved documents was not stored: {e}"
-                ));
-            }
-            r
-        };
+        let r = self.store_history(f);
         let listener = self
             .history_listener
             .lock()
@@ -3680,10 +3741,11 @@ impl Core {
     /// as the window shows it.
     pub fn recent_rename(&self, id: u64, name: &str) -> Result<history::View, String> {
         let e = self.recent_known(id)?;
+        let extras = follow::extras_of(&e);
         let files = history::rename(&e.files, name)?;
-        self.change_history(|h| h.set_files(id, files));
+        self.change_history(|h| h.set_files(id, files, extras));
         self.log.info("recently saved: a document renamed");
-        self.recent_known(id).map(|e| history::view(&e))
+        self.followed(id)
     }
 
     /// Moves the files of the document `id` into the folder of the profile `profile` (see
@@ -3697,11 +3759,23 @@ impl Core {
             .find(|p| p.id == profile)
             .map(|p| p.folder.clone())
             .ok_or_else(|| t("recent.profile_gone"))?;
+        let extras = follow::extras_of(&e);
         let files = history::move_to(&e.files, &folder)?;
-        self.change_history(|h| h.set_files(id, files));
+        self.change_history(|h| h.set_files(id, files, extras));
         self.log
             .info("recently saved: a document moved into another profile's folder");
-        self.recent_known(id).map(|e| history::view(&e))
+        self.followed(id)
+    }
+
+    /// The document `id` as the window shows it, once its line in the receipts list and its
+    /// contact followed; with a note about what could not.
+    fn followed(&self, id: u64) -> Result<history::View, String> {
+        let note = self.follow(id);
+        let e = self.recent_known(id)?;
+        Ok(history::View {
+            note,
+            ..history::view(&e)
+        })
     }
 
     /// Pairs with the scanner: creates the identity if needed, stores a backup of the scanner's
@@ -4283,7 +4357,12 @@ impl Core {
                 ],
             )
         })?;
-        backup::parse(&text)
+        let mut c = backup::parse(&text)?;
+        if let Some(s) = &mut c.settings {
+            // it has no password: only the user switches it on, on each computer
+            s.airscan.on = false;
+        }
+        Ok(c)
     }
 
     fn identity_plan(&self, incoming: Option<&Identity>) -> IdentityPlan {
@@ -4464,6 +4543,7 @@ impl Core {
             format!("Autostart: {}", on(s.autostart)),
             format!("Look for updates: {}", on(s.update_check)),
             format!("Profiles on the scanner's panel: {}", on(s.panel_profiles)),
+            format!("AirScan: {}", on(s.airscan.on)),
             format!(
                 "Scanner address set: {}",
                 yes(self.remembered_ip().is_some())

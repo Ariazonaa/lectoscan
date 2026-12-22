@@ -70,6 +70,15 @@ fn refill_counts(text: &str) -> Vec<u32> {
         .collect()
 }
 
+/// With the test scanner on, AirScan stays on this computer: it listens on 127.0.0.1 only and
+/// announces nothing, so neither the network nor the firewall hears of a test.
+pub fn keep_airscan_here(cfg: &mut lectoscan_escl::Config) {
+    if std::env::var_os("LECTOSCAN_FAKE").is_some() {
+        cfg.bind = Some(std::net::Ipv4Addr::LOCALHOST.into());
+        cfg.announce = false;
+    }
+}
+
 /// Starts the fake if `LECTOSCAN_FAKE` is set.
 pub fn start() -> Option<(Endpoint, Dev)> {
     std::env::var_os("LECTOSCAN_FAKE")?;

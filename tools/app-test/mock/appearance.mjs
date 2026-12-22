@@ -130,6 +130,7 @@ const mainAnswers = (lang, choice) => {
     hotkey_status: { state: 'active', keys: 'Ctrl+Alt+S' },
     scanner_ip: '192.0.2.41',
     automation_get: { api: '127.0.0.1:8765', api_port: 8765, mqtt: false, mqtt_url: '', mqtt_user: '', token: true, connected: false },
+    airscan_get: { running: false, name: '', port: 0, announced: false, error: null },
     recent_list: [
       { id: 7, time: 1797000000, title: NAME, profile: 'pdocs', profile_name: 'Dokumente', pages: 2, files: ['/home/test/Scans/a.pdf'], copies: [], destination: 'folder', paperless_task: null, name: `${NAME}.pdf`, folder: '/home/test/Scans/Dokumente', missing: false },
       { id: 6, time: 1796990000, title: 'Beleg', profile: 'preceipts', profile_name: 'Belege', pages: 1, files: ['/home/test/Scans/b.pdf'], copies: [], destination: 'folder', paperless_task: null, name: 'Beleg.pdf', folder: '/home/test/Scans/Belege', missing: true },
