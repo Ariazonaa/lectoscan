@@ -101,17 +101,17 @@
         <a href="screenshots/editor-en.png"><img src="screenshots/editor-en.png" width="1280" height="840" loading="lazy" alt="Open the full-size page editor with its crop and rotation controls"></a>
 
         <h2 id="profiles">Import or create scan profiles</h2>
-        <p>Open <strong>Settings &gt; Profiles</strong>. Edit a profile to set its folder, file name and scan settings. Choose PDF for a document or JPEG for separate images.</p>
+        <p>Open <strong>Settings &gt; Documents &gt; Profiles</strong>. Edit a profile to set its folder, file name and scan settings. Choose PDF for a document or JPEG for separate images.</p>
         <p>For invoices, try <code>{docdate}_{sender}_{nr}</code>. Lectoscan reads the date and sender from the first page and adds a running number. If it cannot find a date, it uses the scan date. You can correct the fields before saving.</p>
         <p>For a list of purchases, enable <strong>Read receipts</strong>. Each receipt adds a row to <code>receipts.csv</code>. For contacts, <strong>Read business cards</strong> saves a vCard.</p>
         <a href="screenshots/profile-editor-en.png"><img src="screenshots/profile-editor-en.png" width="1280" height="840" loading="lazy" alt="Open the full-size profile editor with scan settings and file options"></a>
         <h3>Can I import ScanSnap Home profiles?</h3>
-        <p>On Windows, open <strong>Settings &gt; Profiles &gt; Import from ScanSnap Home</strong>. Review the differences before copying profiles.</p>
+        <p>On Windows, open <strong>Settings &gt; Documents &gt; Profiles &gt; Import from ScanSnap Home</strong>. Review the differences before copying profiles.</p>
         <h2 id="split">Split a stack into separate PDFs</h2>
         <p>In a PDF profile, open <strong>Split into documents</strong>. Choose a file per sheet, a fixed page count or separator sheets. For separators, put a blank sheet or a <a href="https://github.com/Ariazonaa/lectoscan/raw/main/docs/separator-sheet.pdf">printed QR separator</a> between documents. Lectoscan discards the separator. When scanning both sides, a blank back alone won’t split the file.</p>
 
         <h2 id="paperless">Send scans to Paperless-ngx</h2>
-        <p>Set the profile folder to your consume folder, or open <strong>Settings &gt; Profiles &gt; Edit &gt; Add Paperless</strong> for direct upload. Enter your HTTPS server address and an API token for a user who can add documents. Click <strong>Test connection</strong> and save the profile.</p>
+        <p>Set the profile folder to your consume folder, or open <strong>Settings &gt; Documents &gt; Profiles &gt; Edit &gt; Add Paperless</strong> for direct upload. Enter your HTTPS server address and an API token for a user who can add documents. Click <strong>Test connection</strong> and save the profile.</p>
         <p><a href="/scansnap-paperless-ngx.html">Check the upload, document date and tags</a>. If the upload fails, look in the profile folder for the PDF.</p>
 
         <h2 id="headless">Scan with the computer off</h2>

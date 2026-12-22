@@ -61,14 +61,14 @@
         <h2 id="folder">Save to a consume folder</h2>
         <p>Use this route if the computer running Lectoscan can already write to your consume folder. For a network share, mount it on that computer first.</p>
         <ol>
-          <li>Open <strong>Settings &gt; Profiles</strong> and edit the profile you use for letters.</li>
+          <li>Open <strong>Settings &gt; Documents &gt; Profiles</strong> and edit the profile you use for letters.</li>
           <li>Choose PDF and set the profile folder to the consume folder. Leave Paperless off the list of upload destinations.</li>
           <li>Save the profile and scan a letter. On an iX1600, you can select the profile on the touch panel and press <strong>Scan</strong>.</li>
         </ol>
         <h2 id="upload">Upload directly to the Paperless-ngx API</h2>
         <p>Choose direct upload to send a correspondent, document type or tags with the PDF. You can keep a local copy in a separate folder outside the consume folder.</p>
         <ol>
-          <li>Open <strong>Settings &gt; Profiles &gt; Edit &gt; Add Paperless</strong>. Lectoscan uses PDF/A-2u for uploads. A profile with a PDF password cannot upload to Paperless-ngx.</li>
+          <li>Open <strong>Settings &gt; Documents &gt; Profiles &gt; Edit &gt; Add Paperless</strong>. Lectoscan uses PDF/A-2u for uploads. A profile with a PDF password cannot upload to Paperless-ngx.</li>
           <li>Enter the HTTPS address of your server. Lectoscan checks the certificate against the certificates your operating system trusts. Plain HTTP exposes the token.</li>
           <li>Use a dedicated account with permission to add documents. Copy its API token from <strong>My Profile</strong> and paste it into Lectoscan.</li>
           <li>For optional fields, enter existing names that the account can see. Keep a folder in the destination list if you want a local copy of every scan.</li>
