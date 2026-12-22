@@ -302,12 +302,17 @@ pub fn crop_jpeg(jpeg: &[u8]) -> Result<Option<(Vec<u8>, u32, u32)>, CropError> 
 
 /// [`crop_jpeg`] on a decoded scan: the cut-out, or `None` when the page should stay as it is.
 pub fn crop_image(rgb: &RgbImage) -> Option<RgbImage> {
+    Some(crop_planned(rgb)?.0)
+}
+
+/// [`crop_image`] and [`paper_cut`] in one: the cut-out and where it lay.
+fn crop_planned(rgb: &RgbImage) -> Option<(RgbImage, Paper)> {
     let (p, clear) = plan(rgb)?;
     let mut out = cut(rgb, &p);
     if clear.beyond.iter().any(Option::is_some) {
         paint_margins(&mut out, rgb, &p, &clear);
     }
-    Some(out)
+    Some((out, p))
 }
 
 /// What becomes of a scan (see [`crop_or_clear`]).
@@ -325,18 +330,23 @@ pub enum Cropped {
 /// [`crop_image`], and for a sheet that cannot be cut because it runs off the scan's side, the
 /// scan with the shadow line under its trailing edge cleared.
 pub fn crop_or_clear(rgb: &RgbImage) -> Cropped {
-    if let Some(c) = crop_image(rgb) {
-        return Cropped::Cut(c);
+    crop_or_clear_planned(rgb).0
+}
+
+/// [`crop_or_clear`] with the place of the cut, when there is one.
+fn crop_or_clear_planned(rgb: &RgbImage) -> (Cropped, Option<Paper>) {
+    if let Some((c, p)) = crop_planned(rgb) {
+        return (Cropped::Cut(c), Some(p));
     }
     let gray = image::DynamicImage::ImageRgb8(rgb.clone()).to_luma8();
     for edge in [EDGE, FAINT_EDGE] {
         if let Some(beyond) = end_line(&gray, edge) {
             let mut out = rgb.clone();
             paint_end(&mut out, &beyond);
-            return Cropped::Cleared(out);
+            return (Cropped::Cleared(out), None);
         }
     }
-    Cropped::Whole
+    (Cropped::Whole, None)
 }
 
 /// The shadow line under the trailing edge of a sheet in a scan that stays whole (the sheet
@@ -697,38 +707,41 @@ fn edge_points(gray: &GrayImage, edge: f32) -> (Vec<(f32, f32)>, Small) {
 
 /// Outermost lines (start of the first, end of the last histogram bin with enough points) along
 /// one axis, plus how far each of them runs: the number of bin-sized steps along the line
-/// (`along`, the points' other coordinate) that hold at least one of its points. A line counts
+/// (`along`, the points' other coordinate) that hold at least one of its points. Both come with
+/// their [`range`]; `bins` is room for each value's bin, used again from turn to turn. A line counts
 /// by its length, not by its points: the dark shadow under a trailing edge gives two or three
 /// points per step (both its flanks), a thin side line one, and the turn is chosen by the most
 /// line length (see [`search`]).
 fn lines(
     vals: &[f32],
+    (lo, hi): (f32, f32),
     along: &[f32],
+    (a_lo, a_hi): (f32, f32),
     other_extent: f32,
     bin: f32,
+    bins: &mut Vec<u32>,
 ) -> Option<(f32, f32, usize, usize)> {
-    let lo = vals.iter().copied().fold(f32::INFINITY, f32::min);
-    let hi = vals.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    bins.clear();
+    bins.extend(vals.iter().map(|v| ((v - lo) / bin) as u32));
     let n = ((hi - lo) / bin).floor() as usize + 1;
     let mut hist = vec![0usize; n];
-    for v in vals {
-        hist[((v - lo) / bin) as usize] += 1;
+    for k in bins.iter() {
+        hist[*k as usize] += 1;
     }
     let need = (0.15 * other_extent / bin).max(8.0) as usize;
     let first = hist.iter().position(|&c| c >= need)?;
     let last = hist.iter().rposition(|&c| c >= need)?;
     // a slanted edge spreads over neighbouring bins: count three of them
-    let a_lo = along.iter().copied().fold(f32::INFINITY, f32::min);
-    let steps = (extent(along) / bin).floor() as usize + 1;
+    let steps = ((a_hi - a_lo) / bin).floor() as usize + 1;
     let (mut at_first, mut at_last) = (vec![false; steps], vec![false; steps]);
-    for (v, a) in vals.iter().zip(along) {
-        let k = ((v - lo) / bin) as usize;
-        let step = ((a - a_lo) / bin) as usize;
-        if (first..first + 3).contains(&k) {
-            at_first[step] = true;
-        }
-        if (last.saturating_sub(2)..=last).contains(&k) {
-            at_last[step] = true;
+    let (first_bins, last_bins) = (first..first + 3, last.saturating_sub(2)..last + 1);
+    for (k, a) in bins.iter().zip(along) {
+        let k = *k as usize;
+        let (f, l) = (first_bins.contains(&k), last_bins.contains(&k));
+        if f || l {
+            let step = ((a - a_lo) / bin) as usize;
+            at_first[step] |= f;
+            at_last[step] |= l;
         }
     }
     let run = |hit: Vec<bool>| hit.into_iter().filter(|&h| h).count();
@@ -740,10 +753,23 @@ fn lines(
     ))
 }
 
-fn extent(vals: &[f32]) -> f32 {
-    let lo = vals.iter().copied().fold(f32::INFINITY, f32::min);
-    let hi = vals.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-    hi - lo
+/// The smallest and the largest of `vals`, eight at a time: this runs for every turn tried.
+fn range(vals: &[f32]) -> (f32, f32) {
+    let (mut lo, mut hi) = ([f32::INFINITY; 8], [f32::NEG_INFINITY; 8]);
+    let (eights, rest) = vals.as_chunks::<8>();
+    for eight in eights {
+        for i in 0..8 {
+            lo[i] = if eight[i] < lo[i] { eight[i] } else { lo[i] };
+            hi[i] = if eight[i] > hi[i] { eight[i] } else { hi[i] };
+        }
+    }
+    (
+        lo.iter().chain(rest).copied().fold(f32::INFINITY, f32::min),
+        hi.iter()
+            .chain(rest)
+            .copied()
+            .fold(f32::NEG_INFINITY, f32::max),
+    )
 }
 
 /// Paper edges found at one turn: `u` across, `v` along the feed, relative to the image centre in
@@ -766,25 +792,30 @@ struct Edges {
 /// and the edges span that length. Returns the edges with the line length (in bins) on the
 /// weakest side and on the weaker of top and bottom.
 fn search(pts: &[(f32, f32)], bin: f32, length: Option<f32>) -> Option<(Edges, usize, usize)> {
+    let (xs, ys): (Vec<f32>, Vec<f32>) = pts.iter().copied().unzip();
     let mut us = vec![0f32; pts.len()];
     let mut vs = vec![0f32; pts.len()];
+    let mut bins = Vec::with_capacity(pts.len());
     let mut best: Option<(usize, Edges, usize, usize)> = None;
     // 0, +0.1, -0.1, +0.2, ...: on equal scores the smaller skew wins
     for k in 0..=2 * MAX_TENTHS {
         let tenths = if k % 2 == 1 { (k + 1) / 2 } else { -(k / 2) };
         let angle = tenths as f32 / 10.0;
         let (s, c) = angle.to_radians().sin_cos();
-        for (i, (x, y)) in pts.iter().enumerate() {
-            us[i] = x * c + y * s;
-            vs[i] = -x * s + y * c;
+        for ((u, x), y) in us.iter_mut().zip(&xs).zip(&ys) {
+            *u = x * c + y * s;
         }
-        let (eu, ev) = (extent(&us), extent(&vs));
-        let Some((u0, u1, nu0, nu1)) = lines(&us, &vs, length.unwrap_or(ev), bin) else {
+        for ((v, x), y) in vs.iter_mut().zip(&xs).zip(&ys) {
+            *v = -x * s + y * c;
+        }
+        let (ru, rv) = (range(&us), range(&vs));
+        let tall = length.unwrap_or(rv.1 - rv.0);
+        let Some((u0, u1, nu0, nu1)) = lines(&us, ru, &vs, rv, tall, bin, &mut bins) else {
             continue;
         };
         let (v0, v1, nv0, nv1) = match length {
             Some(l) => (-l / 2.0, l / 2.0, 0, 0),
-            None => match lines(&vs, &us, eu, bin) {
+            None => match lines(&vs, rv, &us, ru, ru.1 - ru.0, bin, &mut bins) {
                 Some(found) => found,
                 None => continue,
             },
@@ -4559,7 +4590,18 @@ mod tests {
     /// 1 mm at each end) that are left.
     fn slanted_result(
         rgb: &RgbImage,
+        sheet: (f32, f32, f32, f32, f32, f32),
+    ) -> (usize, usize, usize) {
+        let (cropped, place) = crop_or_clear_planned(rgb);
+        slanted_by(rgb, sheet, cropped, place)
+    }
+
+    /// [`slanted_result`] with what [`crop_or_clear_planned`] made of `rgb`.
+    fn slanted_by(
+        rgb: &RgbImage,
         (cx, cy, w, h, deg, slant): (f32, f32, f32, f32, f32, f32),
+        cropped: Cropped,
+        place: Option<Paper>,
     ) -> (usize, usize, usize) {
         let (s, c) = deg.to_radians().sin_cos();
         let tilt = slant.to_radians().tan();
@@ -4574,9 +4616,9 @@ mod tests {
             |u: f32, beyond: f32| (12.0..w - 12.0).contains(&u) && (2.0..22.0).contains(&beyond);
         let luma = |p: &Rgb<u8>| image::Pixel::to_luma(p)[0];
         let (mut painted, mut cut_off, mut left) = (0, 0, 0);
-        match crop_or_clear(rgb) {
+        match cropped {
             Cropped::Cut(out) => {
-                let p = paper_cut(rgb).unwrap();
+                let p = place.unwrap();
                 let plain = cut_filled(rgb, &p, Rgb([255, 255, 255]));
                 let (ps, pc) = p.angle.to_radians().sin_cos();
                 for (i, j, px) in out.enumerate_pixels() {
@@ -4643,12 +4685,13 @@ mod tests {
                 scope.spawn(move || {
                     let (sheet, img) = slanted_letter(paper, 0.0, slant, foot, false);
                     let rgb = decode(&encode(&img)).unwrap();
-                    let kind = match crop_or_clear(&rgb) {
+                    let (cropped, place) = crop_or_clear_planned(&rgb);
+                    let kind = match &cropped {
                         Cropped::Cut(c) => format!("cut {}x{}", c.width(), c.height()),
                         Cropped::Cleared(_) => "cleared".into(),
                         Cropped::Whole => "whole".into(),
                     };
-                    let r = slanted_result(&rgb, sheet);
+                    let r = slanted_by(&rgb, sheet, cropped, place);
                     eprintln!("{paper} {slant} {foot}: {kind} {r:?}");
                     if r != (0, 0, 0) {
                         bad.lock().unwrap().push((paper, slant, foot, kind, r));
@@ -4752,8 +4795,9 @@ mod tests {
                 }
             }
             let rgb = decode(&encode(&img)).unwrap();
-            let whole = !matches!(crop_or_clear(&rgb), Cropped::Cut(_));
-            let (painted, _, left) = slanted_result(&rgb, sheet);
+            let (cropped, place) = crop_or_clear_planned(&rgb);
+            let whole = !matches!(cropped, Cropped::Cut(_));
+            let (painted, _, left) = slanted_by(&rgb, sheet, cropped, place);
             assert!(whole, "{deg} {slant}: cut");
             assert_eq!(painted, 0, "{deg} {slant}");
             assert!(left < 2480 * 3 / 2, "{deg} {slant}: {left} left");
@@ -4824,8 +4868,9 @@ mod tests {
                 let cx = 2608.0 + 24.0 - (1240.0 * c + 1754.0 * s);
                 let (sheet, img) = slanted_letter_at(paper, deg, slant, 177.0, false, cx);
                 let rgb = decode(&encode(&img)).unwrap();
-                let whole = !matches!(crop_or_clear(&rgb), Cropped::Cut(_));
-                let r = slanted_result(&rgb, sheet);
+                let (cropped, place) = crop_or_clear_planned(&rgb);
+                let whole = !matches!(cropped, Cropped::Cut(_));
+                let r = slanted_by(&rgb, sheet, cropped, place);
                 assert!(
                     whole && r == (0, 0, 0),
                     "{paper} {slant}: whole {whole} {r:?}"
@@ -4868,6 +4913,17 @@ mod tests {
     /// print (darker than 128 on the sheet) cut off. Blank paper outside the cut does not
     /// count: a sheet whose edges cannot be seen is cut at its print.
     fn sheet_lost(rgb: &RgbImage, sheet: (f32, f32, f32, f32, f32)) -> (usize, usize) {
+        let (cropped, place) = crop_or_clear_planned(rgb);
+        lost_by(rgb, sheet, &cropped, place)
+    }
+
+    /// [`sheet_lost`] with what [`crop_or_clear_planned`] made of `rgb`.
+    fn lost_by(
+        rgb: &RgbImage,
+        sheet: (f32, f32, f32, f32, f32),
+        cropped: &Cropped,
+        place: Option<Paper>,
+    ) -> (usize, usize) {
         let (cx, cy, w, h, deg) = sheet;
         let (s, c) = deg.to_radians().sin_cos();
         let on_sheet = |x: f32, y: f32| {
@@ -4876,7 +4932,7 @@ mod tests {
             u > 1.5 && u < w - 1.5 && v > 1.5 && v < h - 1.5
         };
         let (iw, ih) = rgb.dimensions();
-        match crop_or_clear(rgb) {
+        match cropped {
             Cropped::Whole => (0, 0),
             Cropped::Cleared(out) => (
                 out.enumerate_pixels()
@@ -4887,7 +4943,7 @@ mod tests {
                 0,
             ),
             Cropped::Cut(out) => {
-                let p = paper_cut(rgb).unwrap();
+                let p = place.unwrap();
                 let plain = cut_filled(rgb, &p, Rgb([255, 255, 255]));
                 let (ps, pc) = p.angle.to_radians().sin_cos();
                 let painted = out
@@ -5035,16 +5091,16 @@ mod tests {
                         };
                         let (sheet, img) = safety_letter(paper, deg, place, near, flip, marks);
                         let rgb = decode(&encode(&img)).unwrap();
-                        let kind = match crop_or_clear(&rgb) {
+                        let (cropped, place) = crop_or_clear_planned(&rgb);
+                        let kind = match cropped {
                             Cropped::Cut(_) => "cut",
                             Cropped::Cleared(_) => "cleared",
                             Cropped::Whole => "whole",
                         };
-                        let lost = if marks {
-                            (sheet_lost(&rgb, sheet).0, print_trimmed(&rgb, sheet))
-                        } else {
-                            sheet_lost(&rgb, sheet)
-                        };
+                        let mut lost = lost_by(&rgb, sheet, &cropped, place);
+                        if marks {
+                            lost.1 = trimmed_by(&rgb, sheet, place);
+                        }
                         done.lock()
                             .unwrap()
                             .push((paper, deg, place, near, flip, kind, lost));
@@ -5073,8 +5129,17 @@ mod tests {
     /// The print of the sheet (centre, size, turn) in `rgb` (darker than 128, more than 1.5 px
     /// in from its edges) that the cut with its usual margin holds and the cut inside the paper
     /// does not.
-    fn print_trimmed(rgb: &RgbImage, (cx, cy, w, h, deg): (f32, f32, f32, f32, f32)) -> usize {
-        let (Some(fin), Some((paper, _))) = (paper_cut(rgb), locate_rgb(rgb)) else {
+    fn print_trimmed(rgb: &RgbImage, sheet: (f32, f32, f32, f32, f32)) -> usize {
+        trimmed_by(rgb, sheet, paper_cut(rgb))
+    }
+
+    /// [`print_trimmed`] with the place of the cut.
+    fn trimmed_by(
+        rgb: &RgbImage,
+        (cx, cy, w, h, deg): (f32, f32, f32, f32, f32),
+        place: Option<Paper>,
+    ) -> usize {
+        let Some((fin, (paper, _))) = place.and_then(|p| Some((p, locate_rgb(rgb)?))) else {
             return 0;
         };
         let wide = with_margin(paper, rgb);
