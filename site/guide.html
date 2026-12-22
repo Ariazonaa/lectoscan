@@ -128,13 +128,14 @@
         <p>Download the <a href="https://github.com/Ariazonaa/lectoscan/releases">service for your processor</a>. Follow the install steps in the <a href="https://github.com/Ariazonaa/lectoscan/blob/main/packaging/linux/lectoscan.service">systemd unit</a>. Give the service user access to the scan folder. Install Tesseract and the languages you need.</p>
 
         <h2 id="airscan">Scan from a phone or Mac</h2>
-        <p><strong>AirScan has no password.</strong> Anyone on your local network can scan paper in the feeder and retrieve that scan. On a shared network, disable AirScan with <code>LECTOSCAN_ESCL=off</code> on the service.</p>
+        <p><strong>AirScan has no password.</strong> Anyone on your local network can scan paper in the feeder and retrieve that scan. In the app, AirScan is off until you switch it on. The service starts with it on: use <code>LECTOSCAN_ESCL=off</code> on a shared network.</p>
         <ol>
-          <li>Start the service on a trusted network. Connect your device to that network and load the paper.</li>
+          <li>In the app, open <strong>Settings &gt; Automation</strong> and switch on <strong>Let other devices on the network scan</strong>. It works while Lectoscan is running. Or start the <a href="#headless">service</a>. Connect your device to the same network.</li>
           <li>On a phone, open an eSCL app such as Mopria Scan on Android. On a Mac, open <a href="/scansnap-mac.html#airscan">Image Capture</a> or choose <strong>File &gt; Import from Scanner</strong> in Preview.</li>
-          <li>Choose the scanner, for example <strong>ScanSnap iX1600 (Lectoscan)</strong>. Select PDF for the stack or JPEG for each page. Start the scan.</li>
+          <li>Choose the scanner, for example <strong>ScanSnap iX1600 (Lectoscan)</strong>. Put the paper in, select PDF for the stack or JPEG for each page and start the scan.</li>
         </ol>
-        <p>The device receives the files. The service keeps no copy. Linux clients can use <code>sane-airscan</code>. Discovery uses UDP 5353 and the service normally listens on TCP 8080.</p>
+        <p>If your profile scans as soon as paper is in, choose the scanner on the phone first. Lectoscan then leaves the paper to it for five minutes.</p>
+        <p>The device receives the files. Lectoscan keeps no copy. Linux clients can use <code>sane-airscan</code>. Discovery uses UDP 5353 and Lectoscan normally listens on TCP 8080.</p>
 
         <h2 id="automation">Connect a ScanSnap to Home Assistant with MQTT</h2>
         <h3 id="automation-mqtt">Connect over MQTT</h3>

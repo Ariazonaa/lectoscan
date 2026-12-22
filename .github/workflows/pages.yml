@@ -44,6 +44,8 @@ jobs:
         run: cargo test --locked -p lectoscan-app --test site_models
       - name: Assemble the site
         run: bash tools/site/assemble.sh _site
+      - name: Links, headings and languages are right
+        run: python3 tools/site/check.py _site
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: _site

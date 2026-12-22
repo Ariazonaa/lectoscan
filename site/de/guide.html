@@ -138,13 +138,14 @@
         <p>Lade den <a href="https://github.com/Ariazonaa/lectoscan/releases">Dienst für deinen Prozessor</a> herunter. Die Schritte zur Installation stehen oben in der <a href="https://github.com/Ariazonaa/lectoscan/blob/main/packaging/linux/lectoscan.service">systemd-Unit (englisch)</a>. Der Benutzer des Dienstes braucht Zugriff auf den Scan-Ordner. Installiere außerdem Tesseract mit deinen Sprachen.</p>
 
         <h2 id="airscan">Vom Handy oder Mac aus scannen</h2>
-        <p><strong>AirScan hat kein Passwort.</strong> Jeder in deinem lokalen Netzwerk kann Papier scannen, das im Einzug liegt, und diesen Scan abholen. In einem Netzwerk mit anderen Leuten schaltest du AirScan am Dienst mit <code>LECTOSCAN_ESCL=off</code> aus.</p>
+        <p><strong>AirScan hat kein Passwort.</strong> Jeder in deinem lokalen Netzwerk kann Papier scannen, das im Einzug liegt, und diesen Scan abholen. In der App ist AirScan aus, bis du es einschaltest. Beim Dienst ist es von Anfang an an: In einem Netzwerk mit anderen Leuten schaltest du es mit <code>LECTOSCAN_ESCL=off</code> aus.</p>
         <ol>
-          <li>Starte den <a href="#headless">Dienst</a> in einem Netzwerk, dem du vertraust. Verbinde dein Gerät mit demselben Netzwerk und leg Papier ein.</li>
+          <li>Schalte in der App unter <strong>Einstellungen &gt; Automatisierung</strong> den Punkt <strong>Andere Geräte im Netzwerk scannen lassen</strong> ein. Das geht, solange Lectoscan läuft. Oder starte den <a href="#headless">Dienst</a>. Verbinde dein Gerät mit demselben Netzwerk.</li>
           <li>Öffne am Handy eine eSCL-App, unter Android zum Beispiel Mopria Scan. Am Mac nimmst du „Digitale Bilder“ oder in der Vorschau <strong>Ablage &gt; Aus Scanner importieren</strong>.</li>
-          <li>Wähle den Scanner, zum Beispiel <strong>ScanSnap iX1600 (Lectoscan)</strong>. PDF fasst den Stapel zusammen, JPEG macht ein Bild pro Seite. Starte den Scan.</li>
+          <li>Wähle den Scanner, zum Beispiel <strong>ScanSnap iX1600 (Lectoscan)</strong>. Leg das Papier ein und starte den Scan. PDF fasst den Stapel zusammen, JPEG macht ein Bild pro Seite.</li>
         </ol>
-        <p>Die Dateien landen auf deinem Gerät, der Dienst behält keine Kopie. Unter Linux geht es mit <code>sane-airscan</code>. Zum Finden nutzt AirScan UDP 5353, der Dienst selbst läuft normalerweise auf TCP 8080.</p>
+        <p>Scannt deine Vorlage von selbst, sobald Papier im Einzug liegt, wähl zuerst am Handy den Scanner aus. Lectoscan überlässt ihm das Papier dann fünf Minuten lang.</p>
+        <p>Die Dateien landen auf deinem Gerät, Lectoscan behält keine Kopie. Unter Linux geht es mit <code>sane-airscan</code>. Zum Finden nutzt AirScan UDP 5353, Lectoscan selbst läuft normalerweise auf TCP 8080.</p>
 
         <h2 id="automation">ScanSnap mit Home Assistant verbinden</h2>
         <h3 id="automation-mqtt">Über MQTT</h3>
