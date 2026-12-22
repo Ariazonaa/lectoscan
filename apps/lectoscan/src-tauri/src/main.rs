@@ -509,6 +509,12 @@ fn show_main(app: &AppHandle) {
 
 /// Hands a scan to the main window, now or when it opens.
 fn to_main(app: &AppHandle, result: ScanResult) {
+    let st = app.state::<AppState>();
+    if !result.pages.is_empty() {
+        st.core
+            .log()
+            .info(format!("{} pages to the main window", result.pages.len()));
+    }
     let now = lock(&app.state::<AppState>().main).deliver(result);
     if let Some(r) = now {
         let _ = app.emit_to("main", "pages-added", r);
@@ -2287,6 +2293,11 @@ fn quick_review(app: AppHandle, st: State<'_, AppState>) {
 fn quick_discard(app: AppHandle, st: State<'_, AppState>) {
     if let Some(q) = lock(&st.quick).take() {
         let ids: Vec<u64> = q.result.pages.iter().map(|p| p.id).collect();
+        if q.saved.is_none() && !ids.is_empty() {
+            st.core
+                .log()
+                .info(format!("{} pages discarded in the small window", ids.len()));
+        }
         st.core.discard(&ids);
     }
     end_quick_collect(&app);

@@ -75,6 +75,8 @@ pub fn net_error_in(lang: Lang, e: &Error) -> String {
                 t("net.double_feed")
             } else if sense.is_feeder_empty() {
                 t("net.feeder_empty")
+            } else if sense.is_stopped() {
+                t("net.stopped")
             } else {
                 t("net.scanner_error")
             };

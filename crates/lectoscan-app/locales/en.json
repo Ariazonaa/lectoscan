@@ -840,6 +840,7 @@
   "net.rejected": "Scanner refuses: {detail}",
   "net.feeder_empty": "No paper in the feeder",
   "net.partial": "Scan stopped after {count} pages: {cause}",
+  "net.stopped": "Stopped on the scanner",
   "net.paper_jam": "Paper jam: take the sheet out, then scan again",
   "net.double_feed": "Two sheets were pulled in at once: put the sheets back and scan again",
   "net.double_feed_kept": "Two sheets were pulled in at once: the pages so far are kept. Put the sheets back and continue scanning",

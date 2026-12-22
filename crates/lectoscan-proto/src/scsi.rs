@@ -83,6 +83,12 @@ impl Sense {
         self.key == 3 && self.asc == 0x80 && self.ascq == 0x07
     }
 
+    /// Stopped on the scanner: key 3, ASC 0x80, ASCQ 0x20. "Stop button" in the SANE `fujitsu`
+    /// backend's sense handler; an iX1600 answered it when Stop was pressed on its panel.
+    pub fn is_stopped(&self) -> bool {
+        self.key == 3 && self.asc == 0x80 && self.ascq == 0x20
+    }
+
     /// Plain English text for the sense codes seen on the iX1600, `None` for unknown ones (the
     /// app shows its own translated texts).
     pub fn description(&self) -> Option<&'static str> {
@@ -92,6 +98,8 @@ impl Sense {
             Some("double feed: two sheets were pulled in at once")
         } else if self.is_feeder_empty() {
             Some("no paper in the feeder")
+        } else if self.is_stopped() {
+            Some("stopped on the scanner")
         } else {
             None
         }

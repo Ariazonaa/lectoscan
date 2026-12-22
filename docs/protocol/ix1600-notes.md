@@ -182,6 +182,8 @@ Learnt from a capture of ScanSnap Home saving a profile and from failed attempts
 - **Panel selection decides who may connect:** with Lectoscan selected, ScanSnap Home gets no
   session; with another user selected, Lectoscan's registration returns `fffffff9`.
 - Discovery by broadcast finds the scanner in about 2.5 s when no other host holds a session.
+- **Stop on the panel** while a sheet is fed: sense 3/80/20 (seen once; SANE's `fujitsu` backend
+  calls it "Stop button").
 - **Paper jam** (sheet held while feeding): `E0` → CHECK CONDITION, sense 3/80/01; after D6 the
   scanner answers again at once. A crumpled sheet and two stacked sheets were fed without error
   (the scanner separated the two); no double-feed sense could be provoked.

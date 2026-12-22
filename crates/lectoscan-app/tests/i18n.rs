@@ -324,6 +324,14 @@ fn scanner_errors_read_as_before_in_german_and_plainly_in_english() {
     raw[2] = 3;
     raw[12] = 0x80;
     raw[13] = 0x01;
+    // stopped on the scanner's panel: ASCQ 0x20
+    let mut stop = raw;
+    stop[13] = 0x20;
+    let stop = parse_sense(&stop).unwrap();
+    assert_eq!(
+        de(&Error::Scanner(stop)),
+        "Am Scanner gestoppt (Sense 3/80/20)"
+    );
     let jam = parse_sense(&raw).unwrap();
     assert_eq!(
         de(&Error::Scanner(jam)),
