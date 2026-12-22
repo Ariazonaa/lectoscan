@@ -9,6 +9,15 @@ release notes, which the app also shows in its update note.
 - New layout of the windows: a sidebar with the pages, the profiles and the scanner's state, the scanned pages in a dock at the bottom, page tools as icons with tooltips, settings in four tabs. Thanks to Josh Kerr.
 - Theme "Glass": translucent panels with a crimson accent, also by Josh Kerr. Black stays the default.
 - A warning when a sheet was not scanned to its end, for example a narrow receipt that was pulled in askew. The pages are kept.
+- AirScan in the desktop app: phones, Macs and other computers can scan through Lectoscan while it runs (Settings > Automation). Off by default, there is no password.
+
+### Better
+- Renaming or moving a document under "Recently saved" also updates its line in the receipts list and takes its contact file along.
+
+### Fixed
+- Short text such as "1,", "1)" or "11" is no longer missing from the searchable text of PDFs.
+- A new receipt no longer replaces the line of an older one that was renamed.
+- Umlauts in a receipts list saved by Excel as plain CSV stay intact when the next receipt is added.
 
 ## 0.2.1
 
