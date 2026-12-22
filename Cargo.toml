@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/lectoscan-proto", "crates/lectoscan-net", "crates/lectoscan-doc", "crates/lectoscan-app", "crates/lectoscan-escl", "crates/lectoscan-automation", "apps/lectoscan/src-tauri", "tools/lectoscan-cli", "tools/lectoscan-service"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false

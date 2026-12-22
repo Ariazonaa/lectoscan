@@ -19,6 +19,7 @@ release notes, which the app also shows in its update note.
 - iX1300: starting the scan when paper is put in also works for a sheet in the front slot.
 - Sheets of A5 size and larger are cut about 1 mm inside the paper at every edge with no print or mark close to it, so the scanner's shadow no longer leaves a dark line there; other edges keep their margin.
 - Where an edge keeps its margin, the dark band of the scanner's backing under it and specks of dust beside the sheet are painted over only past a clear shadow line; next to a mark printed at the edge a thin line stays, the paper and its print are never painted over.
+- White letters, also folded ones and pages that are not cut, no longer keep a dark line along one end.
 - A sheet printed only on its back now gives its text for the file name too; before, the blank front was read and the log said "no text".
 - Letters on grey recycled paper that is clearly darker than the scanner's background are cut too, also when the paper guides hold them close to the side of the scan.
 - A sheet running off the side of the scan stays whole instead of being cut along its print or along the end of what the scanner saw; the black line under its end is painted over where the shadow line is clear.
