@@ -18,6 +18,7 @@ release notes, which the app also shows in its update note.
 - Short text such as "1,", "1)" or "11" is no longer missing from the searchable text of PDFs.
 - A new receipt no longer replaces the line of an older one that was renamed.
 - Umlauts in a receipts list saved by Excel as plain CSV stay intact when the next receipt is added.
+- Cards no longer keep a strip of light at one end, and a thin bar printed along the bottom edge of a letter is no longer cut off.
 
 ## 0.2.1
 
