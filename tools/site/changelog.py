@@ -19,7 +19,8 @@ def render(markdown, current):
         raise ValueError("No version headings found")
     for title, body in zip(releases[1::2], releases[2::2]):
         version, *date = title.split(maxsplit=2)
-        if tuple(map(int, version.split("."))) > current:
+        # not released yet: a newer version, or a heading such as "Unreleased"
+        if not re.fullmatch(r"\d+(\.\d+)+", version) or tuple(map(int, version.split("."))) > current:
             continue
         yield f'<section class="split" id="v{escape(version)}">'
         yield f"<h2>{escape(version)}"
