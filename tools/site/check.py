@@ -91,7 +91,8 @@ for name, page in pages.items():
         manifest = tomllib.loads((repo / "Cargo.toml").read_text(encoding="utf-8"))
         current = tuple(map(int, manifest["workspace"]["package"]["version"].split(".")))
         for version in re.findall(r"^## (\S+)", log.read_text(encoding="utf-8"), re.M):
-            released = tuple(map(int, version.split("."))) <= current
+            number = re.fullmatch(r"\d+(\.\d+)+", version)
+            released = bool(number) and tuple(map(int, version.split("."))) <= current
             assert (f"v{version}" in page.ids) == released, version
 
 icon = (root / "favicon.ico").read_bytes()
