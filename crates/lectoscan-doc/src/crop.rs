@@ -196,6 +196,17 @@ const MIN_PROVEN: f32 = 0.5;
 /// The dark backing and the shadow under a trailing edge reach at most this share of the scan's
 /// width beyond the paper (about 2.5 mm; measured: 1-2 mm).
 const MAX_BAND: f32 = 0.0113;
+/// The line under a trailing edge that is not proven with the usual steps (paper that was folded
+/// or handled gets up to 17 darker towards its end, as dark as a faint shadow): only what is
+/// darker than the paper by this much is the line…
+const BLACK_STEP: f32 = 30.0;
+/// …and it is at least this much darker somewhere (measured: 140; a side's shadow reaches 45).
+const BLACK_LINE: f32 = 90.0;
+/// …over no more than this share of the scan's width (1.4 mm; measured: 0.9 mm): a bar printed
+/// to the paper's end, with the line under it, is thicker…
+const MAX_BLACK: f32 = 0.0062;
+/// …and it lies no further than this from the edge found (2.4 mm; measured: 1.5 mm).
+const MAX_BLACK_OFF: f32 = 0.011;
 /// Where a sheet lying against a side of the feed is looked for, as shares of the scan's width
 /// in from that border: 2 to 3 mm of the 221 mm feeder. Paper that runs on to the border, or
 /// whose edge comes within 2 mm of it, lies there along its whole length; beside a sheet with
@@ -1940,7 +1951,8 @@ fn edge_marks(cores: &[Option<f32>], ok: impl Fn(usize) -> bool, long: usize) ->
 /// (no further in than 8.5 mm: print lies further in) at points 8 px apart, a straight line
 /// fitted through them twice (the second time without those more than 3 px off it), at half
 /// of them or more. `None` where the line runs straight with the edge (less than 6 px apart at
-/// its two ends) or none is found.
+/// its two ends) or none is found. With `black` only the black line under a trailing edge counts
+/// (see [`BLACK_STEP`]), also one that runs straight but 6 px or more off the edge found.
 fn slant_shift(
     gray: &GrayImage,
     e: &Edges,
@@ -1948,6 +1960,7 @@ fn slant_shift(
     pos: f32,
     inward: f32,
     base: f32,
+    black: bool,
 ) -> Option<(f32, f32)> {
     let full = (gray.width() as f32, gray.height() as f32);
     let w = full.0;
@@ -1959,7 +1972,7 @@ fn slant_shift(
         (x >= 0.0 && y >= 0.0 && x < full.0 && y < full.1)
             .then(|| f32::from(gray.get_pixel(x as u32, y as u32)[0]))
     };
-    let (dark, deep) = (base - MIN_SHADOW, base - 2.0 * MIN_SHADOW);
+    let (dark, deep) = shadow_levels(base, black);
     let (out, inn) = ((0.018 * w).ceil() as i32, (0.0385 * w).ceil() as i32);
     let (lo, hi) = if side { (e.v0, e.v1) } else { (e.u0, e.u1) };
     let mut pts = Vec::new();
@@ -2000,7 +2013,19 @@ fn slant_shift(
             line = fit_line(&near);
         }
     }
-    line.filter(|l| (l.1 * (hi - lo)).abs() >= 6.0)
+    let middle = |l: &(f32, f32)| (l.0 + l.1 * (lo + hi) / 2.0).abs();
+    line.filter(|l| !black || middle(l) <= MAX_BLACK_OFF * w)
+        .filter(|l| (l.1 * (hi - lo)).abs() >= 6.0 || black && middle(l) >= 6.0)
+}
+
+/// Below which grey a pixel can belong to a shadow line, and how dark the line gets at least,
+/// next to paper or feeder of grey `base`; with `black` for the black line under a trailing edge.
+fn shadow_levels(base: f32, black: bool) -> (f32, f32) {
+    if black {
+        (base - BLACK_STEP, base - BLACK_LINE)
+    } else {
+        (base - MIN_SHADOW, base - 2.0 * MIN_SHADOW)
+    }
 }
 
 /// Where a slanted shadow line (see [`slant_shift`]) lies at `t`; 0 for none.
@@ -2069,7 +2094,7 @@ fn paper_begins(rgb: &RgbImage, gray: &GrayImage, sheet: &Sheet, k: usize) -> Op
     let t0 = lo + 0.0023 * w;
     let t1 = hi - 0.0023 * w;
     let lit = !side && sheet.lit[k - 2];
-    let slanted = slant_shift(gray, e, side, pos, inward, base);
+    let slanted = slant_shift(gray, e, side, pos, inward, base, false);
     let shift = |t: f32| shift_at(slanted, t);
     let mut at: Vec<Option<f32>> = Vec::new();
     let mut from: Vec<Option<f32>> = Vec::new();
@@ -2299,12 +2324,34 @@ fn trim_edge(
 /// [`MIN_PROVEN`] of the edge such points must lie on one straight line (3 px at most off it),
 /// or nothing is proven. Print touching the shadow, a line that does not run all along, paper
 /// as dark as the line: not proven, the pixels stay.
+///
+/// Under the trailing edge, where that proves nothing, once more with only the black line (see
+/// [`BLACK_STEP`]), on a sheet of at least [`TRIM_MIN_SIDES`] (cards have bars printed there).
 fn prove_beyond(
     gray: &GrayImage,
     e: &Edges,
     k: usize,
     feeder: f32,
     only_slanted: bool,
+) -> Option<Beyond> {
+    let mm = gray.width() as f32 / 221.0;
+    let (a, b) = (e.u1 - e.u0, e.v1 - e.v0);
+    let large = a.min(b) >= TRIM_MIN_SIDES.0 * mm && a.max(b) >= TRIM_MIN_SIDES.1 * mm;
+    prove_line(gray, e, k, feeder, only_slanted, false).or_else(|| {
+        (k == 3 && large)
+            .then(|| prove_line(gray, e, k, feeder, only_slanted, true))
+            .flatten()
+    })
+}
+
+/// One look of [`prove_beyond`], with `black` only for the black line under a trailing edge.
+fn prove_line(
+    gray: &GrayImage,
+    e: &Edges,
+    k: usize,
+    feeder: f32,
+    only_slanted: bool,
+    black: bool,
 ) -> Option<Beyond> {
     let (side, pos, inward) = sides(e)[k];
     let out = -inward;
@@ -2326,8 +2373,7 @@ fn prove_beyond(
         .collect();
     let paper = median(inside)?;
     let base = paper.min(feeder);
-    let dark = base - MIN_SHADOW;
-    let deep = base - 2.0 * MIN_SHADOW;
+    let (dark, deep) = shadow_levels(base, black);
     let band = MAX_BAND * w;
     // from the far end (as a step count from there) in to a band's width past the edge (a soft
     // shadow from the paper down to the backing lies partly inside the edge found)
@@ -2335,7 +2381,7 @@ fn prove_beyond(
     let steps = (far + band).ceil() as usize + 4;
     let edge = far.round() as usize;
     // around where the shadow line lies at each point, where it is slanted
-    let slanted = slant_shift(gray, e, side, pos, inward, base);
+    let slanted = slant_shift(gray, e, side, pos, inward, base, black);
     if only_slanted && slanted.is_none() {
         return None;
     }
@@ -2375,6 +2421,9 @@ fn prove_beyond(
             let run = &g[first..=last];
             let darkest = run.iter().copied().fold(f32::INFINITY, f32::min);
             if run.len() as f32 > band || darkest > deep {
+                return None;
+            }
+            if black && run.iter().filter(|&&v| v < deep).count() as f32 > MAX_BLACK * w {
                 return None;
             }
             // its dark core lies at the edge found or beyond (at most 8 px in: a soft shadow,
@@ -4560,6 +4609,96 @@ mod tests {
         });
         let bad = bad.into_inner().unwrap();
         assert!(bad.is_empty(), "{} of {}: {bad:?}", bad.len(), cases.len());
+    }
+
+    /// [`slanted_letter`] as a letter that was folded and handled looks on the device: the paper
+    /// up to 16 steps darker over the last 30 px before its trailing edge, that edge wavy (up to
+    /// 4 px further out), the line under it 8 px at 100 and then a ramp of 16 px, and light grey
+    /// specks of 3 px in the paper 8 px in from every edge.
+    fn handled_letter(
+        paper: f32,
+        deg: f32,
+        slant: f32,
+        near: bool,
+    ) -> ((f32, f32, f32, f32, f32, f32), RgbImage) {
+        let (sheet, mut img) = slanted_letter(paper, deg, slant, 177.0, near);
+        let (cx, cy, w, h, ..) = sheet;
+        let (s, c) = deg.to_radians().sin_cos();
+        let tilt = slant.to_radians().tan();
+        let speck = |along: f32, inside: f32| {
+            (8.0..11.0).contains(&inside) && (along + 250.0).rem_euclid(500.0) < 3.0
+        };
+        for (x, y, px) in img.enumerate_pixels_mut() {
+            let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+            let u = dx * c + dy * s + w / 2.0;
+            let v = -dx * s + dy * c + h / 2.0;
+            if !(0.0..w).contains(&u) || v < 0.0 {
+                continue;
+            }
+            let beyond = v - (h + (u - w / 2.0) * tilt) - 2.0 - 2.0 * (u / 180.0).sin();
+            let old = f32::from(px[0]);
+            let g = if (0.0..8.0).contains(&beyond) {
+                100.0
+            } else if (8.0..24.0).contains(&beyond) {
+                120.0 + 116.0 * (beyond - 8.0) / 16.0
+            } else if beyond >= 0.0 {
+                old
+            } else if speck(u, v) || speck(u, -beyond) || speck(v, u) || speck(v, w - u) {
+                old.min(paper - 45.0)
+            } else if beyond > -30.0 && (old >= paper - 7.0 || beyond > -5.0) {
+                paper - 16.0 * (1.0 + beyond / 30.0)
+            } else {
+                old
+            };
+            let g = g.round() as u8;
+            *px = Rgb([g, g, g]);
+        }
+        (sheet, img)
+    }
+
+    #[test]
+    fn a_folded_and_handled_letter_keeps_no_line() {
+        for paper in [250.0f32, 245.0] {
+            for (deg, slant) in [(0.0f32, 0.0f32), (-0.6, 0.0), (0.4, 0.3), (0.0, 0.8)] {
+                for near in [false, true] {
+                    let (sheet, img) = handled_letter(paper, deg, slant, near);
+                    let rgb = decode(&encode(&img)).unwrap();
+                    let (painted, cut_off, left) = slanted_result(&rgb, sheet);
+                    eprintln!("{paper} {deg} {slant} {near}: {painted} {cut_off} {left}");
+                    assert_eq!((painted, cut_off), (0, 0), "{paper} {deg} {slant} {near}");
+                    // where the wavy edge lies further in than the straight line through it, up
+                    // to 2 px of the line stay (11 px of it are dark in every column); next to
+                    // a mark at the edge more may stay
+                    let most = 2480 * 3 / 2;
+                    assert!(near || left < most, "{paper} {deg} {slant}: {left} left");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_bar_printed_to_a_letters_trailing_edge_stays() {
+        // 1 to 3 mm of black along the end of the paper, the shadow line right under it
+        for bar in [12.0f32, 18.0, 36.0] {
+            for (deg, slant) in [(0.0f32, 0.0f32), (-0.6, 0.0), (0.0, 0.8)] {
+                let (sheet, mut img) = handled_letter(245.0, deg, slant, false);
+                let (cx, cy, w, h, ..) = sheet;
+                let (s, c) = deg.to_radians().sin_cos();
+                let tilt = slant.to_radians().tan();
+                for (x, y, px) in img.enumerate_pixels_mut() {
+                    let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+                    let u = dx * c + dy * s + w / 2.0;
+                    let v = -dx * s + dy * c + h / 2.0;
+                    let beyond = v - (h + (u - w / 2.0) * tilt) - 2.0 - 2.0 * (u / 180.0).sin();
+                    if (0.0..w).contains(&u) && (-bar..0.0).contains(&beyond) {
+                        *px = Rgb([40, 40, 40]);
+                    }
+                }
+                let rgb = decode(&encode(&img)).unwrap();
+                let (painted, cut_off, _) = slanted_result(&rgb, sheet);
+                assert_eq!((painted, cut_off), (0, 0), "{bar} {deg} {slant}");
+            }
+        }
     }
 
     #[test]
