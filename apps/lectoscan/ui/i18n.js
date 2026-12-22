@@ -15,6 +15,8 @@ function T(key, args) {
 
 function translatePage() {
   document.documentElement.lang = I18N.lang;
+  // app.css: no live blur on Linux
+  document.documentElement.dataset.platform = I18N.platform;
   for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = T(el.dataset.i18n);
   for (const el of document.querySelectorAll('[data-i18n-title]')) el.title = T(el.dataset.i18nTitle);
   for (const el of document.querySelectorAll('[data-i18n-placeholder]')) el.placeholder = T(el.dataset.i18nPlaceholder);

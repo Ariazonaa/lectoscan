@@ -6,37 +6,38 @@
 <script src="appearance.js"></script>
 <link rel="stylesheet" href="app.css">
 <style>
-  body { background: var(--card); }
-  .q { height: 100%; display: flex; flex-direction: column; font-size: 15px; }
-  .qhead { padding: 16px 20px; background: var(--well); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-  .qhead strong { font-weight: 600; font-size: 20px; }
+  .q { height: 100%; display: flex; flex-direction: column; }
+  .qhead { flex: none; min-height: 48px; padding: 12px 18px 8px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .qhead strong { font-weight: 650; font-size: 15px; letter-spacing: -.012em; }
   /* the window grows with its content (quick.js asks the app); past the screen's height the
      content scrolls and the buttons stay at the bottom */
   .qbody { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-  .qscroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--field) transparent; }
-  .qcontent { padding: 20px 20px 18px; display: flex; flex-direction: column; gap: 18px; }
-  .sheets { padding: 14px; background: var(--well); border-radius: 26px; display: flex; gap: 14px; justify-content: center; align-items: center; flex: none; }
-  .sheets img { max-width: 120px; max-height: 110px; border-radius: 4px; outline: var(--paper-edge); outline-offset: -1px; box-shadow: 0 3px 0 var(--field); }
+  .qscroll { flex: 1; min-height: 0; overflow-y: auto; }
+  .qcontent { padding: 6px 18px 16px; display: flex; flex-direction: column; gap: 14px; }
+  .sheets { min-height: 150px; padding: 18px; border-radius: 18px; background: var(--glass); box-shadow: var(--edge); display: flex; gap: 14px; justify-content: center; align-items: center; flex: none; }
+  .sheets img { max-width: 120px; max-height: 128px; border-radius: 4px; box-shadow: 0 6px 18px rgb(0 0 0 / .35); }
   .sheets .more { color: var(--muted); }
-  .end { flex: none; padding: 0 20px 20px; display: flex; flex-direction: column; gap: 10px; }
-  .end .save { min-height: 52px; font-size: 17px; }
+  .about { margin-top: -6px; font-size: 12px; text-align: center; }
+  .end { flex: none; padding: 0 18px 16px; display: flex; flex-direction: column; gap: 8px; }
   .split { display: flex; justify-content: space-between; gap: 12px; }
-  .red { min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--bad); text-decoration: underline; }
-  .done { flex: 1; padding: 24px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; gap: 18px; }
-  .done .path { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; white-space: pre-line; }
+  .split .link { color: var(--muted); }
+  .split .link:hover { color: #fff; }
+  .split .red { color: var(--bad); }
+  .done { flex: 1; padding: 24px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; gap: 12px; }
+  .done .path { color: var(--muted); overflow-wrap: anywhere; white-space: pre-line; }
   .wait { flex: 1; justify-content: center; padding: 24px; }
-  .wait .sheet { width: 190px; }
-  .collect { padding: 12px 12px 12px 18px; background: var(--well); border: 1px solid var(--accent); border-radius: 22px; display: flex; align-items: center; gap: 12px; flex: none; }
-  .collect .ctext { flex: 1; display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
-  .collect small { color: var(--muted); font-size: 13px; }
+  .wait .sheet { width: 170px; }
+  .collect { padding: 9px 9px 9px 14px; border-radius: 16px; background: linear-gradient(150deg, rgb(240 70 100 / .26), rgb(255 255 255 / .05)); box-shadow: var(--edge); display: flex; align-items: center; gap: 12px; flex: none; }
+  .collect .ctext { flex: 1; display: flex; flex-direction: column; gap: 1px; }
+  .collect small { color: var(--muted); font-size: 12px; }
   .collect .outline { flex: none; }
   .qfields { flex: none; }
-  .qfields summary { min-height: 32px; display: flex; align-items: center; gap: 8px; color: var(--text); font-weight: 600; font-size: 14px; cursor: pointer; list-style: none; }
+  .qfields summary { min-height: 24px; display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; color: var(--muted); list-style: none; }
   .qfields summary::-webkit-details-marker { display: none; }
-  .qfields summary::before { content: '\203A'; display: inline-block; width: 12px; color: var(--muted); transition: transform .15s ease; }
+  .qfields summary::before { content: '\203A'; display: inline-block; width: 10px; text-align: center; font-size: 15px; line-height: 1; transition: transform .15s ease; }
   .qfields[open] summary::before { transform: rotate(90deg); }
-  .qfields summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
-  .qfields .review { margin-top: 8px; }
+  .qfields summary:focus-visible { border-radius: 6px; }
+  .qfields .review { margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -52,10 +53,10 @@
     <div class="qscroll" id="openScroll">
       <div class="qcontent" id="openContent">
         <div class="sheets" id="sheets" aria-hidden="true"></div>
-        <div class="muted" style="font-size:14px;text-align:center;margin-top:-8px" id="blank" hidden></div>
-        <div class="muted" style="font-size:14px;text-align:center;margin-top:-8px" id="parts" hidden></div>
+        <div class="muted about" id="blank" hidden></div>
+        <div class="muted about" id="parts" hidden></div>
         <!-- pages with a hint (dark, askew, two sheets …): the reasons in the tooltip -->
-        <div class="muted" style="font-size:14px;text-align:center;margin-top:-8px" id="marks" hidden></div>
+        <div class="muted about" id="marks" hidden></div>
         <!-- continue scanning: the document waits for more paper -->
         <div class="collect" id="collect" hidden>
           <div class="ctext"><span id="collectText" role="status" data-i18n="collect.hint"></span><small id="collectAuto" hidden></small></div>
@@ -64,7 +65,7 @@
         <!-- the automatic profile: each document with what it was recognised as and its profile -->
         <div class="autodocs" id="docs" hidden></div>
         <label class="field">
-          <span style="font-weight:600;font-size:14px;color:var(--text)" data-i18n="file.name"></span>
+          <span data-i18n="file.name"></span>
           <input class="input" type="text" id="name" spellcheck="false">
         </label>
         <!-- what was read from the document, to correct before saving (fields.js) -->
@@ -72,31 +73,32 @@
           <summary data-i18n="review.title"></summary>
           <div class="review" id="fieldsBox" hidden></div>
         </details>
-        <div class="muted" style="font-size:14px" id="target"></div>
+        <div class="hint" id="target"></div>
         <!-- the profile asks where to save: its targets and the extra folders to tick -->
         <div class="field" id="targetBox" hidden>
-          <span id="targetLabel" style="font-weight:600;font-size:14px;color:var(--text)" data-i18n="targets.title"></span>
+          <span id="targetLabel" data-i18n="targets.title"></span>
           <div class="targets" id="targetList" role="group" aria-labelledby="targetLabel"></div>
-          <button type="button" class="link start" id="targetAdd" style="min-height:36px;text-decoration:underline" data-i18n="targets.choose"></button>
+          <button type="button" class="link start" id="targetAdd" data-i18n="targets.choose"></button>
         </div>
-        <div class="hint" style="font-size:14px" id="note" hidden></div>
+        <div class="hint" id="note" hidden></div>
         <div class="err" id="error" hidden></div>
       </div>
     </div>
     <div class="end" id="openEnd">
       <button type="button" class="save" id="save" data-i18n="quick.save"></button>
       <div class="split">
-        <button type="button" class="link" id="review" style="color:var(--soft)" data-i18n="quick.review"></button>
-        <button type="button" class="red" id="drop" data-i18n="quick.discard"></button>
+        <button type="button" class="link" id="review" data-i18n="quick.review"></button>
+        <button type="button" class="link red" id="drop" data-i18n="quick.discard"></button>
       </div>
     </div>
   </div>
 
   <div class="done" id="done" hidden>
-    <div class="big" style="font-size:24px" id="doneTitle" data-i18n="saved.title"></div>
+    <div class="hero good ic-check" aria-hidden="true"></div>
+    <div class="big" id="doneTitle" data-i18n="saved.title"></div>
     <div class="path" id="doneText"></div>
-    <div class="hint lines" style="font-size:14px" id="donePaperless" hidden></div>
-    <div class="hint" style="font-size:14px" id="doneNote" hidden></div>
+    <div class="hint lines" id="donePaperless" hidden></div>
+    <div class="hint" id="doneNote" hidden></div>
     <!-- hand the document on: show in folder, open with, e-mail, print (after.js) -->
     <div class="after" id="doneAfter" hidden></div>
     <div class="row">

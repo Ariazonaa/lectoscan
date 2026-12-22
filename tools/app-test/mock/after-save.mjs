@@ -176,6 +176,7 @@ async function main(browser, lang) {
 
   // settings: the notification switch
   await p.evaluate(() => openSettings());
+  await p.locator('#tabs [data-tab="scanner"]').click();
   await p.waitForSelector('#notifySaved');
   check(await p.locator('#notifySaved').isChecked(), `${lang} settings: notification on by default`);
   await p.locator('#notifySaved').click();
