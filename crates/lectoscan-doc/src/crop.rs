@@ -116,6 +116,12 @@ const MIN_GREY_SHADOW: f32 = 5.0;
 /// That glow is at least this much lighter (0..255) than the feeder in the blurred small image
 /// (measured: 6-11; 9-18 at full resolution, but only 10-20 px wide).
 const MIN_GLOW: f32 = 5.0;
+/// At full resolution it is a band no wider than this share of the scan's width (3 mm; measured
+/// with its soft outer side: 2 to 2.7 mm)…
+const MAX_GLOW: f32 = 0.0136;
+/// …and ends at the paper with a step down of at least this much (measured: 5-8 within 6 px;
+/// paper as white as the glow shows none).
+const MIN_GLOW_STEP: f32 = 3.0;
 /// Its edge is a shadow line at least this much darker than the paper and the feeder (measured:
 /// about 20).
 const MIN_SHADOW: f32 = 8.0;
@@ -1018,10 +1024,12 @@ fn light_sheet(
     if !is_paper(&paper, pts, small, full) {
         return None;
     }
-    let e = tighten(widen(paper, small, full, settled), gray, [false; 2]);
+    let wide = widen(paper, small, full, settled);
+    let e = tighten(wide, gray, [false; 2]);
     let Some(feeder) = feeder_level(&e, small, full) else {
         return Some((e, Default::default()));
     };
+    let e = off_light(e, &wide, &paper, gray, feeder);
     if paper_past_sides(&e, gray, feeder) {
         return None;
     }
@@ -1038,12 +1046,7 @@ fn paper_past_sides(e: &Edges, gray: &GrayImage, feeder: f32) -> bool {
     let w = gray.width() as f32;
     let full = (w, gray.height() as f32);
     let (s, c) = e.angle.to_radians().sin_cos();
-    let mut levels = Vec::new();
-    for d in ((0.023 * w) as i32..=(0.036 * w) as i32).step_by(4) {
-        levels.extend(median(edge_line(gray, e, true, e.u0 + d as f32, 4.0)));
-        levels.extend(median(edge_line(gray, e, true, e.u1 - d as f32, 4.0)));
-    }
-    let Some(paper) = median(levels) else {
+    let Some(paper) = side_grey(e, gray) else {
         return false;
     };
     if feeder - paper < MIN_SHADOW + MIN_PAPER_STEP {
@@ -1086,12 +1089,183 @@ fn paper_past_sides(e: &Edges, gray: &GrayImage, feeder: f32) -> bool {
         })
 }
 
+/// Moves each end of `e` (after [`tighten`]) back in over light that is no paper, where the scan
+/// proves it. [`widen`] takes every strip lighter than the feeder for paper: at a leading edge
+/// also the scanner's glow in front of it (see [`behind_glow`]), under a trailing edge the
+/// feeder's light rim past the shadow. That rim is known by the black line between it and the
+/// paper: `found` is the edge before widening, and from there [`tighten`] finds a line
+/// [`BLACK_LINE`] darker than the `feeder`, with paper clearly lighter than the rim after it (a
+/// frame printed near a card's border has the same white on both sides). An end never moves past
+/// anything darker than the feeder (see [`Rows`]).
+fn off_light(e: Edges, wide: &Edges, found: &Edges, gray: &GrayImage, feeder: f32) -> Edges {
+    let mut out = e;
+    let from_found = std::cell::OnceCell::new();
+    for (k, inward) in [(2, 1.0f32), (3, -1.0)] {
+        let pos = |e: &Edges| if k == 2 { e.v0 } else { e.v1 };
+        let mut at = pos(&e);
+        // widened, and no shadow line found from there
+        let rim = (pos(found) - pos(wide)) * inward;
+        if rim > 0.0 && at == pos(wide) {
+            let tight = pos(from_found.get_or_init(|| tighten(*found, gray, [false; 2])));
+            let rows = Rows::new(gray, &e, at, inward);
+            let line = (tight - at) * inward;
+            let past = line + (STRAIGHT_MARGIN * gray.width() as f32).ceil();
+            let lightest = (0..=rim as i32)
+                .filter_map(|d| rows.median(d as f32))
+                .fold(0.0, f32::max);
+            if line > rim
+                && rows.median(line).is_some_and(|g| g <= feeder - BLACK_LINE)
+                && rows
+                    .median(past)
+                    .is_some_and(|g| g >= lightest + 2.0 * MIN_PAPER_STEP)
+                && rows.first_dark(rim, feeder).is_none()
+            {
+                at = tight;
+            }
+        }
+        if let Some(d) = behind_glow(&Rows::new(gray, &e, at, inward), gray, feeder) {
+            at += inward * d;
+        }
+        if k == 2 {
+            out.v0 = at;
+        } else {
+            out.v1 = at;
+        }
+    }
+    out
+}
+
+/// How far in from an end the paper begins, when the end lies on the outer side of the
+/// scanner's glow: the plain feeder up to the end, then a band at least [`MIN_GLOW`] lighter
+/// than it and no wider than [`MAX_GLOW`], then a sharp step down ([`MIN_GLOW_STEP`]) to paper
+/// that is still no darker than the feeder. Print in the way (a dark block reaching a card's
+/// border) stops it, and so do the shadows beside the paper: beside the glow there are none, a
+/// white border of the paper itself has them. `None` without all that: paper as light as the glow shows no step.
+fn behind_glow(rows: &Rows, gray: &GrayImage, feeder: f32) -> Option<f32> {
+    let px = gray.width() as f32 / 2608.0;
+    // the plain feeder 0.7 to 1.4 mm out; a shadow line there is a trailing edge
+    for d in [-16.0f32, -12.0, -8.0] {
+        let g = rows.median(d * px)?;
+        if !(feeder - MIN_PAPER_STEP..feeder + MIN_PAPER_STEP).contains(&g) {
+            return None;
+        }
+    }
+    let levels: Vec<f32> = (0..=(MAX_GLOW * gray.width() as f32).ceil() as i32)
+        .map_while(|d| rows.median(d as f32))
+        .collect();
+    let sharp = (6.0 * px).ceil() as usize;
+    let mut peak = f32::NEG_INFINITY;
+    for (d, &g) in levels.iter().enumerate() {
+        if g < feeder - MIN_PAPER_STEP {
+            return None;
+        }
+        let glow = peak >= feeder + MIN_GLOW;
+        // the step: from the band's own light down within half a millimetre
+        if glow && g <= peak - MIN_GLOW_STEP {
+            let before = levels[d.saturating_sub(sharp)];
+            if before < peak - 1.0 {
+                return None;
+            }
+            let after = &levels[d..levels.len().min(d + sharp)];
+            let (foot, low) = after.iter().enumerate().min_by(|a, b| a.1.total_cmp(b.1))?;
+            if *low < feeder {
+                return None;
+            }
+            let to = (d + foot) as f32;
+            let dark = rows.first_dark(to, feeder).unwrap_or(to);
+            return Some(rows.first_shaded(to, feeder).map_or(dark, |s| s.min(dark)));
+        }
+        peak = peak.max(g);
+    }
+    None
+}
+
+/// The rows of the scan from an end of the paper inwards, over the paper's width.
+struct Rows<'a> {
+    gray: &'a GrayImage,
+    e: &'a Edges,
+    pos: f32,
+    inward: f32,
+}
+
+impl<'a> Rows<'a> {
+    fn new(gray: &'a GrayImage, e: &'a Edges, pos: f32, inward: f32) -> Self {
+        Self {
+            gray,
+            e,
+            pos,
+            inward,
+        }
+    }
+
+    fn row(&self, d: f32, step: f32) -> Vec<f32> {
+        edge_line(self.gray, self.e, false, self.pos + self.inward * d, step)
+    }
+
+    /// The median of the row `d` px in.
+    fn median(&self, d: f32) -> Option<f32> {
+        median(self.row(d, 4.0))
+    }
+
+    /// The first row up to `to` px in with a shadow at both its ends: there the paper is.
+    fn first_shaded(&self, to: f32, feeder: f32) -> Option<f32> {
+        let reach = (0.006 * self.gray.width() as f32).ceil() as i32;
+        (0..to.ceil() as i32).map(|d| d as f32).find(|&d| {
+            let v = self.pos + self.inward * d;
+            [self.e.u0, self.e.u1].into_iter().all(|u| {
+                (-reach..=reach).any(|q| {
+                    grey_at(self.gray, self.e, u + q as f32, v)
+                        .is_some_and(|g| g < feeder - 2.0 * MIN_SHADOW)
+                })
+            })
+        })
+    }
+
+    /// The first row up to `to` px in with print in it: with the rows before it at least
+    /// [`MIN_DIRT`] pixels darker than the `feeder` by twice [`MIN_SHADOW`].
+    fn first_dark(&self, to: f32, feeder: f32) -> Option<f32> {
+        let mut dark = 0;
+        (0..to.ceil() as i32).map(|d| d as f32).find(|&d| {
+            dark += self
+                .row(d, 1.0)
+                .iter()
+                .filter(|&&g| g < feeder - 2.0 * MIN_SHADOW)
+                .count();
+            dark as f32 >= MIN_DIRT
+        })
+    }
+}
+
+/// The grey of the scan at `u`, `v` in the frame of `e`; `None` off the scan.
+fn grey_at(gray: &GrayImage, e: &Edges, u: f32, v: f32) -> Option<f32> {
+    let (w, h) = (gray.width() as f32, gray.height() as f32);
+    let (s, c) = e.angle.to_radians().sin_cos();
+    let (x, y) = (w / 2.0 + u * c - v * s, h / 2.0 + u * s + v * c);
+    (x >= 0.0 && y >= 0.0 && x < w && y < h)
+        .then(|| f32::from(gray.get_pixel(x as u32, y as u32)[0]))
+}
+
+/// The grey of the paper of `e` along its two sides, 5 to 8 mm in.
+fn side_grey(e: &Edges, gray: &GrayImage) -> Option<f32> {
+    let w = gray.width() as f32;
+    let mut levels = Vec::new();
+    for d in ((0.023 * w) as i32..=(0.036 * w) as i32).step_by(4) {
+        levels.extend(median(edge_line(gray, e, true, e.u0 + d as f32, 4.0)));
+        levels.extend(median(edge_line(gray, e, true, e.u1 - d as f32, 4.0)));
+    }
+    median(levels)
+}
+
 /// Moves each end of grey paper darker than the `feeder` in past what is lighter than the paper
 /// there: the scanner's glow in front of the leading edge runs straight into such paper, with
 /// no dip that [`tighten`] could find, and the fainter edges (see [`FAINT_EDGE`]) can put the
-/// end on the glow's outer side. At most [`MAX_TIGHTEN`]; ends of lighter paper stay.
+/// end on the glow's outer side. At most [`MAX_TIGHTEN`]; ends of lighter paper stay, also where
+/// print across a white card (a headline, a bar) makes it look grey there: its sides are not.
 fn past_glow(e: Edges, gray: &GrayImage, feeder: f32) -> Edges {
     let w = gray.width() as f32;
+    if side_grey(&e, gray).is_none_or(|g| g >= feeder - MIN_PAPER_STEP) {
+        return e;
+    }
     let steps = (MAX_TIGHTEN * w).ceil() as i32;
     let line = |pos: f32| full_line(gray, e.angle, false, pos, e.u0, e.u1);
     let mut out = e;
@@ -3611,6 +3785,123 @@ mod tests {
             (w as f32 - 1000.0 - m).abs() <= 14.0 && (h as f32 - 640.0 - m).abs() <= 14.0,
             "{w} x {h}"
         );
+    }
+
+    /// What lies along the leading and the trailing edge of a [`lit_card`].
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Ends {
+        /// The side shadows start 90 px behind the leading edge.
+        LateSides,
+        /// The same with a black block near the left corner of the leading edge, up to the edge.
+        Block,
+        /// All shadows end 30 px before the trailing corners; past the shadow under the trailing
+        /// edge the feeder is 6 lighter.
+        Rim,
+        /// No glow: a white border as wide and as light as the glow, small print in it.
+        Border,
+        /// A dark bar across the card 32 to 98 px in, small print between it and the edge.
+        Bar,
+    }
+
+    /// A white business card as the iX1600 scans it at 300 dpi (values measured on real scans)
+    /// whose ends its side lines do not show (see [`Ends`]): the glow in front of the leading
+    /// edge is 24 px of 255 with a soft outer side, the card behind it starts at 249 and gets
+    /// lighter, print 60 px in.
+    fn lit_card(deg: f32, ends: Ends) -> ((f32, f32, f32, f32, f32), RgbImage) {
+        let (cx, cy, w, h) = (1300.0f32, 410.0f32, 1000.0f32, 636.0f32);
+        let (s, c) = deg.to_radians().sin_cos();
+        let from = if matches!(ends, Ends::Rim | Ends::Bar) {
+            -4.0
+        } else {
+            90.0
+        };
+        let to = if ends == Ends::Rim {
+            h - 30.0
+        } else {
+            h + 20.0
+        };
+        let rim = if ends == Ends::Rim { 6.0 } else { 2.0 };
+        let img = RgbImage::from_fn(2608, 840, |x, y| {
+            let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+            let u = dx * c + dy * s + w / 2.0;
+            let v = -dx * s + dy * c + h / 2.0;
+            let feeder = 240.0 + x as f32 / 2608.0;
+            let (across, side) = ((0.0..w).contains(&u), (-u).max(u - w));
+            // the card's edge lies 8 px further out along the block (a bent corner)
+            let block = ends == Ends::Block && (40.0..370.0).contains(&u);
+            let start = if block { -8.0 } else { 0.0 };
+            let border = ends == Ends::Border;
+            let under = across && (ends != Ends::Rim || (30.0..w - 30.0).contains(&u));
+            let g = if (from..to).contains(&v) && (0.0..28.0).contains(&side) {
+                200.0 + (feeder - 200.0) * side / 28.0
+            } else if under && (h..h + 8.0).contains(&v) {
+                60.0
+            } else if under && (h + 8.0..h + 22.0).contains(&v) {
+                60.0 + (feeder + rim - 60.0) * (v - h - 8.0) / 14.0
+            } else if across && (h + 22.0..h + 60.0).contains(&v) {
+                feeder + rim
+            } else if across && !border && (-36.0..start).contains(&v) {
+                feeder + (255.0 - feeder) * ((v + 36.0) / 12.0).min(1.0)
+            } else if !across || !(start..h).contains(&v) {
+                feeder
+            } else {
+                let block = block && v < 230.0;
+                let head = (60.0..90.0).contains(&v) && (90.0..910.0).contains(&u);
+                let bar = ends == Ends::Bar;
+                let solid = bar && (32.0..98.0).contains(&v) && (50.0..950.0).contains(&u);
+                let body = (300.0..560.0).contains(&v)
+                    && (v - 300.0) % 60.0 < 24.0
+                    && (100.0..700.0).contains(&u);
+                let small = border && (6.0..18.0).contains(&v) && (100.0..900.0).contains(&u)
+                    || bar && (6.0..18.0).contains(&v) && (100.0..500.0).contains(&u);
+                if block || solid || ((head || body || small) && u % 26.0 < 14.0) {
+                    30.0
+                } else if border && v < 26.0 {
+                    255.0
+                } else {
+                    let start = if border { 26.0 } else { 0.0 };
+                    (249.0 + (v - start) / 6.0).min(255.0)
+                }
+            };
+            let g = g.round() as u8;
+            Rgb([g, g, g])
+        });
+        ((cx, cy, w, h, deg), img)
+    }
+
+    #[test]
+    fn a_card_keeps_no_strip_of_the_glow_or_the_feeders_rim() {
+        // the scanner's glow before a card's leading edge and the light rim of the feeder past
+        // the shadow under its trailing edge are lighter than the feeder, as the card is: the
+        // card found ends at its own edges all the same (1 mm more at most, not 3 to 5; the turn can be found 0.4
+        // degrees off), and all of
+        // its print stays
+        for deg in [-1.8f32, -0.8, 0.0, 1.3] {
+            for ends in [Ends::LateSides, Ends::Block, Ends::Rim, Ends::Border] {
+                let what = format!("{deg} {ends:?}");
+                let (card, img) = lit_card(deg, ends);
+                let rgb = decode(&encode(&img)).unwrap();
+                let (p, _) = locate_rgb(&rgb).unwrap_or_else(|| panic!("{what}: not found"));
+                let (dw, dh) = holds(&p, card, 2608.0);
+                eprintln!("{what}: {dw:.0} {dh:.0} px larger");
+                assert!(dw <= 12.0 && dh <= 16.0, "{what}: {dw} {dh} {p:?}");
+                let (cropped, place) = crop_or_clear_planned(&rgb);
+                assert_eq!(lost_by(&rgb, card, &cropped, place), (0, 0), "{what}");
+            }
+        }
+    }
+
+    #[test]
+    fn small_print_between_a_cards_edge_and_a_bar_across_it_stays() {
+        // the bar makes a white card look like grey paper at that end: the cut must not go past
+        // what is lighter there
+        for deg in [0.0f32, 1.3] {
+            let (card, img) = lit_card(deg, Ends::Bar);
+            let rgb = decode(&encode(&img)).unwrap();
+            let (cropped, place) = crop_or_clear_planned(&rgb);
+            assert!(matches!(cropped, Cropped::Cut(_)), "{deg}: not cut");
+            assert_eq!(lost_by(&rgb, card, &cropped, place), (0, 0), "{deg}");
+        }
     }
 
     /// A card of 158 x 107 mm fed lengthwise at 300 dpi without the paper guides touching it,
