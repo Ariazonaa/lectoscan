@@ -634,7 +634,7 @@ fn import_takes_the_desktop_settings_with_a_folder_of_this_machine() {
         "format": "lectoscan-sicherung", "version": 1, "created": "2026-12-18T10:00",
         "app_version": "0.1.1",
         "identity": serde_json::from_str::<serde_json::Value>(IDENTITY).unwrap(),
-        "settings": {"language": "en", "folder": "C:\\Users\\Erika\\Documents\\Scans",
+        "settings": {"language": "en", "appearance": "light", "folder": "C:\\Users\\Erika\\Documents\\Scans",
             "profiles": [
                 {"id": "p1", "name": "Dokument", "folder": "C:\\Users\\Erika\\Documents\\Scans"},
                 {"id": "p2", "name": "Belege", "folder": "D:\\Belege", "dpi": 200}

@@ -5,6 +5,9 @@ release notes, which the app also shows in its update note.
 
 ## 0.2.1
 
+### New
+- Themes: in the settings under Appearance, choose black (as before), light, dark grey, warm light, high contrast or the same as the system.
+
 ### Fixed
 - File name from the document: a date the text recognition splits up ("27 . 03.2026") is found, and a misread letter in an authority's or bank's name is corrected when the page has the right spelling elsewhere.
 - Lectoscan's profiles on the scanner's panel are no longer made from a shared ScanSnap Cloud profile: the scanner did not keep them, and they carried a copy of that account's sign-in data. Thanks to Josh Kerr.

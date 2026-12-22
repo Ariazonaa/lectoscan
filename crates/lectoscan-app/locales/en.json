@@ -557,6 +557,13 @@
   "settings.language.auto": "Automatic (as the system)",
   "settings.language.de": "Deutsch",
   "settings.language.en": "English",
+  "settings.appearance.title": "Appearance",
+  "settings.appearance.black": "Black",
+  "settings.appearance.light": "Light",
+  "settings.appearance.grey": "Dark grey",
+  "settings.appearance.warm": "Warm light",
+  "settings.appearance.contrast": "High contrast",
+  "settings.appearance.system": "Same as the system (light or black)",
 
   "pattern.date": "date",
   "pattern.time": "time",

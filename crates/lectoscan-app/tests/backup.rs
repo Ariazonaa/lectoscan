@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use lectoscan_app::backup::IdentityPlan;
 use lectoscan_app::core::{AppDirs, Core};
-use lectoscan_app::settings::{AfterButton, Settings};
+use lectoscan_app::settings::{AfterButton, Appearance, Settings};
 use lectoscan_net::Identity;
 
 const IDENTITY: &str = r#"{
@@ -60,6 +60,7 @@ fn custom(dir: &Path) -> Settings {
         auto_rotate: false,
         ocr: false,
         drop_blank: false,
+        appearance: Appearance::Warm,
         // fields added later keep their defaults
         ..Settings::default()
     }
@@ -94,6 +95,7 @@ fn backup_moves_identity_settings_and_address_to_a_new_pc() {
     assert_eq!(v["settings"]["dpi"], 600);
     assert_eq!(v["settings"]["color"], false);
     assert_eq!(v["settings"]["drop_blank"], false);
+    assert_eq!(v["settings"]["appearance"], "warm");
     assert_eq!(v["scanner"]["ip"], "192.0.2.7");
     assert_eq!(v["identity"]["host_id"], "1122334455667788");
 

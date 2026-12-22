@@ -31,7 +31,11 @@ built-in test scanner (see `tools/app-test/README.md`) and look at the screensho
   `data-i18n` attributes. No user texts as literals in Rust, JS or HTML.
 - Code comments, doc comments, commit messages: English. No emojis anywhere.
 - Look: the AMOLED design in `docs/design/`, true black background, one blue accent
-  (`#2f6bff`), white primary buttons, rounded corners. Don't introduce other themes.
+  (`#2f6bff`), white primary buttons, rounded corners. That is the
+  default theme (Black); the others (Light, Dark grey, Warm light, High contrast) keep its shapes
+  and the one blue. New colours only as variables, in every theme's block at the top of
+  `apps/lectoscan/ui/app.css`, which also says how to add a theme (a test checks the blocks and
+  their contrast).
 - Rust: edition 2024, no `unsafe` without a `SAFETY:` comment, errors as plain messages for the
   user from the language files. The library crates (`lectoscan-proto`, `-net`, `-doc`) and the
   command-line tool speak plain English; `lectoscan_app::messages` turns their errors into the

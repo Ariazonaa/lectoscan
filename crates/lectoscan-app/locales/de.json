@@ -557,6 +557,13 @@
   "settings.language.auto": "Automatisch (wie das System)",
   "settings.language.de": "Deutsch",
   "settings.language.en": "English",
+  "settings.appearance.title": "Darstellung",
+  "settings.appearance.black": "Schwarz",
+  "settings.appearance.light": "Hell",
+  "settings.appearance.grey": "Dunkelgrau",
+  "settings.appearance.warm": "Warmes Hell",
+  "settings.appearance.contrast": "Hoher Kontrast",
+  "settings.appearance.system": "Wie das System (Hell oder Schwarz)",
 
   "pattern.date": "datum",
   "pattern.time": "zeit",

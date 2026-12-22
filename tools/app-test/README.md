@@ -96,6 +96,10 @@ or taken shortcut) and the profile editor's *Detect double feeds* switch the sam
 `mock/layout.mjs` checks the layout at the default window sizes in German and English: the
 buttons under the page stay on one line (also with *Keep it* and *Undo*), and the small window
 asks for the height its fields and hints need (`quick_fit`), with Save in sight on a low screen.
+`mock/appearance.mjs` draws the main window with pages and the settings in every theme, every other
+view in black and light (`ALL_VIEWS=1`: all of them in every theme), and checks that the choice,
+the system's preference and a switch show at once; `--compare <before> <after>` tells whether the
+black pictures of two runs are the same, pixel by pixel.
 For widths as on Windows, mount the PC's Segoe UI files (`C:\Windows\Fonts\segoeui*.ttf`,
 `seguisb.ttf`, `SegUIVar.ttf`) read-only into the container's `/usr/share/fonts`; they stay
 out of the repository.

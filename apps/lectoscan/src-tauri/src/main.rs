@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod appearance;
 mod automation;
 mod continuous;
 #[cfg(feature = "fake")]
@@ -44,7 +45,7 @@ use lectoscan_app::i18n::{self as texts, t, tf};
 use lectoscan_app::legacy::{self, FolderMove, OldInstall};
 use lectoscan_app::profiles::{Format, Profile, SaveTarget};
 use lectoscan_app::scansnap_home;
-use lectoscan_app::settings::{AfterButton, Language, Settings};
+use lectoscan_app::settings::{AfterButton, Appearance, Language, Settings};
 use lectoscan_automation::{Event as AutoEvent, Source};
 use lectoscan_net::Trigger;
 use serde::Serialize;
@@ -490,16 +491,16 @@ fn show_main(app: &AppHandle) {
         let _ = w.set_focus();
         return;
     }
-    let built = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("Lectoscan")
         .inner_size(1280.0, 840.0)
         .min_inner_size(900.0, 640.0)
         .center()
-        .theme(Some(tauri::Theme::Dark))
-        .background_color(tauri::window::Color(0, 0, 0, 255))
-        .build();
-    match built {
+        .visible(!appearance::unsettled(app));
+    match appearance::dress(app, window).build() {
         Ok(w) => {
+            appearance::settle(&w);
+            let _ = w.show();
             let _ = w.set_focus();
         }
         Err(e) => eprintln!("Lectoscan: window not opened: {e}"),
@@ -642,19 +643,17 @@ fn show_quick(app: &AppHandle) {
     // a new window: its page asks for more room once drawn
     st.quick_content.store(0, Ordering::SeqCst);
     let height = quick_height(app);
-    let built = WebviewWindowBuilder::new(app, "quick", WebviewUrl::App("quick.html".into()))
+    let window = WebviewWindowBuilder::new(app, "quick", WebviewUrl::App("quick.html".into()))
         .title("Lectoscan")
         .inner_size(QUICK_WIDTH, height)
         .resizable(false)
         .always_on_top(true)
         .center()
-        .theme(Some(tauri::Theme::Dark))
-        .background_color(tauri::window::Color(0, 0, 0, 255))
-        // shown once its page is drawn (quick_ready), not as an empty black window while the
-        // web view starts
-        .visible(false)
-        .build();
-    if let Ok(w) = built {
+        // shown once its page is drawn (quick_ready), not as an empty window while the web view
+        // starts
+        .visible(false);
+    if let Ok(w) = appearance::dress(app, window).build() {
+        appearance::settle(&w);
         let handle = app.clone();
         let generation = st.quick_windows.fetch_add(1, Ordering::SeqCst) + 1;
         // the page never said so (a script error): shown anyway
@@ -1465,11 +1464,36 @@ fn settings_get(st: State<'_, AppState>) -> Settings {
 fn settings_set(app: AppHandle, st: State<'_, AppState>, settings: Settings) -> Result<(), String> {
     let want = settings.autostart;
     let language = settings.language;
+    let (before, looks) = (st.core.settings().appearance, settings.appearance);
     st.core.set_settings(settings)?;
+    // before the language, which reloads the windows
+    if looks != before {
+        appearance::apply(&app, looks);
+    }
     apply_language(&app, language);
     // a conflict shows next to the shortcut in the settings, it does not undo the saving
     apply_hotkey(&app);
     set_autostart(&app, want)
+}
+
+/// A theme offered in the settings.
+#[derive(Serialize)]
+struct AppearanceView {
+    id: &'static str,
+    /// In the active language.
+    name: String,
+}
+
+/// The themes to choose from, in the order offered.
+#[tauri::command]
+fn appearances() -> Vec<AppearanceView> {
+    Appearance::ALL
+        .iter()
+        .map(|a| AppearanceView {
+            id: a.id(),
+            name: a.title(),
+        })
+        .collect()
 }
 
 /// Makes the profile `id` the active one; returns the settings.
@@ -2059,6 +2083,7 @@ async fn backup_import(
         .import_backup(std::path::Path::new(&path), replace_settings)?;
     if done.settings_replaced {
         let s = st.core.settings();
+        appearance::apply(&app, s.appearance);
         apply_language(&app, s.language);
         apply_hotkey(&app);
         set_autostart(&app, s.autostart)?;
@@ -3210,6 +3235,9 @@ fn main() {
             }
         })
         .on_window_event(|window, event| {
+            if let WindowEvent::ThemeChanged(now) = event {
+                appearance::theme_changed(window.app_handle(), window.label(), *now);
+            }
             if window.label() != "main" {
                 return;
             }
@@ -3247,6 +3275,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            appearances,
             old_install,
             old_uninstall,
             panel_rename,
