@@ -205,6 +205,44 @@ async fn an_overlap_keeps_the_sheet_read_and_says_so() {
 }
 
 #[tokio::test]
+async fn a_scan_that_ends_before_the_paper_keeps_the_pages_and_says_so() {
+    // a narrow receipt, 300 dpi: the feeder before it, and after it only when all of it is there
+    let scan = |rows: u32| {
+        let img = image::RgbImage::from_fn(2608, rows, |x, y| {
+            let on = (150..1000).contains(&y) && (900..1845).contains(&x);
+            let print = on && y % 42 < 21 && x % 27 < 12;
+            image::Rgb(
+                [if print {
+                    60
+                } else if on {
+                    255
+                } else {
+                    240
+                }; 3],
+            )
+        });
+        let mut out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90)
+            .encode_image(&img)
+            .unwrap();
+        out
+    };
+    let (core, h, dir) = setup("cut-off", true).await;
+    core.connect().await;
+    h.images(vec![scan(1104)], 2608, 1104);
+    h.pages(1);
+    let r = core.scan(Trigger::Pc).await;
+    assert!(r.error.is_none(), "complete: {:?}", r.error);
+    h.images(vec![scan(800)], 2608, 800);
+    h.pages(1);
+    let r = core.scan(Trigger::Pc).await;
+    assert_eq!(r.pages.len(), 2, "both sides stay");
+    let e = r.error.unwrap();
+    assert!(e.contains("Blatt 1 wurde nicht ganz gescannt"), "{e}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn a_profile_can_switch_double_feed_detection_off() {
     let (core, h, dir) = setup("double-off", true).await;
     core.connect().await;

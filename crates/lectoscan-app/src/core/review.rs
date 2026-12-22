@@ -220,6 +220,8 @@ pub enum PageMark {
     Dark,
     /// Very light.
     Light,
+    /// The scan ends before the paper does.
+    CutOff,
     /// The text may still stand askew.
     Askew,
     /// Turned by its text, clockwise by this many degrees.
@@ -235,6 +237,7 @@ impl PageMark {
         match self {
             PageMark::Dark => "dark",
             PageMark::Light => "light",
+            PageMark::CutOff => "cut_off",
             PageMark::Askew => "askew",
             PageMark::Turned(_) => "turned",
             PageMark::LittleText => "little_text",
@@ -246,6 +249,7 @@ impl PageMark {
         match self {
             PageMark::Dark => t("mark.dark"),
             PageMark::Light => t("mark.light"),
+            PageMark::CutOff => t("mark.cut_off"),
             PageMark::Askew => t("mark.askew"),
             PageMark::Turned(deg) => tf("mark.turned", &[("deg", &deg.to_string())]),
             PageMark::LittleText => t("mark.little_text"),

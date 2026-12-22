@@ -165,6 +165,9 @@ pub struct Model {
     pub duplex: bool,
     /// Pages arrive turned upside down and must be turned by 180 degrees.
     pub upside_down: bool,
+    /// Every complete scan is known to go on past the paper with a strip of the plain feeder, so a
+    /// scan with paper at its end lost a part (seen on the iX1600's scans only).
+    pub feeder_after_paper: bool,
     /// The page counters can be read with `D9`.
     pub counters: bool,
 }
@@ -198,6 +201,7 @@ pub const IX1600: Model = Model {
     dpis: &[150, 200, 300, 600],
     duplex: true,
     upside_down: false,
+    feeder_after_paper: true,
     counters: true,
 };
 
@@ -240,6 +244,7 @@ pub const IX1500: Model = Model {
     duplex: true,
     // device.py Device.__init__: "rotated by 180 degrees (live test 2026-10-29, front and back)"
     upside_down: true,
+    feeder_after_paper: false,
     // D9 was captured on the iX1600 only; scansnack never sends it
     counters: false,
 };
@@ -283,6 +288,7 @@ pub const IX2500: Model = Model {
     duplex: true,
     // protocol.md section 11.3: pages come as fed, `rotate` is always 0
     upside_down: false,
+    feeder_after_paper: false,
     // protocol.md section 5.1: the parsed EEPROM holds the page counters, in a layout not
     // described yet
     counters: false,
@@ -328,6 +334,7 @@ pub const IX1300: Model = Model {
     duplex: true,
     // PROTOCOL.md 8.9: "The images are upside down, as for the top chute"
     upside_down: true,
+    feeder_after_paper: false,
     // no page counter read is documented for the iX1300
     counters: false,
 };
@@ -374,6 +381,7 @@ pub const IX500: Model = Model {
     duplex: true,
     // protocol-ix500.md "Scan sequence": "Pages arrive rotated by 180 degrees"
     upside_down: true,
+    feeder_after_paper: false,
     // protocol-ix500.md "Device info": `d9 00 00 00 20 00`, u32 total pages, then two u32
     counters: true,
 };
@@ -417,6 +425,7 @@ pub const IX100: Model = Model {
     // ix100/device.py Device: rotate=True by default, as for the iX500 (not stated in the
     // write-up)
     upside_down: true,
+    feeder_after_paper: false,
     // D9 is described for the iX500 only
     counters: false,
 };

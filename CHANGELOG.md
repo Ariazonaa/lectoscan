@@ -8,6 +8,7 @@ release notes, which the app also shows in its update note.
 ### New
 - New layout of the windows: a sidebar with the pages, the profiles and the scanner's state, the scanned pages in a dock at the bottom, page tools as icons with tooltips, settings in four tabs. Thanks to Josh Kerr.
 - Theme "Glass": translucent panels with a crimson accent, also by Josh Kerr. Black stays the default.
+- A warning when a sheet was not scanned to its end, for example a narrow receipt that was pulled in askew. The pages are kept.
 
 ## 0.2.1
 
