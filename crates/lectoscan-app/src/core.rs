@@ -4317,7 +4317,12 @@ impl Core {
                 ],
             )
         })?;
-        backup::parse(&text)
+        let mut c = backup::parse(&text)?;
+        if let Some(s) = &mut c.settings {
+            // it has no password: only the user switches it on, on each computer
+            s.airscan.on = false;
+        }
+        Ok(c)
     }
 
     fn identity_plan(&self, incoming: Option<&Identity>) -> IdentityPlan {

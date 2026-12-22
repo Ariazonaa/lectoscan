@@ -171,7 +171,8 @@ and Windows 11 (*Add device* in *Printers & scanners*, best effort). They find i
   a scan runs. An empty port means 8080 or a free one. The name says which computer offers the
   scanner, such as "ScanSnap iX1600 (Lectoscan, OFFICE)", so the app and a service in one network
   can be told apart. Each keeps its own `escl.json`; it is not part of a backup, so another computer
-  shows up as another scanner. The switch and the port are part of the backup.
+  shows up as another scanner. After importing a backup AirScan is off until you switch it on; the
+  port is kept.
 - **Windows firewall**: Lectoscan changes no firewall rules. When Windows asks, allow it for private
   networks only. If no device finds the scanner: the network must be set to *Private* (*Settings >
   Network & internet*), and Lectoscan ticked for *Private* under *Allow an app through Windows

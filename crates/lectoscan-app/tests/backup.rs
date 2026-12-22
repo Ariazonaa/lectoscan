@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use lectoscan_app::backup::IdentityPlan;
 use lectoscan_app::core::{AppDirs, Core};
-use lectoscan_app::settings::{AfterButton, Appearance, Settings};
+use lectoscan_app::settings::{AfterButton, AirScan, Appearance, Settings};
 use lectoscan_net::Identity;
 
 const IDENTITY: &str = r#"{
@@ -124,6 +124,38 @@ fn backup_moves_identity_settings_and_address_to_a_new_pc() {
         base: new_dir.join("app"),
     });
     assert_eq!(again.settings(), old.settings());
+    let _ = std::fs::remove_dir_all(&old_dir);
+    let _ = std::fs::remove_dir_all(&new_dir);
+}
+
+#[test]
+fn airscan_stays_off_after_a_backup_is_imported() {
+    // it has no password: only the user switches it on, on each computer
+    let old_dir = temp("airscan-old");
+    let old = core_in(&old_dir, Some(IDENTITY));
+    let mut s = custom(&old_dir);
+    s.airscan = AirScan {
+        on: true,
+        port: 8090,
+    };
+    old.set_settings(s).unwrap();
+    let file = old_dir.join("lectoscan-sicherung.json");
+    old.export_backup(&file).unwrap();
+
+    let new_dir = temp("airscan-new");
+    let new = core_in(&new_dir, None);
+    assert!(new.import_backup(&file, true).unwrap().settings_replaced);
+    let off = AirScan {
+        on: false,
+        port: 8090,
+    };
+    assert_eq!(new.settings().airscan, off);
+    assert_eq!(new.settings().dpi, 600);
+    // nothing left to take over, then
+    assert!(!new.read_backup(&file).unwrap().settings_differ);
+    // also on the computer it was on
+    old.import_backup(&file, true).unwrap();
+    assert_eq!(old.settings().airscan, off);
     let _ = std::fs::remove_dir_all(&old_dir);
     let _ = std::fs::remove_dir_all(&new_dir);
 }
