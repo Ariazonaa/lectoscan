@@ -154,6 +154,9 @@ jobs:
           echo "/opt/cargo/bin" >> "$GITHUB_PATH"
           /opt/cargo/bin/rustup toolchain install
       - name: Tests
+        env:
+          # line numbers in backtraces are enough here, and it builds faster
+          CARGO_PROFILE_DEV_DEBUG: line-tables-only
         run: cargo test --workspace
       - name: Install cargo-auditable
         run: cargo install --locked cargo-auditable@${{ env.CARGO_AUDITABLE_VERSION }}
@@ -213,6 +216,9 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: Tests
+        env:
+          # line numbers in backtraces are enough here, and it builds faster
+          CARGO_PROFILE_DEV_DEBUG: line-tables-only
         run: cargo test --locked --workspace
       - name: Install cargo-auditable
         run: cargo install --locked cargo-auditable@${{ env.CARGO_AUDITABLE_VERSION }}
