@@ -53,6 +53,7 @@
   "empty.text": "Scan-Taste am Gerät drücken oder unten auf Scannen klicken.",
   "empty.add": "Oder Seiten aus Dateien hinzufügen",
 
+  "scan.cut_off": "Blatt {sheets} wurde nicht ganz gescannt, ein Stück fehlt. Alle Seiten bleiben erhalten. Das Blatt gerade und in der Mitte einlegen und erneut scannen",
   "scan.start": "Scannen",
   "scan.add": "Weiter scannen",
   "scan.running": "Scannt …",
@@ -110,6 +111,7 @@
   "mark.blank": "Leere Seite, bleibt drin",
   "mark.dark": "Sehr dunkel",
   "mark.light": "Sehr hell, die Schrift ist blass",
+  "mark.cut_off": "Nicht ganz gescannt: das Papier geht weiter",
   "mark.askew": "Steht vielleicht schief",
   "mark.turned": "Nach dem Text gedreht ({deg}°)",
   "mark.little_text": "Kaum Text",

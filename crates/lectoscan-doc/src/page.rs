@@ -79,6 +79,9 @@ pub struct Prepared {
     /// them (see [`crate::quality::askew`]). Only looked at where pages are straightened by
     /// their text lines.
     pub askew: bool,
+    /// At which ends paper runs out of the scan (see [`crate::quality::paper_at_end`]). Only
+    /// looked at in a scan as it came ([`prepare`]).
+    pub paper_at_end: crate::quality::PaperAtEnd,
     /// Punch holes filled (see [`crate::holes`]).
     pub holes: usize,
 }
@@ -150,6 +153,7 @@ pub fn gray_jpeg(jpeg: &[u8]) -> Result<Vec<u8>, PageError> {
 /// cleaned page).
 pub fn prepare(jpeg: &[u8], opt: Options) -> Result<Prepared, PageError> {
     let mut img = decode(jpeg)?;
+    let paper_at_end = crate::quality::paper_at_end(&img, opt.dpi);
     let mut changed = false;
     let mut cut_by_edges = false;
     if opt.crop {
@@ -167,7 +171,10 @@ pub fn prepare(jpeg: &[u8], opt: Options) -> Result<Prepared, PageError> {
             crate::crop::Cropped::Whole => {}
         }
     }
-    finish(img, opt, changed, cut_by_edges)
+    Ok(Prepared {
+        paper_at_end,
+        ..finish(img, opt, changed, cut_by_edges)?
+    })
 }
 
 /// The options a page cut by hand is prepared with: counted as cut (for telling blank pages), not
@@ -262,6 +269,7 @@ fn finish(
         ccitt,
         brightness,
         askew,
+        paper_at_end: Default::default(),
         holes,
     })
 }

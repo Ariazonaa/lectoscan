@@ -53,6 +53,7 @@
   "empty.text": "Press the Scan button on the scanner or click Scan below.",
   "empty.add": "Or add pages from files",
 
+  "scan.cut_off": "Sheet {sheets} was not scanned to the end, a part is missing. All pages are kept. Put the sheet in straight and in the middle and scan it again",
   "scan.start": "Scan",
   "scan.add": "Scan more",
   "scan.running": "Scanning …",
@@ -110,6 +111,7 @@
   "mark.blank": "Blank page, kept",
   "mark.dark": "Very dark",
   "mark.light": "Very light, the print is faint",
+  "mark.cut_off": "Not scanned to the end: the paper goes on",
   "mark.askew": "May be askew",
   "mark.turned": "Turned by its text ({deg}°)",
   "mark.little_text": "Hardly any text",

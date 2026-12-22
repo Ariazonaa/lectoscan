@@ -2226,6 +2226,7 @@ impl Core {
         let doc_text = pattern_text || cards || s.profiles.iter().any(|p| p.receipt_csv);
         let prep = Prep {
             upside_down: session.model().upside_down,
+            feeder_after_paper: session.model().feeder_after_paper,
             dpi: settings.dpi,
             // the automatic profile tells business cards and receipts by the paper's size
             crop: s.crop || automatic,
@@ -2332,6 +2333,15 @@ impl Core {
                 scanned.elapsed().as_secs_f64()
             ));
         }
+        // a scan that ends before the paper does: the pages stay, the window says so
+        let short = cut_off_sheets(&prepared);
+        if !short.is_empty() {
+            self.log.warn(format!(
+                "the scan ends before the paper does: sheet {short}"
+            ));
+        }
+        let error = error
+            .or_else(|| (!short.is_empty()).then(|| tf("scan.cut_off", &[("sheets", &short)])));
         if prep.mode == lectoscan_doc::tone::Mode::Auto && !prepared.is_empty() {
             self.log.info(tone_summary(&prepared));
         }
@@ -5060,6 +5070,8 @@ fn read_texts(pages: &[(StoredPage, u16)], log: &Log) -> (Vec<Vec<TextLine>>, Te
 struct Prep {
     /// The scanner delivers its pages upside down (iX1500): turned first, before anything else.
     upside_down: bool,
+    /// The scan goes on past the paper: paper at its end means a part is missing.
+    feeder_after_paper: bool,
     dpi: u16,
     /// Cut to the paper and straighten.
     crop: bool,
@@ -5184,6 +5196,8 @@ struct Prepared {
     /// How light it is, and whether its text may stand askew (see `lectoscan_doc::quality`).
     brightness: lectoscan_doc::quality::Brightness,
     askew: bool,
+    /// The scan ends before the paper does.
+    cut_off: bool,
 }
 
 /// Cuts a page to its paper, checks whether it is blank, cleans its background, converts it to
@@ -5200,7 +5214,7 @@ fn prepare(mut p: Page, opt: Prep, first: bool) -> Prepared {
     }
     let raw = Some(p.jpeg.clone());
     let done = lectoscan_doc::page::prepare(&p.jpeg, opt.page_options());
-    let (blank, tone, ccitt, size, brightness, askew) = match done {
+    let (blank, tone, ccitt, size, brightness, askew, cut_off) = match done {
         Ok(d) => {
             if let Some(jpeg) = d.jpeg {
                 p.jpeg = jpeg;
@@ -5214,6 +5228,13 @@ fn prepare(mut p: Page, opt: Prep, first: bool) -> Prepared {
                 (d.width, d.height),
                 d.brightness,
                 d.askew,
+                // the scan's end is at the top of a page that was turned
+                opt.feeder_after_paper
+                    && if opt.upside_down {
+                        d.paper_at_end.top
+                    } else {
+                        d.paper_at_end.bottom
+                    },
             )
         }
         // stays as scanned: in colour
@@ -5223,6 +5244,7 @@ fn prepare(mut p: Page, opt: Prep, first: bool) -> Prepared {
             None,
             (p.width, p.height),
             Default::default(),
+            false,
             false,
         ),
     };
@@ -5294,6 +5316,7 @@ fn prepare(mut p: Page, opt: Prep, first: bool) -> Prepared {
         words: words.or(read_words),
         brightness,
         askew,
+        cut_off,
     }
 }
 
@@ -5343,6 +5366,7 @@ fn prepare_all(
                                 words: None,
                                 brightness: Default::default(),
                                 askew: false,
+                                cut_off: false,
                             }
                         });
                     out.lock()
@@ -5458,6 +5482,9 @@ fn page_hints(pages: &[Prepared], turns: &[u16], prep: &Prep) -> Vec<Vec<PageMar
             } else if p.brightness.light() {
                 out.push(PageMark::Light);
             }
+            if p.cut_off {
+                out.push(PageMark::CutOff);
+            }
             if p.askew {
                 out.push(PageMark::Askew);
             }
@@ -5482,6 +5509,18 @@ fn page_hints(pages: &[Prepared], turns: &[u16], prep: &Prep) -> Vec<Vec<PageMar
             out
         })
         .collect()
+}
+
+/// The sheets whose scan ends before the paper does, for the message: `2` or `2, 5`.
+fn cut_off_sheets(pages: &[Prepared]) -> String {
+    let mut sheets: Vec<u32> = pages
+        .iter()
+        .filter(|p| p.cut_off)
+        .map(|p| p.page.sheet)
+        .collect();
+    sheets.dedup();
+    let sheets: Vec<String> = sheets.iter().map(u32::to_string).collect();
+    sheets.join(", ")
 }
 
 /// The turn for each page: its own, and for a back side whose text tells nothing (and that is
@@ -5697,6 +5736,7 @@ mod tests {
             words: None,
             brightness: lectoscan_doc::quality::Brightness { mean: 240, ink: 20 },
             askew: false,
+            cut_off: false,
         }
     }
 
@@ -5720,6 +5760,7 @@ mod tests {
             cards: false,
             text_profile: true,
             upside_down: false,
+            feeder_after_paper: true,
         };
         // A4 at 100 dpi: 827 x 1169 px
         let a4 = |sheet: u32, side_: Side| Prepared {

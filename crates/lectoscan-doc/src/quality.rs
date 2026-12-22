@@ -13,6 +13,7 @@
 //! - Two sheets: a sheet at least [`LONG_SHARE`] times as long as the others of its scan while
 //!   about as wide (two sheets overlapping in the feeder). The length alone says it: the
 //!   scanner's own double feed detection is not asked here.
+//! - Cut off: the scan ends before the paper does (see [`paper_at_end`]): judged on the scan as it came.
 
 use image::RgbImage;
 
@@ -34,6 +35,78 @@ pub const LONG_SHARE: f32 = 1.4;
 /// …when its width differs from theirs by at most this share (a receipt next to letters is
 /// narrower).
 pub const WIDTH_SHARE: f32 = 0.15;
+
+/// Scan rows compared at both ends for [`paper_at_end`].
+const END_ROWS: u32 = 4;
+/// The width of the blocks compared there, in millimetres.
+const END_BLOCK_MM: f32 = 2.0;
+/// Blocks that must differ (8 mm of paper or print), in brightness by at least [`END_STEP`]: the
+/// plain feeder at the two ends of a scan differs by 2 or less.
+const END_BLOCKS: usize = 4;
+const END_STEP: f32 = 6.0;
+/// …and at least one of them by this much: tinted paper that fills the scan varies by less.
+const END_STRONG: f32 = 10.0;
+/// The plain feeder: this bright (paper is white, 253 and more), neighbouring blocks alike.
+const FEEDER: std::ops::RangeInclusive<f32> = 200.0..=252.0;
+const FEEDER_STEP: f32 = 6.0;
+/// The share of the other end that must be the plain feeder.
+const MIN_FEEDER: f32 = 0.6;
+
+/// The ends of a scan at which paper runs out of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PaperAtEnd {
+    pub top: bool,
+    pub bottom: bool,
+}
+
+/// At which ends of the scan `img` (as it came, not cut) paper or print runs out of it. At the
+/// scan's end that means a part is missing: a narrow receipt that was pulled in askew leaves the
+/// middle, and the scanner takes that for the paper's end. A complete scan has a strip of the
+/// plain feeder after the paper; at its start the corner of a slanted card may lie in the first
+/// rows, which is no loss (the caller knows which end is which). An end counts when it is not
+/// the plain feeder and differs from the other end, where most of the width is feeder. Scans
+/// without the feeder at either end say nothing.
+pub fn paper_at_end(img: &RgbImage, dpi: u16) -> PaperAtEnd {
+    let (w, h) = img.dimensions();
+    let block = ((f32::from(dpi) * END_BLOCK_MM / 25.4) as u32).max(1);
+    if h < 4 * END_ROWS || w < 10 * block {
+        return PaperAtEnd::default();
+    }
+    let level = |from: u32| -> Vec<f32> {
+        (0..w / block)
+            .map(|b| {
+                let mut sum = 0u64;
+                for y in from..from + END_ROWS {
+                    for x in b * block..(b + 1) * block {
+                        let [r, g, b] = img.get_pixel(x, y).0;
+                        sum += u64::from(r) * 299 + u64::from(g) * 587 + u64::from(b) * 114;
+                    }
+                }
+                sum as f32 / 1000.0 / (block * END_ROWS) as f32
+            })
+            .collect()
+    };
+    let (top, bottom) = (level(0), level(h - END_ROWS));
+    let plain = |v: &[f32], i: usize| {
+        FEEDER.contains(&v[i]) && (i == 0 || (v[i] - v[i - 1]).abs() <= FEEDER_STEP)
+    };
+    let feeder = |v: &[f32]| (0..v.len()).filter(|i| plain(v, *i)).count();
+    // rows the scanner never filled have one colour: a missing picture, not paper
+    let empty = |v: &[f32]| v.iter().all(|l| (l - v[0]).abs() < 0.5);
+    let steps = || top.iter().zip(&bottom).map(|(a, b)| (a - b).abs());
+    let differ = steps().filter(|d| *d >= END_STEP).count() >= END_BLOCKS
+        && steps().any(|d| d >= END_STRONG);
+    let runs_out = |end: &[f32], other: &[f32]| {
+        differ
+            && feeder(end) < end.len()
+            && !empty(end)
+            && feeder(other) as f32 >= other.len() as f32 * MIN_FEEDER
+    };
+    PaperAtEnd {
+        top: runs_out(&top, &bottom),
+        bottom: runs_out(&bottom, &top),
+    }
+}
 
 /// How light a page is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -152,6 +225,81 @@ mod tests {
             }
         }
         img
+    }
+
+    /// A receipt 80 mm wide at 100 dpi, slanted, on the feeder of an iX1600 (darker at the
+    /// sides), with lines of print; the paper begins 40 rows into the scan and ends at `paper_end`.
+    fn receipt(rows: u32, paper_end: u32, paper: u8) -> RgbImage {
+        RgbImage::from_fn(869, rows, |x, y| {
+            let feeder = 246 - (x.abs_diff(434) / 26) as u8;
+            let left = 300 + y / 8;
+            let on = (40..paper_end).contains(&y) && (left..left + 315).contains(&x);
+            let print = on && y % 14 < 7 && x % 9 < 4 && (left + 20..left + 290).contains(&x);
+            Rgb([if print {
+                70
+            } else if on {
+                paper
+            } else {
+                feeder
+            }; 3])
+        })
+    }
+
+    #[test]
+    fn a_scan_that_ends_before_the_paper_is_told() {
+        assert!(
+            paper_at_end(&receipt(650, 2000, 255), 100).bottom,
+            "print and paper"
+        );
+        // the page may have been turned upside down before
+        let turned = image::imageops::rotate180(&receipt(650, 2000, 255));
+        assert_eq!(
+            paper_at_end(&turned, 100),
+            PaperAtEnd {
+                top: true,
+                bottom: false
+            }
+        );
+        // the scan ends between two lines of print: the paper alone tells
+        let between = receipt(655, 2000, 255);
+        assert!(between.rows().next_back().unwrap().all(|p| p.0[0] > 200));
+        assert!(paper_at_end(&between, 100).bottom, "paper only");
+    }
+
+    #[test]
+    fn a_complete_scan_is_not_cut_off() {
+        assert!(
+            !paper_at_end(&receipt(1050, 1000, 255), 100).bottom,
+            "receipt"
+        );
+        assert!(
+            !paper_at_end(&receipt(1050, 40, 255), 100).bottom,
+            "nothing but the feeder"
+        );
+        // no feeder at either end: a page that fills the scan, also with print at one end
+        assert!(
+            !paper_at_end(&page(255, 20, 26), 50).bottom,
+            "page without the feeder"
+        );
+        let mut full = page(240, 20, 20);
+        for x in 0..413 {
+            full.put_pixel(x, 0, Rgb([(x % 200) as u8; 3]));
+            full.put_pixel(x, 584, Rgb([(x % 90) as u8; 3]));
+        }
+        assert!(!paper_at_end(&full, 50).bottom, "picture to both ends");
+        // tinted, shaded paper that fills the scan
+        let shaded = RgbImage::from_fn(1240, 1748, |x, y| {
+            Rgb([240 + ((x / 40 + y / 60) % 9) as u8; 3])
+        });
+        assert!(!paper_at_end(&shaded, 300).bottom, "shaded paper");
+        // rows the scanner left black
+        let mut black = receipt(1050, 1000, 255);
+        for y in 1030..1050 {
+            for x in 0..869 {
+                black.put_pixel(x, y, Rgb([0; 3]));
+            }
+        }
+        assert!(!paper_at_end(&black, 100).bottom, "unfilled rows");
     }
 
     #[test]
