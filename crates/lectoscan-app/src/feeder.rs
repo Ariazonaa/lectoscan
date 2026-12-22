@@ -85,10 +85,15 @@ impl PaperWatch {
     }
 }
 
-/// How long an AirScan device counts as using the scanner after it looked at it.
-const CLIENT_ACTIVE: Duration = Duration::from_secs(60);
-/// Status requests alone keep it so for this long at most: some programs ask all day.
-const CLIENT_WATCHES: Duration = Duration::from_secs(10 * 60);
+/// How long an AirScan device counts as using the scanner after it opened it or scanned. Some
+/// phone apps ask once when the scanner is chosen and then stay silent until the scan starts, so
+/// this has to cover fetching the paper.
+const CLIENT_ACTIVE: Duration = Duration::from_secs(5 * 60);
+/// Other clients ask for the status again and again while their window is open: this long after
+/// the last time they still count...
+const CLIENT_ASKED: Duration = Duration::from_secs(60);
+/// ...but not longer than this after they opened the scanner: some programs ask all day.
+const CLIENT_WATCHES: Duration = Duration::from_secs(30 * 60);
 
 /// Whether a phone or another computer is about to scan over the network (AirScan). Paper put
 /// in then is meant for it, so no scan starts on its own.
@@ -117,7 +122,7 @@ impl NetworkClient {
             t.is_some_and(|t| now.saturating_duration_since(t) < d)
         };
         within(self.used, CLIENT_ACTIVE)
-            || (within(self.asked, CLIENT_ACTIVE) && within(self.used, CLIENT_WATCHES))
+            || (within(self.asked, CLIENT_ASKED) && within(self.used, CLIENT_WATCHES))
     }
 }
 
@@ -270,15 +275,15 @@ mod tests {
     }
 
     #[test]
-    fn a_network_client_holds_paper_back_for_a_minute() {
+    fn a_network_client_holds_paper_back_for_five_minutes() {
         let t = Instant::now();
         let mut c = NetworkClient::default();
         assert!(!c.active(t), "nobody asked yet");
         c.used(t);
-        assert!(c.active(secs(t, 59)));
-        assert!(!c.active(secs(t, 60)));
-        c.used(secs(t, 100));
-        assert!(c.active(secs(t, 159)));
+        assert!(c.active(secs(t, 299)), "silent since it opened the scanner");
+        assert!(!c.active(secs(t, 300)));
+        c.used(secs(t, 400));
+        assert!(c.active(secs(t, 699)));
     }
 
     #[test]
@@ -288,15 +293,15 @@ mod tests {
         c.asked(t);
         assert!(!c.active(t), "a status alone is no client about to scan");
         c.used(t);
-        for n in (0..600).step_by(30) {
+        for n in (0..1800).step_by(30) {
             c.asked(secs(t, n));
             assert!(c.active(secs(t, n + 1)), "after {n} s");
         }
         // a program that watches the status all day must not switch scanning on paper off
-        c.asked(secs(t, 630));
-        assert!(!c.active(secs(t, 631)));
-        c.used(secs(t, 700));
-        assert!(c.active(secs(t, 701)));
+        c.asked(secs(t, 1830));
+        assert!(!c.active(secs(t, 1831)));
+        c.used(secs(t, 1900));
+        assert!(c.active(secs(t, 1901)));
     }
 
     #[test]

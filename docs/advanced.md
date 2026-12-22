@@ -159,8 +159,8 @@ and Windows 11 (*Add device* in *Printers & scanners*, best effort). They find i
   and fetch that scan. Nothing else is reachable: no saved files, no settings. Connections from
   outside the local network are refused, as are requests from web pages.
 - A profile that scans as soon as paper is in the feeder waits while another device is using the
-  scanner: from opening it there until a minute after its last request. Open the scan app first,
-  then put the paper in. The Scan button always works.
+  scanner: for five minutes after it was opened there or scanned with. Open the scan app and
+  choose the scanner first, then put the paper in. The Scan button always works.
 - Options of the service (also as environment variables): `--escl off` (`LECTOSCAN_ESCL=off`) switches it off;
   `--escl-port` (default 8080, or a free port when 8080 is taken), `--escl-bind <address>` (only
   that address, e.g. the LAN side of a machine with several networks), `--escl-name <name>`,

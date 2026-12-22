@@ -235,6 +235,17 @@ async fn a_client_that_looks_at_the_scanner_counts_as_using_it() {
     assert!(!rig.core.network_client_active(), "an unknown path");
     rig.get("/eSCL/ScannerCapabilities").await;
     assert!(rig.core.network_client_active());
+    rig.get("/eSCL/ScannerCapabilities").await;
+    let log = rig.core.log().lines().join("\n");
+    assert_eq!(log.matches("a device opened the scanner").count(), 1);
+    rig.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_icon_in_a_clients_list_counts_too() {
+    let rig = start("using-icon").await;
+    rig.get("/eSCL/icon.png").await;
+    assert!(rig.core.network_client_active());
     rig.stop().await;
 }
 

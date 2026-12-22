@@ -1247,7 +1247,13 @@ impl Core {
     /// An AirScan device opened the scanner, started a scan or fetched pages: for a while paper
     /// put into the feeder is left to it (see [`poll`](Self::poll)).
     pub fn network_client_used(&self) {
-        self.network_client().used(Instant::now());
+        let now = Instant::now();
+        let mut c = self.network_client();
+        if !c.active(now) {
+            self.log
+                .info("AirScan: a device opened the scanner, paper put in now is left to it");
+        }
+        c.used(now);
     }
 
     /// An AirScan device asked for the scanner's status (see [`NetworkClient::asked`]).

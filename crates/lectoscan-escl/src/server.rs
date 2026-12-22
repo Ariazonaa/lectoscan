@@ -183,7 +183,10 @@ impl Site {
         let method = req.method().clone();
         match path.as_str() {
             "/eSCL/ScannerStatus" => self.jobs.client_asked(),
-            "/eSCL/ScannerCapabilities" | "/eSCL/ScanJobs" => self.jobs.client_used(),
+            // the icon: a client shows the scanner in its list
+            "/eSCL/ScannerCapabilities" | "/eSCL/ScanJobs" | "/eSCL/icon.png" => {
+                self.jobs.client_used()
+            }
             p if job_path(p).is_some() => self.jobs.client_used(),
             _ => {}
         }
