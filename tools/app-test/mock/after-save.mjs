@@ -157,6 +157,7 @@ async function main(browser, lang) {
     part_sizes: [],
     target_choices: [],
     recent_list: recent,
+    recent_rename: { ...recent[0], note: 'belege.csv' },
     pick_program: '/opt/werkzeuge/editor',
     profile_save: { __fn: `const s = ${JSON.stringify(s)}; s.profiles = s.profiles.map((q) => q.id === args.profile.id ? args.profile : q); return s;` },
   }, { width: 1280, height: 840 });
@@ -228,6 +229,12 @@ async function main(browser, lang) {
   await p.waitForFunction(() => window.__mock.calls.some(([n]) => n === 'recent_after'));
   const r = (await calls(p, 'recent_after'))[0];
   check(r.id === 7 && r.action === 'print', `${lang} recent: prints entry 7 after the question`);
+  // renamed, but the receipts list could not follow: the row says so and the edit box closes
+  await rows.nth(0).locator('.ractions button').filter({ hasText: t['recent.rename'] }).click();
+  await rows.nth(0).locator('.redit button.white').click();
+  await rows.nth(0).locator('.err:not([hidden])').waitFor();
+  check((await rows.nth(0).locator('.err:not([hidden])').textContent()) === 'belege.csv', `${lang} recent: says what could not follow a rename`);
+  check((await rows.nth(0).locator('.redit').count()) === 0, `${lang} recent: the edit box closes all the same`);
   check(errors.length === 0, `${lang} main: no script errors ${errors.join('; ')}`);
   await context.close();
 }

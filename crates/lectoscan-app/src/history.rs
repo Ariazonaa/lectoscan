@@ -4,7 +4,8 @@
 //! The files stay the user's: they may be deleted, moved or renamed outside Lectoscan. Such an
 //! entry shows as missing (see [`is_missing`]) and can be removed from the list. From the list a
 //! file can be renamed (see [`rename`]) or moved into another profile's folder (see
-//! [`move_to`]); both never overwrite anything.
+//! [`move_to`]); both never overwrite anything. Its line in the receipts list and its contact
+//! (see [`Extras`]) follow.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -28,6 +29,19 @@ pub const MAX_NAME: usize = 200;
 
 /// Characters Windows does not allow in file names (besides control characters).
 const NOT_IN_NAMES: [char; 9] = ['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
+
+/// What was written for a document besides its files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Extras {
+    /// The receipts list its profile enters it into, whether or not a line came of it.
+    pub list: Option<PathBuf>,
+    /// What the line there calls the document (see [`crate::extract::list_name`]). Another name
+    /// than its file has now: the list could not follow yet.
+    pub row: String,
+    /// The contact written for it.
+    pub vcard: Option<PathBuf>,
+}
 
 /// One saved document.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -54,6 +68,9 @@ pub struct Entry {
     pub destination: Destination,
     /// The task Paperless-ngx consumes it with, when it took it.
     pub paperless_task: Option<String>,
+    /// What else was written for it; `None` for a document saved before this was kept.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extras: Option<Extras>,
 }
 
 /// The list, newest first.
@@ -126,6 +143,14 @@ impl History {
     /// Puts `entry` first under a new id (returned); the oldest beyond [`MAX_ENTRIES`] go.
     pub fn add(&mut self, mut entry: Entry) -> u64 {
         entry.id = self.next_id();
+        // a contact written anew under the name of one that is gone is this document's alone
+        if let Some(vcard) = entry.extras.as_ref().and_then(|x| x.vcard.as_ref()) {
+            for x in self.entries.iter_mut().filter_map(|e| e.extras.as_mut()) {
+                if x.vcard.as_ref() == Some(vcard) {
+                    x.vcard = None;
+                }
+            }
+        }
         let id = entry.id;
         self.entries.insert(0, entry);
         self.entries.truncate(MAX_ENTRIES);
@@ -139,11 +164,21 @@ impl History {
         self.entries.len() != before
     }
 
-    /// The files of entry `id` were renamed or moved to `files`.
-    pub fn set_files(&mut self, id: u64, files: Vec<PathBuf>) -> bool {
+    /// Changes what is noted about the extras of entry `id`, if there is anything.
+    pub fn change_extras(&mut self, id: u64, f: impl FnOnce(&mut Extras)) {
+        let entry = self.entries.iter_mut().find(|e| e.id == id);
+        if let Some(x) = entry.and_then(|e| e.extras.as_mut()) {
+            f(x);
+        }
+    }
+
+    /// The files of entry `id` were renamed or moved to `files`; its `extras` as they were
+    /// before, to follow (see [`Extras`]).
+    pub fn set_files(&mut self, id: u64, files: Vec<PathBuf>, extras: Extras) -> bool {
         match self.entries.iter_mut().find(|e| e.id == id) {
             Some(e) => {
                 e.files = files;
+                e.extras = Some(extras);
                 true
             }
             None => false,
@@ -168,6 +203,9 @@ pub struct View {
     pub folder: String,
     /// See [`is_missing`].
     pub missing: bool,
+    /// After renaming or moving: what could not follow, in the user's language.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// `e` for the windows; looks on the disk whether its files are there.
@@ -182,7 +220,12 @@ pub fn view(e: &Entry) -> View {
             .map(|p| p.display().to_string())
             .unwrap_or_default(),
         missing: is_missing(e),
-        entry: e.clone(),
+        note: None,
+        // only for Lectoscan itself
+        entry: Entry {
+            extras: None,
+            ..e.clone()
+        },
     }
 }
 
@@ -219,7 +262,7 @@ pub fn check_name(name: &str, ext: &str) -> Result<String, String> {
 
 /// Whether `target` is taken by a file other than `source` (a rename that only changes the
 /// case of letters finds the file itself on Windows).
-fn taken(target: &Path, source: &Path) -> bool {
+pub(crate) fn taken(target: &Path, source: &Path) -> bool {
     if std::fs::symlink_metadata(target).is_err() {
         return false;
     }
@@ -303,7 +346,7 @@ pub fn rename(files: &[PathBuf], name: &str) -> Result<Vec<PathBuf>, String> {
 }
 
 /// Whether `a` and `b` name the same folder (also when written differently).
-fn same_folder(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_folder(a: &Path, b: &Path) -> bool {
     match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
         (Ok(a), Ok(b)) => a == b,
         _ => a == b,
@@ -312,7 +355,7 @@ fn same_folder(a: &Path, b: &Path) -> bool {
 
 /// Moves `from` to `to` (which must not exist): renamed when both are on the same drive, else
 /// copied (never over an existing file) and the original removed.
-fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     if std::fs::rename(from, to).is_ok() {
         return Ok(());
     }
@@ -430,6 +473,26 @@ mod tests {
         assert!(h.remove(first));
         assert!(!h.remove(first));
         assert_eq!(h.entries().len(), MAX_ENTRIES - 1);
+    }
+
+    #[test]
+    fn a_contact_belongs_to_the_document_it_was_written_for_last() {
+        let with = |vcard: &str| Entry {
+            extras: Some(Extras {
+                vcard: Some(vcard.into()),
+                ..Extras::default()
+            }),
+            ..entry(vec!["/scans/a.pdf".into()])
+        };
+        let mut h = History::default();
+        let old = h.add(with("/scans/a.vcf"));
+        let other = h.add(with("/scans/b.vcf"));
+        // the first contact was deleted, its name used again
+        let new = h.add(with("/scans/a.vcf"));
+        let vcard = |id| h.get(id).unwrap().extras.clone().unwrap().vcard;
+        assert_eq!(vcard(old), None);
+        assert_eq!(vcard(other), Some("/scans/b.vcf".into()));
+        assert_eq!(vcard(new), Some("/scans/a.vcf".into()));
     }
 
     #[test]

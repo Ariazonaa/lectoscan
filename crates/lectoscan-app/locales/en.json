@@ -714,6 +714,8 @@
   "recent.move_failed": "Moving failed: {error}",
   "recent.same_folder": "The file is in that folder already",
   "recent.gone": "This entry is no longer in the list",
+  "recent.list_kept": "{file} still has the old name: The list is open, read-only or cannot be reached.",
+  "recent.contact_kept": "The contact {file} is still where it was: It is open, read-only or cannot be reached.",
   "recent.profile_gone": "That profile no longer exists",
 
   "tray.open": "Open",

@@ -6,7 +6,9 @@
 //! (English): UTF-8 with a byte order mark so Excel reads the umlauts, `;` between the columns,
 //! amounts with a decimal comma in German and a point in English, no thousands separators,
 //! dates as `YYYY-MM-DD`. One line per saved file; saving a file of the same name again replaces
-//! its line instead of adding a second one. The columns:
+//! its line instead of adding a second one. Renaming a file under "Recently saved" changes its
+//! name in the list (see [`rename_rows`]); a file moved into another folder there keeps its line,
+//! which then has the whole path. The columns:
 //!
 //! | German | English | |
 //! |---|---|---|
@@ -21,15 +23,19 @@
 //! | Trinkgeld | Tip | |
 //! | Liter, Preis pro Liter | Litres, Price per litre | fuel receipts |
 //!
-//! Business cards become a vCard 3.0 file (UTF-8) with the saved file's name and `.vcf`.
+//! Business cards become a vCard 3.0 file (UTF-8) with the saved file's name and `.vcf`; it
+//! goes along when the file is renamed or moved there (see [`follow_vcard`]).
 
 use std::io::ErrorKind;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use lectoscan_doc::card::Card;
 use lectoscan_doc::receipt::{Payment, Receipt, Vat, format_cents};
 
 use crate::files::write_unique;
+use crate::history::{move_file, same_folder, taken};
 use crate::i18n::{Lang, text};
 
 /// The receipts list's file name in `lang` (`belege.csv`, `receipts.csv`).
@@ -257,18 +263,250 @@ pub fn add_receipt(folder: &Path, file: &str, r: &Receipt, lang: Lang) -> std::i
         out.push_str("\r\n");
     }
     std::fs::create_dir_all(folder)?;
-    let tmp = folder.join(format!(".{}.tmp", receipts_file(lang)));
-    std::fs::write(&tmp, out.as_bytes())?;
-    if let Err(e) = std::fs::rename(&tmp, &path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
+    replace_list(&path, out.as_bytes())?;
     Ok(path)
+}
+
+/// Puts `bytes` in place of the list, through a temporary file next to it.
+fn replace_list(list: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let name = list.file_name().unwrap_or_default().to_string_lossy();
+    let tmp = list.with_file_name(format!(".{name}.tmp"));
+    let done = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, list));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
+}
+
+/// What `list` calls `file`: its name, or its whole path when it lies in another folder.
+pub fn list_name(list: &Path, file: &Path) -> String {
+    let here = match (list.parent(), file.parent()) {
+        (Some(a), Some(b)) => same_folder(a, b),
+        _ => false,
+    };
+    match file.file_name() {
+        Some(name) if here => plain(&name.to_string_lossy()),
+        _ => plain(&file.to_string_lossy()),
+    }
+}
+
+/// The characters Windows-1252 has at 0x80 to 0x9F (a space where it has none).
+const CP1252: &str = "€ ‚ƒ„…†‡ˆ‰Š‹Œ Ž  ‘’“”•–—˜™š›œ žŸ";
+
+/// `s` as the list is written: UTF-8, or Windows-1252 as Excel saves plain "CSV". `None` when
+/// that has no such character.
+fn encode(s: &str, utf8: bool) -> Option<Vec<u8>> {
+    if utf8 {
+        return Some(s.as_bytes().to_vec());
+    }
+    s.chars()
+        .map(|c| match u32::from(c) {
+            n @ (0..0x80 | 0xA0..=0xFF) => u8::try_from(n).ok(),
+            _ => CP1252
+                .chars()
+                .position(|x| x == c)
+                .and_then(|i| u8::try_from(0x80 + i).ok()),
+        })
+        .collect()
+}
+
+/// Where the cells of each record lie in a CSV file, quotes included. A quote inside a cell that
+/// does not start with one is a plain character, as in Excel.
+fn cell_ranges(csv: &[u8], sep: u8) -> Vec<Vec<Range<usize>>> {
+    let mut out = vec![Vec::new()];
+    let mut start = 0;
+    let mut quoted = false;
+    for (i, &b) in csv.iter().enumerate() {
+        // a doubled quote closes and opens again
+        if b == b'"' && (quoted || i == start || (csv[start] == b'"' && csv[i - 1] == b'"')) {
+            quoted = !quoted;
+        } else if !quoted && (b == sep || b == b'\n' || b == b'\r') {
+            if let Some(record) = out.last_mut() {
+                record.push(start..i);
+            }
+            if b != sep {
+                out.push(Vec::new());
+            }
+            start = i + 1;
+        }
+    }
+    if let Some(record) = out.last_mut() {
+        record.push(start..csv.len());
+    }
+    out
+}
+
+/// A cell's content without its quotes.
+fn unquoted(cell: &[u8]) -> Vec<u8> {
+    match cell {
+        [b'"', inner @ .., b'"'] => {
+            let mut out = Vec::with_capacity(inner.len());
+            let mut bytes = inner.iter().peekable();
+            while let Some(&b) = bytes.next() {
+                out.push(b);
+                if b == b'"' {
+                    bytes.next_if_eq(&&b'"');
+                }
+            }
+            out
+        }
+        _ => cell.to_vec(),
+    }
+}
+
+/// Every line of `list` that names a file as the first of a pair in `names` gets the second
+/// name (the first pair that fits; all in one go, so two files can swap names). Everything else
+/// stays byte for byte, also what the user changed in Excel: own columns, another order, another
+/// separator, Windows-1252 text. Written through a temporary file. No list or no such line:
+/// nothing happens. Fails when the list cannot be read or written (open in Excel, read-only, its
+/// folder not there); it is whole then.
+pub fn rename_rows(list: &Path, names: &[(String, String)]) -> std::io::Result<()> {
+    let old = match std::fs::read(list) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == ErrorKind::NotFound && list.parent().is_some_and(Path::is_dir) => {
+            return Ok(());
+        }
+        Err(e) => return Err(e),
+    };
+    let bom: &[u8] = b"\xEF\xBB\xBF";
+    let begin = if old.starts_with(bom) { bom.len() } else { 0 };
+    let csv = &old[begin..];
+    let utf8 = std::str::from_utf8(csv).is_ok();
+    // the column with the file names, by its heading; else as Lectoscan writes the list
+    let headings = [Lang::De, Lang::En].map(|l| text(l, "receipts.col.file").into_bytes());
+    let (sep, column) = b";\t,"
+        .iter()
+        .find_map(|&sep| {
+            let records = cell_ranges(csv, sep);
+            let column = records.iter().find_map(|r| {
+                r.iter()
+                    .position(|c| headings.contains(&unquoted(&csv[c.clone()])))
+            })?;
+            Some((sep, column))
+        })
+        .unwrap_or((b';', 0));
+    let mut new = old[..begin].to_vec();
+    let mut copied = 0;
+    for record in cell_ranges(csv, sep) {
+        let Some(range) = record.get(column) else {
+            continue;
+        };
+        let raw = &csv[range.clone()];
+        let name = unquoted(raw);
+        let Some((_, to)) = names
+            .iter()
+            .find(|(from, _)| encode(from, utf8).is_some_and(|f| f == name))
+        else {
+            continue;
+        };
+        let to_bytes = encode(to, utf8).ok_or_else(|| {
+            std::io::Error::new(ErrorKind::InvalidData, "a character the list cannot hold")
+        })?;
+        new.extend_from_slice(&csv[copied..range.start]);
+        let quote = raw.starts_with(b"\"") || cell(to) != *to || to_bytes.contains(&sep);
+        if quote {
+            new.push(b'"');
+            for b in to_bytes {
+                new.push(b);
+                if b == b'"' {
+                    new.push(b);
+                }
+            }
+            new.push(b'"');
+        } else {
+            new.extend(to_bytes);
+        }
+        copied = range.end;
+    }
+    if copied == 0 {
+        return Ok(());
+    }
+    new.extend_from_slice(&csv[copied..]);
+    if new == old {
+        return Ok(());
+    }
+    // replacing the file would get around its protection
+    if std::fs::metadata(list)?.permissions().readonly() {
+        return Err(ErrorKind::PermissionDenied.into());
+    }
+    replace_list(list, &new)
+}
+
+/// The receipts list next to `file` with a line for it, in either language. One that cannot be
+/// read now counts too: it may have the line.
+pub fn find_list(file: &Path) -> Option<PathBuf> {
+    let folder = file.parent()?;
+    let name = plain(&file.file_name()?.to_string_lossy());
+    [Lang::De, Lang::En]
+        .map(|l| folder.join(receipts_file(l)))
+        .into_iter()
+        .find(|list| match std::fs::read(list) {
+            Ok(bytes) => {
+                let utf8 = std::str::from_utf8(&bytes).is_ok();
+                let line = encode(&name, utf8).unwrap_or_default();
+                b";\t,".iter().any(|&sep| {
+                    cell_ranges(&bytes, sep)
+                        .iter()
+                        .flatten()
+                        .any(|c| unquoted(&bytes[c.clone()]) == line)
+                })
+            }
+            Err(e) => e.kind() != ErrorKind::NotFound,
+        })
 }
 
 /// Writes `card` as `<stem>.vcf` into `folder` (never over another file: `-2` … then).
 pub fn write_vcard(folder: &Path, stem: &str, card: &Card) -> std::io::Result<PathBuf> {
     write_unique(folder, stem, "vcf", card.to_vcard().as_bytes())
+}
+
+/// How long after a document its contact may be written (the PDF goes to Paperless-ngx in
+/// between) for [`find_vcard`] to take it for the document's.
+const VCARD_AFTER: Duration = Duration::from_secs(120);
+
+/// The contact Lectoscan wrote for `file` without a note of it: next to it with its name, laid
+/// out as Lectoscan does and written right after the file. In doubt none.
+pub fn find_vcard(file: &Path) -> Option<PathBuf> {
+    let vcf = file.with_extension("vcf");
+    let text = std::fs::read(&vcf).ok()?;
+    if !text.starts_with(b"BEGIN:VCARD\r\nVERSION:3.0\r\nN:") || !text.ends_with(b"END:VCARD\r\n") {
+        return None;
+    }
+    let time = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    // some drives keep the time to two seconds only
+    let slack = Duration::from_secs(2);
+    let after = (time(&vcf)? + slack).duration_since(time(file)?).ok()?;
+    (after <= VCARD_AFTER + slack).then_some(vcf)
+}
+
+/// The contact `vcf` goes where its document `file` is now, with its name (never over another
+/// file: `-2` … then). Returns where it is; `None` when it is gone, then nothing is made.
+pub fn follow_vcard(vcf: &Path, file: &Path) -> std::io::Result<Option<PathBuf>> {
+    match std::fs::symlink_metadata(vcf) {
+        Ok(_) => {}
+        Err(e) if e.kind() == ErrorKind::NotFound && vcf.parent().is_some_and(Path::is_dir) => {
+            return Ok(None);
+        }
+        Err(e) => return Err(e),
+    }
+    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+    for n in 1..1000 {
+        let to = file.with_file_name(if n == 1 {
+            format!("{stem}.vcf")
+        } else {
+            format!("{stem}-{n}.vcf")
+        });
+        if to == vcf {
+            return Ok(Some(to));
+        }
+        if !taken(&to, vcf) {
+            move_file(vcf, &to)?;
+            return Ok(Some(to));
+        }
+    }
+    Err(std::io::Error::other(crate::i18n::t(
+        "error.too_many_files",
+    )))
 }
 
 #[cfg(test)]
@@ -414,6 +652,37 @@ mod tests {
                 "\r\nReceipt.pdf;2026-12-12;08:42;Bäckerei Musterkorn;18.50;EUR;EC;0.82;"
             )
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn several_lines_get_their_new_names_in_one_go() {
+        let dir = tmp("rows");
+        std::fs::create_dir_all(&dir).unwrap();
+        let list = dir.join("belege.csv");
+        // doubled quotes before a line break and a separator inside a cell
+        let before = "Datei;Händler\r\nA.pdf;\"Zum \"\"Eck\"\"\r\nA.pdf;\"\"\"\r\n\"\";leer\r\nB.pdf;x\r\n'=c.pdf;y\r\n";
+        std::fs::write(&list, before).unwrap();
+        let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+        rename_rows(
+            &list,
+            &[
+                pair("A.pdf", "B.pdf"),
+                pair("B.pdf", "A.pdf"),
+                pair("A.pdf", "never.pdf"),
+                pair("'=c.pdf", "d.pdf"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&list).unwrap(),
+            before
+                .replacen("\r\nA.pdf", "\r\n#", 1)
+                .replace("\nB.pdf;x", "\nA.pdf;x")
+                .replace("\n#", "\nB.pdf")
+                .replace("'=c.pdf", "d.pdf")
+        );
+        assert!(!dir.join(".belege.csv.tmp").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
