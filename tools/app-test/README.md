@@ -135,15 +135,21 @@ README screenshots (`docs/screenshots`), all from `screenshots/`:
      target/app-test/release/lectoscan-app.exe <pages> <out>` drives the windows through the
      WebView2 debug port with `cdp.mjs`; the last step quits the app. `PORT` changes the debug port
      (default 9347). The windows pop up on that desktop.
+   - When Windows Sandbox does not start: `mock/windows-shots.mjs` carries out the same steps files
+     with the windows' pages in headless Chromium, a made-up app interface and the pages as the
+     app's code prepares them. It runs in the Playwright container (see the comment at its top).
+   The `mac-*` pictures always come from `mock/mac-shots.mjs`, without a Mac (see its comment).
    Per language: the main window after scanning the two-page invoice (`main-*`: pages cut, blank
-   backs left out, the fields read from the letter), its large page view (`editor-*`), the
+   backs left out, the fields read from the letter), the same in the theme Glass (`main-glass-*`),
+   its large page view (`editor-*`), the
    settings with the Scanner card (`settings-*`: the test scanner's sheet counter is set to
    48,210 for the roller set bar), the profile editor at "Save to" (`profile-editor-*`: two
    folders and Paperless-ngx), the ScanSnap Home import (`import-*`), and the small window after
    the Scan button, while it scans (`quick-scanning-*`, the test scanner feeds slowly) and with
    the receipt, whose profile asks where to save (`quick-*`).
 4. Look at every picture (nothing cut off, no test texts), shrink them losslessly in a container
-   (`optipng -o5 -strip all`; each stays under about 300 KB; `pngquant` shifts the colours) and
+   (`optipng -o5 -strip all`; each stays under about 300 KB, Glass under 450 KB; `pngquant` shifts
+   the colours) and
    copy them to `docs/screenshots` (`*-de.png`, `*-en.png`). After `shoot.sh` delete
    `%LOCALAPPDATA%\app.lectoscan.shots` (WebView2 data of the test app); the sandbox leaves nothing.
 

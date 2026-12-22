@@ -7,9 +7,8 @@
 // title bar, traffic lights, title, rounded corners, shadow) on a transparent background. Text is
 // smoothed in grey, as macOS does (no coloured subpixel edges).
 //
-// The app's font list names only Segoe UI, so WebKit on a Mac falls back to its sans-serif,
-// Helvetica; here Nimbus Sans (a free Helvetica clone, fonts-urw-base35) stands in for it, and
-// Inter for the system font of the title bar. Both come from the container's package sources.
+// The app's font list starts with the system font, San Francisco on a Mac; here Inter stands in
+// for it, in the windows and in the title bar. It comes from the container's package sources.
 //
 // Pages: the made-up scans of the other screenshots (tools/app-test/README.md), cut as the app
 // cuts them:
@@ -18,7 +17,7 @@
 // In the Playwright container (from the repository root, <pages> mounted as /pages):
 //   docker run --rm -v "$PWD:/src" -v <pages>:/pages -w /src/tools/app-test/mock \
 //     mcr.microsoft.com/playwright:v1.66.1-noble sh -c 'apt-get update -qq && apt-get install -y -qq \
-//     --no-install-recommends fonts-urw-base35 fonts-inter optipng >/dev/null && \
+//     --no-install-recommends fonts-inter optipng >/dev/null && \
 //     npm i --no-save --no-audit --no-fund playwright@1.66.1 >/dev/null && \
 //     node mac-shots.mjs /pages /tmp/out && optipng -quiet -o5 -strip all /tmp/out/mac-*.png && cp /tmp/out/mac-*.png /src/docs/screenshots/'
 // Writes mac-main-*, mac-quick-* and mac-settings-* (de, en) into the output folder, and the bare
@@ -165,10 +164,6 @@ async function open(browser, page, lang, answers, size) {
     return r.fulfill({ contentType: 'image/jpeg', body: readFileSync(join(pagesDir, FILES[id] || FILES[2])) });
   });
   const p = await context.newPage();
-  // the generic sans-serif as on a Mac (see the top): Helvetica, here its clone
-  const cdp = await context.newCDPSession(p);
-  await cdp.send('Page.enable');
-  await cdp.send('Page.setFontFamilies', { fontFamilies: { sansSerif: 'Nimbus Sans' } });
   const errors = [];
   p.on('pageerror', (e) => errors.push(String(e)));
   await p.addInitScript(mockInterface, {
@@ -180,8 +175,6 @@ async function open(browser, page, lang, answers, size) {
     ...answers,
   });
   await p.goto(pathToFileURL(join(ui, page)).href);
-  // Nimbus Sans joins "Nr." into "№", which Helvetica does not: no ligatures from the stand-in
-  await p.addStyleTag({ content: 'html, html * { font-variant-ligatures: none !important; }' });
   return { p, t, errors, context };
 }
 
@@ -365,13 +358,11 @@ async function framed(browser, png, size, opts, name) {
 
 // ---------- run ----------
 
-// Characters Helvetica lacks (⌃ ⌥ ⌘ ⇧) come on a Mac from the system font: here from Inter,
-// its stand-in, which leads the fallback list.
+// The system font as on a Mac (see the top): Inter, its stand-in, also for ⌃ ⌥ ⌘ ⇧.
 const fc = mkdtempSync(join(tmpdir(), 'macfc-'));
 writeFileSync(join(fc, 'fonts.conf'), `<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig>
-  <alias binding="strong"><family>sans-serif</family><prefer><family>Nimbus Sans</family><family>Inter</family></prefer></alias>
   <include ignore_missing="yes">/etc/fonts/fonts.conf</include>
-  <alias binding="strong"><family>Nimbus Sans</family><accept><family>Inter</family></accept></alias>
+  <match target="pattern"><edit name="family" mode="prepend_first" binding="strong"><string>Inter</string></edit></match>
 </fontconfig>`);
 const browser = await chromium.launch({ args: ['--hide-scrollbars', '--font-render-hinting=none', '--disable-lcd-text'], env: { ...process.env, FONTCONFIG_FILE: join(fc, 'fonts.conf') } });
 for (const lang of ['en', 'de']) {
