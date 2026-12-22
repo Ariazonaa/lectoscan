@@ -15,7 +15,7 @@ You press Scan on the scanner, and a few seconds later the pages are on your PC 
 PDF, cut to the paper, the right way up and without the blank backs. It can also send them straight
 to Paperless-ngx, or run on a Raspberry Pi so the Scan button works with the PC switched off.
 
-![Lectoscan's main window: a scanned two-page invoice, cut to the paper and straightened, its blank back sides marked as left out; the profiles at the bottom; on the right the file name, the date, sender, type and subject read from the letter, the folder and Save as PDF](docs/screenshots/main-en.png)
+![Lectoscan's main window: a scanned two-page invoice, cut to the paper and straightened, the page tools above it, below it the scanned pages with the blank back sides marked as left out; the profiles and the scanner's state on the left; on the right the file name, the date, sender, type and subject read from the letter, the folder and Save as PDF](docs/screenshots/main-en.png)
 
 ![Demo, about 20 seconds: the Scan button is pressed on the scanner; Lectoscan's small window shows "Scanning", then "Preparing pages", then the invoice's two pages cut to the paper and turned upright, its two blank backs left out; the file is named and saved as a PDF, and a PDF viewer finds a word in it](docs/media/demo.webp)
 
@@ -39,6 +39,8 @@ Website and guide: [lectoscan.com](https://lectoscan.com/)
 - Home Assistant and your own scripts can talk to it over MQTT or a local API.
 - It sits in the notification area, reconnects on its own and updates when you click.
 - English and German, with dark and light themes and a glass one.
+
+![The same invoice in the main window with the theme Glass: see-through panels on a dark red background](docs/screenshots/main-glass-en.png)
 
 ## Download
 
