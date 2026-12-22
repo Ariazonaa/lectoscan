@@ -702,6 +702,8 @@
   "recent.move_failed": "Verschieben hat nicht geklappt: {error}",
   "recent.same_folder": "Die Datei liegt schon in diesem Ordner",
   "recent.gone": "Dieser Eintrag ist nicht mehr in der Liste",
+  "recent.list_kept": "In {file} steht noch der alte Name: Die Liste ist geöffnet, schreibgeschützt oder nicht erreichbar.",
+  "recent.contact_kept": "Der Kontakt {file} ist noch, wo er war: Er ist geöffnet, schreibgeschützt oder nicht erreichbar.",
   "recent.profile_gone": "Diese Vorlage gibt es nicht mehr",
 
   "tray.open": "Öffnen",

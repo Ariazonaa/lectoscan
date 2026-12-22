@@ -3045,9 +3045,12 @@ async function submitEdit() {
   ui.recentError = null;
   renderRecent();
   try {
-    if (edit.kind === 'rename') await invoke('recent_rename', { id: edit.id, name: edit.value });
-    else await invoke('recent_move', { id: edit.id, profile: edit.value });
+    const done = edit.kind === 'rename'
+      ? await invoke('recent_rename', { id: edit.id, name: edit.value })
+      : await invoke('recent_move', { id: edit.id, profile: edit.value });
     ui.recentEdit = null;
+    // renamed or moved, but the receipts list or the contact could not follow
+    if (done && done.note) ui.recentError = { id: edit.id, text: done.note };
   } catch (err) {
     ui.recentError = { id: edit.id, text: errText(err) };
     ui.recentFocus = edit.kind === 'rename';

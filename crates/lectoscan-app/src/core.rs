@@ -49,6 +49,7 @@ use crate::settings::Settings;
 use crate::split::{self, Mark, Part, Piece, ScanPage};
 
 mod edit;
+mod follow;
 mod review;
 pub use edit::{Frame, FrameView, MAX_FILE_MB, can_add_pdf};
 pub use review::{
@@ -528,6 +529,8 @@ pub struct Core {
     paperless_timeout: Duration,
     /// The documents saved last (see [`crate::history`]).
     history: Mutex<History>,
+    /// Held while a receipts list is read and written back: one change at a time.
+    receipts_lock: Mutex<()>,
     /// Told whenever that list changed (the tray menu and the windows follow).
     history_listener: Mutex<Option<HistoryListener>>,
     /// The log said that the text recognition wanted is not there (once, until it reads again;
@@ -682,6 +685,9 @@ pub struct Saved {
     /// The id of the profile it was saved with (for the automatic profile: the document's
     /// own), whose action after saving applies (see [`crate::after_save`]).
     pub profile: String,
+    /// The receipts list and the contact, for when the document is renamed or moved later.
+    #[serde(skip)]
+    pub extras: history::Extras,
 }
 
 impl Saved {
@@ -1048,6 +1054,7 @@ impl Core {
             secrets: Arc::new(SystemStore::default()),
             paperless_timeout: paperless::UPLOAD_TIMEOUT,
             history: Mutex::new(History::load(&dirs.base)),
+            receipts_lock: Mutex::new(()),
             history_listener: Mutex::new(None),
             ocr_missing_told: AtomicBool::new(false),
             dirs,
@@ -3414,6 +3421,8 @@ impl Core {
             // the date, shop and total as the review showed them
             shown.receipt(&mut r);
             let list = extract::receipts_file(lang);
+            saved.extras.list = Some(folder.join(&list));
+            saved.extras.row = extract::list_name(&folder.join(&list), &path);
             // which parts were found, never their text
             let found = [
                 ("date", r.date.is_some()),
@@ -3434,7 +3443,14 @@ impl Core {
                     .extract_notes
                     .push(tf("extract.receipt_empty", &[("file", &list)]));
             } else {
-                match extract::add_receipt(folder, &file, &r, lang) {
+                let _one_at_a_time = self.receipts_lock.lock().unwrap_or_else(|p| p.into_inner());
+                // a renamed document whose line could not follow yet comes first: the new line
+                // must never take the place of its line
+                let added = match self.update_list(&folder.join(&list)) {
+                    Err((waiting, e)) if waiting.contains(&saved.extras.row) => Err(e),
+                    _ => extract::add_receipt(folder, &file, &r, lang),
+                };
+                match added {
                     Ok(_) => {
                         self.log
                             .info(format!("receipt: line added to the list ({found})"));
@@ -3475,6 +3491,7 @@ impl Core {
                         saved
                             .extract_notes
                             .push(tf("extract.card_saved", &[("file", &name)]));
+                        saved.extras.vcard = Some(p);
                     }
                     Err(e) => {
                         self.log
@@ -3600,25 +3617,29 @@ impl Core {
             copies: saved.copies.clone(),
             destination: target.destination(),
             paperless_task: saved.paperless_task.clone(),
+            extras: Some(saved.extras.clone()),
         };
         self.change_history(|h| {
             h.add(entry);
         });
     }
 
+    /// Changes the list of recently saved documents with `f` and stores it.
+    fn store_history<R>(&self, f: impl FnOnce(&mut History) -> R) -> R {
+        let mut h = self.history.lock().unwrap_or_else(|p| p.into_inner());
+        let r = f(&mut h);
+        if let Err(e) = h.save(&self.dirs.base) {
+            self.log.warn(format!(
+                "the list of recently saved documents was not stored: {e}"
+            ));
+        }
+        r
+    }
+
     /// Changes the list of recently saved documents with `f`, stores it and tells the
     /// listener (see [`on_history_change`](Self::on_history_change)).
     fn change_history<R>(&self, f: impl FnOnce(&mut History) -> R) -> R {
-        let r = {
-            let mut h = self.history.lock().unwrap_or_else(|p| p.into_inner());
-            let r = f(&mut h);
-            if let Err(e) = h.save(&self.dirs.base) {
-                self.log.warn(format!(
-                    "the list of recently saved documents was not stored: {e}"
-                ));
-            }
-            r
-        };
+        let r = self.store_history(f);
         let listener = self
             .history_listener
             .lock()
@@ -3680,10 +3701,11 @@ impl Core {
     /// as the window shows it.
     pub fn recent_rename(&self, id: u64, name: &str) -> Result<history::View, String> {
         let e = self.recent_known(id)?;
+        let extras = follow::extras_of(&e);
         let files = history::rename(&e.files, name)?;
-        self.change_history(|h| h.set_files(id, files));
+        self.change_history(|h| h.set_files(id, files, extras));
         self.log.info("recently saved: a document renamed");
-        self.recent_known(id).map(|e| history::view(&e))
+        self.followed(id)
     }
 
     /// Moves the files of the document `id` into the folder of the profile `profile` (see
@@ -3697,11 +3719,23 @@ impl Core {
             .find(|p| p.id == profile)
             .map(|p| p.folder.clone())
             .ok_or_else(|| t("recent.profile_gone"))?;
+        let extras = follow::extras_of(&e);
         let files = history::move_to(&e.files, &folder)?;
-        self.change_history(|h| h.set_files(id, files));
+        self.change_history(|h| h.set_files(id, files, extras));
         self.log
             .info("recently saved: a document moved into another profile's folder");
-        self.recent_known(id).map(|e| history::view(&e))
+        self.followed(id)
+    }
+
+    /// The document `id` as the window shows it, once its line in the receipts list and its
+    /// contact followed; with a note about what could not.
+    fn followed(&self, id: u64) -> Result<history::View, String> {
+        let note = self.follow(id);
+        let e = self.recent_known(id)?;
+        Ok(history::View {
+            note,
+            ..history::view(&e)
+        })
     }
 
     /// Pairs with the scanner: creates the identity if needed, stores a backup of the scanner's
