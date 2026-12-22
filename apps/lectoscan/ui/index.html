@@ -381,6 +381,17 @@
         </div>
         <div class="err" id="autoError" hidden></div>
       </section>
+
+      <!-- other devices scan through Lectoscan (AirScan, eSCL): no password, so off by default -->
+      <section class="card" data-tab="automation">
+        <h2 data-i18n="settings.airscan.title"></h2>
+        <label class="check"><input type="checkbox" id="airOn"><span data-i18n="settings.airscan.on"></span></label>
+        <div class="hint" data-i18n="settings.airscan.hint"></div>
+        <div class="hint" id="airWarning" style="margin-top:8px"><strong data-i18n="settings.airscan.warning"></strong></div>
+        <label class="field" style="margin-top:14px"><span data-i18n="settings.airscan.port"></span><input class="input" type="number" id="airPort" min="1" max="65535" placeholder="8080" style="width:120px"></label>
+        <div class="muted" id="airState" role="status" style="margin-top:14px" hidden></div>
+        <div class="hint" style="margin-top:8px" data-i18n="settings.airscan.firewall"></div>
+      </section>
     </div>
     </div>
     <div class="note" id="settingsNote" role="status"></div>

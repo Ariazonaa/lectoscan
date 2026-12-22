@@ -4464,6 +4464,7 @@ impl Core {
             format!("Autostart: {}", on(s.autostart)),
             format!("Look for updates: {}", on(s.update_check)),
             format!("Profiles on the scanner's panel: {}", on(s.panel_profiles)),
+            format!("AirScan: {}", on(s.airscan.on)),
             format!(
                 "Scanner address set: {}",
                 yes(self.remembered_ip().is_some())

@@ -93,6 +93,9 @@ progress, saving right after typing), the hints on the thumbnails with *Check ma
 the folded fields and the hint line of the small window.
 `mock/shortcut-double-feed.mjs` checks the settings' scan shortcut (recording a press, a refused
 or taken shortcut) and the profile editor's *Detect double feeds* switch the same way.
+`mock/airscan.mjs` checks the AirScan card (off by default, on and off at once, a taken or wrong
+port, not announced, each system's firewall hint); no server is started. In the app itself AirScan
+listens on 127.0.0.1 only and announces nothing while the test scanner is on.
 `mock/layout.mjs` checks the layout at the default window sizes in German and English: the
 buttons under the page stay on one line (also with *Keep it* and *Undo*), and the small window
 asks for the height its fields and hints need (`quick_fit`), with Save in sight on a low screen.

@@ -163,6 +163,7 @@ impl Site {
             make_and_model: self.name.clone(),
             uuid: self.uuid.clone(),
             icon: host.map(|h| format!("http://{h}/eSCL/icon.png")),
+            duplex: self.jobs.duplex(),
         }
     }
 
