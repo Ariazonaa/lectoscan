@@ -243,7 +243,7 @@ function renderStatus() {
   $('statusText').title = c.text;
   $('dot').style.background = scanning || c.saving ? 'var(--accent)'
     : c.state === 'connected' ? 'var(--ok)'
-    : c.state === 'searching' ? '#52525b' : 'var(--bad)';
+    : c.state === 'searching' ? 'var(--idle)' : 'var(--bad)';
 }
 
 let drawnProfiles = '';
@@ -1300,8 +1300,11 @@ function drawCrop() {
   const ctx = canvas.getContext('2d');
   const dpr = window.devicePixelRatio || 1;
   const cw = canvas.width / dpr, ch = canvas.height / dpr;
+  // a canvas takes no CSS variables: their values in the current appearance
+  const css = getComputedStyle(document.documentElement);
+  const colour = (name) => css.getPropertyValue(name).trim();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = '#000000';
+  ctx.fillStyle = colour('--viewer');
   ctx.fillRect(0, 0, cw, ch);
   // the page as scanned, turned as shown in the strip and by the slider
   ctx.save();
@@ -1317,18 +1320,18 @@ function drawCrop() {
   ctx.moveTo(pts[0][0], pts[0][1]);
   for (const q of pts.slice(1)) ctx.lineTo(q[0], q[1]);
   ctx.closePath();
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
+  ctx.fillStyle = colour('--crop-shade');
   ctx.fill('evenodd');
   // a straight grid to line the text up with
-  // in the accent colour: seen on the paper and on the black around it
-  ctx.strokeStyle = 'rgba(47, 107, 255, 0.35)';
+  // in the accent colour: seen on the paper and on the background around it
+  ctx.strokeStyle = colour('--crop-grid');
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let x = 0.5 + (c.cx % 40); x < cw; x += 40) { ctx.moveTo(x, 0); ctx.lineTo(x, ch); }
   for (let y = 0.5 + (c.cy % 40); y < ch; y += 40) { ctx.moveTo(0, y); ctx.lineTo(cw, y); }
   ctx.stroke();
   // the frame
-  ctx.strokeStyle = '#2f6bff';
+  ctx.strokeStyle = colour('--accent');
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(pts[0][0], pts[0][1]);
@@ -1761,6 +1764,7 @@ function renderSettings() {
   renderFavorites();
   renderOcr();
   if (document.activeElement !== $('language')) $('language').value = s.language || 'auto';
+  if (document.activeElement !== $('appearance')) $('appearance').value = s.appearance || 'black';
   const box = $('modes');
   box.replaceChildren();
   for (const m of modes()) {
@@ -3315,6 +3319,13 @@ function wire() {
     sessionStorage.setItem('lectoscan.view', 'settings');
     saveSettings({ language: $('language').value });
   };
+  invoke('appearances').then((list) => {
+    $('appearance').replaceChildren(...(list || []).map((a) => new Option(a.name, a.id)));
+    if (ui.settings) $('appearance').value = ui.settings.appearance;
+  }, () => {});
+  $('appearance').onchange = () => saveSettings({ appearance: $('appearance').value });
+  // the frame editor's canvas is painted with the colours of the appearance
+  document.addEventListener('appearance', drawCrop);
   $('ip').onchange = async () => {
     try { await invoke('set_scanner_ip', { ip: $('ip').value }); note(T('settings.saved')); }
     catch (e) { note(errText(e), true); }

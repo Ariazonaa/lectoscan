@@ -45,6 +45,61 @@ impl Language {
     }
 }
 
+/// How the windows look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Appearance {
+    /// White on true black.
+    #[default]
+    Black,
+    /// Dark on near white.
+    Light,
+    /// Soft light text on dark grey.
+    Grey,
+    /// Dark on a paper-like ground, with little glare.
+    Warm,
+    /// White on black with bright lines.
+    Contrast,
+    /// Light or black as the system, also when it changes.
+    System,
+}
+
+impl Appearance {
+    /// Every choice in the order offered.
+    pub const ALL: [Appearance; 6] = [
+        Appearance::Black,
+        Appearance::Light,
+        Appearance::Grey,
+        Appearance::Warm,
+        Appearance::Contrast,
+        Appearance::System,
+    ];
+
+    /// The id as stored in the settings, also the theme's in the windows' pages.
+    pub fn id(self) -> &'static str {
+        match self {
+            Appearance::Black => "black",
+            Appearance::Light => "light",
+            Appearance::Grey => "grey",
+            Appearance::Warm => "warm",
+            Appearance::Contrast => "contrast",
+            Appearance::System => "system",
+        }
+    }
+
+    /// Its name in the user's language.
+    pub fn title(self) -> String {
+        match self {
+            Appearance::Black => i18n::t("settings.appearance.black"),
+            Appearance::Light => i18n::t("settings.appearance.light"),
+            Appearance::Grey => i18n::t("settings.appearance.grey"),
+            Appearance::Warm => i18n::t("settings.appearance.warm"),
+            Appearance::Contrast => i18n::t("settings.appearance.contrast"),
+            Appearance::System => i18n::t("settings.appearance.system"),
+        }
+    }
+}
+
 /// Everything the user can set.
 ///
 /// The scan and save values (`folder` to `drop_blank`) always mirror the active profile: what
@@ -88,6 +143,8 @@ pub struct Settings {
     pub update_check: bool,
     /// Language of the window and messages.
     pub language: Language,
+    /// How the windows look (desktop app; the service has none).
+    pub appearance: Appearance,
     /// Scan profiles in the order shown (see [`crate::profiles`]); empty only in files written
     /// before profiles existed, filled by [`Settings::ensure_profiles`].
     pub profiles: Vec<Profile>,
@@ -184,6 +241,7 @@ impl Default for Settings {
             drop_blank: true,
             update_check: true,
             language: Language::Auto,
+            appearance: Appearance::Black,
             profiles: Vec::new(),
             profile: String::new(),
             panel_profiles: true,
@@ -457,6 +515,7 @@ mod tests {
         assert!(s.drop_blank);
         assert!(s.update_check);
         assert_eq!(s.language, Language::Auto);
+        assert_eq!(s.appearance, Appearance::Black);
         assert!(s.panel_profiles);
         // the scan shortcut is off, with Ctrl+Alt+S ready
         assert!(!s.scan_hotkey);
@@ -501,6 +560,7 @@ mod tests {
         // added later: their defaults
         assert!(s.update_check);
         assert_eq!(s.language, Language::Auto);
+        assert_eq!(s.appearance, Appearance::Black, "an update changes no look");
         assert!(s.panel_profiles);
         assert!(s.ocr_languages.is_empty());
         let _ = std::fs::remove_dir_all(&d);
@@ -571,6 +631,32 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(d.join("settings.json")).unwrap())
                 .unwrap();
         assert_eq!(v["language"], "fr");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_appearance_is_stored_by_name_and_a_strange_one_is_black() {
+        let d = dir("appearance");
+        for a in Appearance::ALL {
+            let s = Settings {
+                appearance: a,
+                ..Settings::default()
+            };
+            s.save(&d).unwrap();
+            let text = std::fs::read_to_string(d.join("settings.json")).unwrap();
+            let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(v["appearance"], a.id());
+            assert_eq!(Settings::load(&d), s);
+        }
+        // one a newer version added: black, the rest stays
+        std::fs::write(
+            d.join("settings.json"),
+            r#"{"appearance": "sepia", "dpi": 600}"#,
+        )
+        .unwrap();
+        let s = Settings::load(&d);
+        assert_eq!(s.appearance, Appearance::Black);
+        assert_eq!(s.dpi, 600);
         let _ = std::fs::remove_dir_all(&d);
     }
 

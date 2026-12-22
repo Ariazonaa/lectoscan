@@ -5,6 +5,9 @@ release notes, which the app also shows in its update note.
 
 ## 0.2.1
 
+### New
+- Themes: in the settings under Appearance, choose black (as before), light, dark grey, warm light, high contrast or the same as the system.
+
 ### Fixed
 - Paperless-ngx: when a tag, correspondent or type is not found, the message says it may only be hidden from the token's user.
 - The settings explain the button for uninstalling the old Onyxscan again; 0.2.0 only showed "Uninstall" above it.

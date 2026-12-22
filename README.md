@@ -38,7 +38,7 @@ Website and guide: [lectoscan.com](https://lectoscan.com/)
   through it with AirScan.
 - Home Assistant and your own scripts can talk to it over MQTT or a local API.
 - It sits in the notification area, reconnects on its own and updates when you click.
-- English and German.
+- English and German, with dark and light themes.
 
 ## Download
 
