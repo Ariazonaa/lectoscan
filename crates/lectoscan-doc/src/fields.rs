@@ -600,6 +600,28 @@ struct Found {
     glued: Option<bool>,
 }
 
+/// A date the recognition tore apart at its dots (`27 . 03.2026`) at the start of `words`, and how
+/// many words it takes. Only with a four-digit year, and only torn next to a dot: in
+/// `1 4.09.2026` the 1 is a number of its own.
+fn torn_date(words: &[String], today: Date) -> Option<(Date, usize)> {
+    let mut joined = words.first()?.trim_start_matches('(').to_owned();
+    for (n, w) in words.iter().enumerate().take(5).skip(1) {
+        if !joined.chars().all(|c| c.is_ascii_digit() || c == '.')
+            || !(joined.ends_with('.') || w.starts_with('.'))
+        {
+            return None;
+        }
+        joined.push_str(w);
+        let whole = joined.trim_end_matches([',', ';', ')']);
+        if whole.rsplit('.').next().is_some_and(|y| y.len() == 4)
+            && let Some(date) = numeric_date(whole, today)
+        {
+            return Some((date, n + 1));
+        }
+    }
+    None
+}
+
 /// The dates in `words`, in order.
 fn dates_in(words: &[String], today: Date) -> Vec<Found> {
     let mut out = Vec::new();
@@ -650,6 +672,16 @@ fn dates_in(words: &[String], today: Date) -> Vec<Found> {
                 glued: None,
             });
             i += 3;
+            continue;
+        }
+        if let Some((date, n)) = torn_date(&words[i..], today) {
+            out.push(Found {
+                date,
+                start: i,
+                end: i + n,
+                glued: None,
+            });
+            i += n;
             continue;
         }
         // digits, also glued to a label ("Datum:24.09.2026") or a second date
@@ -1193,6 +1225,40 @@ impl Page {
         out
     }
 
+    /// `name` with a misread letter put right in the word for an authority or a bank: the small
+    /// print of the sender line gives "Finanzami" where the page says "Finanzamt" twice. Other
+    /// words stay, two people's names may differ in one letter.
+    fn respelled(&self, name: &str) -> String {
+        let count = |w: &str| {
+            self.segs
+                .iter()
+                .flat_map(|s| &s.words)
+                .filter(|o| bare(o) == w)
+                .count()
+        };
+        let fixed = |w: &str| -> Option<String> {
+            let len = w.chars().count();
+            if len < 6 || count(w) > 1 {
+                return None;
+            }
+            self.segs
+                .iter()
+                .flat_map(|s| &s.words)
+                .map(|o| bare(o))
+                .find(|o| {
+                    o.chars().count() == len
+                        && o.chars().zip(w.chars()).filter(|(a, b)| a != b).count() == 1
+                        && is_institution(o)
+                        && count(o) > 1
+                })
+                .map(str::to_owned)
+        };
+        name.split(' ')
+            .map(|w| fixed(w).unwrap_or_else(|| w.to_owned()))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
     /// The sender: the sender line, else a company or authority near the top, else the
     /// largest print at the top (a shop's name on a receipt), else a company in the footer.
     fn sender(
@@ -1201,7 +1267,7 @@ impl Page {
         recipient: &HashSet<usize>,
     ) -> Option<String> {
         if let Some((_, name)) = sender_line {
-            return Some(name.clone());
+            return Some(self.respelled(name));
         }
         let mut best: Option<(f32, String)> = None;
         let mut offer = |score: f32, name: String| {
@@ -2032,12 +2098,53 @@ mod tests {
         assert_eq!(d("09/24/2026"), Some((2026, 9, 24)));
         assert_eq!(d("Datum:24.09.2026"), Some((2026, 9, 24)));
         assert_eq!(d("3. März 2026"), Some((2026, 3, 3)));
+        // torn apart by the recognition
+        assert_eq!(d("27 . 03.2026"), Some((2026, 3, 27)));
+        assert_eq!(d("27 .03.2026"), Some((2026, 3, 27)));
+        assert_eq!(d("27. 03. 2026,"), Some((2026, 3, 27)));
+        assert_eq!(d("vom 27.03 . 2026"), Some((2026, 3, 27)));
+        // a number before a date is not part of it
+        assert_eq!(d("1 4.09.2026"), Some((2026, 9, 4)));
+        assert_eq!(d("3. 24.09.2026"), Some((2026, 9, 24)));
         // not dates
         assert_eq!(d("31.02.2026"), None);
+        assert_eq!(d("2 .831 ,00"), None);
+        assert_eq!(d("Nr. 3 . 1 . 20"), None);
         assert_eq!(d("1.234,56"), None);
         assert_eq!(d("RE-2026-0417"), None);
         assert_eq!(d("12/2026"), None);
         assert_eq!(d("Mai 2026"), None);
+    }
+
+    /// A tax assessment: the date at the top torn apart, a later day named further down, and one
+    /// letter of the sender line misread.
+    #[test]
+    fn a_torn_date_and_a_misread_letter_in_the_sender_line() {
+        let letter = |sender_line: &str| {
+            let mut v = vec![
+                row(
+                    15.0,
+                    3.0,
+                    &[(25.0, "Finanzamt Musterstadt"), (160.0, "27 . 03.2026")],
+                ),
+                line(25.0, 45.0, 2.4, sender_line),
+                line(25.0, 52.0, 3.0, "Herrn"),
+                line(25.0, 57.0, 3.0, "Max Mustermann"),
+                line(25.0, 62.0, 3.0, "Beispielgasse 3"),
+                line(25.0, 67.0, 3.0, "12345 Musterstadt"),
+                line(130.0, 70.0, 4.0, "Bescheid für 2025"),
+                line(25.0, 120.0, 3.0, "Abrechnung (Stichtag 19.03.2026)"),
+            ];
+            v.extend(body(130.0));
+            v.push(line(25.0, 280.0, 2.4, "Empfänger: Finanzamt Musterstadt"));
+            suggest(&v, TODAY)
+        };
+        let f = letter("Finanzami, Postf. 180, 12345 Musterstadt");
+        assert_eq!(f.date, Some((2026, 3, 27)));
+        assert_eq!(f.sender.as_deref(), Some("Finanzamt"));
+        // a name of its own stays, however close it is
+        let f = letter("Mustermana, Postf. 180, 12345 Musterstadt");
+        assert_eq!(f.sender.as_deref(), Some("Mustermana"));
     }
 
     #[test]
