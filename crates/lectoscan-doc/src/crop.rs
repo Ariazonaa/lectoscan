@@ -213,6 +213,15 @@ const BLACK_LINE: f32 = 90.0;
 const MAX_BLACK: f32 = 0.0062;
 /// …and it lies no further than this from the edge found (2.4 mm; measured: 1.5 mm).
 const MAX_BLACK_OFF: f32 = 0.011;
+/// Print along the paper's end next to its shadow is told from it by two even levels (each 3 px
+/// or more within this range) one after the other from the paper outwards…
+const EVEN: f32 = 6.0;
+/// …this far apart, the first darker than the paper by [`PRINT_STEP`]. A shadow has only one:
+/// its core, darkest at the paper, rises 3 at most over 5 px, then 10 and more per px
+/// (measured under all sheets and cards at 300 dpi).
+const BAR_STEP: f32 = 15.0;
+/// …at this share of the points along the edge.
+const MIN_BAR: f32 = 0.2;
 /// Where a sheet lying against a side of the feed is looked for, as shares of the scan's width
 /// in from that border: 2 to 3 mm of the 221 mm feeder. Paper that runs on to the border, or
 /// whose edge comes within 2 mm of it, lies there along its whole length; beside a sheet with
@@ -2172,6 +2181,59 @@ impl Begins {
     }
 }
 
+/// Whether a bar is printed along the paper's end, touching the shadow under it: at
+/// [`MIN_BAR`] or more of `points` (where along the edge, and where across it the dark run
+/// under the paper starts, 1 px apart) the grey going out (`out`) from there shows the bar's
+/// even level and then the shadow's (see [`BAR_STEP`]); `w` is the scan's width. A bar as dark as the shadow, or thinner
+/// than 3 px (0.25 mm), is not told from it.
+fn printed_bar(
+    points: impl Iterator<Item = (f32, Option<f32>)>,
+    grey: impl Fn(f32, f32) -> Option<f32>,
+    out: f32,
+    paper: f32,
+    w: f32,
+) -> bool {
+    // the look is the same at every resolution: in px at 300 dpi (a scan 2608 px wide), from
+    // 4 px inside the start to twice the band's width out
+    let scale = w / 2608.0;
+    let reach = (2.0 * MAX_BAND * 2608.0).ceil() as i32;
+    let (mut seen, mut bars) = (0, 0);
+    for (t, from) in points.step_by(4) {
+        seen += 1;
+        let Some(from) = from else { continue };
+        // the mean of 5 px along the edge (the JPEG's noise)
+        let g: Vec<f32> = (-4..=reach)
+            .map_while(|d| {
+                let n = from + out * d as f32 * scale;
+                let row: Vec<f32> = (-2..=2).filter_map(|k| grey(t + k as f32, n)).collect();
+                (row.len() == 5).then(|| row.iter().sum::<f32>() / 5.0)
+            })
+            .collect();
+        bars += usize::from(two_levels(&g, paper));
+    }
+    bars > 0 && bars as f32 >= MIN_BAR * seen as f32
+}
+
+/// Whether `g` (from the `paper` outwards) steps from one even level to another: 3 px within
+/// [`EVEN`] darker than the paper by [`PRINT_STEP`] (the bar), at most 3 px between, then 3 px
+/// within [`EVEN`] again, [`BLACK_LINE`] darker than the paper (the shadow's core), [`BAR_STEP`]
+/// apart. A ramp of any slope does not: even over 3 px, it is too flat for the step.
+fn two_levels(g: &[f32], paper: f32) -> bool {
+    let print = paper - PRINT_STEP;
+    let even = |i: usize, below: f32| {
+        g.get(i..i + 3).is_some_and(|three| {
+            let lo = three.iter().copied().fold(f32::INFINITY, f32::min);
+            let hi = three.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            hi < below && hi - lo <= EVEN
+        })
+    };
+    (0..g.len()).filter(|&i| even(i, print)).any(|i| {
+        (i + 3..=i + 6)
+            .take_while(|&j| g[i + 3..j].iter().all(|&v| v < print))
+            .any(|j| even(j, paper - BLACK_LINE) && (g[j] - g[i + 2]).abs() >= BAR_STEP)
+    })
+}
+
 /// Which points along an edge (1 px apart) show a mark printed at the paper's edge, merged
 /// with the shadow: along `long` points or more in a row, the innermost black pixel of the
 /// shadow (`cores`, as a depth in from the edge) lies 1.5 px or more deeper than the straight
@@ -2466,7 +2528,8 @@ fn paper_begins(rgb: &RgbImage, gray: &GrayImage, sheet: &Sheet, k: usize) -> Op
 /// first print (anything darker than the paper by [`PRINT_STEP`] or coloured) found from 3 px
 /// past where the paper begins; black that reaches past the line at a point, or a black core
 /// of the shadow 1.5 px deeper than the straight line through it along 1 mm or more (a mark
-/// printed at the paper's edge, merged with the shadow) is print right at the line. Where the cut cannot
+/// printed at the paper's edge, merged with the shadow) is print right at the line. A bar printed
+/// along the whole end (see [`printed_bar`]) stays with a margin. Where the cut cannot
 /// reach onto the paper all along the edge: `None`.
 fn trim_edge(
     rgb: &RgbImage,
@@ -2491,6 +2554,27 @@ fn trim_edge(
     let safety = TRIM_SAFETY * w;
     let t1 = own.t0 + own.at.len() as f32 - 1.0;
     let (d0, d1) = (own.depth(own.t0), own.depth(t1));
+    let margin = w * if e.angle.abs() < STRAIGHT {
+        STRAIGHT_MARGIN
+    } else {
+        MARGIN
+    };
+    // a bar printed along the whole end, merged with the shadow under it (a side's shadow is a
+    // long soft ramp): the end keeps its margin, measured from where it lies furthest out when
+    // it is slanted against the edge found (the bar itself up to the 16 px looked at)
+    let run = own.at.iter().enumerate();
+    if !side
+        && printed_bar(
+            run.map(|(i, b)| (own.t0 + i as f32, b.map(|b| pos + inward * b))),
+            |t, n| xy(t, n).map(|(x, y)| f32::from(gray.get_pixel(x, y)[0])),
+            -inward,
+            own.paper,
+            w,
+        )
+    {
+        let [a, b] = [own.t0, t1].map(|t| own.line.0 + own.line.1 * t);
+        return ((a - b).abs() >= 6.0).then(|| pos + inward * (a.min(b).min(0.0) - 16.0 - margin));
+    }
     if (d0 - d1).abs() > MAX_SLANT * w {
         return None;
     }
@@ -2502,11 +2586,6 @@ fn trim_edge(
     // from it. Only the shadow line found at a point (and 3 px past it, the JPEG's blur) is
     // passed over; anything dark further out (a mark printed at the paper's edge that the edge
     // found lies inside of, dust) counts too.
-    let margin = w * if e.angle.abs() < STRAIGHT {
-        STRAIGHT_MARGIN
-    } else {
-        MARGIN
-    };
     let mut first = edge + trim + safety;
     // next to a side: past where the paper begins there, and its corner (the shadows of both
     // edges meet there; 0.7 mm)
@@ -2729,6 +2808,19 @@ fn prove_line(
             return None;
         }
         line = fit(&inner);
+    }
+    // a bar printed along the end is no part of the line
+    let run = inner.iter().enumerate();
+    if !side
+        && printed_bar(
+            run.map(|(i, b)| (t0 + i as f32, (!b.is_nan()).then_some(*b))),
+            px,
+            out,
+            paper,
+            w,
+        )
+    {
+        return None;
     }
     // next to a mark printed at the paper's edge (and 2 mm on either side of it) the line
     // keeps its margin
@@ -5117,17 +5209,26 @@ mod tests {
 
     #[test]
     fn a_bar_printed_to_a_letters_trailing_edge_stays() {
-        // 0.6 to 3 mm of black along the end of the paper, the shadow line right under it: it is
-        // not painted over (the inner cut can take some of a bar thinner than 0.8 mm along a
-        // slanted edge)
-        for (bar, deg, slant) in [
-            (7.0f32, 0.0f32, 0.0f32),
-            (7.0, 0.0, 0.8),
-            (9.0, -0.6, 0.0),
-            (12.0, 0.0, 0.8),
-            (36.0, 0.0, 0.0),
+        // 0.4 to 3 mm of black along the end of the paper, the shadow line right under it: it is
+        // neither painted over nor cut off, also along a slanted edge; under a letter that was
+        // handled (wavy, a grey line) and under a flat one (straight, a black line)
+        for (bar, deg, slant, flat) in [
+            (4.0f32, 0.0f32, 0.0f32, true),
+            (7.0, 0.0, 0.8, true),
+            (12.0, 1.2, 0.0, true),
+            (5.0, 0.0, 0.0, false),
+            (5.0, 0.0, -0.8, false),
+            (7.0, 0.0, 0.0, false),
+            (7.0, 0.0, 0.8, false),
+            (9.0, -0.6, 0.0, false),
+            (12.0, 0.0, 0.8, false),
+            (36.0, 0.0, 0.0, false),
         ] {
-            let (sheet, mut img) = handled_letter(245.0, deg, slant, false);
+            let (sheet, mut img) = if flat {
+                slanted_letter(245.0, deg, slant, 177.0, false)
+            } else {
+                handled_letter(245.0, deg, slant, false)
+            };
             let (cx, cy, w, h, ..) = sheet;
             let (s, c) = deg.to_radians().sin_cos();
             let tilt = slant.to_radians().tan();
@@ -5135,16 +5236,20 @@ mod tests {
                 let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
                 let u = dx * c + dy * s + w / 2.0;
                 let v = -dx * s + dy * c + h / 2.0;
-                let beyond = v - (h + (u - w / 2.0) * tilt) - 2.0 - 2.0 * (u / 180.0).sin();
+                let wave = if flat {
+                    0.0
+                } else {
+                    2.0 + 2.0 * (u / 180.0).sin()
+                };
+                let beyond = v - (h + (u - w / 2.0) * tilt) - wave;
                 if (30.0..w - 30.0).contains(&u) && (-bar..0.0).contains(&beyond) {
                     *px = Rgb([40, 40, 40]);
                 }
             }
             let rgb = decode(&encode(&img)).unwrap();
             let (painted, cut_off, _) = slanted_result(&rgb, sheet);
-            assert_eq!(painted, 0, "{bar} {deg} {slant}");
-            let thin = bar < 9.5 && slant != 0.0;
-            assert!(cut_off == 0 || thin, "{bar} {deg} {slant}: {cut_off}");
+            assert_eq!(painted, 0, "{bar} {deg} {slant} {flat}");
+            assert_eq!(cut_off, 0, "{bar} {deg} {slant} {flat}");
         }
     }
 
