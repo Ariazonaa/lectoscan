@@ -173,6 +173,16 @@ as fallback), about 20 seconds in English, looping:
    `C:\Windows\OCR\<lang>\MsOcrRes.orp` and with `-Demo` maps the PC's Edge program folder read-only as
    `C:\edge` (newer Edge keeps `msedge.exe` in `EdgeCore\<version>`). About two minutes;
    `demo.log` ends with `RESULT ok`.
+   When Windows Sandbox does not start, `screenshots/demo-frames-linux.py` records the same steps with
+   the real app on a virtual screen (Xvfb) in a Linux container, the PDF in Chromium. Build the app
+   in the image of `packaging/linux/Dockerfile` (`cargo build --release -p lectoscan-desktop
+   --features fake`, `TAURI_CONFIG` as above); run it in a `debian:bookworm` container with
+   `libwebkit2gtk-4.1-0 libayatana-appindicator3-1 libxdo3 tesseract-ocr tesseract-ocr-deu
+   tesseract-ocr-osd xvfb openbox xdotool x11-utils dbus dbus-x11 chromium python3 python3-pil`:
+   `docker run --rm --shm-size=1g --network none -v <app>:/app/lectoscan-app:ro -v
+   "$PWD/tools/app-test/screenshots:/film:ro" -v <pages>:/pages:ro -v <Segoe UI files>:/usr/share/fonts/segoe:ro
+   -v <out>:/out <image> python3 /film/demo-frames-linux.py /app/lectoscan-app /pages /out`. About a
+   minute; `demo.log` ends with `RESULT ok`.
 3. Assemble in a throwaway container, e.g. on a Linux VM, with a folder holding `frames/`,
    `demo-assemble.py` and `fonts/` (from `tools/lectoscan-cli/examples/test-pages/fonts`):
    `docker run --rm -v <folder>:/w python:3.13-slim sh -c 'apt-get update -qq && apt-get install
