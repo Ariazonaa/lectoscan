@@ -150,6 +150,16 @@ impl Jobs {
         self.core.log()
     }
 
+    /// A client opened the scanner, starts a scan or fetches pages: paper put in is for it.
+    pub fn client_used(&self) {
+        self.core.network_client_used();
+    }
+
+    /// A client asked for the status.
+    pub fn client_asked(&self) {
+        self.core.network_client_asked();
+    }
+
     /// Turns true when a job's scan starts and false once the scanner is done with it (building
     /// a PDF comes after that), for a window that shows it.
     pub fn scans(&self) -> watch::Receiver<bool> {

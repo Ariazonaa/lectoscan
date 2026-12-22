@@ -226,6 +226,28 @@ async fn capabilities_and_status() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_client_that_looks_at_the_scanner_counts_as_using_it() {
+    let rig = start("using").await;
+    assert!(!rig.core.network_client_active());
+    rig.status().await;
+    assert!(!rig.core.network_client_active(), "a status alone");
+    assert_eq!(rig.get("/eSCL/nothing").await.status, 404);
+    assert!(!rig.core.network_client_active(), "an unknown path");
+    rig.get("/eSCL/ScannerCapabilities").await;
+    assert!(rig.core.network_client_active());
+    rig.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scan_job_counts_as_using_the_scanner() {
+    let rig = start("using-job").await;
+    let job = rig.job(&settings("image/jpeg", "RGB24", false)).await;
+    assert!(rig.core.network_client_active());
+    rig.fetch_all(&job).await;
+    rig.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn jpeg_one_page_per_request() {
     let rig = start("jpeg").await;
     rig.h.pages(3);

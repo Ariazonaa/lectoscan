@@ -85,6 +85,42 @@ impl PaperWatch {
     }
 }
 
+/// How long an AirScan device counts as using the scanner after it looked at it.
+const CLIENT_ACTIVE: Duration = Duration::from_secs(60);
+/// Status requests alone keep it so for this long at most: some programs ask all day.
+const CLIENT_WATCHES: Duration = Duration::from_secs(10 * 60);
+
+/// Whether a phone or another computer is about to scan over the network (AirScan). Paper put
+/// in then is meant for it, so no scan starts on its own.
+#[derive(Debug, Default)]
+pub struct NetworkClient {
+    /// It opened the scanner, scanned or fetched pages.
+    used: Option<Instant>,
+    /// It asked for the status.
+    asked: Option<Instant>,
+}
+
+impl NetworkClient {
+    /// It opened the scanner (its capabilities), started a scan or fetched pages.
+    pub fn used(&mut self, now: Instant) {
+        self.used = Some(now);
+    }
+
+    /// It asked for the status, which clients do again and again while their window is open.
+    pub fn asked(&mut self, now: Instant) {
+        self.asked = Some(now);
+    }
+
+    /// Whether it counts as using the scanner at `now`.
+    pub fn active(&self, now: Instant) -> bool {
+        let within = |t: Option<Instant>, d: Duration| {
+            t.is_some_and(|t| now.saturating_duration_since(t) < d)
+        };
+        within(self.used, CLIENT_ACTIVE)
+            || (within(self.asked, CLIENT_ACTIVE) && within(self.used, CLIENT_WATCHES))
+    }
+}
+
 /// A document being collected with "Continue scanning": the profile it is scanned with and when
 /// its last scan ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -227,6 +263,40 @@ mod tests {
         // the Scan button was pressed meanwhile and the scan stopped early
         w.scan_ended(false);
         assert!(!w.seen(true, ms(t, 5000), SETTLE));
+    }
+
+    fn secs(start: Instant, n: u64) -> Instant {
+        start + Duration::from_secs(n)
+    }
+
+    #[test]
+    fn a_network_client_holds_paper_back_for_a_minute() {
+        let t = Instant::now();
+        let mut c = NetworkClient::default();
+        assert!(!c.active(t), "nobody asked yet");
+        c.used(t);
+        assert!(c.active(secs(t, 59)));
+        assert!(!c.active(secs(t, 60)));
+        c.used(secs(t, 100));
+        assert!(c.active(secs(t, 159)));
+    }
+
+    #[test]
+    fn asking_for_the_status_keeps_a_client_active_but_not_forever() {
+        let t = Instant::now();
+        let mut c = NetworkClient::default();
+        c.asked(t);
+        assert!(!c.active(t), "a status alone is no client about to scan");
+        c.used(t);
+        for n in (0..600).step_by(30) {
+            c.asked(secs(t, n));
+            assert!(c.active(secs(t, n + 1)), "after {n} s");
+        }
+        // a program that watches the status all day must not switch scanning on paper off
+        c.asked(secs(t, 630));
+        assert!(!c.active(secs(t, 631)));
+        c.used(secs(t, 700));
+        assert!(c.active(secs(t, 701)));
     }
 
     #[test]

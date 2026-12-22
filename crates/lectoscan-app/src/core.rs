@@ -28,7 +28,7 @@ use crate::after_save::AfterSave;
 use crate::backup::{self, BackupFile, BackupInfo, IdentityPlan, ImportOutcome, ScannerEntry};
 use crate::diag::{self, Environment, Log, folder_name};
 use crate::extract;
-use crate::feeder::{self, PaperWatch};
+use crate::feeder::{self, NetworkClient, PaperWatch};
 use crate::files::{
     DocParts, NumberedName, file_name_with, numbered_stems, uses_doc_parts, with_doc_parts,
     write_new, write_unique,
@@ -490,6 +490,8 @@ pub struct Core {
     paper: AtomicU8,
     /// When paper put into the feeder starts a scan (see [`Core::poll`]).
     paper_watch: Mutex<PaperWatch>,
+    /// The AirScan device using the scanner, if any: paper put in then is left to it.
+    network_client: Mutex<NetworkClient>,
     /// Set when the session opened: Lectoscan is selected on the panel but has no profile.
     profile_missing: AtomicBool,
     /// Set when an iX500, iX100 or iX110 refused its Wi-Fi password: the setup asks for it.
@@ -1035,6 +1037,7 @@ impl Core {
             scanning: AtomicBool::new(false),
             paper: AtomicU8::new(0),
             paper_watch: Mutex::new(PaperWatch::new()),
+            network_client: Mutex::new(NetworkClient::default()),
             profile_missing: AtomicBool::new(false),
             password_wanted: AtomicBool::new(false),
             old_panel_name: AtomicBool::new(false),
@@ -1233,6 +1236,28 @@ impl Core {
 
     fn panel_state(&self) -> std::sync::MutexGuard<'_, PanelState> {
         self.panel.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn network_client(&self) -> std::sync::MutexGuard<'_, NetworkClient> {
+        self.network_client
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// An AirScan device opened the scanner, started a scan or fetched pages: for a while paper
+    /// put into the feeder is left to it (see [`poll`](Self::poll)).
+    pub fn network_client_used(&self) {
+        self.network_client().used(Instant::now());
+    }
+
+    /// An AirScan device asked for the scanner's status (see [`NetworkClient::asked`]).
+    pub fn network_client_asked(&self) {
+        self.network_client().asked(Instant::now());
+    }
+
+    /// Whether an AirScan device is using the scanner right now.
+    pub fn network_client_active(&self) -> bool {
+        self.network_client().active(Instant::now())
     }
 
     fn paper_watch(&self) -> std::sync::MutexGuard<'_, PaperWatch> {
@@ -2017,7 +2042,8 @@ impl Core {
     /// panel's Scan button was pressed, [`Poll::Paper`] when paper put into the feeder rested
     /// for the settle time and a profile scans as soon as paper is in (see
     /// [`feeder::PaperWatch`]; once per insertion). Then [`paper_profile`](Self::paper_profile)
-    /// tells whether the profile chosen now is one of them.
+    /// tells whether the profile chosen now is one of them. Paper put in while an AirScan
+    /// device uses the scanner is left to that device.
     pub async fn poll(&self) -> Result<Poll, String> {
         if self.scanning.load(Ordering::SeqCst) {
             return Ok(Poll::Idle);
@@ -2042,7 +2068,15 @@ impl Core {
                 Ok(if st.button_requested() || s.take_button_press() {
                     Poll::Button
                 } else if start && settings.profiles.iter().any(|p| p.scan_on_paper) {
-                    Poll::Paper
+                    if self.network_client_active() {
+                        self.log.info(
+                            "paper in the feeder, not scanning: an AirScan device is using the \
+                             scanner",
+                        );
+                        Poll::Idle
+                    } else {
+                        Poll::Paper
+                    }
                 } else {
                     Poll::Idle
                 })

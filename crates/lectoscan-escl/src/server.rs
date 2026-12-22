@@ -181,6 +181,12 @@ impl Site {
         };
         let path = req.uri().path().to_owned();
         let method = req.method().clone();
+        match path.as_str() {
+            "/eSCL/ScannerStatus" => self.jobs.client_asked(),
+            "/eSCL/ScannerCapabilities" | "/eSCL/ScanJobs" => self.jobs.client_used(),
+            p if job_path(p).is_some() => self.jobs.client_used(),
+            _ => {}
+        }
         match (method, path.as_str()) {
             (Method::GET, "/eSCL/ScannerCapabilities") => reply(
                 StatusCode::OK,

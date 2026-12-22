@@ -10,6 +10,7 @@ release notes, which the app also shows in its update note.
 - Theme "Glass": translucent panels with a crimson accent, also by Josh Kerr. Black stays the default.
 - A warning when a sheet was not scanned to its end, for example a narrow receipt that was pulled in askew. The pages are kept.
 - AirScan in the desktop app: phones, Macs and other computers can scan through Lectoscan while it runs (Settings > Automation). Off by default, there is no password.
+- Profiles that scan as soon as paper is in wait while a phone or another computer is using AirScan, so the paper is left for it. The Scan button still works.
 
 ### Better
 - Renaming or moving a document under "Recently saved" also updates its line in the receipts list and takes its contact file along.

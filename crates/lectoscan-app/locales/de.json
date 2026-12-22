@@ -541,7 +541,7 @@
   "automation.ha.button": "Scannen: {name}",
   "settings.airscan.title": "Von Handy und Mac scannen (AirScan)",
   "settings.airscan.on": "Andere Geräte im Netzwerk scannen lassen",
-  "settings.airscan.hint": "Solange Lectoscan läuft, finden Macs, andere Computer und Handys mit einer Scan-App für AirScan (eSCL) den Scanner. Ihre Scans gehen an das andere Gerät, hier wird nichts gespeichert.",
+  "settings.airscan.hint": "Solange Lectoscan läuft, finden Macs, andere Computer und Handys mit einer Scan-App für AirScan (eSCL) den Scanner. Ihre Scans gehen an das andere Gerät, hier wird nichts gespeichert. Öffne dort zuerst die Scan-App und leg dann das Papier ein.",
   "settings.airscan.warning": "Es gibt kein Passwort: Jeder in deinem Netzwerk kann scannen, was im Einzug liegt, und den Scan abholen. Schalte AirScan in fremden Netzwerken aus.",
   "settings.airscan.firewall": "Fragt Windows, ob Lectoscan im Netzwerk erreichbar sein darf, erlaube es nur für private Netzwerke. Findet kein Gerät den Scanner, muss dein Netzwerk in Windows als privat gelten und Lectoscan in der Windows-Firewall unter „Zugelassene Apps“ bei „Privat“ angehakt sein.",
   "settings.airscan.firewall.mac": "Fragt macOS, ob Lectoscan das lokale Netzwerk nutzen oder Verbindungen annehmen darf, erlaube es. Findet kein Gerät den Scanner, sieh in den Systemeinstellungen unter „Datenschutz & Sicherheit“ bei „Lokales Netzwerk“ und unter „Netzwerk“ bei „Firewall“ nach.",
