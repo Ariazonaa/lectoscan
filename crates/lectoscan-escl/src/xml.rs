@@ -34,6 +34,8 @@ pub struct Device {
     pub uuid: String,
     /// Address of the icon, if known.
     pub icon: Option<String>,
+    /// The scanner reads both sides.
+    pub duplex: bool,
 }
 
 /// Escapes text for XML content.
@@ -132,7 +134,7 @@ fn input_caps(tag: &str) -> String {
     x
 }
 
-/// `/eSCL/ScannerCapabilities`: the feeder single and double sided, 150 to 600 dpi, colour, grey
+/// `/eSCL/ScannerCapabilities`: the feeder single and (if the model can) double sided, 150 to 600 dpi, colour, grey
 /// and black and white, PDF and JPEG, paper up to 216 x 360 mm. No flatbed.
 pub fn capabilities(d: &Device) -> String {
     let mut x = String::from(HEAD);
@@ -150,13 +152,17 @@ pub fn capabilities(d: &Device) -> String {
     }
     x.push_str("  <scan:Adf>\n");
     x.push_str(&input_caps("AdfSimplexInputCaps"));
-    x.push_str(&input_caps("AdfDuplexInputCaps"));
+    if d.duplex {
+        x.push_str(&input_caps("AdfDuplexInputCaps"));
+    }
     x.push_str(&format!(
         "    <scan:FeederCapacity>{FEEDER_CAPACITY}</scan:FeederCapacity>\n"
     ));
     x.push_str("    <scan:AdfOptions>\n");
     x.push_str("      <scan:AdfOption>DetectPaperLoaded</scan:AdfOption>\n");
-    x.push_str("      <scan:AdfOption>Duplex</scan:AdfOption>\n");
+    if d.duplex {
+        x.push_str("      <scan:AdfOption>Duplex</scan:AdfOption>\n");
+    }
     x.push_str("    </scan:AdfOptions>\n");
     x.push_str("  </scan:Adf>\n");
     x.push_str("</scan:ScannerCapabilities>\n");
@@ -398,6 +404,7 @@ mod tests {
             make_and_model: "ScanSnap iX1600 (Lectoscan)".to_owned(),
             uuid: "4f1c2d3e-0000-4000-8000-00000000abcd".to_owned(),
             icon: Some("http://lectoscan-test.local:8080/eSCL/icon.png".to_owned()),
+            duplex: true,
         }
     }
 

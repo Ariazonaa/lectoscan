@@ -2473,6 +2473,7 @@ async function openSettings() {
   render();
   await loadOcr();
   await loadAuto();
+  await loadAir();
   await loadOldInstall();
 }
 
@@ -2615,6 +2616,53 @@ async function newToken() {
     $('autoError').hidden = false;
   }
   renderAuto();
+}
+
+// ---------- scanning from other devices (AirScan) ----------
+
+async function loadAir() {
+  try {
+    ui.air = await invoke('airscan_get');
+  } catch (e) {
+    ui.air = null;
+  }
+  fillAir();
+  renderAir();
+}
+
+function fillAir() {
+  const a = (ui.settings && ui.settings.airscan) || {};
+  $('airOn').checked = !!a.on;
+  $('airPort').value = a.port || '';
+}
+
+function renderAir() {
+  const v = ui.air;
+  let text = '';
+  if (v && v.error) text = v.error;
+  else if (v && v.running && v.announced) text = T('settings.airscan.running', { name: v.name, port: v.port });
+  else if (v && v.running) text = T('settings.airscan.not_announced', { port: v.port });
+  $('airState').textContent = text;
+  $('airState').hidden = !text;
+  $('airState').classList.toggle('err', !!(v && v.error));
+}
+
+// the switch or the port changed: starts, restarts or stops at once
+async function saveAir() {
+  // a number field with something else in it reads as empty: say so instead of taking no port
+  const port = $('airPort').validity.badInput ? -1 : Number($('airPort').value || 0);
+  $('airOn').disabled = $('airPort').disabled = true;
+  try {
+    ui.air = await invoke('airscan_set', { on: $('airOn').checked, port: Number.isInteger(port) ? port : -1 });
+    ui.settings = await invoke('settings_get');
+    if (!ui.air.error) note(T('settings.saved'));
+  } catch (e) {
+    note(errText(e), true);
+  } finally {
+    $('airOn').disabled = $('airPort').disabled = false;
+  }
+  fillAir();
+  renderAir();
 }
 
 // asks for the installed and missing languages anew (they change with the choice)
@@ -2893,6 +2941,8 @@ async function backupImport(path, replace) {
   } else {
     $('ip').value = await invoke('scanner_ip');
     renderSettings();
+    await loadAuto();
+    await loadAir();
     note(text);
   }
   await refreshName(false);
@@ -3224,6 +3274,8 @@ function wire() {
   $('autoMqtt').onchange = renderAuto;
   $('autoSave').onclick = saveAuto;
   $('autoToken').onclick = newToken;
+  $('airOn').onchange = saveAir;
+  $('airPort').onchange = saveAir;
   $('retry').onclick = async () => {
     ui.conn = { ...ui.conn, state: 'searching', text: T('status.searching') };
     render();

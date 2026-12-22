@@ -235,6 +235,7 @@ async function mainWindow(browser, lang) {
     scanner_ip: '192.0.2.41',
     appearances: [{ id: 'black', name: macStrings(lang)['settings.appearance.black'] }],
     automation_get: { api: false, api_port: 8765, mqtt: false, mqtt_url: '', mqtt_user: '', token: false, connected: false },
+    airscan_get: { running: false, name: '', port: 0, announced: false, error: null },
     setup_kind: null,
   }, { width: 1280, height: 840 });
   await p.waitForFunction(() => typeof ui !== 'undefined' && ui.settings);

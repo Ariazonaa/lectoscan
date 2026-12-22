@@ -304,6 +304,11 @@ Added in version 0.1.2, run the same way (11 minutes each, one process per targe
 `lectoscan-service` offers the scanner as an eSCL scanner (`crates/lectoscan-escl`): an HTTP server
 (hyper 1, HTTP/1.1, no TLS) and a multicast DNS responder (`mdns-sd`). December 2026, branch `escl`.
 
+The desktop app offers the same (`apps/lectoscan/src-tauri/src/airscan.rs`), off until switched on in
+the settings, where the card says that there is no password. It always refuses sources outside the
+local network (no counterpart of `--escl-any-source`). It never touches firewall rules. The name it
+announces contains the computer's name; the log does not. A restored backup brings the switch along.
+
 ### By design
 
 - **No authentication**: eSCL v1 has none, and the clients (macOS, SANE `airscan`, Windows, Mopria)

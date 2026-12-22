@@ -16,6 +16,7 @@ pub mod mdns;
 pub mod server;
 pub mod xml;
 
+use std::io::ErrorKind;
 use std::net::IpAddr;
 use std::path::Path;
 use std::sync::Arc;
@@ -102,6 +103,26 @@ fn label(name: &str) -> String {
     name[..end].to_owned()
 }
 
+/// Why the server does not start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StartError {
+    /// The port asked for is in use by another program, or reserved by the system.
+    PortTaken(u16),
+    /// Anything else, in plain English.
+    Other(String),
+}
+
+impl std::fmt::Display for StartError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StartError::PortTaken(p) => write!(f, "eSCL: port {p} is taken or reserved"),
+            StartError::Other(e) => f.write_str(e),
+        }
+    }
+}
+
+impl std::error::Error for StartError {}
+
 /// A running eSCL server.
 pub struct Running {
     /// The port it listens on.
@@ -120,37 +141,53 @@ impl Running {
         self.jobs.busy()
     }
 
+    /// Whether a job scans, or waits for its client to fetch it.
+    pub fn open(&self) -> bool {
+        self.jobs.open()
+    }
+
+    /// Turns true when a job's scan starts and false when it is over.
+    pub fn scans(&self) -> watch::Receiver<bool> {
+        self.jobs.scans()
+    }
+
     /// Takes the announcement back and stops serving. A job's running scan still finishes in the
-    /// core; its pages are forgotten.
+    /// core; its pages are forgotten, as are those nobody fetched.
     pub async fn stop(self) {
         if let Some(a) = self.announcer {
             let _ = tokio::task::spawn_blocking(move || a.stop()).await;
         }
         let _ = self.stop.send(true);
         let _ = self.task.await;
+        self.jobs.close();
     }
 }
 
 /// Starts the server for `core` with the UUID kept in `dir`. A failing announcement is only
 /// logged: clients can still be given the address by hand.
-pub async fn start(core: Arc<Core>, dir: &Path, cfg: &Config) -> Result<Running, String> {
-    let uuid = installation_uuid(dir)?;
+pub async fn start(core: Arc<Core>, dir: &Path, cfg: &Config) -> Result<Running, StartError> {
+    let uuid = installation_uuid(dir).map_err(StartError::Other)?;
     let name = label(&cfg.name);
     let listener = match cfg.port {
         Some(p) => server::listen(cfg.bind, p),
         None => server::listen(cfg.bind, DEFAULT_PORT).or_else(|_| server::listen(cfg.bind, 0)),
     }
-    .map_err(|e| format!("eSCL: cannot listen: {e}"))?;
+    .map_err(|e| match (cfg.port, e.kind()) {
+        // Windows says "permission denied" for a port it reserved or another program holds alone
+        (Some(p), ErrorKind::AddrInUse | ErrorKind::PermissionDenied) => StartError::PortTaken(p),
+        _ => StartError::Other(format!("eSCL: cannot listen: {e}")),
+    })?;
     let port = listener
         .local_addr()
-        .map_err(|e| format!("eSCL: {e}"))?
+        .map_err(|e| StartError::Other(format!("eSCL: {e}")))?
         .port();
+    let jobs = Jobs::new(core.clone());
     let announcement = Announcement {
         name: name.clone(),
         uuid: uuid.clone(),
         port,
+        duplex: jobs.duplex(),
     };
-    let jobs = Jobs::new(core.clone());
     let site = Arc::new(Site {
         jobs: jobs.clone(),
         name: name.clone(),

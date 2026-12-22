@@ -17,6 +17,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 lectoscan-app = { path = "../../../crates/lectoscan-app" }
 lectoscan-automation = { path = "../../../crates/lectoscan-automation" }
+lectoscan-escl = { path = "../../../crates/lectoscan-escl" }
 lectoscan-net = { path = "../../../crates/lectoscan-net" }
 lectoscan-proto = { path = "../../../crates/lectoscan-proto" }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
@@ -40,6 +41,10 @@ zbus = "5"
 [target.'cfg(windows)'.dependencies]
 # message box when the WebView2 runtime is missing; the toast after saving
 windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+lectoscan-net = { path = "../../../crates/lectoscan-net", features = ["fake"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread"] }
 
 [features]
 # Built-in test scanner for trying the app without hardware: LECTOSCAN_FAKE=1

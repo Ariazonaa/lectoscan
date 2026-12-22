@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod airscan;
 mod appearance;
 mod automation;
 mod continuous;
@@ -1245,6 +1246,10 @@ async fn watch(app: AppHandle) {
     let core = app.state::<AppState>().core.clone();
     loop {
         let c = core.connect().await;
+        // a scan started from elsewhere meanwhile (AirScan, a script) shows its own state
+        while core.is_scanning() {
+            tokio::time::sleep(lectoscan_net::DEFAULT_POLL).await;
+        }
         publish(&app, &c, false);
         // with the profile missing the session stays and is polled, so a change on the panel
         // (other user, profile written) is noticed at the next connect
@@ -2092,6 +2097,8 @@ async fn backup_import(
         appearance::apply(&app, s.appearance);
         apply_language(&app, s.language);
         apply_hotkey(&app);
+        let _ = automation::apply(&app).await;
+        airscan::apply(&app).await;
         set_autostart(&app, s.autostart)?;
     }
     if done.scanner_set {
@@ -2699,6 +2706,9 @@ fn update_blocked(app: &AppHandle) -> Result<(), String> {
         return Err(t("update.wait_scan"));
     }
     drop(v);
+    if airscan::job_open(app) {
+        return Err(t("update.wait_airscan"));
+    }
     if lock(&st.quick).as_ref().is_some_and(|q| q.saved.is_none()) {
         return Err(t("update.wait_quick"));
     }
@@ -2871,6 +2881,7 @@ fn dev_tray_texts(app: AppHandle) -> Result<Vec<String>, String> {
 
 async fn quit(app: AppHandle) {
     let core = app.state::<AppState>().core.clone();
+    airscan::stop(&app).await;
     automation::stop(&app).await;
     core.shutdown().await;
     app.exit(0);
@@ -3200,6 +3211,11 @@ fn main() {
                     let _ = automation::apply(&handle).await;
                 });
             }
+            app.manage(airscan::AirScanState::default());
+            if core.settings().airscan.on {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move { airscan::apply(&handle).await });
+            }
             move_old_autostart(app.handle(), core.log(), core.settings().autostart);
             // macOS: the LaunchAgent is the truth (the user may remove it in System Settings, an
             // update keeps it); the setting and its checkbox follow it
@@ -3378,7 +3394,9 @@ fn main() {
             review::page_marks,
             automation::automation_get,
             automation::automation_set,
-            automation::automation_new_token
+            automation::automation_new_token,
+            airscan::airscan_get,
+            airscan::airscan_set
         ])
         .build(tauri::generate_context!())
         .map(|app| {
