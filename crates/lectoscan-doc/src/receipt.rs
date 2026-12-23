@@ -146,21 +146,15 @@ pub(crate) fn read_with(pages: &[&[TextLine]], f: &Fields) -> Receipt {
     if rows.is_empty() {
         return Receipt::default();
     }
-    let lower: Vec<Vec<String>> = rows
-        .iter()
-        .map(|r| {
-            r.words
-                .iter()
-                .map(|w| fields::bare(w).to_lowercase())
-                .collect()
-        })
-        .collect();
-    let total_row =
-        (0..rows.len()).find(|&i| is_total(&lower[i]) && last_amount(&rows[i]).is_some());
+    let lower = lowered(&rows);
+    let total_row = total_row(&rows, &lower);
     Receipt {
         date: f.date,
         time: time(&rows),
-        shop: f.sender.clone().or_else(|| shop(&rows)),
+        shop: match &f.sender {
+            Some(s) if !below_total(&rows, &lower, s) => Some(s.clone()),
+            other => shop(&rows).or_else(|| other.clone()),
+        },
         total: total(&rows, &lower),
         currency: currency(&rows),
         vat: vat(&rows, &lower),
@@ -170,6 +164,50 @@ pub(crate) fn read_with(pages: &[&[TextLine]], f: &Fields) -> Receipt {
             .find_map(|i| last_amount(&rows[i])),
         fuel: fuel(&rows, &lower),
     }
+}
+
+/// Whether `lines` are a till receipt, and whether `sender` stands on it below the total only:
+/// someone the till took money for, not the shop.
+pub(crate) fn till(lines: &[TextLine], sender: Option<&str>) -> (bool, bool) {
+    let rows = joined_rows(&[lines]);
+    let lower = lowered(&rows);
+    let below = sender.is_some_and(|s| below_total(&rows, &lower, s));
+    (is_till(&rows, &lower), below)
+}
+
+/// A total and two things only a till prints; an invoice has none or one of them.
+fn is_till(rows: &[Row], lower: &[Vec<String>]) -> bool {
+    let any = |f: fn(&str) -> bool| lower.iter().flatten().any(|w| f(w));
+    let marks = [
+        any(|w| w.starts_with("bon-nr")),
+        any(|w| w.starts_with("tse-")),
+        any(|w| w == "kasse" || w.starts_with("kasse:")),
+        any(|w| w == "geg" || w == "gegeben"),
+    ];
+    total_row(rows, lower).is_some() && marks.iter().filter(|m| **m).count() >= 2
+}
+
+fn total_row(rows: &[Row], lower: &[Vec<String>]) -> Option<usize> {
+    (0..rows.len()).find(|&i| is_total(&lower[i]) && last_amount(&rows[i]).is_some())
+}
+
+fn below_total(rows: &[Row], lower: &[Vec<String>], sender: &str) -> bool {
+    let named = |r: &Row| r.text().contains(sender);
+    total_row(rows, lower).is_some_and(|total| {
+        is_till(rows, lower) && !rows[..=total].iter().any(named) && rows[total..].iter().any(named)
+    })
+}
+
+/// The words of each row in lower case without marks around them.
+fn lowered(rows: &[Row]) -> Vec<Vec<String>> {
+    rows.iter()
+        .map(|r| {
+            r.words
+                .iter()
+                .map(|w| fields::bare(w).to_lowercase())
+                .collect()
+        })
+        .collect()
 }
 
 // ---- numbers ---------------------------------------------------------------------------------
@@ -522,14 +560,25 @@ fn shop(rows: &[Row]) -> Option<String> {
         .find(|r| {
             let text = r.text();
             fields::letters(&text) >= 3
-                && fields::letters(&text) * 2 >= text.chars().filter(|c| !c.is_whitespace()).count()
-                && r.words.len() <= 6
+                && fields::letters(&text) * 2
+                    >= text
+                        .chars()
+                        .filter(|c| !c.is_whitespace() && *c != '*')
+                        .count()
+                && r.words.iter().filter(|w| w.contains(|c| c != '*')).count() <= 6
                 && !fields::is_street(&r.words)
                 && !fields::is_postcode(&r.words)
                 && amounts(r).is_empty()
                 && !r.words.iter().any(|w| date_like(w))
         })
-        .map(|r| fields::shorten(&r.text(), fields::SENDER_MAX))
+        .map(|r| {
+            // rows of stars around the name
+            let name = r.text();
+            fields::shorten(
+                name.trim_matches(|c: char| c == '*' || c.is_whitespace()),
+                fields::SENDER_MAX,
+            )
+        })
 }
 
 /// How it was paid: on the rows after the total first (a card slip, "Gegeben Bar"), a row that
@@ -757,6 +806,7 @@ fn fuel(rows: &[Row], lower: &[Vec<String>]) -> Option<Fuel> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fields::DocType;
     use crate::textrows::lines;
 
     const TODAY: Date = (2026, 12, 18);
@@ -799,6 +849,58 @@ mod tests {
             }
             .format(true),
             "1,799"
+        );
+    }
+
+    /// A payment for a bank at a supermarket's till: the bank stands below the total.
+    const FOR_A_BANK: &[&str] = &[
+        "****** FRISCHE-MARKT ******",
+        "****** Beispielweg 5 ******",
+        "12345 Musterstadt",
+        "Einzahlung                 50,00 C",
+        "SUMME                 EUR  50,00",
+        "Geg. BAR              EUR  50,00",
+        "Zahlungen im Namen und auf Rechnung des Leistenden",
+        "Beispiel Bank AG",
+        "Neuer Platz 2",
+        "12345 Beispielstadt",
+        "TSE-Signaturzähler: 1234",
+        "Lieferdatum = Rechnungsdatum",
+        "15.12.2026 18:03   Bon-Nr.:1234   Kasse:2",
+    ];
+
+    fn fields_of(rows: &[&str]) -> Fields {
+        let spec: Vec<_> = (0u8..)
+            .zip(rows)
+            .map(|(i, r)| (10.0 + 20.0 * f32::from(i), 12.0, *r))
+            .collect();
+        fields::suggest(&lines(&spec), TODAY)
+    }
+
+    #[test]
+    fn a_company_below_the_total_is_not_the_shop() {
+        assert_eq!(receipt(FOR_A_BANK).shop.as_deref(), Some("FRISCHE-MARKT"));
+        let f = fields_of(FOR_A_BANK);
+        assert_eq!(f.shop.as_deref(), Some("FRISCHE-MARKT"));
+        assert_eq!(f.sender, None);
+        assert_eq!(f.doc_type, Some(DocType::Receipt));
+        assert_eq!(f.amount, Some(5000));
+    }
+
+    #[test]
+    fn an_invoice_keeps_the_company_below_its_total() {
+        let f = fields_of(&[
+            "Rechnung",
+            "Rechnungsdatum 15.12.2026",
+            "Wartung                    50,00",
+            "Summe                 EUR  50,00",
+            "Beispiel Technik GmbH",
+            "Neuer Platz 2, 12345 Beispielstadt",
+        ]);
+        assert_eq!(f.doc_type, Some(DocType::Invoice));
+        assert!(
+            f.sender
+                .is_some_and(|s| s.contains("Beispiel Technik GmbH"))
         );
     }
 

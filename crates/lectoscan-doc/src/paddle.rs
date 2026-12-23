@@ -177,7 +177,7 @@ impl Engine {
             return Err(OcrError::Ocr("the recogniser's answer does not fit".into()));
         }
         let step = strip.width / steps as f32;
-        let words = pieces(&out.to_vec(), classes, &self.characters)
+        let words = whole_numbers(pieces(&out.to_vec(), classes, &self.characters))
             .into_iter()
             .map(|p| {
                 let from = p.from as f32 * step - strip.width / 2.0;
@@ -208,6 +208,9 @@ impl Engine {
         Ok(TextLine { words })
     }
 }
+
+/// The widest gap inside a number, in the recogniser's steps (a sixth of the line's height each).
+const NUMBER_GAP: usize = 2;
 
 /// Runs a model with one picture as input: three equal colour planes from -1 to 1.
 fn run<const N: usize>(model: &Model, img: &GrayImage) -> Result<NdTensor<f32, N>, OcrError> {
@@ -428,6 +431,82 @@ fn pieces(answer: &[f32], classes: usize, characters: &[String]) -> Vec<Piece> {
         .collect()
 }
 
+/// Joins amounts and dates the recogniser took apart: on receipts, whose characters all have the
+/// same width, it takes the room after a comma or full stop for a space (`640, 00`,
+/// `17. 11. 2026`). The width of the gap does not tell the two apart, the numbers' form does.
+fn whole_numbers(words: Vec<Piece>) -> Vec<Piece> {
+    let near = |a: &Piece, b: &Piece| b.from.saturating_sub(a.to + 1) <= NUMBER_GAP;
+    let mut out: Vec<Piece> = Vec::with_capacity(words.len());
+    let mut rest = words.into_iter().peekable();
+    while let Some(mut word) = rest.next() {
+        // a list of numbers (`10, 20, 30`) is no amount
+        let listed = out.last().is_some_and(|p| is_whole(&p.text));
+        if let Some(next) = rest.peek()
+            && near(&word, next)
+            && !listed
+            && is_whole(&word.text)
+            && is_cents(&next.text)
+        {
+            word.text.push_str(&next.text);
+            word.to = next.to;
+            rest.next();
+        }
+        out.push(word);
+    }
+    let mut i = 0;
+    while i < out.len() {
+        // a date is in two or three parts
+        for n in [3, 2] {
+            let Some(parts) = out.get(i..i + n) else {
+                continue;
+            };
+            let text: String = parts.iter().map(|p| p.text.as_str()).collect();
+            if parts.windows(2).all(|p| near(&p[0], &p[1])) && is_date(&text) {
+                out[i].to = out[i + n - 1].to;
+                out[i].text = text;
+                out.drain(i + 1..i + n);
+                break;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// An amount's part before the cents, with its comma: `640,`, `1.482,`.
+fn is_whole(text: &str) -> bool {
+    text.strip_suffix(',').is_some_and(|t| {
+        let t = t.trim_start_matches(['-', '+']);
+        t.starts_with(|c: char| c.is_ascii_digit())
+            && t.chars().all(|c| c.is_ascii_digit() || c == '.')
+    })
+}
+
+/// Two digits, and after them no more of a number: `00`, `00C`.
+fn is_cents(text: &str) -> bool {
+    let b = text.as_bytes();
+    b.len() >= 2
+        && b[..2].iter().all(u8::is_ascii_digit)
+        && b.get(2)
+            .is_none_or(|c| !c.is_ascii_digit() && !matches!(c, b',' | b'.' | b':' | b'/' | b'-'))
+}
+
+/// A day, month and year: `17.11.2026`.
+fn is_date(text: &str) -> bool {
+    let mut parts = text.split('.');
+    let mut number = |longest: usize| {
+        parts
+            .next()
+            .filter(|p| p.len() <= longest && p.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|p| p.parse::<u16>().ok())
+    };
+    let (day, month, year) = (number(2), number(2), number(4));
+    parts.next().is_none()
+        && day.is_some_and(|d| (1..=31).contains(&d))
+        && month.is_some_and(|m| (1..=12).contains(&m))
+        && year.is_some_and(|y| (1900..2100).contains(&y))
+}
+
 /// Where a line lies: left, top, right, bottom.
 fn extent(line: &TextLine) -> [f32; 4] {
     line.words.iter().fold(
@@ -611,6 +690,66 @@ fn fields(mut data: &[u8]) -> impl Iterator<Item = (u64, &[u8])> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `text` as read: a word per part, `gap` steps between them.
+    fn read(text: &str, gap: usize) -> Vec<Piece> {
+        let mut at = 0;
+        text.split(' ')
+            .map(|w| {
+                let from = at;
+                let to = from + 2 * w.chars().count() - 1;
+                at = to + 1 + gap;
+                Piece {
+                    text: w.to_owned(),
+                    from,
+                    to,
+                }
+            })
+            .collect()
+    }
+
+    fn whole(text: &str, gap: usize) -> String {
+        let words: Vec<String> = whole_numbers(read(text, gap))
+            .into_iter()
+            .map(|p| p.text)
+            .collect();
+        words.join(" ")
+    }
+
+    #[test]
+    fn amounts_and_dates_read_with_gaps_are_whole_again() {
+        for (seen, want) in [
+            ("EUR 640, 00", "EUR 640,00"),
+            ("1.482, 77 EUR", "1.482,77 EUR"),
+            ("-3, 50 0, 00", "-3,50 0,00"),
+            ("640, 00C", "640,00C"),
+            ("17. 11. 2026 08:15", "17.11.2026 08:15"),
+            ("vom 1. 2.2026", "vom 1.2.2026"),
+        ] {
+            assert_eq!(whole(seen, 2), want);
+        }
+        let joined = whole_numbers(read("640, 00", 2));
+        assert_eq!((joined[0].from, joined[0].to), (0, 13));
+    }
+
+    #[test]
+    fn other_numbers_stay_apart() {
+        for text in [
+            "10, 20, 30",
+            "Str. 7, 12345",
+            "3, 5",
+            "am 3. 12 Uhr",
+            "45. 11. 2026",
+            "1. 13. 2026",
+            "1. 2. 3.",
+            "Nr. 12",
+            "X12, 00",
+        ] {
+            assert_eq!(whole(text, 2), text);
+        }
+        // columns of a table
+        assert_eq!(whole("640, 00", 3), "640, 00");
+    }
 
     /// A map of `w` x `h` with the pixels `inside` marked as text.
     fn map(w: usize, h: usize, inside: impl Fn(f32, f32) -> bool) -> Vec<f32> {

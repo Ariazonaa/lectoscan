@@ -12,6 +12,7 @@ release notes, which the app also shows in its update note.
 
 ### Fixed
 - Receipts: `{sender}` in the file name is now the shop when the receipt names no other sender.
+- Till receipts are no longer taken for invoices, and a company below the total is no longer taken for the shop.
 - iX1500, iX100 and iX110: the log no longer says double feed detection is off when it stays on.
 - PDF properties name the scanner that was used. They always said ScanSnap iX1600.
 - Home Assistant and the service's AirScan name show your scanner's model instead of always iX1600.

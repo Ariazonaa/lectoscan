@@ -127,6 +127,14 @@ const FUTURE_DAYS: i64 = 90;
 /// in pixels of the upright page, any scale). `today` tells dates far in the future apart.
 pub fn suggest(lines: &[TextLine], today: Date) -> Fields {
     let mut f = letter_fields(lines, today);
+    let (till, below) = crate::receipt::till(lines, f.sender.as_deref());
+    if below {
+        f.sender = None;
+    }
+    if till && f.doc_type == Some(DocType::Invoice) {
+        // "Rechnungsdatum" on a till receipt
+        f.doc_type = Some(DocType::Receipt);
+    }
     let r = crate::receipt::read_with(&[lines], &f);
     f.amount = r.total;
     f.shop = r.shop;
