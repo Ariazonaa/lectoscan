@@ -12,6 +12,8 @@ release notes, which the app also shows in its update note.
 - Restoring a backup can replace this computer's scanner identity. A copy of the old one stays.
 
 ### Fixed
+- Cards and notes turned by up to 12 degrees are cut straight, and wavy coloured sticky notes are cut to their size.
+- Light grey letters no longer lose their first line when cropped.
 - The receipts list keeps your own columns, their order and the separator when you changed them in a spreadsheet.
 - The blank back of a receipt with a torn corner is now recognized as blank and left out.
 - A back page with only a small word near the edge is kept. The word was taken for a punch hole and the page left out as blank.
