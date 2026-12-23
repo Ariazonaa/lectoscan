@@ -23,6 +23,7 @@ pub mod photo;
 pub mod qr;
 pub mod quality;
 pub mod receipt;
+pub mod streaks;
 mod textrows;
 pub mod tone;
 

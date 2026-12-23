@@ -102,6 +102,7 @@ listens on 127.0.0.1 only and announces nothing while the test scanner is on.
 deleting) and *Work on it again* in the recently saved list; nothing is scanned or deleted.
 `mock/webdav.mjs` checks a WebDAV server among a profile's targets (adding, what is missing, testing
 the connection, saving, the password never shown again); nothing is sent anywhere.
+`mock/glass.mjs` checks the hint that the scanner's glass may be dirty and its switch.
 `mock/layout.mjs` checks the layout at the default window sizes in German and English: the
 buttons under the page stay on one line (also with *Keep it* and *Undo*), and the small window
 asks for the height its fields and hints need (`quick_fit`), with Save in sight on a low screen.

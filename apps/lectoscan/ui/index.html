@@ -45,6 +45,11 @@
             <span id="rollerText"></span>
             <button type="button" class="pill plain" id="rollerLater" data-i18n="update.later"></button>
           </div>
+          <!-- the same dark line on several sheets: the glass may be dirty -->
+          <div class="remind" id="glassBar" role="status" hidden>
+            <span style="flex:1 1 300px" data-i18n="glass.dirty"></span>
+            <button type="button" class="pill plain" id="glassLater" data-i18n="update.later"></button>
+          </div>
           <!-- continue scanning: the pages wait for more paper; Finish saves them -->
           <div class="remind collect" id="collectBar" role="status" hidden>
             <span data-i18n="collect.hint"></span>
@@ -288,6 +293,13 @@
             <span class="muted" id="devForgetText"></span>
           </div>
         </div>
+      </section>
+
+      <!-- a hint when the glass seems dirty; off by default -->
+      <section class="card" data-tab="scanner">
+        <h2 data-i18n="settings.glass.title"></h2>
+        <label class="check"><input type="checkbox" id="glassCheck"><span data-i18n="settings.glass.on"></span></label>
+        <div class="hint" data-i18n="settings.glass.hint"></div>
       </section>
 
       <section class="card" data-tab="scanner">

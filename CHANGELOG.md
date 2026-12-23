@@ -7,6 +7,7 @@ release notes, which the app also shows in its update note.
 
 ### New
 - Profiles can save to a WebDAV server such as Nextcloud, alone or next to folders and Paperless-ngx. The service and the Docker image can do it too.
+- Optional: a hint when the same dark line shows up on several sheets, which usually means dirt on the scanner's glass (off by default, documents only).
 
 ### Fixed
 - Receipts fed very crooked (more than 6 degrees) are straightened properly and no longer lose a strip at the end.

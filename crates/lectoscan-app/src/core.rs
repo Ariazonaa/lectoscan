@@ -33,6 +33,7 @@ use crate::files::{
     DocParts, NumberedName, file_name_with, numbered_stems, uses_doc_parts, with_doc_parts,
     write_new, write_unique,
 };
+use crate::glass::GlassWatch;
 use crate::history::{self, Entry, History};
 use crate::i18n::{self, Lang, t, tf};
 use crate::legacy;
@@ -545,6 +546,8 @@ pub struct Core {
     /// The log said that the text recognition wanted is not there (once, until it reads again;
     /// see [`Core::note_text_run`]).
     ocr_missing_told: AtomicBool,
+    /// Dark streaks on the last sheets (see [`crate::glass`]).
+    glass: Mutex<GlassWatch>,
 }
 
 /// What [`Core::on_history_change`] calls.
@@ -1105,6 +1108,7 @@ impl Core {
             receipts_lock: Mutex::new(()),
             history_listener: Mutex::new(None),
             ocr_missing_told: AtomicBool::new(false),
+            glass: Mutex::default(),
             dirs,
         }
     }
@@ -2458,6 +2462,7 @@ impl Core {
         let prep = Prep {
             upside_down: session.model().upside_down,
             feeder_after_paper: session.model().feeder_after_paper,
+            streaks: s.glass_check && s.active().is_none_or(Profile::is_document),
             ..Prep::of(&s, settings.dpi)
         };
         let (tx, rx) = std::sync::mpsc::channel::<(usize, ToPrepare)>();
@@ -2558,6 +2563,7 @@ impl Core {
         }
         let error = error
             .or_else(|| (!short.is_empty()).then(|| tf("scan.cut_off", &[("sheets", &short)])));
+        self.watch_glass(&s, &prepared);
         if prep.mode == lectoscan_doc::tone::Mode::Auto && !prepared.is_empty() {
             self.log.info(tone_summary(&prepared));
         }
@@ -2633,6 +2639,31 @@ impl Core {
             pages,
             error,
             profile: s.profile,
+        }
+    }
+
+    /// Whether the scanner's glass seems dirty (see [`crate::glass`]); never while the check is
+    /// off.
+    pub fn glass_dirty(&self) -> bool {
+        self.settings().glass_check && self.glass.lock().unwrap_or_else(|p| p.into_inner()).dirty()
+    }
+
+    /// Remembers the dark streaks on the sheets just scanned with the settings `s`. With the
+    /// check off everything remembered is forgotten.
+    fn watch_glass(&self, s: &Settings, pages: &[Prepared]) {
+        let mut glass = self.glass.lock().unwrap_or_else(|p| p.into_inner());
+        if !s.glass_check {
+            *glass = GlassWatch::default();
+            return;
+        }
+        for p in pages {
+            if let Some(at) = &p.streaks
+                && glass.sheet(p.page.side, at.clone())
+            {
+                self.log.warn(
+                    "a dark line at the same place on several sheets: the scanner's glass may be dirty",
+                );
+            }
         }
     }
 
@@ -5510,6 +5541,8 @@ struct Prep {
     upside_down: bool,
     /// The scan goes on past the paper: paper at its end means a part is missing.
     feeder_after_paper: bool,
+    /// Look for dark streaks of a dirty glass (see [`crate::glass`]).
+    streaks: bool,
     dpi: u16,
     /// Cut to the paper and straighten.
     crop: bool,
@@ -5565,6 +5598,7 @@ impl Prep {
         Prep {
             upside_down: false,
             feeder_after_paper: false,
+            streaks: false,
             dpi,
             // the automatic profile tells business cards and receipts by the paper's size
             crop: s.crop || automatic,
@@ -5690,6 +5724,8 @@ struct Prepared {
     askew: bool,
     /// The scan ends before the paper does.
     cut_off: bool,
+    /// Where dark streaks run along it as scanned (mm), when looked for.
+    streaks: Option<Vec<f32>>,
 }
 
 /// Cuts a page to its paper, checks whether it is blank, cleans its background, converts it to
@@ -5709,6 +5745,11 @@ fn prepare(job: ToPrepare, first: bool) -> Prepared {
     {
         p.jpeg = upright;
     }
+    let streaks = opt
+        .streaks
+        .then(|| lectoscan_doc::page::decode(&p.jpeg).ok())
+        .flatten()
+        .map(|img| lectoscan_doc::streaks::dark_streaks(&img, opt.dpi));
     let raw = Some(p.jpeg.clone());
     let done = match &frame {
         Some(f) => lectoscan_doc::page::prepare_framed(&p.jpeg, f, opt.page_options()),
@@ -5817,6 +5858,7 @@ fn prepare(job: ToPrepare, first: bool) -> Prepared {
         brightness,
         askew,
         cut_off,
+        streaks,
     }
 }
 
@@ -5867,6 +5909,7 @@ fn prepare_all(
                                 brightness: Default::default(),
                                 askew: false,
                                 cut_off: false,
+                                streaks: None,
                             }
                         });
                     out.lock()
@@ -6235,6 +6278,7 @@ mod tests {
             brightness: lectoscan_doc::quality::Brightness { mean: 240, ink: 20 },
             askew: false,
             cut_off: false,
+            streaks: None,
         }
     }
 
@@ -6260,6 +6304,7 @@ mod tests {
             text_profile: true,
             upside_down: false,
             feeder_after_paper: true,
+            streaks: false,
         };
         // A4 at 100 dpi: 827 x 1169 px
         let a4 = |sheet: u32, side_: Side| Prepared {

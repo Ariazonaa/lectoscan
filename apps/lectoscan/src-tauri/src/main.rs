@@ -122,6 +122,8 @@ struct DeviceView {
     roller_sheets: u32,
     /// The roller set is due soon: the main window reminds of it.
     roller_due: bool,
+    /// The glass seems dirty: the main window asks to wipe it.
+    glass_dirty: bool,
     /// The scanner shows this computer with the app's old name Onyxscan: the card offers to
     /// show it as Lectoscan.
     old_name: bool,
@@ -149,6 +151,7 @@ fn device_view(core: &Core) -> Option<DeviceView> {
         pages_total,
         roller_sheets: ROLLER_SET_SHEETS,
         roller_due: pages_total.is_some_and(roller_due_soon),
+        glass_dirty: core.glass_dirty(),
         old_name: core.shows_old_name(),
         pinned: core.has_pinned_key(),
     })

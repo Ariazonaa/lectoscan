@@ -41,6 +41,7 @@ const ui = {
   restore: null,      // picked backup waiting for confirmation: { path, info }
   update: { current: '', version: null, notes: null }, // from update_known / update-available
   updateLater: '',    // version the user put off in this window
+  glassLater: false, // the hint about the glass was put off until it is clean again
   rollerLater: false, // the roller set reminder was put off in this window
   updateNotes: false, // release notes shown
   updateBusy: false,  // downloading and installing
@@ -1661,6 +1662,8 @@ function renderDevice() {
   $('devPinned').hidden = !(d && d.pinned);
   const on = ui.conn.state === 'connected' || ui.conn.state === 'profile_missing';
   $('devConn').textContent = on ? T('settings.device.wifi') : T('settings.device.wifi_off');
+  if (!(d && d.glass_dirty)) ui.glassLater = false;
+  $('glassBar').hidden = !(d && d.glass_dirty) || ui.glassLater;
   const total = d && typeof d.pages_total === 'number' ? d.pages_total : null;
   $('devPages').textContent = total === null ? unknown : fmtCount(total);
   $('devRoller').hidden = total === null;
@@ -1820,6 +1823,8 @@ function renderSettings() {
 // ---------- original scans kept after saving ----------
 
 function renderRaw(s) {
+  $('glassCheck').checked = !!s.glass_check;
+  $('glassCheck').onchange = () => saveSettings({ glass_check: $('glassCheck').checked });
   $('rawKeep').checked = !!s.raw_keep;
   $('rawKeep').onchange = () => saveSettings({ raw_keep: $('rawKeep').checked });
   fillChoice($('rawDays'), s.raw_days ?? 30, [7, 30, 90, 365].map((v) => [v, T('settings.raw.days_n', { n: v })]),
@@ -3438,6 +3443,7 @@ function wire() {
     }
     render();
   };
+  $('glassLater').onclick = () => { ui.glassLater = true; render(); };
   $('rollerLater').onclick = () => { ui.rollerLater = true; render(); };
   $('updateNow').onclick = updateCheckNow;
   $('updateCheck').onchange = () => saveSettings({ update_check: $('updateCheck').checked });

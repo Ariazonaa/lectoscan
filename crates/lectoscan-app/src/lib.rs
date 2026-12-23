@@ -8,6 +8,7 @@ pub mod diag;
 pub mod extract;
 pub mod feeder;
 pub mod files;
+pub mod glass;
 pub mod history;
 pub mod hotkey;
 pub mod i18n;

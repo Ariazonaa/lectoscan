@@ -194,6 +194,9 @@ pub struct Settings {
     pub raw_days: u32,
     /// …and how many MB they take together at most.
     pub raw_limit_mb: u32,
+    /// Say when the scanner's glass seems dirty: a dark line at the same place on several
+    /// sheets (see [`crate::glass`]). Off until switched on.
+    pub glass_check: bool,
 }
 
 /// The port the local API listens on unless another is set.
@@ -283,6 +286,7 @@ impl Default for Settings {
             raw_keep: false,
             raw_days: 30,
             raw_limit_mb: 1000,
+            glass_check: false,
         }
     }
 }
