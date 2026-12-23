@@ -2195,7 +2195,7 @@ dependencies = [
 
 [[package]]
 name = "lectoscan-app"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "ab_glyph",
  "dirs 6.0.0",
@@ -2219,7 +2219,7 @@ dependencies = [
 
 [[package]]
 name = "lectoscan-automation"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "getrandom 0.4.4",
  "http-body-util",
@@ -2239,7 +2239,7 @@ dependencies = [
 
 [[package]]
 name = "lectoscan-cli"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "ab_glyph",
  "clap",
@@ -2255,7 +2255,7 @@ dependencies = [
 
 [[package]]
 name = "lectoscan-desktop"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "auto-launch",
  "lectoscan-app",
@@ -2279,7 +2279,7 @@ dependencies = [
 
 [[package]]
 name = "lectoscan-doc"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "ab_glyph",
  "aes",
@@ -2303,7 +2303,7 @@ dependencies = [
 
 [[package]]
 name = "lectoscan-escl"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "http-body-util",
  "hyper",
@@ -2322,7 +2322,7 @@ dependencies = [
 
 [[package]]
 name = "lectoscan-net"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "if-addrs",
  "lectoscan-net",
@@ -2340,7 +2340,7 @@ dependencies = [
 
 [[package]]
 name = "lectoscan-proto"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "miniz_oxide 0.9.1",
  "serde_json",
@@ -2349,7 +2349,7 @@ dependencies = [
 
 [[package]]
 name = "lectoscan-service"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "clap",
  "lectoscan-app",
