@@ -93,8 +93,9 @@ const MAX_SIDE_OFF: f32 = 0.0272;
 /// Found turned by this much (degrees) or more, it can be turned further: its edges, spread over
 /// the bins at the end of the first range, can still give four lines there.
 const NEAR_LIMIT: f32 = 5.0;
-/// Such an object is looked for only in a scan no longer than this share of its width (265 mm;
-/// the scan ends shortly after the paper, so a page of A4 never takes the time)…
+/// Where nothing was found, such an object is looked for only in a scan no longer than this share
+/// of its width (265 mm; the scan ends shortly after the paper, so a page of A4 never takes the
+/// time)…
 const MAX_FAR_LENGTH: f32 = 1.2;
 /// …and is no wider than this share of it (110 mm).
 const MAX_FAR_WIDTH: f32 = 0.5;
@@ -297,10 +298,11 @@ fn locate_rgb(rgb: &RgbImage) -> Option<(Paper, Clear)> {
     };
     let short = rgb.height() as f32 <= MAX_FAR_LENGTH * rgb.width() as f32;
     let near = look(MAX_TENTHS);
-    if !short
-        || near
-            .as_ref()
-            .is_some_and(|(p, _)| p.angle.abs() < NEAR_LIMIT)
+    // a sheet found near the largest turn is looked at again at any length: a long receipt too
+    // can be turned further
+    if near
+        .as_ref()
+        .map_or(!short, |(p, _)| p.angle.abs() < NEAR_LIMIT)
     {
         return near;
     }
@@ -1167,7 +1169,7 @@ fn locate_with(gray: &GrayImage, edge: f32, turns: i32) -> Option<(Paper, Clear)
         }
     }
     if far {
-        return None;
+        return runs_out(&pts, &small, gray, tried, turns);
     }
     // the only line across is one end of the sheet: the nearly empty back of a letter, with no
     // print to give a line at its other end, where the light feeder shows no edge either (only
@@ -1226,6 +1228,37 @@ fn locate_with(gray: &GrayImage, edge: f32, turns: i32) -> Option<(Paper, Clear)
         return None;
     }
     let e = tighten(widen(e, &small, full, [false, false]), gray, [false; 2]);
+    plain(cover_ends(e, full, reach), full)
+}
+
+/// A receipt turned further than [`MAX_TENTHS`] that runs out of the scan at one end or both: its
+/// corners there lie further outside than those of a sheet whose four edges were seen, and the
+/// line found across is print (a logo). As for a receipt turned less, its two sides alone
+/// decide: each clearly lighter than the feeder beyond it, along most of the scan's length. The
+/// cut holds all that was scanned between them at the ends it runs out of. Looked for up to
+/// `tried` tenths of a degree, taken up to `turns`.
+fn runs_out(
+    pts: &[(f32, f32)],
+    small: &Small,
+    gray: &GrayImage,
+    tried: i32,
+    turns: i32,
+) -> Option<(Paper, Clear)> {
+    let full = (gray.width() as f32, gray.height() as f32);
+    let bin = small.f;
+    let (e, nu, _) = search(pts, bin, Some(full.1), tried)?;
+    let width = e.u1 - e.u0;
+    if !(MAX_TENTHS + 1..=turns).contains(&((10.0 * e.angle.abs()).round() as i32))
+        || !(MIN_PAPER * full.0..=MAX_FAR_WIDTH * full.0).contains(&width)
+        || (nu as f32) < MIN_SIDE_RUN * full.1 / bin
+    {
+        return None;
+    }
+    let reach = scan_ends(&e, pts, bin, full);
+    if reach == [false, false] || !is_paper(&e, pts, small, full) {
+        return None;
+    }
+    let e = tighten(widen(e, small, full, [false, false]), gray, [false; 2]);
     plain(cover_ends(e, full, reach), full)
 }
 
@@ -4650,8 +4683,13 @@ mod tests {
     const RECEIPT: (f32, f32, f32) = (1180.0, 944.0, 1.5);
 
     fn torn_receipt(deg: f32) -> Vec<u8> {
+        torn_receipt_in(deg, 2968)
+    }
+
+    /// [`torn_receipt`] in a scan `ih` pixels long.
+    fn torn_receipt_in(deg: f32, ih: u32) -> Vec<u8> {
         let (cx, w, _) = RECEIPT;
-        let (iw, ih) = (2608u32, 2968u32);
+        let iw = 2608u32;
         let cy = ih as f32 / 2.0;
         let (s, c) = deg.to_radians().sin_cos();
         let img = RgbImage::from_fn(iw, ih, |x, y| {
@@ -4729,6 +4767,38 @@ mod tests {
             "{:?}",
             i.get_pixel(ow - 3, row)
         );
+    }
+
+    #[test]
+    fn a_receipt_fed_far_askew_loses_nothing_where_it_runs_out_of_the_scan() {
+        // turned beyond the first search, its corners about a centimetre outside the scan: it
+        // was cut at the largest turn of that search and at its logo instead
+        let (cx, w, _) = RECEIPT;
+        // …and a longer one, the scan longer than 265 mm
+        let turns = [-11.0f32, -8.0, -6.8, -6.3, 6.3, 6.8, 8.0, 11.0];
+        let long = [-6.8f32, 6.8].map(|d| (d, 3400));
+        for (deg, ih) in turns.map(|d| (d, 2968)).into_iter().chain(long) {
+            let (cy, last) = (ih as f32 / 2.0, ih as f32 - 1.0);
+            let rgb = decode(&torn_receipt_in(deg, ih)).unwrap();
+            let p = paper_cut(&rgb).unwrap_or_else(|| panic!("{deg}: not cut"));
+            assert!((p.angle - deg).abs() <= 0.3, "{deg}: {p:?}");
+            assert!(p.width - w < 95.0, "{deg}: {p:?}");
+            let (s, c) = deg.to_radians().sin_cos();
+            let (ps, pc) = p.angle.to_radians().sin_cos();
+            for y in [0.0f32, cy, last] {
+                for x in (0..2608).map(|x| x as f32) {
+                    if ((x - cx) * c + (y - cy) * s).abs() > w / 2.0 {
+                        continue;
+                    }
+                    let (dx, dy) = (x - p.cx, y - p.cy);
+                    let (u, v) = (dx * pc + dy * ps, -dx * ps + dy * pc);
+                    assert!(
+                        u.abs() <= p.width / 2.0 + 1.0 && v.abs() <= p.height / 2.0 + 1.0,
+                        "{deg}: {x} {y} cut off: {p:?}"
+                    );
+                }
+            }
+        }
     }
 
     /// A punched A4 letter on grey recycled paper at 300 dpi (values measured on real scans): the

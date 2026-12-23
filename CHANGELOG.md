@@ -8,6 +8,9 @@ release notes, which the app also shows in its update note.
 ### New
 - Profiles can save to a WebDAV server such as Nextcloud, alone or next to folders and Paperless-ngx. The service and the Docker image can do it too.
 
+### Fixed
+- Receipts fed very crooked (more than 6 degrees) are straightened properly and no longer lose a strip at the end.
+
 ## 0.3.1
 
 ### New
