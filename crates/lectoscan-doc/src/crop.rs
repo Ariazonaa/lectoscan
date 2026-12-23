@@ -206,6 +206,9 @@ const END_SHADE: f32 = 0.7;
 const DIRT: f32 = 70.0;
 /// …at least this many of them (full-resolution pixels at 300 dpi).
 const MIN_DIRT: f32 = 4.0;
+/// The shadow along a sheet's side is at most this much darker (0..255) than the feeder
+/// (measured: 27 to 41 on 12 letters); print at the paper's edge is darker.
+const SOFT_SHADOW: u8 = 50;
 /// What is cleared starts this many px past the innermost pixel of the shadow line: the JPEG's
 /// blur can darken the paper's last pixel or two as much as the line, so those stay.
 const KEEP_BY_LINE: f32 = 2.0;
@@ -839,7 +842,11 @@ fn paint_margins(out: &mut RgbImage, rgb: &RgbImage, p: &Paper, clear: &Clear) {
             i as f32 + 0.5 - ow / 2.0 + um,
             j as f32 + 0.5 - oh / 2.0 + vm,
         );
-        if px.to_luma()[0] < level && clear.beyond.iter().flatten().any(|b| b.holds(u, v)) {
+        let g = px.to_luma()[0];
+        let clears = |b: &Beyond| {
+            b.holds(u, v) && (g.saturating_add(SOFT_SHADOW) >= level || !b.marked(u, v))
+        };
+        if g < level && clear.beyond.iter().flatten().any(clears) {
             *px = feeder;
         }
     }
@@ -2359,6 +2366,10 @@ struct Beyond {
     keep: Vec<bool>,
     /// The line fitted through them: `inner ~ fit.0 + fit.1 * t`.
     fit: (f32, f32),
+    /// Beside a side, the points where something darker than the soft shadow (see
+    /// [`SOFT_SHADOW`]) touches the line from the paper: print that runs on past it where the
+    /// paper bulges. What is that dark stays there; dust lies apart from the paper.
+    marks: Vec<bool>,
 }
 
 impl Beyond {
@@ -2384,6 +2395,12 @@ impl Beyond {
             (fit, KEEP_BY_LINE)
         };
         (n - inner) * self.out >= past - 0.25
+    }
+
+    /// Whether print touches the line at the point `u`, `v` (see [`Beyond::marks`]).
+    fn marked(&self, u: f32, v: f32) -> bool {
+        let k = (if self.side { v } else { u } - self.t0).round();
+        k >= 0.0 && self.marks.get(k as usize).is_some_and(|&m| m)
     }
 
     /// Whether the point `u`, `v` lies at least `d` px beyond the fitted line.
@@ -3122,6 +3139,22 @@ fn prove_line(
         let (a, b) = (i.saturating_sub(wide), (i + wide).min(keep.len() - 1));
         keep[a..=b].fill(true);
     }
+    // beside a side: what is darker than its shadow within 3 px in from the line is print, with
+    // 3 rows on either side for the JPEG's blur
+    let mut marks = vec![false; inner.len()];
+    if side {
+        for i in 0..marks.len() {
+            let t = t0 + i as f32;
+            let n = line.0 + line.1 * t;
+            let dark = (0..=3).any(|d| {
+                px(t, n - out * d as f32).is_some_and(|g| g < base - f32::from(SOFT_SHADOW))
+            });
+            if dark {
+                let last = (i + 3).min(marks.len() - 1);
+                marks[i.saturating_sub(3)..=last].fill(true);
+            }
+        }
+    }
     Some(Beyond {
         angle: e.angle,
         side,
@@ -3130,6 +3163,7 @@ fn prove_line(
         inner,
         keep,
         fit: line,
+        marks,
     })
 }
 
@@ -3777,9 +3811,12 @@ mod tests {
             for (x, y, px) in img.enumerate_pixels_mut() {
                 let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
                 let (u, v) = (dx * c + dy * s + w / 2.0, -dx * s + dy * c + h / 2.0);
-                let ends = (0.0..50.0).contains(&u) || (w - 50.0..w).contains(&u);
+                // around the marks the paper bulges out by 8 px, print and all
+                let ends = (-8.0..50.0).contains(&u) || (w - 50.0..w + 8.0).contains(&u);
                 if ends && (60.0..68.0).contains(&v) {
                     *px = Rgb([40, 40, 40]);
+                } else if ends && (45.0..85.0).contains(&v) {
+                    *px = Rgb([247, 247, 247]);
                 }
             }
             let rgb = decode(&encode(&img)).unwrap();
@@ -3808,6 +3845,19 @@ mod tests {
                 left.iter().all(|&n| n * 20 <= rows),
                 "{deg} {cx}: {left:?} of {rows}"
             );
+            // all of both marks is still there: 58 x 8 px each
+            let marks = out
+                .enumerate_pixels()
+                .filter(|(i, j, px)| {
+                    let a = *i as f32 + 0.5 - p.width / 2.0;
+                    let b = *j as f32 + 0.5 - p.height / 2.0;
+                    let (x, y) = (p.cx + a * pc - b * ps, p.cy + a * ps + b * pc);
+                    let (dx, dy) = (x - cx, y - cy);
+                    let (u, v) = (dx * c + dy * s + w / 2.0, -dx * s + dy * c + h / 2.0);
+                    !(50.0..w - 50.0).contains(&u) && (56.0..72.0).contains(&v) && px[0] < 120
+                })
+                .count();
+            assert!(marks >= 880, "{deg} {cx}: {marks} px of the marks left");
             let (painted, cut_off, _) = slanted_result(&rgb, sheet);
             assert_eq!((painted, cut_off), (0, 0), "{deg} {cx}");
         }
