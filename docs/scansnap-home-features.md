@@ -50,7 +50,7 @@ present in a smaller form, **no** = missing, **n/a** = does not apply (other mod
 
 | Feature | What it does | Source | Lectoscan today |
 | --- | --- | --- | --- |
-| Image quality | Automatic, Normal 150, Better 200, Best 300, Excellent 600 dpi (B&W doubles: 300/400/600/1200) | L-Main `DisplayName_ImageQuality_*` | partly (150/300/600, no automatic, no 200) |
+| Image quality | Automatic, Normal 150, Better 200, Best 300, Excellent 600 dpi (B&W doubles: 300/400/600/1200) | L-Main `DisplayName_ImageQuality_*` | yes, without Automatic: [Ricoh's page](https://www.pfu.ricoh.com/global/scanners/scansnap/ix1600/) says it means 300 dpi for paper with a short side under 105 mm and 200 dpi for the rest, so Lectoscan's usual 300 dpi is never less. More than 300 dpi for small paper would mean scanning every sheet at 600 dpi (10 instead of 40 sheets per minute), as the resolution is sent before the sheet is fed |
 | Colour mode | Automatic, Color, Gray, B & W; "Auto: depends on the document type" | L-Sub `TextColorType*`, `TextMixedMode` | yes (always scanned in colour; grey, B&W and the automatic choice per page made on the PC; B&W only in PDFs, JPEG files get grey) |
 | Scanning side | Duplex / Simplex | L-Sub `TextScanningSide*` | yes |
 | Document size | Automatic detection, A4, A5, A6, B5, B6, Letter, Legal, postcard, business card, custom sizes (50.8–216 × 50.8–360 mm, "Automatic length") | L-Sub `TextPaperSize*`, `TextAddCustomPaper*` | partly (always full width; edges found on the PC by cropping) |
