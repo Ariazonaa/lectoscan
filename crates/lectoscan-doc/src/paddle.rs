@@ -69,7 +69,7 @@ struct Engine {
     read: Model,
     /// What the recogniser's outputs from 1 on stand for (0: nothing).
     characters: Vec<String>,
-    /// One page at a time: a reading uses all processor cores and some 100 MB.
+    /// One page at a time: a reading uses all processor cores and up to 700 MB.
     turn: Mutex<()>,
 }
 

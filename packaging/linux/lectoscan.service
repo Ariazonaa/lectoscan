@@ -38,9 +38,9 @@ RestartPreventExitStatus=2
 TimeoutStopSec=120
 # Paperless-ngx tokens and PDF passwords can also come from here instead of secrets.json:
 #EnvironmentFile=/etc/lectoscan/env
-# Text recognition with the PaddleOCR models instead of Tesseract (see "Text recognition" in
-# docs/advanced.md for the two files to download)
-#Environment=LECTOSCAN_OCR=paddle
+# What reads the text: auto (PaddleOCR if its models are there, see "PaddleOCR or Tesseract" in
+# docs/advanced.md, otherwise Tesseract), paddle or tesseract
+#Environment=LECTOSCAN_OCR=tesseract
 # AirScan (eSCL) for phones, Macs and Linux: TCP 8080 (or a free port, see the journal) and
 # multicast DNS (UDP 5353) from the local network. No password: switch it off if you do not want it:
 #Environment=LECTOSCAN_ESCL=off

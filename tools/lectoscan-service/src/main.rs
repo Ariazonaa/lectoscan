@@ -44,9 +44,9 @@ struct Cli {
     /// secrets.json in the configuration folder, if it is there)
     #[arg(long, env = "LECTOSCAN_SECRETS", global = true)]
     secrets: Option<PathBuf>,
-    /// What reads the text on the pages: the system (Tesseract on Linux), or the PaddleOCR
-    /// models, slower and better with tables, receipts and faint print
-    #[arg(long, env = "LECTOSCAN_OCR", value_enum, default_value_t = Ocr::System, global = true)]
+    /// What reads the text on the pages. PaddleOCR is better with tables, receipts and faint
+    /// print, Tesseract is quicker and needs less memory
+    #[arg(long, env = "LECTOSCAN_OCR", value_enum, default_value_t = Ocr::Auto, global = true)]
     ocr: Ocr,
     /// Folder with the PaddleOCR models: det.onnx and rec.onnx
     #[arg(
@@ -122,8 +122,13 @@ enum Switch {
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum Ocr {
-    System,
+    /// Linux: PaddleOCR if its models are there and the machine has 2 GB of memory, otherwise
+    /// Tesseract. Elsewhere the system's own text recognition
+    Auto,
+    /// PaddleOCR; the service does not start without its models
     Paddle,
+    /// Tesseract (Windows and macOS: the system's own text recognition)
+    Tesseract,
 }
 
 #[derive(Subcommand)]
@@ -243,6 +248,65 @@ fn secrets_and_check(
         ));
     }
     Ok(report)
+}
+
+/// Least memory for PaddleOCR without being asked for it: a machine sold with 2 GB, of which the
+/// system shows a little less. A reading takes up to 700 MB.
+const PADDLE_MEMORY: u64 = 1_700_000_000;
+
+/// Switches PaddleOCR on if it is chosen, or by itself where it fits (see [`Ocr`]); returns
+/// whether it reads now. An error only if it was chosen and cannot be used.
+fn start_paddle(cli: &Cli, log: &diag::Log) -> Result<bool, String> {
+    let models = &cli.ocr_models;
+    match cli.ocr {
+        Ocr::Tesseract => return Ok(false),
+        Ocr::Paddle => lectoscan_doc::paddle::use_models(models)?,
+        Ocr::Auto => {
+            if !cfg!(target_os = "linux") || !models.is_dir() {
+                return Ok(false);
+            }
+            if let Some(memory) = memory().filter(|m| *m < PADDLE_MEMORY) {
+                log.info(format!(
+                    "text recognition: Tesseract, because {} MB of memory are too little for \
+                     PaddleOCR",
+                    memory / 1_000_000
+                ));
+                return Ok(false);
+            }
+            if let Err(e) = lectoscan_doc::paddle::use_models(models) {
+                log.warn(format!(
+                    "text recognition: Tesseract, because PaddleOCR cannot be used: {e}"
+                ));
+                return Ok(false);
+            }
+        }
+    }
+    log.info("text recognition: PaddleOCR");
+    Ok(true)
+}
+
+/// The memory this service may use, in bytes: the machine's, or the container's limit.
+fn memory() -> Option<u64> {
+    let read = |path: &str| std::fs::read_to_string(path).ok();
+    memory_from(
+        &read("/proc/meminfo")?,
+        read("/sys/fs/cgroup/memory.max").as_deref(),
+    )
+}
+
+/// The smaller of `MemTotal` in `/proc/meminfo` and the control group's limit (`max`: none).
+fn memory_from(meminfo: &str, limit: Option<&str>) -> Option<u64> {
+    let total = meminfo
+        .lines()
+        .find_map(|l| l.strip_prefix("MemTotal:"))?
+        .trim()
+        .strip_suffix("kB")?
+        .trim()
+        .parse::<u64>()
+        .ok()?
+        * 1024;
+    let limit = limit.and_then(|l| l.trim().parse::<u64>().ok());
+    Some(limit.map_or(total, |l| l.min(total)))
 }
 
 /// Whether the `tesseract` program answers (text recognition and turning pages on Linux).
@@ -484,13 +548,13 @@ async fn run(cli: &Cli, dir: &Path) -> u8 {
     } else {
         None
     };
-    if cli.ocr == Ocr::Paddle {
-        if let Err(e) = lectoscan_doc::paddle::use_models(&cli.ocr_models) {
+    let paddle = match start_paddle(cli, core.log()) {
+        Ok(on) => on,
+        Err(e) => {
             eprintln!("Error: text recognition with PaddleOCR: {e}");
             return CONFIG_ERROR;
         }
-        core.log().info("text recognition: PaddleOCR");
-    }
+    };
     let mqtt_cfg = match mqtt_config(cli, dir, &file) {
         Ok(c) => c,
         Err(e) => {
@@ -518,7 +582,7 @@ async fn run(cli: &Cli, dir: &Path) -> u8 {
         && s.profiles.iter().any(|p| p.ocr || p.auto_rotate)
         && !tesseract_found()
     {
-        core.log().warn(if cli.ocr == Ocr::Paddle {
+        core.log().warn(if paddle {
             "text recognition: the tesseract program is not installed; pages are not turned \
                  upright until it is (no restart needed: the next scan looks for it again)"
         } else {
@@ -1004,4 +1068,31 @@ async fn serve() -> ExitCode {
         Some(Command::Status { json }) => ask(&cli, &dir, None, *json).await,
     };
     ExitCode::from(code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_memory_is_the_machines_or_the_containers_limit() {
+        // a Raspberry Pi with 2 GB
+        let info = "MemTotal:        1893304 kB\nMemFree:          123456 kB\n";
+        assert_eq!(memory_from(info, None), Some(1_938_743_296));
+        assert_eq!(memory_from(info, Some("max\n")), Some(1_938_743_296));
+        assert_eq!(memory_from(info, Some("536870912\n")), Some(536_870_912));
+        assert_eq!(memory_from("nothing", Some("536870912")), None);
+        assert!(memory_from(info, None).unwrap() >= PADDLE_MEMORY);
+    }
+
+    #[test]
+    fn what_reads_the_text_can_be_chosen() {
+        let ocr = |args: &[&str]| {
+            Cli::try_parse_from([&["lectoscan-service"], args].concat()).map(|c| c.ocr)
+        };
+        assert!(ocr(&["--ocr", "auto"]).is_ok_and(|o| o == Ocr::Auto));
+        assert!(ocr(&["--ocr", "paddle"]).is_ok_and(|o| o == Ocr::Paddle));
+        assert!(ocr(&["--ocr", "tesseract"]).is_ok_and(|o| o == Ocr::Tesseract));
+        assert!(ocr(&["--ocr", "other"]).is_err());
+    }
 }

@@ -116,10 +116,18 @@ lectoscan-service --config /var/lib/lectoscan run      # the service itself
   Without it the log warns once and the PDFs have no text. Installed while the service runs, it is
   used from the next scan on (the service looks for it again every 30 seconds); no restart needed.
   On macOS the service uses the text recognition built into macOS instead.
-- **PaddleOCR instead of Tesseract**: `--ocr paddle` (`LECTOSCAN_OCR=paddle`) reads tables, coloured
-  cells, receipts and faint print better. On made-up test pages it got 97.5 % of the words exactly
-  right, Tesseract 85 %; on clean letters both are equally good. It needs more time (2 to 3 seconds
-  a page on four cores of a Ryzen 7 5700G) and up to 650 MB of memory while it reads. Pages are still turned
+- **PaddleOCR or Tesseract**: `--ocr` (`LECTOSCAN_OCR`) chooses what reads the text.
+  - `auto` (the default): PaddleOCR on Linux if its models are there and the machine (or the
+    container's limit) has 2 GB of memory, otherwise Tesseract.
+  - `paddle`: always PaddleOCR; the service does not start without the models.
+  - `tesseract`: always Tesseract.
+
+  PaddleOCR reads tables, coloured cells, receipts and faint print better: on made-up test pages it
+  got 97.5 % of the words exactly right, Tesseract 85 %; on clean letters both are equally good. It
+  needs more time and up to 700 MB of memory while it reads. A normal page took 2 to 3 seconds on
+  four cores of a Ryzen 7 5700G and 3 to 10 on a Raspberry Pi 5, a full page of small print 21 there
+  (Tesseract: 2 to 6, and 11). It also reads one page at a time, Tesseract up to four: long
+  documents take several times as long. If it fails on a page, Tesseract reads that page. Pages are still turned
   upright by Tesseract, so keep that installed. The Docker image has the models; elsewhere put
   them into `/usr/share/lectoscan/paddle` (or the folder in `--ocr-models`, `LECTOSCAN_OCR_MODELS`):
   [`ch_PP-OCRv5_det_mobile.onnx`](https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/det/ch_PP-OCRv5_det_mobile.onnx)

@@ -13,8 +13,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && install -d -o lectoscan -g lectoscan -m 700 /config \
     && install -d -o lectoscan -g lectoscan -m 755 /scans \
     && install -d -m 755 /usr/share/lectoscan /usr/share/lectoscan/paddle
-# The PaddleOCR models (PP-OCRv5, Apache-2.0, as ONNX files from RapidOCR) for
-# -e LECTOSCAN_OCR=paddle; without that they are not used
+# The PaddleOCR models (PP-OCRv5, Apache-2.0, as ONNX files from RapidOCR): they read
+# the text if there are 2 GB of memory; -e LECTOSCAN_OCR=tesseract or paddle decides it by hand
 ADD --chmod=644 --checksum=sha256:4d97c44a20d30a81aad087d6a396b08f786c4635742afc391f6621f5c6ae78ae \
     https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/det/ch_PP-OCRv5_det_mobile.onnx /usr/share/lectoscan/paddle/det.onnx
 ADD --chmod=644 --checksum=sha256:b20bd37c168a570f583afbc8cd7925603890efbcdc000a59e22c269d160b5f5a \

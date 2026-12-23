@@ -5531,6 +5531,11 @@ fn read_texts(pages: &[(StoredPage, u16)], log: &Log) -> (Vec<Vec<TextLine>>, Te
             }
         });
     }
+    if let Some(e) = lectoscan_doc::ocr::stood_in() {
+        log.warn(format!(
+            "text recognition: PaddleOCR failed on a page, the system's read it instead: {e}"
+        ));
+    }
     (out, run)
 }
 

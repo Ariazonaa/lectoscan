@@ -280,13 +280,42 @@ pub(crate) fn lines_scaled(
 }
 
 /// The lines of an upright page: read with the PaddleOCR models if they are in use (see
-/// `crate::paddle`), else with the system's text recognition.
+/// `crate::paddle`), else, or when they fail on it, with the system's text recognition.
 fn lines_of(img: &GrayImage, dpi: u16) -> Result<Option<Vec<TextLine>>, OcrError> {
     #[cfg(feature = "paddle")]
     if let Some(read) = crate::paddle::lines(img) {
-        return read.map(|lines| Some(plausible_lines(lines)));
+        return or_else_system(read.map(plausible_lines), || backend::lines(img, dpi));
     }
     backend::lines(img, dpi)
+}
+
+/// Why the system's text recognition had to stand in last (see [`stood_in`]).
+static STOOD_IN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Why the PaddleOCR models failed on a page since the last call, so that the system's text
+/// recognition read it instead; `None` if that did not happen. For the log.
+pub fn stood_in() -> Option<String> {
+    STOOD_IN.lock().unwrap_or_else(|p| p.into_inner()).take()
+}
+
+/// What the models `read`; if they failed, what the `system` reads. Their error stays when
+/// the system cannot read either.
+#[cfg_attr(not(feature = "paddle"), allow(dead_code))]
+fn or_else_system(
+    read: Result<Vec<TextLine>, OcrError>,
+    system: impl FnOnce() -> Result<Option<Vec<TextLine>>, OcrError>,
+) -> Result<Option<Vec<TextLine>>, OcrError> {
+    let e = match read {
+        Ok(lines) => return Ok(Some(lines)),
+        Err(e) => e,
+    };
+    match system() {
+        Ok(Some(lines)) => {
+            *STOOD_IN.lock().unwrap_or_else(|p| p.into_inner()) = Some(e.to_string());
+            Ok(Some(lines))
+        }
+        _ => Err(e),
+    }
 }
 
 /// The resolution of a page of `dpi` scaled from `from` to `to` pixels on its longer side
@@ -1722,6 +1751,23 @@ pub(crate) mod backend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_system_reads_a_page_the_models_fail_on() {
+        let page = || vec![line(&["Rechnung"])];
+        let failed = || Err(OcrError::Ocr("out of order".into()));
+        let read = or_else_system(Ok(page()), || panic!("not needed"));
+        assert_eq!(read, Ok(Some(page())));
+        assert_eq!(
+            or_else_system(failed(), || Ok(Some(page()))),
+            Ok(Some(page()))
+        );
+        assert!(stood_in().unwrap().contains("out of order"));
+        assert_eq!(stood_in(), None);
+        // no Tesseract: the page counts as failed, not as read
+        assert_eq!(or_else_system(failed(), || Ok(None)).ok(), None);
+        assert_eq!(stood_in(), None);
+    }
 
     #[test]
     fn a_missing_tesseract_is_looked_for_again_after_a_while() {

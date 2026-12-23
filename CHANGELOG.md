@@ -7,7 +7,7 @@ release notes, which the app also shows in its update note.
 
 ### New
 - Pick your own accent colour for any theme. Its brightness adapts so that everything stays readable.
-- Service and Docker image: PaddleOCR as a second text recognition (`LECTOSCAN_OCR=paddle`). Better than Tesseract with tables, receipts and faint print, but slower.
+- Docker image: PaddleOCR now reads the text if there are at least 2 GB of memory. It is better than Tesseract with tables, receipts and faint print, but slower. `LECTOSCAN_OCR=tesseract` switches back. The service without Docker does the same once you add the models.
 
 ## 0.3.2
 
