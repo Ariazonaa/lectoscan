@@ -66,9 +66,10 @@ struct Cli {
     /// AirScan only on this address of this machine (default: every address)
     #[arg(long, env = "LECTOSCAN_ESCL_BIND", global = true)]
     escl_bind: Option<IpAddr>,
-    /// The scanner's name on phones and computers
-    #[arg(long, env = "LECTOSCAN_ESCL_NAME", default_value = lectoscan_escl::DEFAULT_NAME, global = true)]
-    escl_name: String,
+    /// The scanner's name on phones and computers (default: its model, such as
+    /// "ScanSnap iX1600 (Lectoscan)")
+    #[arg(long, env = "LECTOSCAN_ESCL_NAME", global = true)]
+    escl_name: Option<String>,
     /// Let AirScan clients from outside the local network in (refused by default)
     #[arg(long, env = "LECTOSCAN_ESCL_ANY_SOURCE", global = true)]
     escl_any_source: bool,
@@ -362,18 +363,28 @@ async fn scanner(cli: &Cli, dir: &Path) -> Option<Endpoint> {
     endpoint(cli)
 }
 
-fn escl_config(cli: &Cli) -> lectoscan_escl::Config {
+/// The name on phones and computers: the one given, else the scanner's model. A scanner that never
+/// answered yet gets its model at the next start.
+fn escl_name(cli: &Cli, model: Option<&str>) -> String {
+    match (cli.escl_name.as_deref().map(str::trim), model) {
+        (Some(name), _) if !name.is_empty() => name.to_owned(),
+        (_, Some(model)) => format!("{model} (Lectoscan)"),
+        (_, None) => lectoscan_escl::DEFAULT_NAME.to_owned(),
+    }
+}
+
+fn escl_config(cli: &Cli, core: &Core) -> lectoscan_escl::Config {
     lectoscan_escl::Config {
         bind: cli.escl_bind,
         port: cli.escl_port,
-        name: cli.escl_name.clone(),
+        name: escl_name(cli, core.model().map(|m| m.name)),
         any_source: cli.escl_any_source,
         announce: true,
     }
 }
 
 /// One line about the AirScan (eSCL) server for `check`.
-fn describe_escl(cli: &Cli) -> String {
+fn describe_escl(cli: &Cli, core: &Core) -> String {
     if cli.escl == Switch::Off {
         return "off".to_owned();
     }
@@ -390,7 +401,8 @@ fn describe_escl(cli: &Cli) -> String {
     } else {
         "local network only"
     };
-    format!("on as \"{}\", port {port}, {on}, {from}", cli.escl_name)
+    let name = escl_name(cli, core.model().map(|m| m.name));
+    format!("on as \"{name}\", port {port}, {on}, {from}")
 }
 
 /// Starts the AirScan (eSCL) server unless it is switched off. A failure is only logged: the
@@ -400,7 +412,7 @@ async fn start_escl(cli: &Cli, dir: &Path, core: &Arc<Core>) -> Option<lectoscan
         core.log().info("AirScan (eSCL): off");
         return None;
     }
-    match lectoscan_escl::start(core.clone(), dir, &escl_config(cli)).await {
+    match lectoscan_escl::start(core.clone(), dir, &escl_config(cli, core)).await {
         Ok(r) => {
             core.log().info(format!(
                 "AirScan (eSCL): the scanner is offered on the local network, port {}{}{}",
@@ -878,7 +890,7 @@ fn check(cli: &Cli, dir: &Path) -> u8 {
         "Scans that cannot be saved go into: {}",
         config::fallback_folder(dir).display()
     );
-    println!("AirScan (eSCL): {}", describe_escl(cli));
+    println!("AirScan (eSCL): {}", describe_escl(cli, &core));
     if cli.api == Switch::On {
         let token = match config::api_token(&file) {
             Ok(Some(_)) => "token set",
@@ -1083,6 +1095,21 @@ mod tests {
         assert_eq!(memory_from(info, Some("536870912\n")), Some(536_870_912));
         assert_eq!(memory_from("nothing", Some("536870912")), None);
         assert!(memory_from(info, None).unwrap() >= PADDLE_MEMORY);
+    }
+
+    #[test]
+    fn the_network_scanner_is_named_after_its_model() {
+        let cli =
+            |args: &[&str]| Cli::try_parse_from([&["lectoscan-service"], args].concat()).unwrap();
+        let (plain, named) = (cli(&[]), cli(&["--escl-name", "Office"]));
+        let model = Some("ScanSnap iX1500");
+        assert_eq!(escl_name(&plain, model), "ScanSnap iX1500 (Lectoscan)");
+        assert_eq!(escl_name(&plain, None), "ScanSnap (Lectoscan)");
+        assert_eq!(escl_name(&named, model), "Office");
+        assert_eq!(
+            escl_name(&cli(&["--escl-name", " "]), model),
+            "ScanSnap iX1500 (Lectoscan)"
+        );
     }
 
     #[test]

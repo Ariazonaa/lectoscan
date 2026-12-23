@@ -32,8 +32,8 @@ use crate::server::Site;
 
 /// The port tried first; when it is taken a free one is used (clients learn it by multicast DNS).
 pub const DEFAULT_PORT: u16 = 8080;
-/// The name clients show by default.
-pub const DEFAULT_NAME: &str = "ScanSnap iX1600 (Lectoscan)";
+/// The name clients show while the scanner's model is not known.
+pub const DEFAULT_NAME: &str = "ScanSnap (Lectoscan)";
 /// Longest name: one DNS label.
 const MAX_NAME: usize = 63;
 /// The file in the configuration folder that keeps the installation's UUID.

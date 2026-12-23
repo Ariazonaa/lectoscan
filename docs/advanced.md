@@ -174,7 +174,8 @@ devices without ScanSnap software scan through Lectoscan: macOS Image Capture an
 (*Import from scanner*), Linux with SANE's `airscan` backend (`sane-airscan`: `scanimage -L`,
 Simple Scan, Skanlite, NAPS2), phones and tablets with an eSCL scan app (on Android Mopria Scan),
 and Windows 11 (*Add device* in *Printers & scanners*, best effort). They find it by multicast DNS
-(`_uscan._tcp`) under the name "ScanSnap iX1600 (Lectoscan)".
+(`_uscan._tcp`) under the model's name, such as "ScanSnap iX1600 (Lectoscan)". Before the first
+connection to the scanner it is "ScanSnap (Lectoscan)"; the model's name comes with the next start.
 
 - The feeder single or double sided, 150 / 200 / 300 / 600 dpi, colour, grey or black and white,
   JPEG (one per page) or PDF (one for the stack, searchable where Tesseract is installed). Pages are

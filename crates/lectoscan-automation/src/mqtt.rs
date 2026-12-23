@@ -189,12 +189,12 @@ pub fn profile_key(id: &str) -> String {
 }
 
 /// The device every entity belongs to.
-fn device(t: &Topics, version: &str) -> Value {
+fn device(t: &Topics, version: &str, model: Option<&str>) -> Value {
     json!({
         "identifiers": [t.node],
         "name": "Lectoscan",
         "manufacturer": "Lectoscan",
-        "model": "ScanSnap iX1600",
+        "model": model.unwrap_or("ScanSnap"),
         "sw_version": version,
     })
 }
@@ -209,12 +209,18 @@ fn origin(version: &str) -> Value {
 }
 
 /// One entity's discovery message: `fields` with the parts every entity has.
-fn entity(t: &Topics, version: &str, object: &str, mut fields: Value) -> Value {
+fn entity(
+    t: &Topics,
+    version: &str,
+    model: Option<&str>,
+    object: &str,
+    mut fields: Value,
+) -> Value {
     if let Value::Object(m) = &mut fields {
         m.insert("unique_id".into(), json!(format!("{}_{object}", t.node)));
         m.insert("availability_topic".into(), json!(t.availability()));
         m.insert("has_entity_name".into(), json!(true));
-        m.insert("device".into(), device(t, version));
+        m.insert("device".into(), device(t, version, model));
         m.insert("origin".into(), origin(version));
     }
     fields
@@ -226,8 +232,14 @@ pub fn button_object(key: &str) -> String {
 }
 
 /// Every discovery message (topic, payload) for `profiles`, in the user's language: three
-/// binary sensors, the last document, the event entity and a button per profile.
-pub fn discovery(tp: &Topics, profiles: &[ProfileView], version: &str) -> Vec<(String, Value)> {
+/// binary sensors, the last document, the event entity and a button per profile. `model`: the
+/// scanner's name, once known.
+pub fn discovery(
+    tp: &Topics,
+    profiles: &[ProfileView],
+    version: &str,
+    model: Option<&str>,
+) -> Vec<(String, Value)> {
     let flag = |key: &str| format!("{{{{ 'ON' if value_json.{key} else 'OFF' }}}}");
     let mut out = vec![
         (
@@ -235,6 +247,7 @@ pub fn discovery(tp: &Topics, profiles: &[ProfileView], version: &str) -> Vec<(S
             entity(
                 tp,
                 version,
+                model,
                 "scanning",
                 json!({
                     "name": t("automation.ha.scanning"),
@@ -250,6 +263,7 @@ pub fn discovery(tp: &Topics, profiles: &[ProfileView], version: &str) -> Vec<(S
             entity(
                 tp,
                 version,
+                model,
                 "paper",
                 json!({
                     "name": t("automation.ha.paper"),
@@ -264,6 +278,7 @@ pub fn discovery(tp: &Topics, profiles: &[ProfileView], version: &str) -> Vec<(S
             entity(
                 tp,
                 version,
+                model,
                 "connected",
                 json!({
                     "name": t("automation.ha.connected"),
@@ -279,6 +294,7 @@ pub fn discovery(tp: &Topics, profiles: &[ProfileView], version: &str) -> Vec<(S
             entity(
                 tp,
                 version,
+                model,
                 "last_document",
                 json!({
                     "name": t("automation.ha.last"),
@@ -294,6 +310,7 @@ pub fn discovery(tp: &Topics, profiles: &[ProfileView], version: &str) -> Vec<(S
             entity(
                 tp,
                 version,
+                model,
                 "scan",
                 json!({
                     "name": t("automation.ha.event"),
@@ -312,6 +329,7 @@ pub fn discovery(tp: &Topics, profiles: &[ProfileView], version: &str) -> Vec<(S
             entity(
                 tp,
                 version,
+                model,
                 &object,
                 json!({
                     "name": tf("automation.ha.button", &[("name", &p.name)]),
@@ -478,6 +496,8 @@ struct Published {
     state: Option<Value>,
     /// The profiles' ids and names the buttons were made for.
     profiles: Option<Vec<(String, String)>>,
+    /// The scanner's name the entities were made with.
+    model: Option<&'static str>,
 }
 
 /// What the buttons depend on.
@@ -520,7 +540,12 @@ impl Session {
         self.send_json(self.topics.last(), &last_payload(last.as_ref()), true);
     }
 
+    fn model(&self) -> Option<&'static str> {
+        self.hub.core().model().map(|m| m.name)
+    }
+
     fn publish_discovery(&mut self) {
+        let model = self.model();
         let profiles = self.hub.profiles();
         let now: BTreeSet<String> = profiles
             .iter()
@@ -538,10 +563,11 @@ impl Session {
         for object in gone {
             self.send(self.topics.config("button", &object), Vec::new(), true);
         }
-        for (topic, payload) in discovery(&self.topics, &profiles, self.version) {
+        for (topic, payload) in discovery(&self.topics, &profiles, self.version, model) {
             self.send_json(topic, &payload, true);
         }
         self.published.profiles = Some(button_names(&profiles));
+        self.published.model = model;
     }
 
     fn publish_state(&mut self) {
@@ -552,10 +578,12 @@ impl Session {
         }
     }
 
-    /// Something changed: the state, the profiles.
+    /// Something changed: the state, the profiles, the scanner.
     fn tick(&mut self) {
         self.publish_state();
-        if self.published.profiles.as_ref() != Some(&button_names(&self.hub.profiles())) {
+        if self.published.profiles.as_ref() != Some(&button_names(&self.hub.profiles()))
+            || self.published.model != self.model()
+        {
             self.publish_discovery();
         }
     }
@@ -789,6 +817,58 @@ async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn home_assistant_learns_the_model_when_the_scanner_connects() {
+        use lectoscan_app::core::{AppDirs, Core};
+        use lectoscan_net::fake::{FakeModel, FakeScanner};
+        let dir = std::env::temp_dir().join(format!("lectoscan-mqtt-model-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let identity = json!({
+            "host_id": "1122334455667788",
+            "host_mac": "020000000001",
+            "host_port": 0,
+            "json_calls": [
+                {"sub": "0x0410", "request": {"current_user_id": "user-1"}},
+                {"sub": "0x0610", "request": {"prof_id": "prof-1"}}
+            ]
+        });
+        std::fs::write(dir.join("identity.json"), identity.to_string()).unwrap();
+        let (ep, _h) = FakeScanner::start_as(FakeModel::Ix1500).await;
+        let core = Arc::new(Core::with_endpoint(AppDirs { base: dir.clone() }, ep));
+        let mut s = Session {
+            hub: Hub::new(core.clone(), Arc::new(crate::hub::Forget)),
+            topics: Topics::new("4f1c2d3e-0000-4000-8000-000000000000", "homeassistant"),
+            published: Published::default(),
+            outbox: Vec::new(),
+            version: "0.0.0",
+        };
+        // the model each entity names
+        let named = |s: &mut Session| -> Vec<Value> {
+            std::mem::take(&mut s.outbox)
+                .iter()
+                .filter(|(topic, _, _)| topic.ends_with("/config"))
+                .map(|(_, p, _)| {
+                    serde_json::from_slice::<Value>(p).unwrap()["device"]["model"].clone()
+                })
+                .collect()
+        };
+        s.publish_all();
+        let first = named(&mut s);
+        assert!(
+            !first.is_empty() && first.iter().all(|m| m == "ScanSnap"),
+            "{first:?}"
+        );
+        core.connect().await;
+        s.tick();
+        let then = named(&mut s);
+        assert_eq!(then.len(), first.len());
+        assert!(then.iter().all(|m| m == "ScanSnap iX1500"), "{then:?}");
+        s.tick();
+        assert!(named(&mut s).is_empty(), "told once");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn broker_addresses() {

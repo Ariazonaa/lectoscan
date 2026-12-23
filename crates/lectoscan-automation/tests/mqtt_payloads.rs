@@ -68,7 +68,7 @@ fn document() -> Document {
 fn discovery_messages() {
     set_language(Lang::De);
     let t = Topics::new(UUID, "homeassistant");
-    let list: Vec<Value> = mqtt::discovery(&t, &profiles(), "0.1.1")
+    let list: Vec<Value> = mqtt::discovery(&t, &profiles(), "0.1.1", Some("ScanSnap iX1600"))
         .into_iter()
         .map(|(topic, payload)| json!({ "topic": topic, "payload": payload }))
         .collect();
