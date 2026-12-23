@@ -323,7 +323,20 @@ pub fn crop_image(rgb: &RgbImage) -> Option<RgbImage> {
 /// [`crop_image`] and [`paper_cut`] in one: the cut-out and where it lay.
 fn crop_planned(rgb: &RgbImage) -> Option<(RgbImage, Paper)> {
     let (p, clear) = plan(rgb)?;
-    let mut out = cut(rgb, &p);
+    // a letter with nothing proven past its ends: it was cut only by its sides, or the end
+    // found lies past the shadow line (the line is then still in the cut)
+    let mm = rgb.width() as f32 / 221.0;
+    let (short, long) = (p.width.min(p.height), p.width.max(p.height));
+    let cleared = if clear.beyond[2].is_none()
+        && clear.beyond[3].is_none()
+        && short >= TRIM_MIN_SIDES.0 * mm
+        && long >= TRIM_MIN_SIDES.1 * mm
+    {
+        clear_end(rgb)
+    } else {
+        None
+    };
+    let mut out = cut(cleared.as_ref().unwrap_or(rgb), &p);
     if clear.beyond.iter().any(Option::is_some) {
         paint_margins(&mut out, rgb, &p, &clear);
     }
@@ -353,15 +366,22 @@ fn crop_or_clear_planned(rgb: &RgbImage) -> (Cropped, Option<Paper>) {
     if let Some((c, p)) = crop_planned(rgb) {
         return (Cropped::Cut(c), Some(p));
     }
-    let gray = image::DynamicImage::ImageRgb8(rgb.clone()).to_luma8();
-    for edge in [EDGE, FAINT_EDGE] {
-        if let Some(beyond) = end_line(&gray, edge) {
-            let mut out = rgb.clone();
-            paint_end(&mut out, &beyond);
-            return (Cropped::Cleared(out), None);
-        }
+    match clear_end(rgb) {
+        Some(out) => (Cropped::Cleared(out), None),
+        None => (Cropped::Whole, None),
     }
-    (Cropped::Whole, None)
+}
+
+/// The scan with the shadow line under the sheet's trailing edge cleared (see [`end_line`]);
+/// `None` when there is none.
+fn clear_end(rgb: &RgbImage) -> Option<RgbImage> {
+    let gray = image::DynamicImage::ImageRgb8(rgb.clone()).to_luma8();
+    let beyond = [EDGE, FAINT_EDGE]
+        .into_iter()
+        .find_map(|edge| end_line(&gray, edge))?;
+    let mut out = rgb.clone();
+    paint_end(&mut out, &beyond);
+    Some(out)
 }
 
 /// The shadow line under the trailing edge of a sheet in a scan that stays whole (the sheet
@@ -381,6 +401,9 @@ fn end_line(gray: &GrayImage, edge: f32) -> Option<Beyond> {
     let bin = small.f;
     let min_side = MIN_PAPER * full.0;
     let (e, _, _) = search(&pts, bin, None)?;
+    let found = e;
+    let e = to_scan_edges(e, full, min_side);
+    let whole = e == found;
     if e.u1 - e.u0 < min_side || e.v1 - e.v0 < min_side {
         return None;
     }
@@ -438,17 +461,35 @@ fn end_line(gray: &GrayImage, edge: f32) -> Option<Beyond> {
         if mean < MIN_BACKGROUND || spread > MAX_BACKGROUND_SPREAD {
             return None;
         }
-        (lit[usize::from(!bottom)]
-            || mean <= paper - 2.0 * MIN_PAPER_STEP
+        (whole && (lit[usize::from(!bottom)] || mean <= paper - 2.0 * MIN_PAPER_STEP)
             || fades_out(gray, &beyond, paper.min(feeder)))
         .then_some(beyond)
     })
 }
 
+/// `e` reaching to the scan's border where only one of two edges facing each other was found:
+/// the sheet runs off the scan at the other side along its whole length, or its blank other end
+/// is as light as the feeder. What lies past the end found is then told by the shadow's shape
+/// alone (see [`fades_out`]).
+fn to_scan_edges(mut e: Edges, full: (f32, f32), min_side: f32) -> Edges {
+    let reach = |a: &mut f32, b: &mut f32, len: f32| {
+        if *b - *a < min_side {
+            if *a + *b < 0.0 {
+                *b = len / 2.0;
+            } else {
+                *a = -len / 2.0;
+            }
+        }
+    };
+    reach(&mut e.u0, &mut e.u1, full.0);
+    reach(&mut e.v0, &mut e.v1, full.1);
+    e
+}
+
 /// Whether the line proven in `beyond` is the shadow under a trailing edge by its shape, next to
 /// paper of grey `base`: black (see [`BLACK_LINE`]), sharp towards the paper (2 px at most) and
 /// fading out away from it (4 px or more; measured: 0-1 px and 5-8 px), at 3 of 4 points along the
-/// proven line and these at least [`MIN_PROVEN`] of the edge. A printed bar is as sharp on both
+/// proven line ([`prove_line`] has made sure that it is long enough). A printed bar is as sharp on both
 /// sides.
 fn fades_out(gray: &GrayImage, beyond: &Beyond, base: f32) -> bool {
     let (w, h) = (gray.width() as f32, gray.height() as f32);
@@ -487,7 +528,7 @@ fn fades_out(gray: &GrayImage, beyond: &Beyond, base: f32) -> bool {
             .unwrap_or(0);
         shadow += usize::from(inner <= 2 && end - 1 - last >= 4);
     }
-    seen * 8 * 2 >= beyond.inner.len() && shadow * 4 >= seen * 3
+    seen > 0 && shadow * 4 >= seen * 3
 }
 
 /// Paints in `rgb` what `beyond` (see [`end_line`]) proves to lie past the paper's end in the
@@ -2229,7 +2270,10 @@ fn two_levels(g: &[f32], paper: f32) -> bool {
     };
     (0..g.len()).filter(|&i| even(i, print)).any(|i| {
         (i + 3..=i + 6)
-            .take_while(|&j| g[i + 3..j].iter().all(|&v| v < print))
+            .take_while(|&j| {
+                g.get(i + 3..j)
+                    .is_some_and(|b| b.iter().all(|&v| v < print))
+            })
             .any(|j| even(j, paper - BLACK_LINE) && (g[j] - g[i + 2]).abs() >= BAR_STEP)
     })
 }
@@ -5184,6 +5228,74 @@ mod tests {
             assert!(whole, "{deg} {slant}: cut");
             assert_eq!(painted, 0, "{deg} {slant}");
             assert!(left < 2480 * 3 / 2, "{deg} {slant}: {left} left");
+        }
+    }
+
+    /// [`handled_letter_at`] without print and glow, on a feeder as light as the paper: the back
+    /// of a letter.
+    fn blank_back_at(deg: f32, slant: f32, cx: f32) -> ((f32, f32, f32, f32, f32, f32), RgbImage) {
+        let (sheet, mut img) = handled_letter_at(245.0, deg, slant, false, cx);
+        let (s, c) = deg.to_radians().sin_cos();
+        for (x, y, px) in img.enumerate_pixels_mut() {
+            let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - sheet.1);
+            let (u, v) = (
+                dx * c + dy * s + sheet.2 / 2.0,
+                -dx * s + dy * c + sheet.3 / 2.0,
+            );
+            if v < 0.0 {
+                *px = Rgb([243, 243, 243]);
+            } else if (100.0..sheet.2 - 100.0).contains(&u) && v < sheet.3 - 120.0 {
+                *px = Rgb([245, 245, 245]);
+            }
+        }
+        (sheet, img)
+    }
+
+    #[test]
+    fn a_blank_back_running_off_the_scans_side_keeps_no_line() {
+        // one side lies past the scan's border along its whole length: only the other side and
+        // the shadow line under the end are found
+        for (deg, slant, right) in [(0.0f32, 0.0f32, true), (0.5, 0.0, true), (0.0, 0.5, false)] {
+            let cx = if right {
+                2608.0 - 1240.0 + 60.0
+            } else {
+                1240.0 - 60.0
+            };
+            let (sheet, img) = blank_back_at(deg, slant, cx);
+            let rgb = decode(&encode(&img)).unwrap();
+            let (cropped, place) = crop_or_clear_planned(&rgb);
+            let (painted, _, left) = slanted_by(&rgb, sheet, cropped, place);
+            assert_eq!(painted, 0, "{deg} {slant} {right}");
+            assert!(left < 2480 * 3 / 2, "{deg} {slant} {right}: {left} left");
+        }
+    }
+
+    #[test]
+    fn a_dark_line_right_at_the_scans_end_is_no_bar() {
+        // the scan ends one pixel after an even dark level: nothing to look at past it
+        for n in 3..8 {
+            let mut g = vec![245.0f32; 5];
+            g.extend(std::iter::repeat_n(60.0, n));
+            assert!(!two_levels(&g, 245.0), "{n}");
+        }
+    }
+
+    #[test]
+    fn a_bar_under_a_form_with_one_upright_rule_stays() {
+        // a page without the feeder around it: an upright rule and a bar across near the end
+        // look like one side and the end of a sheet running off the scan
+        for (rule, thick) in [(110u32, 8u32), (110, 12), (2480, 10)] {
+            let img = RgbImage::from_fn(2608, 3696, |x, y| {
+                let bar = (3500..3500 + thick).contains(&y);
+                let upright = (rule..rule + 6).contains(&x) && y < 3500;
+                let g = if bar || upright { 60 } else { 246 };
+                Rgb([g, g, g])
+            });
+            let rgb = decode(&encode(&img)).unwrap();
+            assert!(
+                matches!(crop_or_clear(&rgb), Cropped::Whole),
+                "{rule} {thick}"
+            );
         }
     }
 

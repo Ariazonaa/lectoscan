@@ -7,6 +7,8 @@ release notes, which the app also shows in its update note.
 
 ### Fixed
 - The blank back of a receipt with a torn corner is now recognized as blank and left out.
+- The dark line under a letter is now also removed on blank back pages that went in at an angle or ran off the side.
+- A page with a dark line right at the end of the scan could stay uncropped and without text recognition.
 
 ## 0.3.0
 
