@@ -743,6 +743,18 @@ fn plan(rgb: &RgbImage) -> Option<(Paper, Clear)> {
     };
     let luma = image::DynamicImage::ImageRgb8(rgb.clone()).to_luma8();
     let inside = trims(rgb, &luma, &sheet);
+    // a side that keeps its margin (a mark printed at the paper's edge) keeps the shadow along
+    // it too, which turns into a broken line once the background is made white: painted where
+    // it is proven to lie beyond the paper
+    let mm = rgb.width() as f32 / 221.0;
+    let (a, b) = (sheet.e.u1 - sheet.e.u0, sheet.e.v1 - sheet.e.v0);
+    if a.min(b) >= TRIM_MIN_SIDES.0 * mm && a.max(b) >= TRIM_MIN_SIDES.1 * mm {
+        for k in 0..2 {
+            if inside[k].is_none() && clear.beyond[k].is_none() {
+                clear.beyond[k] = prove_beyond(&luma, &sheet.e, k, sheet.feeder, false);
+            }
+        }
+    }
     if inside.iter().all(Option::is_none) {
         return Some((with_margin(paper, rgb), clear));
     }
@@ -3001,7 +3013,12 @@ fn prove_line(
     let mut t = t0;
     while t <= t1 {
         let point = || {
-            let g: Vec<f32> = (0..=steps).map(|d| at(t, d)).collect::<Option<_>>()?;
+            // beside a sheet turned close to the scan's border, what lies off the scan counts
+            // as light: the shadow line itself is on it or is not found
+            let off = side.then_some(255.0);
+            let g: Vec<f32> = (0..=steps)
+                .map(|d| at(t, d).or(off))
+                .collect::<Option<_>>()?;
             if g[0] < dark {
                 return None;
             }
@@ -3746,6 +3763,54 @@ mod tests {
             (w as f32 - 1240.0 - m).abs() < 20.0 && (h as f32 - 1754.0 - m).abs() < 20.0,
             "{w} x {h}"
         );
+    }
+
+    #[test]
+    fn no_shadow_line_is_left_beside_a_letter_with_marks_at_its_edge() {
+        // short black marks printed right at both side edges (the corner marks of a mail
+        // machine): the sides keep their margin, but not the shadow of the paper in it, also
+        // where the scan ends 1 mm beyond the side. The marks stay
+        for (deg, cx) in [(-1.3f32, 1334.0f32), (1.3, 1274.0), (-1.0, 1304.0)] {
+            let (sheet, mut img) = slanted_letter_at(247.0, deg, 0.0, 177.0, false, cx);
+            let (_, cy, w, h, _, _) = sheet;
+            let (s, c) = deg.to_radians().sin_cos();
+            for (x, y, px) in img.enumerate_pixels_mut() {
+                let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+                let (u, v) = (dx * c + dy * s + w / 2.0, -dx * s + dy * c + h / 2.0);
+                let ends = (0.0..50.0).contains(&u) || (w - 50.0..w).contains(&u);
+                if ends && (60.0..68.0).contains(&v) {
+                    *px = Rgb([40, 40, 40]);
+                }
+            }
+            let rgb = decode(&encode(&img)).unwrap();
+            let (cropped, place) = crop_or_clear_planned(&rgb);
+            let (Cropped::Cut(out), Some(p)) = (cropped, place) else {
+                panic!("{deg} {cx}: not cut");
+            };
+            // halfway down beside both edges: the shadow (205 to 230) is gone from most rows
+            let (ps, pc) = p.angle.to_radians().sin_cos();
+            let mut left = [0, 0];
+            let mut rows = 0;
+            for j in (out.height() / 5..out.height() * 4 / 5).step_by(8) {
+                rows += 1;
+                for (k, near) in left.iter_mut().zip([-1.0f32, 1.0]) {
+                    let dark = (0..out.width()).any(|i| {
+                        let a = i as f32 + 0.5 - p.width / 2.0;
+                        let b = j as f32 + 0.5 - p.height / 2.0;
+                        let (x, y) = (p.cx + a * pc - b * ps, p.cy + a * ps + b * pc);
+                        let u = (x - cx) * c + (y - cy) * s;
+                        (3.0..20.0).contains(&(u * near - w / 2.0)) && out.get_pixel(i, j)[0] < 228
+                    });
+                    *k += usize::from(dark);
+                }
+            }
+            assert!(
+                left.iter().all(|&n| n * 20 <= rows),
+                "{deg} {cx}: {left:?} of {rows}"
+            );
+            let (painted, cut_off, _) = slanted_result(&rgb, sheet);
+            assert_eq!((painted, cut_off), (0, 0), "{deg} {cx}");
+        }
     }
 
     #[test]
