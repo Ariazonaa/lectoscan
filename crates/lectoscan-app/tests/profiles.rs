@@ -212,6 +212,13 @@ fn the_switches_beside_the_document_change_the_active_profile() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The page as a saved JPEG: as it is, with the scan's resolution (300 dpi) in the header.
+fn marked(core: &Core, page: u64) -> Vec<u8> {
+    let mut j = core.page_jpeg(page).unwrap().to_vec();
+    lectoscan_doc::page::mark_dpi(&mut j, 300);
+    j
+}
+
 #[tokio::test]
 async fn jpeg_profiles_save_one_file_per_page_in_order() {
     let (core, h, dir) = setup("jpeg").await;
@@ -234,9 +241,12 @@ async fn jpeg_profiles_save_one_file_per_page_in_order() {
     let out = dir.join("out");
     assert_eq!(first, out.join("Fotos_01.jpg"));
     let read = |n: &str| std::fs::read(out.join(n)).unwrap();
-    assert_eq!(read("Fotos_01.jpg"), core.page_jpeg(id[2]).unwrap());
+    assert_eq!(read("Fotos_01.jpg"), marked(&core, id[2]));
     assert_eq!(size(&read("Fotos_02.jpg")), (600, 400), "turned");
-    assert_eq!(read("Fotos_03.jpg"), core.page_jpeg(id[1]).unwrap());
+    assert_eq!(read("Fotos_03.jpg"), marked(&core, id[1]));
+    for n in ["Fotos_01.jpg", "Fotos_02.jpg", "Fotos_03.jpg"] {
+        assert_eq!(read(n)[13..18], [1, 0x01, 0x2c, 0x01, 0x2c], "{n}");
+    }
     assert!(!out.join("Fotos.pdf").exists());
 
     // one page: the name itself; ".jpg" typed by the user is not doubled
@@ -299,19 +309,10 @@ async fn jpeg_pages_take_the_next_free_numbers_of_the_pattern() {
         .unwrap();
     assert_eq!(first, out.join(format!("{stem}_1.jpg")));
     let read = |n: &str| std::fs::read(out.join(n)).unwrap();
-    assert_eq!(
-        read(&format!("{stem}_1.jpg")),
-        core.page_jpeg(id[0]).unwrap()
-    );
+    assert_eq!(read(&format!("{stem}_1.jpg")), marked(&core, id[0]));
     assert_eq!(read(&format!("{stem}_2.jpg")), b"old");
-    assert_eq!(
-        read(&format!("{stem}_3.jpg")),
-        core.page_jpeg(id[1]).unwrap()
-    );
-    assert_eq!(
-        read(&format!("{stem}_4.jpg")),
-        core.page_jpeg(id[2]).unwrap()
-    );
+    assert_eq!(read(&format!("{stem}_3.jpg")), marked(&core, id[1]));
+    assert_eq!(read(&format!("{stem}_4.jpg")), marked(&core, id[2]));
     assert!(!out.join(format!("{stem}_1_01.jpg")).exists());
     assert_eq!(core.suggested_name(&[]), format!("{stem}_5"));
 

@@ -144,6 +144,23 @@ pub fn turned_jpeg(jpeg: &[u8], turn: u16) -> Result<Vec<u8>, PageError> {
     Ok(out)
 }
 
+/// Writes the resolution into the JPEG's header, so that a program prints it at its real size:
+/// a page that was cut or turned is encoded anew, without it. One that names it already (the
+/// scanner's own) or has no such header stays as it is.
+pub fn mark_dpi(jpeg: &mut [u8], dpi: u16) {
+    // the JFIF segment right at the start: its unit (0: none, 1: dots per inch), across, down
+    if dpi > 0
+        && jpeg.len() >= 20
+        && jpeg[..4] == [0xff, 0xd8, 0xff, 0xe0]
+        && &jpeg[6..11] == b"JFIF\0"
+        && jpeg[13] == 0
+    {
+        jpeg[13] = 1;
+        jpeg[14..16].copy_from_slice(&dpi.to_be_bytes());
+        jpeg[16..18].copy_from_slice(&dpi.to_be_bytes());
+    }
+}
+
 /// A colour JPEG turned into an 8-bit greyscale JPEG.
 pub fn gray_jpeg(jpeg: &[u8]) -> Result<Vec<u8>, PageError> {
     encode_gray(&decode(jpeg)?)
@@ -342,6 +359,23 @@ mod tests {
         let started = std::time::Instant::now();
         assert!(decode(&j).is_err());
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn the_resolution_is_written_once_and_the_picture_stays() {
+        let plain = turned_jpeg(&jpeg(&colour_page()), 90).unwrap();
+        let mut j = plain.clone();
+        mark_dpi(&mut j, 600);
+        assert_eq!(j[13..18], [1, 0x02, 0x58, 0x02, 0x58]);
+        assert_eq!(decode(&j).unwrap(), decode(&plain).unwrap());
+        // the scanner's own mark is kept
+        let marked = j.clone();
+        mark_dpi(&mut j, 300);
+        assert_eq!(j, marked);
+        // not a JPEG with that header: untouched
+        let mut other = vec![0xff, 0xd8, 0xff, 0xdb, 0, 4, 0, 0];
+        mark_dpi(&mut other, 300);
+        assert_eq!(other, [0xff, 0xd8, 0xff, 0xdb, 0, 4, 0, 0]);
     }
 
     #[test]

@@ -20,6 +20,7 @@ release notes, which the app also shows in its update note.
 - A back page with only a small word near the edge is kept. The word was taken for a punch hole and the page left out as blank.
 - The dark line under a letter is now also removed on blank back pages that went in at an angle or ran off the side.
 - A page with a dark line right at the end of the scan could stay uncropped and without text recognition.
+- Saved JPEG files keep their resolution after cropping or turning, so they print at their real size.
 
 ## 0.3.0
 

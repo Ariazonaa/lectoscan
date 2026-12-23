@@ -5155,13 +5155,16 @@ fn prepare_again(p: StoredPage, opt: lectoscan_doc::page::Options) -> StoredPage
     }
 }
 
-/// Each page as a JPEG turned upright (unturned pages are written as scanned).
+/// Each page as a JPEG turned upright (unturned pages are written as scanned), with its
+/// resolution.
 fn build_jpegs(pages: &[(StoredPage, u16)]) -> Result<Vec<Vec<u8>>, String> {
     pages
         .iter()
         .map(|(p, turn)| {
-            lectoscan_doc::page::turned_jpeg(&p.jpeg, *turn)
-                .map_err(|e| tf("error.jpeg_failed", &[("error", &e.to_string())]))
+            let mut jpeg = lectoscan_doc::page::turned_jpeg(&p.jpeg, *turn)
+                .map_err(|e| tf("error.jpeg_failed", &[("error", &e.to_string())]))?;
+            lectoscan_doc::page::mark_dpi(&mut jpeg, p.dpi);
+            Ok(jpeg)
         })
         .collect()
 }
