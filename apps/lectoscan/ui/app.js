@@ -2894,14 +2894,16 @@ async function backupLoad() {
     await backupImport(pick.path, false);
     return;
   }
-  if (info.identity !== 'take' && !info.settings_differ) {
+  if (info.identity !== 'take' && !info.settings_differ && !info.can_replace_identity) {
     restoreError(info.identity === 'kept'
       ? T('restore.nothing_kept')
       : T('restore.nothing'));
     return;
   }
   ui.restore = pick;
-  $('rsId').textContent = idPlan(info.identity);
+  $('rsId').textContent = info.can_replace_identity ? T('restore.id_different') : idPlan(info.identity);
+  $('rsIdentityRow').hidden = $('rsWarning').hidden = !info.can_replace_identity;
+  $('rsIdentity').checked = false;
   const s = info.settings;
   $('rsSetLabel').hidden = $('rsSet').hidden = !s;
   $('rsSet').textContent = s ? (info.settings_differ ? settingsSummary(s) : T('restore.same')) : '';
@@ -2911,7 +2913,13 @@ async function backupLoad() {
   $('rsHint').textContent = T('restore.folder_missing');
   $('rsError').hidden = true;
   $('restore').hidden = false;
-  $('rsOk').focus();
+  updateRestore();
+  ($('rsOk').disabled ? $('rsIdentity') : $('rsOk')).focus();
+}
+
+function updateRestore() {
+  $('rsOk').disabled = ui.restore.info.can_replace_identity && !$('rsIdentity').checked
+    && ($('rsReplaceRow').hidden || !$('rsReplace').checked);
 }
 
 function closeRestore() {
@@ -2919,10 +2927,10 @@ function closeRestore() {
   $('restore').hidden = true;
 }
 
-async function backupImport(path, replace) {
+async function backupImport(path, replace, replaceIdentity = false) {
   let done;
   try {
-    done = await invoke('backup_import', { path, replaceSettings: replace });
+    done = await invoke('backup_import', { path, replaceSettings: replace, replaceIdentity });
   } catch (e) {
     if (!$('restore').hidden) { $('rsError').textContent = errText(e); $('rsError').hidden = false; }
     else restoreError(errText(e));
@@ -2932,11 +2940,12 @@ async function backupImport(path, replace) {
   ui.settings = await invoke('settings_get');
   const parts = [];
   if (done.identity === 'take') parts.push(T('restore.done_id_taken'));
+  if (done.identity === 'replaced') parts.push(T('restore.done_id_replaced'));
   if (done.identity === 'kept') parts.push(T('restore.done_id_kept'));
   if (done.settings_replaced) parts.push(T('restore.done_settings'));
   const text = parts.join(', ') || T('restore.done_nothing');
   if (ui.view === 'setup') {
-    if (done.identity === 'take') setupStep(2, T('restore.done_connecting', { text }));
+    if (done.identity === 'take' || done.identity === 'replaced') setupStep(2, T('restore.done_connecting', { text }));
     else setupStep(1, T('restore.done_sentence', { text }));
   } else {
     $('ip').value = await invoke('scanner_ip');
@@ -3439,7 +3448,12 @@ function wire() {
   $('oldUninstall').onclick = oldUninstall;
   $('diagSave').onclick = diagSave;
   $('backupLoad').onclick = backupLoad;
-  $('rsOk').onclick = () => { if (ui.restore) backupImport(ui.restore.path, $('rsReplace').checked && !$('rsReplaceRow').hidden); };
+  $('rsIdentity').onchange = $('rsReplace').onchange = updateRestore;
+  $('rsOk').onclick = () => {
+    if (!ui.restore) return;
+    return backupImport(ui.restore.path, !$('rsReplaceRow').hidden && $('rsReplace').checked,
+      !$('rsIdentityRow').hidden && $('rsIdentity').checked);
+  };
   $('rsCancel').onclick = closeRestore;
   $('restore').onkeydown = (e) => { if (e.key === 'Escape') closeRestore(); };
   // profiles

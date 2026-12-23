@@ -687,6 +687,8 @@ fn import(dir: &Path, file: &Path, with_identity: bool, folder: Option<&Path>) -
                         "Note: this folder has a pairing of its own already; it stays (the \
                          backup's was not taken)."
                     ),
+                    // only the app offers to replace a pairing
+                    IdentityPlan::Replaced => println!("The pairing was replaced."),
                     IdentityPlan::None => {
                         println!("Note: the backup holds no pairing; run `lectoscan-service pair`.")
                     }

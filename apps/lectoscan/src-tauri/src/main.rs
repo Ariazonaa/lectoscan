@@ -2081,17 +2081,23 @@ async fn backup_pick(
     }))
 }
 
-/// Imports the picked backup; settings only with `replace_settings` (confirmed in the window).
+/// Settings and replacement of a paired identity are confirmed separately in the window.
 #[tauri::command]
 async fn backup_import(
     app: AppHandle,
     st: State<'_, AppState>,
     path: String,
     replace_settings: bool,
+    replace_identity: Option<bool>,
 ) -> Result<ImportOutcome, String> {
-    let done = st
-        .core
-        .import_backup(std::path::Path::new(&path), replace_settings)?;
+    let path = std::path::Path::new(&path);
+    let done = if replace_identity == Some(true) {
+        st.core
+            .import_backup_replacing_identity(path, replace_settings)
+            .await?
+    } else {
+        st.core.import_backup(path, replace_settings)?
+    };
     if done.settings_replaced {
         let s = st.core.settings();
         appearance::apply(&app, s.appearance);
@@ -2101,7 +2107,7 @@ async fn backup_import(
         airscan::apply(&app).await;
         set_autostart(&app, s.autostart)?;
     }
-    if done.scanner_set {
+    if done.scanner_set && replace_identity != Some(true) {
         // connect again with the address from the backup
         st.core.shutdown().await;
     }

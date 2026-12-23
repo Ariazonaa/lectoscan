@@ -68,6 +68,8 @@ pub enum IdentityPlan {
     Same,
     /// This PC has another identity; it stays (replacing it would orphan its pairing).
     Kept,
+    /// The user confirmed the change and a copy of the previous identity was saved.
+    Replaced,
     /// The file holds no identity.
     None,
 }
@@ -79,6 +81,8 @@ pub struct BackupInfo {
     pub kind: &'static str,
     /// What would happen to the identity.
     pub identity: IdentityPlan,
+    /// Only a backup with a different, readable identity offers replacement.
+    pub can_replace_identity: bool,
     /// The settings in the file.
     pub settings: Option<Settings>,
     /// They differ from the current ones (importing them needs a confirmation).

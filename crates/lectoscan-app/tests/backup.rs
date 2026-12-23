@@ -198,6 +198,28 @@ fn an_existing_identity_is_never_replaced() {
 }
 
 #[test]
+fn replacement_is_offered_only_for_two_different_valid_identities_in_a_backup() {
+    let dir = temp("offer");
+    let file = dir.join("backup.json");
+    let old = core_in(&dir.join("old"), Some(IDENTITY));
+    old.export_backup(&file).unwrap();
+    let offered = |core: &Core, path: &Path| {
+        let info = serde_json::to_value(core.read_backup(path).unwrap()).unwrap();
+        info["can_replace_identity"] == true
+    };
+    let current = core_in(&dir, Some(OTHER));
+    assert!(offered(&current, &file));
+    assert!(!offered(&old, &file));
+    assert!(!offered(&current, &dir.join("old/app/identity.json")));
+    assert!(!offered(&core_in(&dir.join("broken"), Some("{")), &file));
+    let empty = core_in(&dir.join("empty"), None);
+    assert!(!offered(&empty, &file));
+    empty.export_backup(&file).unwrap();
+    assert!(!offered(&current, &file));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn settings_are_only_replaced_when_confirmed() {
     let dir = temp("confirm");
     let old = core_in(&dir.join("old"), Some(IDENTITY));
@@ -229,6 +251,124 @@ fn settings_are_only_replaced_when_confirmed() {
     assert!(done.scanner_set);
     assert_eq!(fresh.scanner_ip(), Some(Ipv4Addr::new(192, 0, 2, 7)));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn replacing_identity_keeps_the_original_and_reopens_the_fake_session() {
+    use lectoscan_app::core::Connection;
+    use lectoscan_net::fake::FakeScanner;
+
+    let dir = temp("replace");
+    let base = dir.join("app");
+    std::fs::create_dir_all(&base).unwrap();
+    let original = format!("{IDENTITY}\n\n");
+    std::fs::write(base.join("identity.json"), &original).unwrap();
+    std::fs::write(base.join("identity-old.json"), "earlier").unwrap();
+    let (ep, fake) = FakeScanner::start().await;
+    let core = Core::with_endpoint(AppDirs { base: base.clone() }, ep);
+    let mut settings = core.settings();
+    assert_eq!(core.connect().await, Connection::Connected);
+    fake.not_selected();
+
+    let old = core_in(&dir.join("old"), Some(OTHER));
+    let file = dir.join("backup.json");
+    old.export_backup(&file).unwrap();
+    assert!(core.read_backup(&file).unwrap().can_replace_identity);
+    let done = core
+        .import_backup_replacing_identity(&file, false)
+        .await
+        .unwrap();
+    assert_eq!(done.identity, IdentityPlan::Replaced);
+    assert!(!done.settings_replaced && !done.scanner_set);
+    // Keep every setting, with the same derived panel IDs as after a restart.
+    lectoscan_app::panel::assign_ids(
+        &mut settings.profiles,
+        &identity_of(&dir.join("old")).prof_id,
+    );
+    assert_eq!(
+        core.settings().profiles[0].panel_id,
+        settings.profiles[0].panel_id
+    );
+    assert_eq!(core.settings(), settings);
+    assert_eq!(identity_of(&dir), identity_of(&dir.join("old")));
+    assert_eq!(
+        std::fs::read_to_string(base.join("identity-old.json")).unwrap(),
+        "earlier"
+    );
+    assert_eq!(
+        std::fs::read_to_string(base.join("identity-old-2.json")).unwrap(),
+        original
+    );
+    assert_eq!(core.connect().await, Connection::NotSelected);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn a_later_write_error_reports_the_identity_change() {
+    let dir = temp("partial-write");
+    let core = core_in(&dir, Some(IDENTITY));
+    let old = core_in(&dir.join("old"), Some(OTHER));
+    let file = dir.join("backup.json");
+    old.set_scanner_ip(Ipv4Addr::new(192, 0, 2, 7)).unwrap();
+    old.export_backup(&file).unwrap();
+    assert!(core.read_backup(&file).unwrap().can_replace_identity);
+    std::fs::create_dir(dir.join("app/scanner.json")).unwrap();
+    let error = core
+        .import_backup_replacing_identity(&file, false)
+        .await
+        .unwrap_err();
+    assert!(error.contains(&lectoscan_app::i18n::t("restore.done_id_replaced")));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("app/identity-old.json")).unwrap(),
+        IDENTITY
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn replacing_identity_refuses_stale_confirmation_and_keeps_files_on_error() {
+    let dir = temp("stale");
+    let core = core_in(&dir, Some(IDENTITY));
+    let old = core_in(&dir.join("old"), Some(OTHER));
+    let file = dir.join("backup.json");
+    old.export_backup(&file).unwrap();
+    let base = dir.join("app");
+    let path = base.join("identity.json");
+    let settings = core.settings();
+    assert!(
+        core.import_backup_replacing_identity(&file, true)
+            .await
+            .is_err()
+    );
+    assert!(core.read_backup(&file).unwrap().can_replace_identity);
+    let changed = OTHER.replace("user-2", "user-3");
+    std::fs::write(&path, &changed).unwrap();
+    assert!(
+        core.import_backup_replacing_identity(&file, true)
+            .await
+            .is_err()
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), changed);
+    assert!(core.read_backup(&file).unwrap().can_replace_identity);
+    std::fs::write(&file, OTHER).unwrap();
+    assert!(
+        core.import_backup_replacing_identity(&file, true)
+            .await
+            .is_err()
+    );
+    old.export_backup(&file).unwrap();
+    assert!(core.read_backup(&file).unwrap().can_replace_identity);
+    let tmp = base.join("identity.json.tmp");
+    std::fs::write(&tmp, "busy").unwrap();
+    assert!(
+        core.import_backup_replacing_identity(&file, true)
+            .await
+            .is_err()
+    );
+    assert_eq!(std::fs::read_to_string(tmp).unwrap(), "busy");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), changed);
+    assert_eq!(core.settings(), settings);
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]

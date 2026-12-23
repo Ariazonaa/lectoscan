@@ -3,7 +3,7 @@
 //! `lectoscan_doc::receipt` and `lectoscan_doc::card`).
 //!
 //! The receipts list is one CSV file per folder, `belege.csv` (German) or `receipts.csv`
-//! (English): UTF-8 with a byte order mark so Excel reads the umlauts, `;` between the columns,
+//! (English): UTF-8 with a byte order mark so Excel reads the umlauts, semicolons by default,
 //! amounts with a decimal comma in German and a point in English, no thousands separators,
 //! dates as `YYYY-MM-DD`. One line per saved file; saving a file of the same name again replaces
 //! its line instead of adding a second one. Renaming a file under "Recently saved" changes its
@@ -36,7 +36,7 @@ use lectoscan_doc::receipt::{Payment, Receipt, Vat, format_cents};
 
 use crate::files::write_unique;
 use crate::history::{move_file, same_folder, taken};
-use crate::i18n::{Lang, text};
+use crate::i18n::{Lang, t, text};
 
 /// The receipts list's file name in `lang` (`belege.csv`, `receipts.csv`).
 pub fn receipts_file(lang: Lang) -> String {
@@ -144,7 +144,14 @@ fn plain(s: &str) -> String {
 /// One CSV cell: in quotes (doubled inside) when it holds `;`, a quote or a line break, or
 /// starts or ends with a space.
 pub fn cell(s: &str) -> String {
-    let quote = s.contains([';', '"', '\r', '\n'])
+    separated_cell(s, Some(';'))
+}
+
+fn separated_cell(s: &str, sep: Option<char>) -> String {
+    let quote = match sep {
+        Some(c) => s.contains(c),
+        None => s.contains([';', ',', '\t']),
+    } || s.contains(['"', '\r', '\n'])
         || s.starts_with(char::is_whitespace)
         || s.ends_with(char::is_whitespace);
     if quote {
@@ -174,48 +181,121 @@ fn line(cells: &[String], text_cells: &[usize]) -> String {
 /// spreadsheets. The others are numbers, dates and fixed words.
 const TEXT_CELLS: [usize; 2] = [0, 3];
 
-/// The records of a CSV text (line breaks inside quotes stay in their record), without empty
-/// lines.
-fn records(text: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut quoted = false;
-    let mut start = 0;
-    for (i, c) in text.char_indices() {
-        match c {
-            '"' => quoted = !quoted,
-            '\n' if !quoted => {
-                out.push(text[start..i].trim_end_matches('\r'));
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    out.push(text[start..].trim_end_matches('\r'));
-    out.retain(|r| !r.trim().is_empty());
-    out
+struct Layout {
+    sep: u8,
+    /// Positions in row(), or None for a user's own column.
+    columns: Vec<Option<usize>>,
+    file: Option<usize>,
+    header_end: usize,
+    rows: std::vec::IntoIter<Vec<Range<usize>>>,
 }
 
-/// The first cell of a record, unquoted.
-fn first_cell(record: &str) -> String {
-    if let Some(rest) = record.strip_prefix('"') {
-        let mut out = String::new();
-        let mut chars = rest.chars().peekable();
-        while let Some(c) = chars.next() {
-            if c == '"' {
-                if chars.peek() == Some(&'"') {
-                    out.push('"');
-                    chars.next();
-                } else {
-                    break;
-                }
-            } else {
-                out.push(c);
+/// Match only the first non-empty record. A note further down can itself say "File".
+fn layout(csv: &[u8], utf8: bool) -> std::io::Result<Option<Layout>> {
+    let names = [Lang::De, Lang::En].map(|lang| {
+        header(lang)
+            .iter()
+            .map(|s| encode(s, utf8))
+            .collect::<Vec<_>>()
+    });
+    let mut without_file = None;
+    for &sep in b";\t," {
+        let Some(mut rows) = cell_ranges(csv, sep) else {
+            continue;
+        };
+        let Some(head) = rows.find(|r| r.len() > 1 || !r[0].is_empty()) else {
+            continue;
+        };
+        let columns: Vec<_> = head
+            .iter()
+            .map(|range| {
+                let name = unquoted(&csv[range.clone()]);
+                names
+                    .iter()
+                    .find_map(|h| h.iter().position(|s| s.as_ref() == Some(&name)))
+            })
+            .collect();
+        if columns.iter().all(Option::is_none) {
+            continue;
+        }
+        // Two headings for the same field could overwrite a user's own values.
+        for (i, col) in columns.iter().enumerate() {
+            if col.is_some() && columns[..i].contains(col) {
+                return Err(std::io::Error::new(
+                    ErrorKind::InvalidData,
+                    t("extract.duplicate_header"),
+                ));
             }
         }
-        out
-    } else {
-        record.split(';').next().unwrap_or("").to_owned()
+        let list = Layout {
+            sep,
+            file: columns.iter().position(|c| *c == Some(0)),
+            columns,
+            header_end: head.last().unwrap().end,
+            rows,
+        };
+        if list.file.is_some() {
+            return Ok(Some(list));
+        }
+        // A custom heading can contain another separator. Prefer a file column.
+        without_file.get_or_insert(list);
     }
+    Ok(without_file)
+}
+
+/// Keep all other records and copy custom cells verbatim, including quotes and line breaks.
+fn update_list(csv: &str, mut values: Vec<String>) -> std::io::Result<String> {
+    let Layout {
+        sep,
+        columns,
+        file,
+        header_end,
+        rows,
+    } = layout(csv.as_bytes(), true)?
+        .ok_or_else(|| std::io::Error::new(ErrorKind::InvalidData, t("extract.unknown_header")))?;
+    for i in TEXT_CELLS {
+        values[i] = plain(&values[i]);
+    }
+    let delimiter = char::from(sep).to_string();
+    let quote_for = (columns.len() > 1).then_some(char::from(sep));
+    let render = |old: &[Range<usize>]| {
+        (0..columns.len().max(old.len()))
+            .map(|i| match columns.get(i) {
+                Some(Some(field)) => separated_cell(&values[*field], quote_for),
+                _ => old
+                    .get(i)
+                    .map(|r| csv[r.clone()].to_owned())
+                    .unwrap_or_default(),
+            })
+            .collect::<Vec<_>>()
+            .join(&delimiter)
+    };
+    let newline = if csv[header_end..].starts_with('\n') {
+        "\n"
+    } else {
+        "\r\n"
+    };
+    let mut out = String::new();
+    let mut copied = 0;
+    for record in rows {
+        let Some(range) = file.and_then(|i| record.get(i)) else {
+            continue;
+        };
+        if unquoted(&csv.as_bytes()[range.clone()]) == values[0].as_bytes() {
+            out.push_str(&csv[copied..record[0].start]);
+            out.push_str(&render(&record));
+            copied = record.last().unwrap().end;
+        }
+    }
+    out.push_str(&csv[copied..]);
+    if !out.ends_with(['\r', '\n']) {
+        out.push_str(newline);
+    }
+    if copied == 0 {
+        out.push_str(&render(&[]));
+        out.push_str(newline);
+    }
+    Ok(out)
 }
 
 /// Adds the line of receipt `r` for the saved `file` to the receipts list in `folder` (made
@@ -224,44 +304,23 @@ fn first_cell(record: &str) -> String {
 /// open in a program that locks it.
 pub fn add_receipt(folder: &Path, file: &str, r: &Receipt, lang: Lang) -> std::io::Result<PathBuf> {
     let path = folder.join(receipts_file(lang));
-    let new = line(&row(file, r, lang), &TEXT_CELLS);
-    let key = plain(file);
+    let values = row(file, r, lang);
     let old = match std::fs::read(&path) {
-        Ok(bytes) => Some(decode(bytes)),
-        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Ok(bytes) => decode(bytes),
+        Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e),
     };
-    let mut lines: Vec<String> = Vec::new();
-    match &old {
-        None => {
-            let names = header(lang);
-            lines.push(line(&names, &[]));
-            lines.push(new);
-        }
-        Some(text) => {
-            let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-            let mut placed = false;
-            for rec in records(text) {
-                if first_cell(rec) == key {
-                    // the same file again: its new line in place of the old (only once)
-                    if !placed {
-                        lines.push(new.clone());
-                        placed = true;
-                    }
-                } else {
-                    lines.push(rec.to_owned());
-                }
-            }
-            if !placed {
-                lines.push(new);
-            }
-        }
-    }
-    let mut out = String::from("\u{feff}");
-    for l in &lines {
-        out.push_str(l);
-        out.push_str("\r\n");
-    }
+    let csv = old.strip_prefix('\u{feff}').unwrap_or(&old);
+    let body = if csv.is_empty() {
+        format!(
+            "{}\r\n{}\r\n",
+            line(&header(lang), &[]),
+            line(&values, &TEXT_CELLS)
+        )
+    } else {
+        update_list(csv, values)?
+    };
+    let out = format!("\u{feff}{body}");
     std::fs::create_dir_all(folder)?;
     replace_list(&path, out.as_bytes())?;
     Ok(path)
@@ -328,7 +387,7 @@ fn encode(s: &str, utf8: bool) -> Option<Vec<u8>> {
 
 /// Where the cells of each record lie in a CSV file, quotes included. A quote inside a cell that
 /// does not start with one is a plain character, as in Excel.
-fn cell_ranges(csv: &[u8], sep: u8) -> Vec<Vec<Range<usize>>> {
+fn cell_ranges(csv: &[u8], sep: u8) -> Option<std::vec::IntoIter<Vec<Range<usize>>>> {
     let mut out = vec![Vec::new()];
     let mut start = 0;
     let mut quoted = false;
@@ -349,7 +408,8 @@ fn cell_ranges(csv: &[u8], sep: u8) -> Vec<Vec<Range<usize>>> {
     if let Some(record) = out.last_mut() {
         record.push(start..csv.len());
     }
-    out
+    // An unclosed quote could swallow the next row.
+    (!quoted).then(|| out.into_iter())
 }
 
 /// A cell's content without its quotes.
@@ -389,21 +449,18 @@ pub fn rename_rows(list: &Path, names: &[(String, String)]) -> std::io::Result<(
     let csv = &old[begin..];
     let utf8 = std::str::from_utf8(csv).is_ok();
     // the column with the file names, by its heading; else as Lectoscan writes the list
-    let headings = [Lang::De, Lang::En].map(|l| text(l, "receipts.col.file").into_bytes());
-    let (sep, column) = b";\t,"
-        .iter()
-        .find_map(|&sep| {
-            let records = cell_ranges(csv, sep);
-            let column = records.iter().find_map(|r| {
-                r.iter()
-                    .position(|c| headings.contains(&unquoted(&csv[c.clone()])))
-            })?;
-            Some((sep, column))
-        })
-        .unwrap_or((b';', 0));
+    let (sep, column, rows) = match layout(csv, utf8)? {
+        Some(list) => {
+            let Some(column) = list.file else {
+                return Ok(());
+            };
+            (list.sep, column, list.rows)
+        }
+        None => (b';', 0, cell_ranges(csv, b';').unwrap_or_default()),
+    };
     let mut new = old[..begin].to_vec();
     let mut copied = 0;
-    for record in cell_ranges(csv, sep) {
+    for record in rows {
         let Some(range) = record.get(column) else {
             continue;
         };
@@ -462,9 +519,10 @@ pub fn find_list(file: &Path) -> Option<PathBuf> {
                 let line = encode(&name, utf8).unwrap_or_default();
                 b";\t,".iter().any(|&sep| {
                     cell_ranges(&bytes, sep)
-                        .iter()
+                        .into_iter()
                         .flatten()
-                        .any(|c| unquoted(&bytes[c.clone()]) == line)
+                        .flatten()
+                        .any(|c| unquoted(&bytes[c]) == line)
                 })
             }
             Err(e) => e.kind() != ErrorKind::NotFound,
@@ -529,6 +587,23 @@ pub fn follow_vcard(vcf: &Path, file: &Path) -> std::io::Result<Option<PathBuf>>
 mod tests {
     use super::*;
     use lectoscan_doc::receipt::{Decimal, Fuel};
+
+    fn records(text: &str) -> Vec<&str> {
+        cell_ranges(text.as_bytes(), b';')
+            .unwrap()
+            .map(|r| &text[r[0].start..r.last().unwrap().end])
+            .filter(|s| !s.trim().is_empty())
+            .collect()
+    }
+
+    fn first_cell(record: &str) -> String {
+        let range = cell_ranges(record.as_bytes(), b';')
+            .unwrap()
+            .next()
+            .unwrap()[0]
+            .clone();
+        String::from_utf8(unquoted(&record.as_bytes()[range])).unwrap()
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let d =
@@ -669,6 +744,108 @@ mod tests {
             )
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn edited_list_matches_both_languages_and_keeps_custom_cells() {
+        let dir = tmp("edited");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(receipts_file(Lang::De));
+        let head = "\"Note; private\",Total,\"Datei\",Merchant,Tag\n";
+        let other = "a.pdf,7,b.pdf,\"old, shop\",x\n";
+        let note = "\"a, \"\"quote\"\"\r\nnext\"";
+        std::fs::write(
+            &path,
+            format!("{head}{other}{note},0,a.pdf,old,keep,extra\n"),
+        )
+        .unwrap();
+        let receipt = Receipt {
+            shop: Some("=A,B".into()),
+            ..bakery()
+        };
+        add_receipt(&dir, "a.pdf", &receipt, Lang::De).unwrap();
+        add_receipt(&dir, "@a,b.pdf", &receipt, Lang::De).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap(),
+            format!(
+                "\u{feff}{head}{other}{note},\"18,50\",a.pdf,\"'=A,B\",keep,extra\n,\"18,50\",\"'@a,b.pdf\",\"'=A,B\",\n"
+            )
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn edited_list_with_tabs_and_missing_columns() {
+        let dir = tmp("tabs");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(receipts_file(Lang::En));
+        std::fs::write(&path, "Händler\tNote\tFile\tDate\r\nold\tmine\ta.pdf").unwrap();
+        let receipt = Receipt {
+            shop: Some("A\tB".into()),
+            ..bakery()
+        };
+        add_receipt(&dir, "a.pdf", &receipt, Lang::En).unwrap();
+        add_receipt(&dir, "b.pdf", &receipt, Lang::En).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "\u{feff}Händler\tNote\tFile\tDate\r\n\"A\tB\"\tmine\ta.pdf\t2026-12-12\r\n\"A\tB\"\t\tb.pdf\t2026-12-12\r\n"
+        );
+        std::fs::write(&path, "Total;Note\r\n1;mine\r\n").unwrap();
+        add_receipt(&dir, "c.pdf", &bakery(), Lang::En).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap(),
+            "\u{feff}Total;Note\r\n1;mine\r\n18.50;\r\n"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn edited_list_prefers_the_file_heading_over_part_of_a_note() {
+        let dir = tmp("heading");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(receipts_file(Lang::En));
+        std::fs::write(&path, "Total; monthly,File,Date\nkeep,a.pdf,old\n").unwrap();
+        add_receipt(&dir, "a.pdf", &bakery(), Lang::En).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "\u{feff}Total; monthly,File,Date\nkeep,a.pdf,2026-12-12\n"
+        );
+        // A single column cannot tell us which separator the spreadsheet uses.
+        std::fs::write(&path, "File\n").unwrap();
+        add_receipt(&dir, "a,b.pdf", &bakery(), Lang::En).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap(),
+            "\u{feff}File\n\"a,b.pdf\"\n"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn edited_list_does_not_guess_at_ambiguous_or_unfinished_cells() {
+        let dir = tmp("ambiguous");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(receipts_file(Lang::En));
+        for before in [
+            "File;Total;Datei\r\na.pdf;1;b.pdf\r\n",
+            "File;Merchant\r\na.pdf;\"missing end\r\nb.pdf;shop\r\n",
+        ] {
+            std::fs::write(&path, before).unwrap();
+            assert!(add_receipt(&dir, "a.pdf", &bakery(), Lang::En).is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn edited_list_without_known_headings_is_left_alone() {
+        let dir = tmp("unknown");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(receipts_file(Lang::En));
+        let before = "Notes;Custom\r\na.pdf;File\r\n";
+        std::fs::write(&path, before).unwrap();
+        assert!(add_receipt(&dir, "a.pdf", &bakery(), Lang::En).is_err());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), before);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

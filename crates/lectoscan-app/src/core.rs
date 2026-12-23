@@ -485,6 +485,8 @@ pub struct Core {
     fixed: Option<Endpoint>,
     settings: Mutex<Settings>,
     session: tokio::sync::Mutex<Option<Session>>,
+    /// The two identities in the last backup preview. Neither goes to the window.
+    identity_preview: Mutex<Option<(Identity, Identity)>>,
     scanning: AtomicBool,
     /// Paper in the feeder as the last status poll said: 0 not polled yet, 1 no, 2 yes.
     paper: AtomicU8,
@@ -1034,6 +1036,7 @@ impl Core {
             fixed,
             settings: Mutex::new(settings),
             session: tokio::sync::Mutex::new(None),
+            identity_preview: Mutex::new(None),
             scanning: AtomicBool::new(false),
             paper: AtomicU8::new(0),
             paper_watch: Mutex::new(PaperWatch::new()),
@@ -4365,14 +4368,17 @@ impl Core {
         Ok(c)
     }
 
-    fn identity_plan(&self, incoming: Option<&Identity>) -> IdentityPlan {
-        match incoming {
-            None => IdentityPlan::None,
-            Some(_) if !self.has_identity() => IdentityPlan::Take,
-            Some(id) => match Identity::load(self.dirs.identity()) {
-                Ok(mine) if mine == *id => IdentityPlan::Same,
-                _ => IdentityPlan::Kept,
-            },
+    fn identity_plan(&self, c: &backup::Contents) -> (IdentityPlan, Option<(Identity, Identity)>) {
+        let Some(id) = &c.identity else {
+            return (IdentityPlan::None, None);
+        };
+        if !self.has_identity() {
+            return (IdentityPlan::Take, None);
+        }
+        match Identity::load(self.dirs.identity()) {
+            Ok(mine) if mine == *id => (IdentityPlan::Same, None),
+            Ok(mine) if c.kind == "sicherung" => (IdentityPlan::Kept, Some((mine, id.clone()))),
+            _ => (IdentityPlan::Kept, None),
         }
     }
 
@@ -4380,9 +4386,16 @@ impl Core {
     pub fn read_backup(&self, from: &Path) -> Result<BackupInfo, String> {
         let c = Core::read_contents(from)?;
         let settings_differ = c.settings.as_ref().is_some_and(|s| *s != self.settings());
+        let (identity, preview) = self.identity_plan(&c);
+        let can_replace_identity = preview.is_some();
+        *self
+            .identity_preview
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = preview;
         Ok(BackupInfo {
             kind: c.kind,
-            identity: self.identity_plan(c.identity.as_ref()),
+            identity,
+            can_replace_identity,
             folder_missing: c.settings.as_ref().is_some_and(|s| !s.folder.is_dir()),
             settings: c.settings,
             settings_differ,
@@ -4399,14 +4412,60 @@ impl Core {
         from: &Path,
         replace_settings: bool,
     ) -> Result<ImportOutcome, String> {
+        self.apply_backup(from, replace_settings, false)
+    }
+
+    /// The user explicitly chose the other identity in the preview. Keep the session locked
+    /// through the change so the next connection registers with the new identity.
+    pub async fn import_backup_replacing_identity(
+        &self,
+        from: &Path,
+        replace_settings: bool,
+    ) -> Result<ImportOutcome, String> {
+        if self.is_scanning() {
+            return Err(t("error.scan_running"));
+        }
+        let mut slot = self.session.lock().await;
+        if let Some(session) = slot.take() {
+            let _ = tokio::time::timeout(CLOSE_LIMIT, session.close()).await;
+        }
+        self.apply_backup(from, replace_settings, true)
+    }
+
+    fn apply_backup(
+        &self,
+        from: &Path,
+        replace_settings: bool,
+        replace_identity: bool,
+    ) -> Result<ImportOutcome, String> {
         let c = Core::read_contents(from)?;
-        let plan = self.identity_plan(c.identity.as_ref());
+        let (mut plan, pair) = self.identity_plan(&c);
         if c.kind == "kennung" && plan != IdentityPlan::Take {
             return Err(t("backup.identity_exists"));
         }
         let settings = c.settings.filter(|_| replace_settings);
         if let Some(s) = &settings {
             check_settings(s)?;
+        }
+        if replace_identity {
+            let mut preview = self
+                .identity_preview
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            let Some((mine, incoming)) = pair.as_ref().filter(|_| *preview == pair) else {
+                return Err(t("backup.identity_changed"));
+            };
+            self.replace_identity(mine, incoming)?;
+            *preview = None;
+            // As on startup, the panel IDs must belong to the active identity. Leave
+            // the settings file alone unless the user also asked to import settings.
+            let mut current = self.settings.lock().unwrap_or_else(|p| p.into_inner());
+            panel::assign_ids(&mut current.profiles, &incoming.prof_id);
+            drop(current);
+            *self.panel_state() = PanelState::default();
+            self.profile_missing.store(false, Ordering::SeqCst);
+            self.old_panel_name.store(false, Ordering::SeqCst);
+            plan = IdentityPlan::Replaced;
         }
         if let (IdentityPlan::Take, Some(id)) = (plan, &c.identity) {
             std::fs::create_dir_all(&self.dirs.base).map_err(|e| e.to_string())?;
@@ -4416,21 +4475,55 @@ impl Core {
                 self.log.protect_identity(&text);
             }
         }
+        // The identity is already in use even if a later file cannot be saved.
+        let report = |error: String| {
+            if plan == IdentityPlan::Replaced {
+                format!("{}. {error}", t("restore.done_id_replaced"))
+            } else {
+                error
+            }
+        };
         let settings_replaced = settings.is_some();
         if let Some(s) = settings {
-            self.set_settings(s)?;
+            self.set_settings(s).map_err(report)?;
         }
         let scanner = c
             .scanner
             .filter(|_| replace_settings || self.remembered_ip().is_none());
         if let Some(ip) = scanner {
-            self.set_scanner_ip(ip)?;
+            self.set_scanner_ip(ip).map_err(report)?;
         }
         Ok(ImportOutcome {
             identity: plan,
             settings_replaced,
             scanner_set: scanner.is_some(),
         })
+    }
+
+    /// Stage the new file without clobbering anything. Keep the exact old bytes, including
+    /// fields unknown to this version, before the single rename that commits the change.
+    fn replace_identity(&self, mine: &Identity, incoming: &Identity) -> Result<(), String> {
+        let path = self.dirs.identity();
+        let tmp = path.with_extension("json.tmp");
+        let failed = |e: std::io::Error| tf("backup.identity_failed", &[("error", &e.to_string())]);
+        let original = std::fs::read(&path).map_err(failed)?;
+        if Identity::load(&path).as_ref().ok() != Some(mine) {
+            return Err(t("backup.identity_changed"));
+        }
+        incoming.save_new(&tmp).map_err(|e| net_error(&e))?;
+        let result = (|| {
+            let staged = std::fs::read_to_string(&tmp).map_err(failed)?;
+            self.log.protect_identity(&staged);
+            write_unique(&self.dirs.base, "identity-old", "json", &original).map_err(failed)?;
+            if std::fs::read(&path).map_err(failed)? != original {
+                return Err(t("backup.identity_changed"));
+            }
+            std::fs::rename(&tmp, &path).map_err(failed)
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_file(tmp);
+        }
+        result
     }
 
     /// The diagnostics file's text for a bug report: version, system, language, scanner, the
