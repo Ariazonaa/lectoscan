@@ -496,6 +496,8 @@ fn service() -> Command {
         .env_remove("LECTOSCAN_PAPERLESS_TOKEN")
         .env_remove("LECTOSCAN_PDF_PASSWORD")
         .env_remove("LECTOSCAN_FAKE")
+        .env_remove("LECTOSCAN_OCR")
+        .env_remove("LECTOSCAN_OCR_MODELS")
         .env_remove("LECTOSCAN_API")
         .env_remove("LECTOSCAN_API_PORT")
         .env_remove("LECTOSCAN_API_BIND")
@@ -567,6 +569,25 @@ fn old_names_are_read_and_the_old_folder_is_taken_over() {
             .contains("\"language\": \"en\"")
     );
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn paddle_ocr_without_its_models_says_which_file_is_missing() {
+    let dir = config("no-models");
+    let (code, _, err) = output(
+        service()
+            .arg("--config")
+            .arg(&dir)
+            .args(["--ip", "192.0.2.1", "--ocr", "paddle", "--ocr-models"])
+            .arg(dir.join("models"))
+            .arg("run"),
+    );
+    assert_eq!(code, Some(2), "{err}");
+    assert!(
+        err.contains("PaddleOCR") && err.contains("rec.onnx"),
+        "{err}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

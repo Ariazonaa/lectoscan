@@ -253,7 +253,7 @@ pub struct TextLine {
 /// that turned page. `None` when this system has no text recognition.
 pub fn read_text(jpeg: &[u8], rotate: u16, dpi: u16) -> Result<Option<Vec<TextLine>>, OcrError> {
     let img = decode(jpeg)?;
-    backend::lines(&turned(&img, rotate), dpi)
+    lines_of(&turned(&img, rotate), dpi)
 }
 
 /// Like [`read_text`] on the page scaled down to at most `max_side` pixels on its longer side:
@@ -276,7 +276,17 @@ pub(crate) fn lines_scaled(
 ) -> Result<Option<Vec<TextLine>>, OcrError> {
     let long = img.width().max(img.height());
     let small = shrink(img, max_side);
-    backend::lines(&turned(&small, rotate), scaled_dpi(dpi, long, max_side))
+    lines_of(&turned(&small, rotate), scaled_dpi(dpi, long, max_side))
+}
+
+/// The lines of an upright page: read with the PaddleOCR models if they are in use (see
+/// `crate::paddle`), else with the system's text recognition.
+fn lines_of(img: &GrayImage, dpi: u16) -> Result<Option<Vec<TextLine>>, OcrError> {
+    #[cfg(feature = "paddle")]
+    if let Some(read) = crate::paddle::lines(img) {
+        return read.map(|lines| Some(plausible_lines(lines)));
+    }
+    backend::lines(img, dpi)
 }
 
 /// The resolution of a page of `dpi` scaled from `from` to `to` pixels on its longer side
@@ -733,13 +743,13 @@ fn is_mark(word: &str) -> bool {
 }
 
 /// The box (left, top, width, height in pixels of `img`) shrunk to the ink inside it. Vision's
-/// word boxes are as tall as the line with some room around it, other recognisers' boxes end at
+/// (and the PaddleOCR models') word boxes are as tall as the line with some room around it, other recognisers' boxes end at
 /// the letters; the readers of the page compare print sizes by the boxes' heights. The ink is
 /// what is darker than halfway between the box's darkest and lightest pixel; rows of ink split
 /// by more than an eighth of the box's height count apart (the descenders of the line above),
 /// the run with the most ink stays. A box without contrast stays as it is.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn tighten(
+#[cfg_attr(not(any(target_os = "macos", feature = "paddle")), allow(dead_code))]
+pub(crate) fn tighten(
     img: &GrayImage,
     (left, top, width, height): (f32, f32, f32, f32),
 ) -> (f32, f32, f32, f32) {

@@ -12,6 +12,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && useradd --system --uid 10001 --user-group --home-dir /config --shell /usr/sbin/nologin lectoscan \
     && install -d -o lectoscan -g lectoscan -m 700 /config \
     && install -d -o lectoscan -g lectoscan -m 755 /scans
+# The PaddleOCR models (PP-OCRv5, Apache-2.0, as ONNX files from RapidOCR) for
+# -e LECTOSCAN_OCR=paddle; without that they are not used
+ADD --chmod=644 --checksum=sha256:4d97c44a20d30a81aad087d6a396b08f786c4635742afc391f6621f5c6ae78ae \
+    https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/det/ch_PP-OCRv5_det_mobile.onnx /usr/share/lectoscan/paddle/det.onnx
+ADD --chmod=644 --checksum=sha256:b20bd37c168a570f583afbc8cd7925603890efbcdc000a59e22c269d160b5f5a \
+    https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/latin_PP-OCRv5_rec_mobile.onnx /usr/share/lectoscan/paddle/rec.onnx
 COPY --chmod=755 bin/lectoscan-service-${TARGETARCH} /usr/local/bin/lectoscan-service
 VOLUME ["/config", "/scans"]
 ENV LECTOSCAN_CONFIG=/config

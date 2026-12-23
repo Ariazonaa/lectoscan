@@ -19,6 +19,7 @@ fake = ["lectoscan-net/fake"]
 clap = { version = "4", features = ["derive", "env"] }
 lectoscan-app = { path = "../../crates/lectoscan-app" }
 lectoscan-automation = { path = "../../crates/lectoscan-automation" }
+lectoscan-doc = { path = "../../crates/lectoscan-doc", features = ["paddle"] }
 lectoscan-escl = { path = "../../crates/lectoscan-escl" }
 lectoscan-net = { path = "../../crates/lectoscan-net" }
 lectoscan-proto = { path = "../../crates/lectoscan-proto" }

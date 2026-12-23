@@ -15,6 +15,8 @@ pub mod kind;
 pub mod mrc;
 pub mod ocr;
 pub mod orient;
+#[cfg(feature = "paddle")]
+pub mod paddle;
 pub mod page;
 pub mod pdf;
 mod pdf_crypt;

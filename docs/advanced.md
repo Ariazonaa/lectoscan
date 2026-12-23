@@ -116,6 +116,16 @@ lectoscan-service --config /var/lib/lectoscan run      # the service itself
   Without it the log warns once and the PDFs have no text. Installed while the service runs, it is
   used from the next scan on (the service looks for it again every 30 seconds); no restart needed.
   On macOS the service uses the text recognition built into macOS instead.
+- **PaddleOCR instead of Tesseract**: `--ocr paddle` (`LECTOSCAN_OCR=paddle`) reads tables, coloured
+  cells, receipts and faint print better. On made-up test pages it got 97.5 % of the words exactly
+  right, Tesseract 85 %; on clean letters both are equally good. It needs more time (2 to 3 seconds
+  a page on four cores of a Ryzen 7 5700G) and up to 650 MB of memory while it reads. Pages are still turned
+  upright by Tesseract, so keep that installed. The Docker image has the models; elsewhere put
+  them into `/usr/share/lectoscan/paddle` (or the folder in `--ocr-models`, `LECTOSCAN_OCR_MODELS`):
+  [`ch_PP-OCRv5_det_mobile.onnx`](https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/det/ch_PP-OCRv5_det_mobile.onnx)
+  as `det.onnx` and [`latin_PP-OCRv5_rec_mobile.onnx`](https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/latin_PP-OCRv5_rec_mobile.onnx)
+  as `rec.onnx`. The Latin model reads German, English and most other European languages; for Cyrillic or Greek
+  use that PP-OCRv5 recogniser as `rec.onnx`. The languages in the settings do not apply to it.
 - **macOS**: `lectoscan-service-<version>-macos-universal` runs on Apple Silicon and Intel. It is
   not notarized: after downloading run `xattr -d com.apple.quarantine lectoscan-service-*` and
   `chmod +x lectoscan-service-*`. Without `--config` it uses the desktop app's folder

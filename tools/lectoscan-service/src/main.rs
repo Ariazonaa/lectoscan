@@ -44,6 +44,18 @@ struct Cli {
     /// secrets.json in the configuration folder, if it is there)
     #[arg(long, env = "LECTOSCAN_SECRETS", global = true)]
     secrets: Option<PathBuf>,
+    /// What reads the text on the pages: the system (Tesseract on Linux), or the PaddleOCR
+    /// models, slower and better with tables, receipts and faint print
+    #[arg(long, env = "LECTOSCAN_OCR", value_enum, default_value_t = Ocr::System, global = true)]
+    ocr: Ocr,
+    /// Folder with the PaddleOCR models: det.onnx and rec.onnx
+    #[arg(
+        long,
+        env = "LECTOSCAN_OCR_MODELS",
+        default_value = "/usr/share/lectoscan/paddle",
+        global = true
+    )]
+    ocr_models: PathBuf,
     /// Offer the scanner on the local network as an AirScan (eSCL) scanner, for iPhone, iPad,
     /// Mac, Linux (SANE airscan) and Windows. No password: anyone on the local network can scan
     #[arg(long, env = "LECTOSCAN_ESCL", value_enum, default_value_t = Switch::On, global = true)]
@@ -106,6 +118,12 @@ struct Cli {
 enum Switch {
     On,
     Off,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Ocr {
+    System,
+    Paddle,
 }
 
 #[derive(Subcommand)]
@@ -466,6 +484,13 @@ async fn run(cli: &Cli, dir: &Path) -> u8 {
     } else {
         None
     };
+    if cli.ocr == Ocr::Paddle {
+        if let Err(e) = lectoscan_doc::paddle::use_models(&cli.ocr_models) {
+            eprintln!("Error: text recognition with PaddleOCR: {e}");
+            return CONFIG_ERROR;
+        }
+        core.log().info("text recognition: PaddleOCR");
+    }
     let mqtt_cfg = match mqtt_config(cli, dir, &file) {
         Ok(c) => c,
         Err(e) => {
@@ -493,11 +518,14 @@ async fn run(cli: &Cli, dir: &Path) -> u8 {
         && s.profiles.iter().any(|p| p.ocr || p.auto_rotate)
         && !tesseract_found()
     {
-        core.log().warn(
+        core.log().warn(if cli.ocr == Ocr::Paddle {
+            "text recognition: the tesseract program is not installed; pages are not turned \
+                 upright until it is (no restart needed: the next scan looks for it again)"
+        } else {
             "text recognition: the tesseract program is not installed; PDFs get no text layer \
-             and pages are not turned upright until it is (no restart needed: the next scan \
-             looks for it again)",
-        );
+                 and pages are not turned upright until it is (no restart needed: the next scan \
+                 looks for it again)"
+        });
     }
     let mut signals = match Signals::new() {
         Ok(s) => s,
