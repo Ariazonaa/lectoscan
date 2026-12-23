@@ -9,8 +9,8 @@ use lectoscan_net::Page;
 use lectoscan_proto::scsi::Side;
 
 use super::{
-    Core, PageInfo, Prep, Raw, StoredScan, ToPrepare, Tracker, now_local, page_hints, prep_threads,
-    prepare_all,
+    Core, PageInfo, Prep, Raw, StoredScan, ToPrepare, Tracker, known_model, now_local, page_hints,
+    prep_threads, prepare_all,
 };
 use crate::i18n::t;
 use crate::raw_scans::{Info, PageNote, RawPage, RawScans, folder_of};
@@ -53,6 +53,7 @@ impl Core {
                         back: p.side == "back",
                         turn: *turn,
                         scanned: p.scanned.unix_timestamp(),
+                        scanner: p.scanner.map(|m| m.short.to_owned()),
                         frame: frame.map(|f| (f.angle, f.quad)),
                     },
                     jpeg,
@@ -235,6 +236,8 @@ impl Core {
         for (info, p) in infos.iter().zip(&kept) {
             if let Some(held) = map.get_mut(&info.id) {
                 held.dpi = p.note.dpi;
+                // not the scanner connected now
+                held.scanner = p.note.scanner.as_deref().and_then(known_model);
                 if let Ok(at) = time::OffsetDateTime::from_unix_timestamp(p.note.scanned) {
                     held.scanned = at.to_offset(held.scanned.offset());
                 }

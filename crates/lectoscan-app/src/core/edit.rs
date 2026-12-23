@@ -416,6 +416,7 @@ impl Core {
                     kind: None,
                     raw: Some(m.raw),
                     scanned,
+                    scanner: None,
                     review: Default::default(),
                 };
                 self.hold(page, m.blank)

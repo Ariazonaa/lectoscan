@@ -8,6 +8,7 @@ use std::time::Duration;
 use image::{GenericImageView, Rgb, RgbImage};
 use lectoscan_app::core::{AppDirs, Connection, Core};
 use lectoscan_app::diag::Environment;
+use lectoscan_app::profiles::Format;
 use lectoscan_net::Trigger;
 use lectoscan_net::fake::{FakeHandle, FakeModel, FakeScanner};
 use lectoscan_proto::model::IX1500;
@@ -93,6 +94,46 @@ async fn the_scan_button_arrives_by_udp_and_scans() {
     // the repeats of that press do not start another scan
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(!core.button_pressed().await.unwrap());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Whether the PDF `bytes` names `scanner` as what it was made with.
+fn made_with(bytes: &[u8], scanner: &str) -> bool {
+    String::from_utf8_lossy(bytes).contains(&format!(" ({scanner}, "))
+}
+
+#[tokio::test]
+async fn the_pdf_names_the_scanner_it_came_from() {
+    let (core, h, dir) = setup("pdf").await;
+    h.pages(1);
+    h.images(vec![upside_down_page()], 400, 200);
+    let core = Arc::into_inner(core).unwrap().with_raw_scans();
+    let mut s = core.settings();
+    s.raw_keep = true;
+    core.set_settings(s).unwrap();
+    core.connect().await;
+    let r = core.scan(Trigger::Pc).await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    let order: Vec<(u64, u16)> = r.pages.iter().map(|p| (p.id, p.rotate)).collect();
+    let pdf = core
+        .render(&order, Format::Pdf, false)
+        .await
+        .unwrap()
+        .remove(0);
+    assert!(made_with(&pdf, "ScanSnap iX1500"));
+    assert!(!String::from_utf8_lossy(&pdf).contains("iX1600"));
+    let saved = core.save_pdf(&order, None).await.unwrap().path.unwrap();
+    assert!(made_with(&std::fs::read(saved).unwrap(), "ScanSnap iX1500"));
+    // worked on again from the raw scans, with another scanner known by then
+    let id = core.recent_entries()[0].id;
+    drop(core);
+    std::fs::write(dir.join("model.json"), r#"{"model": "iX2500"}"#).unwrap();
+    let core = Core::new(AppDirs { base: dir.clone() }).with_raw_scans();
+    assert_eq!(core.model().unwrap().short, "iX2500");
+    let again = core.recent_again(id).unwrap();
+    let order: Vec<(u64, u16)> = again.iter().map(|p| (p.id, p.rotate)).collect();
+    let pdf = core.render(&order, Format::Pdf, false).await.unwrap();
+    assert!(made_with(&pdf[0], "ScanSnap iX1500"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

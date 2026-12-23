@@ -410,6 +410,8 @@ struct StoredPage {
     raw: Option<Raw>,
     /// When it was scanned (the PDF's creation time).
     scanned: time::OffsetDateTime,
+    /// The scanner it came from; `None` when added from a file or not known.
+    scanner: Option<&'static Model>,
     /// What the review needs: corrections, a business card read, another text language, hints.
     review: review::Review,
 }
@@ -813,7 +815,11 @@ fn search_due(last: Option<Instant>, now: Instant) -> bool {
 fn remembered_model(dirs: &AppDirs) -> Option<&'static Model> {
     let text = std::fs::read_to_string(dirs.model()).ok()?;
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
-    let short = v.get("model")?.as_str()?;
+    known_model(v.get("model")?.as_str()?)
+}
+
+/// The model with the short name `short` ("iX1600").
+fn known_model(short: &str) -> Option<&'static Model> {
     lectoscan_proto::model::KNOWN
         .into_iter()
         .find(|m| m.short == short)
@@ -2666,6 +2672,7 @@ impl Core {
     fn store(&self, pages: Vec<StoredScan>, dpi: u16) -> Vec<PageInfo> {
         let scan = self.scans.fetch_add(1, Ordering::SeqCst) + 1;
         let scanned = now_local();
+        let scanner = self.model();
         // the scan's documents numbered across scans: its document 0 continues the last one
         let mut parts = self.parts.lock().unwrap_or_else(|p| p.into_inner());
         let (mut current, mut last) = *parts;
@@ -2724,6 +2731,7 @@ impl Core {
                         kind,
                         raw,
                         scanned,
+                        scanner,
                         review: review::Review {
                             card: card.map(Arc::new),
                             marks,
@@ -5255,11 +5263,19 @@ fn plain_pdf_meta(name: &str, pages: &[(StoredPage, u16)]) -> PdfMeta {
     let scanned = pages.iter().map(|(p, _)| p.scanned).min().unwrap_or(now);
     let version = env!("CARGO_PKG_VERSION");
     let dpi = pages.first().map_or(0, |(p, _)| p.dpi);
+    // each scanner the pages came from, once
+    let mut made_with: Vec<String> = Vec::new();
+    for name in pages.iter().filter_map(|(p, _)| p.scanner).map(|m| m.name) {
+        if !made_with.iter().any(|n| n == name) {
+            made_with.push(name.to_owned());
+        }
+    }
+    made_with.push(format!("{dpi} dpi"));
     PdfMeta {
         title: name.to_owned(),
         created: pdf_date(scanned),
         modified: Some(pdf_date(now)),
-        creator: format!("Lectoscan {version} (ScanSnap iX1600, {dpi} dpi)"),
+        creator: format!("Lectoscan {version} ({})", made_with.join(", ")),
         producer: format!("Lectoscan {version}"),
         ..PdfMeta::default()
     }

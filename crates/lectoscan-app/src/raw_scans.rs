@@ -34,6 +34,9 @@ pub struct PageNote {
     pub turn: u16,
     /// When it was scanned, in seconds since 1970-01-01 UTC.
     pub scanned: i64,
+    /// The scanner's short name ("iX1600"), when known.
+    #[serde(default)]
+    pub scanner: Option<String>,
     /// The frame the user cut it with: angle and corners (see `lectoscan_doc::edit::Frame`).
     pub frame: Option<(f32, [[f32; 2]; 4])>,
 }
@@ -316,6 +319,7 @@ mod tests {
                 back: false,
                 turn: 90,
                 scanned: 5,
+                scanner: Some("iX1600".into()),
                 frame: Some((1.5, [[0.0, 0.0], [9.0, 0.0], [9.0, 9.0], [0.0, 9.0]])),
             },
             jpeg: jpeg.into(),
