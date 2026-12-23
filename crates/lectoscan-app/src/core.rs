@@ -2426,11 +2426,7 @@ impl Core {
             s.dpi,
             s.color_mode().log_name(),
             if s.duplex { "both sides" } else { "front only" },
-            if double_feed {
-                ""
-            } else {
-                ", double feed detection off"
-            },
+            double_feed_log(double_feed, self.model()),
         ));
         // the automatic profile scans colour at 300 dpi on both sides, whatever the switches say
         let automatic = s.active().is_some_and(|p| p.automatic);
@@ -5967,6 +5963,18 @@ pub fn doc_type_name(kind: DocType) -> String {
     }
 }
 
+/// What the log says about the double feed detection when a scan starts: `wanted` is the profile's
+/// choice, which not every scanner follows.
+fn double_feed_log(wanted: bool, model: Option<&Model>) -> &'static str {
+    match (wanted, model) {
+        (true, _) => "",
+        (false, Some(m)) if !m.double_feed_switch => {
+            ", double feed detection stays on (it cannot be switched off on this scanner yet)"
+        }
+        (false, _) => ", double feed detection off",
+    }
+}
+
 /// What the first page gave for the file name, for the log: which parts were found (never their
 /// text, which can name people), and how long reading it again took. `page` says which page
 /// that is when it is not the first.
@@ -6246,6 +6254,15 @@ fn scan_summary(pages: &[PageInfo]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_log_says_when_double_feed_detection_stays_on() {
+        use lectoscan_proto::model::{IX1500, IX1600};
+        assert_eq!(double_feed_log(true, Some(&IX1500)), "");
+        assert!(double_feed_log(false, Some(&IX1600)).ends_with("detection off"));
+        assert!(double_feed_log(false, None).ends_with("detection off"));
+        assert!(double_feed_log(false, Some(&IX1500)).contains("stays on"));
+    }
 
     fn page(sheet: u32, side: &'static str, rotate: u16, blank: bool) -> PageInfo {
         PageInfo {

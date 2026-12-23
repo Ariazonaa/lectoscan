@@ -163,6 +163,9 @@ pub struct Model {
     pub dpis: &'static [u16],
     /// Both sides are read in one pass.
     pub duplex: bool,
+    /// The double feed detection can be switched off. Otherwise it stays as the captured block
+    /// has it, whatever the profile says.
+    pub double_feed_switch: bool,
     /// Pages arrive turned upside down and must be turned by 180 degrees.
     pub upside_down: bool,
     /// Every complete scan is known to go on past the paper with a strip of the plain feeder, so a
@@ -200,6 +203,7 @@ pub const IX1600: Model = Model {
     heartbeat_port: false,
     dpis: &[150, 200, 300, 600],
     duplex: true,
+    double_feed_switch: true,
     upside_down: false,
     feeder_after_paper: true,
     counters: true,
@@ -242,6 +246,8 @@ pub const IX1500: Model = Model {
     // scanner.py VERIFIED (gray/150, color/600 from captures) and the derived blocks in between
     dpis: &[150, 200, 300, 600],
     duplex: true,
+    // which byte of its `D4` block switches it is not known (see `ScanMode::mode_block_for`)
+    double_feed_switch: false,
     // device.py Device.__init__: "rotated by 180 degrees (live test 2026-10-29, front and back)"
     upside_down: true,
     feeder_after_paper: false,
@@ -286,6 +292,7 @@ pub const IX2500: Model = Model {
     // protocol.md section 10.5: `resolution` 150, 200, 300, 400
     dpis: &[150, 200, 300, 400],
     duplex: true,
+    double_feed_switch: true,
     // protocol.md section 11.3: pages come as fed, `rotate` is always 0
     upside_down: false,
     feeder_after_paper: false,
@@ -332,6 +339,7 @@ pub const IX1300: Model = Model {
     dpis: &[150, 200, 300, 600],
     // PROTOCOL.md 8.1: both sides are read for every sheet
     duplex: true,
+    double_feed_switch: true,
     // PROTOCOL.md 8.9: "The images are upside down, as for the top chute"
     upside_down: true,
     feeder_after_paper: false,
@@ -379,6 +387,7 @@ pub const IX500: Model = Model {
     dpis: &[150, 200, 300, 600],
     // protocol-ix500.md "Scan sequence": the iX500 always reads both sides
     duplex: true,
+    double_feed_switch: true,
     // protocol-ix500.md "Scan sequence": "Pages arrive rotated by 180 degrees"
     upside_down: true,
     feeder_after_paper: false,
@@ -422,6 +431,8 @@ pub const IX100: Model = Model {
     dpis: &[300],
     // protocol-ix100.md summary: "The iX100 is simplex"
     duplex: false,
+    // see `ix500::mode_block`
+    double_feed_switch: false,
     // ix100/device.py Device: rotate=True by default, as for the iX500 (not stated in the
     // write-up)
     upside_down: true,

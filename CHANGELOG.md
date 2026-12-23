@@ -9,6 +9,10 @@ release notes, which the app also shows in its update note.
 - Pick your own accent colour for any theme. Its brightness adapts so that everything stays readable.
 - Docker image: PaddleOCR now reads the text if there are at least 2 GB of memory. It is better than Tesseract with tables, receipts and faint print, but slower. `LECTOSCAN_OCR=tesseract` switches back. The service without Docker does the same once you add the models.
 
+### Fixed
+- Receipts: `{sender}` in the file name is now the shop when the receipt names no other sender.
+- iX1500, iX100 and iX110: the log no longer says double feed detection is off when it stays on.
+
 ## 0.3.2
 
 ### New

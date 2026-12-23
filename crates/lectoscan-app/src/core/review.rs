@@ -418,11 +418,16 @@ pub(super) fn shown_fields(target: &Target, automatic: bool) -> Vec<&'static str
         .collect()
 }
 
-/// The parts of the document as read, the kind in the user's language.
+/// The parts of the document as read, the kind in the user's language. On a receipt without a
+/// sender the shop is the sender.
 pub(super) fn parts_read(f: &Fields) -> DocParts {
     DocParts {
         date: f.date,
-        sender: f.sender.clone(),
+        sender: f.sender.clone().or_else(|| {
+            (f.doc_type == Some(lectoscan_doc::fields::DocType::Receipt))
+                .then(|| f.shop.clone())
+                .flatten()
+        }),
         doc_type: f.doc_type.map(doc_type_name),
         subject: f.subject.clone(),
         amount: f
@@ -831,6 +836,31 @@ mod tests {
         assert_eq!(parse_amount("12,3,4"), None);
         assert_eq!(parse_amount("zwölf"), None);
         assert_eq!(parse_amount(""), None);
+    }
+
+    #[test]
+    fn the_shop_is_the_sender_of_a_receipt() {
+        let receipt = Fields {
+            doc_type: Some(DocType::Receipt),
+            shop: Some("Bäckerei Musterkorn".into()),
+            ..Fields::default()
+        };
+        let shop = Some("Bäckerei Musterkorn".to_owned());
+        assert_eq!(parts_read(&receipt).sender, shop);
+        // a sender that was read stays, and other papers have none without one
+        let with_sender = Fields {
+            sender: Some("Musterkorn GmbH".into()),
+            ..receipt.clone()
+        };
+        assert_eq!(
+            parts_read(&with_sender).sender.as_deref(),
+            Some("Musterkorn GmbH")
+        );
+        let notice = Fields {
+            doc_type: Some(DocType::Notice),
+            ..receipt
+        };
+        assert_eq!(parts_read(&notice).sender, None);
     }
 
     #[test]

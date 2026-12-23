@@ -337,6 +337,28 @@ mod tests {
     }
 
     #[test]
+    fn only_a_scanner_with_the_switch_gets_another_block() {
+        use crate::ix500::{Variant, mode_block};
+        use crate::model::{IX100, IX500, IX1500, IX1600};
+        let block = |model: &Model, double_feed| {
+            ScanSettings {
+                double_feed,
+                color: true,
+                dpi: 300,
+                duplex: true,
+            }
+            .mode_block_for(model)
+        };
+        for m in [&IX1600, &IX1500] {
+            assert_eq!(block(m, true) != block(m, false), m.double_feed_switch);
+        }
+        for (m, v) in [(&IX500, Variant::Ix500), (&IX100, Variant::Ix100)] {
+            let differs = mode_block(v, 300, true) != mode_block(v, 300, false);
+            assert_eq!(differs, m.double_feed_switch, "{}", m.short);
+        }
+    }
+
+    #[test]
     fn double_feed_detection_is_d4_byte_4() {
         // on: byte-identical to ScanSnap Home's block (ultrasonic)
         let on = ScanSettings::DEFAULT;

@@ -137,12 +137,19 @@ pub fn with_doc_parts(pattern: &str, doc: &DocParts) -> String {
     if !uses_doc_parts(pattern) {
         return pattern.to_owned();
     }
+    let uses = |tag: DocTag| {
+        DOC_TAGS
+            .iter()
+            .any(|(t, kind)| *kind == tag && pattern.contains(t))
+    };
     let value = |tag: DocTag| -> Option<String> {
         match tag {
             DocTag::Date => Some(match doc.date {
                 Some((y, m, d)) => format!("{y:04}-{m:02}-{d:02}"),
                 None => "{date}".to_owned(),
             }),
+            // "{shop} {sender}" on a receipt: say the shop once
+            DocTag::Sender if doc.sender == doc.shop && uses(DocTag::Shop) => None,
             DocTag::Sender => doc.sender.as_deref().and_then(name_part),
             DocTag::Type => doc.doc_type.as_deref().and_then(name_part),
             DocTag::Amount => doc.amount.as_deref().and_then(name_part),
@@ -150,11 +157,8 @@ pub fn with_doc_parts(pattern: &str, doc: &DocParts) -> String {
             DocTag::Subject => {
                 let subject = doc.subject.as_deref()?;
                 // "{type} {subject}" with the subject "Rechnung Nr. 17": say "Rechnung" once
-                let uses_type = DOC_TAGS
-                    .iter()
-                    .any(|(t, kind)| *kind == DocTag::Type && pattern.contains(t));
                 let subject = match doc.doc_type.as_deref() {
-                    Some(ty) if uses_type => without_leading_word(subject, ty),
+                    Some(ty) if uses(DocTag::Type) => without_leading_word(subject, ty),
                     _ => subject,
                 };
                 name_part(subject)
@@ -705,6 +709,16 @@ mod tests {
         );
         assert!(uses_doc_parts("{datum} {betrag}"));
         assert!(uses_doc_parts("{shop}"));
+        // the shop is the sender too: named once
+        let both = DocParts {
+            sender: doc.shop.clone(),
+            ..doc.clone()
+        };
+        assert_eq!(
+            named("{docdate} {sender} {amount}", &both),
+            "2026-12-12 Bäckerei Musterkorn 18,50"
+        );
+        assert_eq!(named("{sender}_{shop}", &both), "Bäckerei Musterkorn");
         // no total found: left out with its separator
         let none = DocParts {
             amount: None,
