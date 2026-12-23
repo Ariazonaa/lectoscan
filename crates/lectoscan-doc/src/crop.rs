@@ -86,6 +86,10 @@ const PAST_FAR_TENTHS: i32 = 40;
 /// turned by 9 degrees) before the scan's start or past its end: the scan begins where the paper
 /// is first seen, and all that was scanned of the object lies in the cut all the same.
 const MAX_CORNER_OFF: f32 = 0.018;
+/// A corner of a sheet fed askew may lie this share of the scan's width (6 mm; measured: 1 to
+/// 5.6 mm on 9 of 14 letters turned by 1 to 2.4 degrees) beyond the scan's side when both its
+/// sides show as real edges with the feeder beyond them.
+const MAX_SIDE_OFF: f32 = 0.0272;
 /// Found turned by this much (degrees) or more, it can be turned further: its edges, spread over
 /// the bins at the end of the first range, can still give four lines there.
 const NEAR_LIMIT: f32 = 5.0;
@@ -3376,9 +3380,17 @@ fn plain_surroundings(e: &Edges, pts: &[(f32, f32)], small: &Small, full: (f32, 
     // the paper lies within the scan. A sheet fed askew can stick out over the scanned width:
     // its real edge is missing there, and the line found (a printed frame, or the edge's
     // visible part) would give the wrong size or cut into the page. Such a page stays whole;
-    // nothing of it is lost. A blank back's length is the scan's own, only its sides count.
+    // nothing of it is lost. Only when a corner is all that sticks out, and both side lines have
+    // paper before and the feeder beyond them, are they the sheet's own, and all that was
+    // scanned of it lies in the cut. A blank back's length is the scan's own, only its sides
+    // count.
     {
         let tol = 2.0 * bin;
+        let sure = || {
+            [(u0, 1.0), (u1, -1.0)]
+                .into_iter()
+                .all(|(pos, inward)| real_side(e, small, full, pos, inward))
+        };
         let tol_y = if (10.0 * angle.abs()).round() as i32 > MAX_TENTHS {
             MAX_CORNER_OFF * full.0
         } else {
@@ -3387,7 +3399,8 @@ fn plain_surroundings(e: &Edges, pts: &[(f32, f32)], small: &Small, full: (f32, 
         for (u, v) in [(u0, v0), (u1, v0), (u0, v1), (u1, v1)] {
             let x = full.0 / 2.0 + u * c - v * s;
             let y = full.1 / 2.0 + u * s + v * c;
-            if x < -tol || x > full.0 + tol {
+            let off = (-x).max(x - full.0);
+            if off > tol && (off > MAX_SIDE_OFF * full.0 || !sure()) {
                 return false;
             }
             if !sides_only && (y < -tol_y || y > full.1 + tol_y) {
@@ -3736,15 +3749,49 @@ mod tests {
     }
 
     #[test]
-    fn a_sheet_sticking_out_of_the_scan_is_left_alone() {
-        // turned so far that its lower left corner lies outside the scan: its real edge is
-        // missing there, any cut would be a guess (the printed frame, or the wrong size)
-        let j = Sheet {
-            deg: 3.5,
-            cx: 640.0,
-            ..a4()
+    fn a_letter_fed_askew_with_one_corner_off_the_scan_is_cut_straight() {
+        // A4 pulled in turned and off the middle: the side's last corner lies 1 to 5 mm beyond
+        // the scan (as on 9 of 14 real sheets), the rest of that side shows with the feeder
+        // beyond it. Cut straight, with nothing that was scanned of it lost
+        for (deg, cx) in [
+            (-1.3f32, 1334.0f32),
+            (-1.6, 1332.0),
+            (-2.4, 1334.0),
+            (1.3, 1274.0),
+            (2.4, 1274.0),
+        ] {
+            let (sheet, img) = slanted_letter_at(247.0, deg, 0.0, 177.0, false, cx);
+            let rgb = decode(&encode(&img)).unwrap();
+            let p = paper_cut(&rgb).unwrap_or_else(|| panic!("{deg} {cx}: not cut"));
+            assert!((p.angle - deg).abs() <= 0.3, "{deg} {cx}: {p:?}");
+            assert!((p.width - 2480.0).abs() < 90.0, "{deg} {cx}: {p:?}");
+            let (painted, cut_off, _) = slanted_result(&rgb, sheet);
+            assert_eq!((painted, cut_off), (0, 0), "{deg} {cx}");
         }
-        .jpeg();
+    }
+
+    #[test]
+    fn a_sheet_sticking_out_of_the_scan_is_cut_at_its_own_edges_or_left_alone() {
+        // turned so far that its lower left corner lies outside the scan. By 5 mm: the rest of
+        // that side shows, and the cut is the sheet's own size, not the printed frame's
+        let sheet = |cx: f32| {
+            Sheet {
+                deg: 3.5,
+                cx,
+                ..a4()
+            }
+            .jpeg()
+        };
+        let p = find_paper(&sheet(640.0)).unwrap().expect("sheet found");
+        assert!((p.angle - 3.5).abs() < 0.3, "{p:?}");
+        assert!((p.width - 1240.0).abs() < 12.0, "{p:?}");
+        assert!((p.height - 1754.0).abs() < 12.0, "{p:?}");
+        assert!(
+            (p.cx - 640.0).abs() < 6.0 && (p.cy - 934.0).abs() < 6.0,
+            "{p:?}"
+        );
+        // further out: too much of its real edge is missing, any cut would be a guess
+        let j = sheet(620.0);
         assert_eq!(find_paper(&j).unwrap(), None);
         assert_eq!(crop_jpeg(&j).unwrap(), None);
     }
@@ -3786,17 +3833,22 @@ mod tests {
     }
 
     #[test]
-    fn a_blank_back_sticking_out_is_left_alone() {
-        let j = Sheet {
-            deg: 3.5,
-            cx: 640.0,
-            frame: None,
-            sides_only: true,
-            text: false,
-            ..a4()
-        }
-        .jpeg();
-        assert_eq!(crop_jpeg(&j).unwrap(), None);
+    fn a_blank_back_sticking_out_is_cut_at_its_sides_or_left_alone() {
+        let back = |cx: f32| {
+            Sheet {
+                deg: 3.5,
+                cx,
+                frame: None,
+                sides_only: true,
+                text: false,
+                ..a4()
+            }
+            .jpeg()
+        };
+        let p = find_paper(&back(640.0)).unwrap().expect("back found");
+        assert!((p.angle - 3.5).abs() < 0.3, "{p:?}");
+        assert!((p.width - 1240.0).abs() < 12.0, "{p:?}");
+        assert_eq!(crop_jpeg(&back(620.0)).unwrap(), None);
     }
 
     #[test]
@@ -4710,9 +4762,15 @@ mod tests {
     }
 
     #[test]
-    fn the_same_sheet_sticking_out_at_the_side_is_left_alone() {
-        // its lower left corner 1.3, 4.7 and 11.5 mm out of the scan
-        for cx in [1270.0f32, 1230.0, 1150.0] {
+    fn the_same_sheet_sticking_out_at_the_side_is_cut_whole_or_left_alone() {
+        // its lower left corner 1.3 mm out of the scan: cut, and all of the sheet lies in it
+        let (sheet, j) = sheet_at_the_edge(1270.0);
+        let p = find_paper(&j).unwrap().expect("sheet found");
+        assert!((p.angle - 1.5).abs() < 0.3, "{p:?}");
+        let (dw, dh) = holds(&p, sheet, 2608.0);
+        assert!(dw <= 24.0 && dh <= 24.0, "{dw} {dh} {p:?}");
+        // 4.7 and 11.5 mm out: no feeder shows beyond that side any more
+        for cx in [1230.0f32, 1150.0] {
             let (_, j) = sheet_at_the_edge(cx);
             assert_eq!(find_paper(&j).unwrap(), None, "{cx}");
             assert_eq!(crop_jpeg(&j).unwrap(), None, "{cx}");
