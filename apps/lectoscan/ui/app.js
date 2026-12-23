@@ -748,7 +748,7 @@ function addPages(result) {
   if (result.pages && result.pages.length) {
     if (wasEmpty) ui.saved = null;
     // the scan suggests a turn when the text lies upside down or sideways
-    for (const p of result.pages) ui.pages.push({ id: p.id, rot: p.rotate || 0, blank: !!p.blank, keep: false });
+    for (const p of result.pages) ui.pages.push({ id: p.id, rot: p.rotate || 0, blank: !!p.blank, keep: !!p.keep });
     if (wasEmpty) { ui.sel = 0; ui.undo = []; refreshName(false).then(render); }
   }
   ui.banner = result.error || '';
@@ -1798,6 +1798,63 @@ function renderSettings() {
   fillChoice($('paperSettle'), s.paper_settle_secs ?? 2,
     [1, 2, 3, 5].map((v) => [v, seconds(v)]),
     (v) => saveSettings({ paper_settle_secs: v }));
+  renderRaw(s);
+}
+
+// ---------- original scans kept after saving ----------
+
+function renderRaw(s) {
+  $('rawKeep').checked = !!s.raw_keep;
+  $('rawKeep').onchange = () => saveSettings({ raw_keep: $('rawKeep').checked });
+  fillChoice($('rawDays'), s.raw_days ?? 30, [7, 30, 90, 365].map((v) => [v, T('settings.raw.days_n', { n: v })]),
+    (v) => saveSettings({ raw_days: v }));
+  fillChoice($('rawLimit'), s.raw_limit_mb ?? 1000, [[500, '500 MB'], [1000, '1 GB'], [2000, '2 GB'], [5000, '5 GB']],
+    (v) => saveSettings({ raw_limit_mb: v }));
+  $('rawDays').disabled = $('rawLimit').disabled = !s.raw_keep;
+  $('rawDelete').onclick = () => rawInfo('raw_scans_delete');
+  if (ui.view === 'settings') rawInfo('raw_scans_info');
+}
+
+// what is kept now and where; the button deletes all of it first
+async function rawInfo(cmd) {
+  try {
+    const i = await invoke(cmd) || { documents: 0, bytes: 0, folder: '' };
+    $('rawDelete').disabled = !i.documents;
+    $('rawInfo').textContent = i.documents
+      ? T('settings.raw.kept', { n: i.documents, mb: Math.max(1, Math.round(i.bytes / 1e6)), folder: i.folder })
+      : T('settings.raw.none', { folder: i.folder });
+  } catch (e) {
+    note(errText(e), true);
+  }
+}
+
+// "Work on it again": the document's original scans as pages of the main window
+async function workAgain(e) {
+  const blocked = () => ui.pages.length || ui.busy || ui.saving || ui.conn.scanning;
+  ui.recentError = null;
+  try {
+    if (blocked()) throw T('recent.again_pages');
+    ui.recentBusy = true;
+    ui.recentAgain = e.id;
+    renderRecent();
+    const pages = await invoke('recent_again', { id: e.id });
+    if (blocked()) {
+      await invoke('discard', { ids: pages.map((p) => p.id) });
+      throw T('recent.again_pages');
+    }
+    // the same name: saving never overwrites, the new file gets a number
+    $('name').value = e.files.length ? renameStart(e) : e.name;
+    ui.nameTouched = true;
+    ui.view = 'main';
+    // blank pages that were saved stay in
+    addPages({ pages: pages.map((p) => ({ ...p, keep: true })) });
+  } catch (err) {
+    ui.recentError = { id: e.id, text: errText(err) };
+  } finally {
+    ui.recentBusy = false;
+    ui.recentAgain = null;
+  }
+  if (ui.view === 'recent') await loadRecent();
 }
 
 // A choice of numbers (`list`: value and text) with `value` chosen; a value set elsewhere (the
@@ -3189,12 +3246,20 @@ function recentRow(e) {
     button(actions, T('recent.rename'), 'pill ghost', () => startEdit(e, 'rename'), !!edit);
     button(actions, T('recent.move'), 'pill ghost', () => startEdit(e, 'move'), !!edit);
   }
+  // kept as scanned: also when the file is gone or went to Paperless-ngx only
+  const again = (box) => {
+    if (!e.raw) return;
+    const b = button(box, ui.recentAgain === e.id ? T('recent.again_busy') : T('recent.again'), 'pill ghost', () => workAgain(e));
+    b.title = T('recent.again_hint', { profile: (activeProfile() || { name: '' }).name });
+  };
+  if (e.missing || !e.files.length) again(actions);
   row.append(actions);
   if (!e.missing && e.files.length && !edit) {
     // open with, e-mail, print (asks first): the files of the document, its profile's program
     const box = document.createElement('div');
     box.className = 'after';
     drawAfter(box, e.pages, (action) => invoke('recent_after', { id: e.id, action }), { folder: false, cls: 'pill ghost' });
+    again(box.querySelector('.afterrow'));
     row.append(box);
   }
   if (e.missing) {

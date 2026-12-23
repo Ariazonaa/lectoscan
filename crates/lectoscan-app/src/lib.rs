@@ -17,6 +17,7 @@ pub mod messages;
 pub mod panel;
 pub mod paperless;
 pub mod profiles;
+pub mod raw_scans;
 pub mod scansnap_home;
 pub mod scansnap_profiles;
 pub mod secrets;

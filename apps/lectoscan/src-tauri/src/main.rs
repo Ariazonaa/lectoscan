@@ -17,6 +17,7 @@ mod macos;
 mod main_window;
 mod notify;
 mod page_edit;
+mod raw_scans;
 mod review;
 #[cfg(target_os = "linux")]
 mod tray_host;
@@ -3123,13 +3124,14 @@ fn main() {
             Some(store) => core.with_secret_store(store),
             None => core,
         };
+        let core = core.with_raw_scans();
         match dev::scansnap_profiles_file() {
             Some(file) => Arc::new(core.with_scansnap_file(file)),
             None => Arc::new(core),
         }
     };
     #[cfg(not(feature = "fake"))]
-    let core = Arc::new(Core::new(dirs));
+    let core = Arc::new(Core::new(dirs).with_raw_scans());
     diag::install_panic_hook(core.log().clone());
     texts::set_language(core.settings().language.resolve());
     builder
@@ -3249,6 +3251,7 @@ fn main() {
                 show_main(app.handle());
             }
             tauri::async_runtime::spawn(watch(app.handle().clone()));
+            tauri::async_runtime::spawn(raw_scans::tidy(core.clone()));
             tauri::async_runtime::spawn(collect_timer(app.handle().clone()));
             #[cfg(feature = "fake")]
             dev::spawn_control(app.handle().clone());
@@ -3371,6 +3374,9 @@ fn main() {
             recent_move,
             recent_remove,
             recent_after,
+            raw_scans::recent_again,
+            raw_scans::raw_scans_info,
+            raw_scans::raw_scans_delete,
             after_run,
             pick_program,
             open_folder,

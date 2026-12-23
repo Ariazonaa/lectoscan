@@ -331,6 +331,22 @@
         </div>
       </section>
 
+      <!-- original scans kept after saving, to work on a document again; off by default -->
+      <section class="card" data-tab="documents">
+        <h2 data-i18n="settings.raw.title"></h2>
+        <label class="check"><input type="checkbox" id="rawKeep"><span data-i18n="settings.raw.on"></span></label>
+        <div class="hint" data-i18n="settings.raw.hint"></div>
+        <div class="hint" style="margin-top:8px" data-i18n="settings.raw.deleted"></div>
+        <div class="line" style="margin-top:14px">
+          <label class="field"><span data-i18n="settings.raw.days"></span><select class="input" id="rawDays"></select></label>
+          <label class="field" style="margin-top:0"><span data-i18n="settings.raw.limit"></span><select class="input" id="rawLimit"></select></label>
+        </div>
+        <div class="line" style="margin-top:14px">
+          <button type="button" class="outline" id="rawDelete" data-i18n="settings.raw.delete"></button>
+        </div>
+        <div class="hint" style="margin-top:8px;overflow-wrap:anywhere" id="rawInfo" role="status"></div>
+      </section>
+
       <!-- text recognition: automatic languages or a choice of the installed ones -->
       <section class="card" data-tab="documents">
         <h2 data-i18n="settings.ocr.title"></h2>

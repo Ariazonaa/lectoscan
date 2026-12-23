@@ -96,6 +96,8 @@ or taken shortcut) and the profile editor's *Detect double feeds* switch the sam
 `mock/airscan.mjs` checks the AirScan card (off by default, on and off at once, a taken or wrong
 port, not announced, each system's firewall hint); no server is started. In the app itself AirScan
 listens on 127.0.0.1 only and announces nothing while the test scanner is on.
+`mock/raw-scans.mjs` checks the card *Original scans* (off by default, what is kept and where,
+deleting) and *Work on it again* in the recently saved list; nothing is scanned or deleted.
 `mock/layout.mjs` checks the layout at the default window sizes in German and English: the
 buttons under the page stay on one line (also with *Keep it* and *Undo*), and the small window
 asks for the height its fields and hints need (`quick_fit`), with Save in sight on a low screen.

@@ -187,6 +187,13 @@ pub struct Settings {
     /// That shortcut, written as [`crate::hotkey::normalize`] writes it (`Ctrl+Alt+S`); kept
     /// while the shortcut is off.
     pub scan_hotkey_keys: String,
+    /// Keep the pages of saved documents as scanned, to work on a document again (desktop app;
+    /// see [`crate::raw_scans`]). Off until switched on: they are private and take space.
+    pub raw_keep: bool,
+    /// How many days they are kept…
+    pub raw_days: u32,
+    /// …and how many MB they take together at most.
+    pub raw_limit_mb: u32,
 }
 
 /// The port the local API listens on unless another is set.
@@ -273,6 +280,9 @@ impl Default for Settings {
             notify_saved: true,
             scan_hotkey: false,
             scan_hotkey_keys: crate::hotkey::DEFAULT.into(),
+            raw_keep: false,
+            raw_days: 30,
+            raw_limit_mb: 1000,
         }
     }
 }

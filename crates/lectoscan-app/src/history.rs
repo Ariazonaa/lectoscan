@@ -203,6 +203,9 @@ pub struct View {
     pub folder: String,
     /// See [`is_missing`].
     pub missing: bool,
+    /// Its pages are kept as scanned: it can be worked on again (see [`crate::raw_scans`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub raw: bool,
     /// After renaming or moving: what could not follow, in the user's language.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
@@ -220,6 +223,7 @@ pub fn view(e: &Entry) -> View {
             .map(|p| p.display().to_string())
             .unwrap_or_default(),
         missing: is_missing(e),
+        raw: false,
         note: None,
         // only for Lectoscan itself
         entry: Entry {

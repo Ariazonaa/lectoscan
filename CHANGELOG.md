@@ -5,7 +5,12 @@ release notes, which the app also shows in its update note.
 
 ## 0.3.1
 
+### New
+- Optional: keep the original scans for some days and work on a saved document again without scanning it again (off by default, desktop app).
+- Restoring a backup can replace this computer's scanner identity. A copy of the old one stays.
+
 ### Fixed
+- The receipts list keeps your own columns, their order and the separator when you changed them in a spreadsheet.
 - The blank back of a receipt with a torn corner is now recognized as blank and left out.
 - A back page with only a small word near the edge is kept. The word was taken for a punch hole and the page left out as blank.
 - The dark line under a letter is now also removed on blank back pages that went in at an angle or ran off the side.

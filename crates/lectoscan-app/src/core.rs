@@ -50,6 +50,7 @@ use crate::split::{self, Mark, Part, Piece, ScanPage};
 
 mod edit;
 mod follow;
+mod raw_scans;
 mod review;
 pub use edit::{Frame, FrameView, MAX_FILE_MB, can_add_pdf};
 pub use review::{
@@ -483,7 +484,7 @@ pub struct Core {
     dirs: AppDirs,
     /// Fixed address and ports (tests, or a scanner set by hand); `None` means search.
     fixed: Option<Endpoint>,
-    settings: Mutex<Settings>,
+    settings: Arc<Mutex<Settings>>,
     session: tokio::sync::Mutex<Option<Session>>,
     /// The two identities in the last backup preview. Neither goes to the window.
     identity_preview: Mutex<Option<(Identity, Identity)>>,
@@ -532,7 +533,10 @@ pub struct Core {
     /// Longest time for an upload to Paperless-ngx.
     paperless_timeout: Duration,
     /// The documents saved last (see [`crate::history`]).
-    history: Mutex<History>,
+    history: Arc<Mutex<History>>,
+    /// The raw scans kept of them; `None` where the user cannot choose that (see
+    /// [`Core::with_raw_scans`]).
+    raw_scans: Option<Arc<crate::raw_scans::RawScans>>,
     /// Held while a receipts list is read and written back: one change at a time.
     receipts_lock: Mutex<()>,
     /// Told whenever that list changed (the tray menu and the windows follow).
@@ -1034,7 +1038,7 @@ impl Core {
         }
         Core {
             fixed,
-            settings: Mutex::new(settings),
+            settings: Arc::new(Mutex::new(settings)),
             session: tokio::sync::Mutex::new(None),
             identity_preview: Mutex::new(None),
             scanning: AtomicBool::new(false),
@@ -1059,7 +1063,8 @@ impl Core {
             panel_delay: PANEL_DELAY,
             secrets: Arc::new(SystemStore::default()),
             paperless_timeout: paperless::UPLOAD_TIMEOUT,
-            history: Mutex::new(History::load(&dirs.base)),
+            history: Arc::new(Mutex::new(History::load(&dirs.base))),
+            raw_scans: None,
             receipts_lock: Mutex::new(()),
             history_listener: Mutex::new(None),
             ocr_missing_told: AtomicBool::new(false),
@@ -1233,6 +1238,10 @@ impl Core {
             && panel::wanted(&old, ident) != panel::wanted(&s, ident)
         {
             self.panel_state().changed = Some(Instant::now());
+        }
+        let raw = |s: &Settings| (s.raw_keep, s.raw_days, s.raw_limit_mb);
+        if raw(&old) != raw(&s) {
+            self.tidy_raw_scans();
         }
         Ok(s)
     }
@@ -2266,53 +2275,30 @@ impl Core {
         progress(ScanProgress::Scanning);
         // each page is prepared as soon as its sheet is read, while the scanner feeds the next
         let tracker = Arc::new(Tracker::new(progress));
-        let today = now_local();
-        // splitting is the scan's profile's choice: separator sheets are left out right away
-        let splits = s.active().map_or(Split::Off, Profile::splits);
-        let pattern_text = uses_doc_parts(&s.name_pattern)
-            || s.profiles.iter().any(|p| uses_doc_parts(&p.name_pattern));
-        // the review shows what a receipt or business card says before saving
-        let cards = s.profiles.iter().any(|p| p.card_vcard);
-        let doc_text = pattern_text || cards || s.profiles.iter().any(|p| p.receipt_csv);
         let prep = Prep {
             upside_down: session.model().upside_down,
             feeder_after_paper: session.model().feeder_after_paper,
-            dpi: settings.dpi,
-            // the automatic profile tells business cards and receipts by the paper's size
-            crop: s.crop || automatic,
-            // the crop switch of the main window counts; photos are never turned by text lines
-            straighten_text: (s.crop || automatic) && s.active().is_none_or(Profile::is_document),
-            mode: s.color_mode().doc_mode(),
-            clean: s.active().is_none_or(Profile::cleans_background),
-            holes: s.active().is_none_or(Profile::removes_holes),
-            sharpen: s.active().is_some_and(|p| p.sharpen_text),
-            quality: s
-                .active()
-                .map_or_else(Default::default, |p| p.file_size.quality()),
-            orient: s.auto_rotate,
-            // any profile may save these pages (the main window can switch); the automatic
-            // profile looks for a till receipt's words on every page
-            doc_text: doc_text || automatic,
-            // each page may start a document of its own
-            every_text: (pattern_text && splits != Split::Off) || automatic,
-            separators: splits == Split::Separator,
-            automatic,
-            cards,
-            text_profile: s.active().is_none_or(Profile::is_document),
-            today: (today.year(), today.month().into(), today.day()),
+            ..Prep::of(&s, settings.dpi)
         };
-        let (tx, rx) = std::sync::mpsc::channel::<(usize, Page)>();
+        let (tx, rx) = std::sync::mpsc::channel::<(usize, ToPrepare)>();
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
         let threads = prep_threads(cores, prep.dpi);
         let workers = {
             let tracker = tracker.clone();
             let log = self.log.clone();
-            tokio::task::spawn_blocking(move || prepare_all(rx, prep, threads, &tracker, &log))
+            tokio::task::spawn_blocking(move || {
+                prepare_all(rx, prep.doc_text, threads, &tracker, &log)
+            })
         };
         let mut arrived = 0usize;
         let outcome = session
             .scan_each(settings, trigger, |page| {
                 // a send fails only when the workers are gone; the scan then brings nothing
+                let page = ToPrepare {
+                    page,
+                    opt: prep,
+                    frame: None,
+                };
                 let _ = tx.send((arrived, page));
                 arrived += 1;
                 tracker.arrived();
@@ -3205,6 +3191,7 @@ impl Core {
                 }
             )
         };
+        let raw = self.raw_pages(order);
         match self.write_files(order, name, folder, &target).await {
             Ok(Written {
                 mut saved,
@@ -3216,7 +3203,7 @@ impl Core {
                 saved.files.clone_from(&files);
                 saved.pages = order.len();
                 saved.profile.clone_from(&target.profile);
-                self.remember_saved(&saved, files, name, order.len(), &target);
+                let id = self.remember_saved(&saved, files, name, order.len(), &target);
                 if let Some(task) = &saved.paperless_task {
                     // the task id is redacted like every id; it still tells two uploads apart
                     let mut left_out = String::new();
@@ -3259,6 +3246,7 @@ impl Core {
                     ));
                     self.remember_folder(&dir);
                 }
+                self.keep_raw(id, raw).await;
                 Ok(saved)
             }
             Err(e) => {
@@ -3637,7 +3625,7 @@ impl Core {
 
     /// Adds the document just saved to the list of recently saved ones (see
     /// [`crate::history`]): `files` written, under `title`, with `pages` pages. A failure to
-    /// store the list is only logged: the document is saved.
+    /// store the list is only logged: the document is saved. Returns its id there.
     fn remember_saved(
         &self,
         saved: &Saved,
@@ -3645,9 +3633,9 @@ impl Core {
         title: String,
         pages: usize,
         target: &Target,
-    ) {
+    ) -> Option<u64> {
         if files.is_empty() && saved.paperless_task.is_none() {
-            return;
+            return None;
         }
         let entry = Entry {
             id: 0,
@@ -3662,9 +3650,7 @@ impl Core {
             paperless_task: saved.paperless_task.clone(),
             extras: Some(saved.extras.clone()),
         };
-        self.change_history(|h| {
-            h.add(entry);
-        });
+        Some(self.change_history(|h| h.add(entry)))
     }
 
     /// Changes the list of recently saved documents with `f` and stores it.
@@ -3683,6 +3669,12 @@ impl Core {
     /// listener (see [`on_history_change`](Self::on_history_change)).
     fn change_history<R>(&self, f: impl FnOnce(&mut History) -> R) -> R {
         let r = self.store_history(f);
+        self.tell_history();
+        r
+    }
+
+    /// Tells the listener that the list of recently saved documents changed.
+    fn tell_history(&self) {
         let listener = self
             .history_listener
             .lock()
@@ -3691,7 +3683,6 @@ impl Core {
         if let Some(l) = listener {
             l();
         }
-        r
     }
 
     /// Calls `f` whenever the list of recently saved documents changed (a document saved,
@@ -3716,7 +3707,13 @@ impl Core {
     /// The recently saved documents for the window, newest first, each with whether its files
     /// are still there (may take a moment for a drive that is not connected).
     pub fn recent(&self) -> Vec<history::View> {
-        self.recent_entries().iter().map(history::view).collect()
+        self.recent_entries()
+            .iter()
+            .map(|e| history::View {
+                raw: self.has_raw(e),
+                ..history::view(e)
+            })
+            .collect()
     }
 
     /// The recently saved document `id`, if it is still in the list.
@@ -3732,10 +3729,11 @@ impl Core {
         self.recent_entry(id).ok_or_else(|| t("recent.gone"))
     }
 
-    /// Takes the document `id` off the list; its files stay where they are.
+    /// Takes the document `id` off the list; its files stay where they are, its raw scans go.
     pub fn recent_remove(&self, id: u64) -> Result<(), String> {
         self.recent_known(id)?;
         self.change_history(|h| h.remove(id));
+        self.tidy_raw_scans();
         self.log.info("recently saved: an entry taken off the list");
         Ok(())
     }
@@ -4350,7 +4348,7 @@ impl Core {
         })
     }
 
-    fn read_contents(from: &Path) -> Result<backup::Contents, String> {
+    fn read_contents(&self, from: &Path) -> Result<backup::Contents, String> {
         let text = std::fs::read_to_string(from).map_err(|e| {
             tf(
                 "backup.unreadable",
@@ -4364,6 +4362,11 @@ impl Core {
         if let Some(s) = &mut c.settings {
             // it has no password: only the user switches it on, on each computer
             s.airscan.on = false;
+            // whether raw scans are kept is this computer's choice: switching it off deletes them
+            let own = self.settings();
+            s.raw_keep = own.raw_keep;
+            s.raw_days = own.raw_days;
+            s.raw_limit_mb = own.raw_limit_mb;
         }
         Ok(c)
     }
@@ -4384,7 +4387,7 @@ impl Core {
 
     /// Reads a backup (or a plain identity file) and tells what importing it would do.
     pub fn read_backup(&self, from: &Path) -> Result<BackupInfo, String> {
-        let c = Core::read_contents(from)?;
+        let c = self.read_contents(from)?;
         let settings_differ = c.settings.as_ref().is_some_and(|s| *s != self.settings());
         let (identity, preview) = self.identity_plan(&c);
         let can_replace_identity = preview.is_some();
@@ -4438,7 +4441,7 @@ impl Core {
         replace_settings: bool,
         replace_identity: bool,
     ) -> Result<ImportOutcome, String> {
-        let c = Core::read_contents(from)?;
+        let c = self.read_contents(from)?;
         let (mut plan, pair) = self.identity_plan(&c);
         if c.kind == "kennung" && plan != IdentityPlan::Take {
             return Err(t("backup.identity_exists"));
@@ -5283,6 +5286,47 @@ struct Prep {
 }
 
 impl Prep {
+    /// How pages that come at `dpi` are prepared with the settings `s` (their active profile),
+    /// from a scanner that delivers them upright.
+    fn of(s: &Settings, dpi: u16) -> Prep {
+        let today = now_local();
+        let automatic = s.active().is_some_and(|p| p.automatic);
+        // splitting is the scan's profile's choice: separator sheets are left out right away
+        let splits = s.active().map_or(Split::Off, Profile::splits);
+        let pattern_text = uses_doc_parts(&s.name_pattern)
+            || s.profiles.iter().any(|p| uses_doc_parts(&p.name_pattern));
+        // the review shows what a receipt or business card says before saving
+        let cards = s.profiles.iter().any(|p| p.card_vcard);
+        let doc_text = pattern_text || cards || s.profiles.iter().any(|p| p.receipt_csv);
+        Prep {
+            upside_down: false,
+            feeder_after_paper: false,
+            dpi,
+            // the automatic profile tells business cards and receipts by the paper's size
+            crop: s.crop || automatic,
+            // the crop switch of the main window counts; photos are never turned by text lines
+            straighten_text: (s.crop || automatic) && s.active().is_none_or(Profile::is_document),
+            mode: s.color_mode().doc_mode(),
+            clean: s.active().is_none_or(Profile::cleans_background),
+            holes: s.active().is_none_or(Profile::removes_holes),
+            sharpen: s.active().is_some_and(|p| p.sharpen_text),
+            quality: s
+                .active()
+                .map_or_else(Default::default, |p| p.file_size.quality()),
+            orient: s.auto_rotate,
+            // any profile may save these pages (the main window can switch); the automatic
+            // profile looks for a till receipt's words on every page
+            doc_text: doc_text || automatic,
+            // each page may start a document of its own
+            every_text: (pattern_text && splits != Split::Off) || automatic,
+            separators: splits == Split::Separator,
+            automatic,
+            cards,
+            text_profile: s.active().is_none_or(Profile::is_document),
+            today: (today.year(), today.month().into(), today.day()),
+        }
+    }
+
     /// What the page preparation itself is asked to do.
     fn page_options(&self) -> lectoscan_doc::page::Options {
         lectoscan_doc::page::Options {
@@ -5296,6 +5340,14 @@ impl Prep {
             quality: self.quality,
         }
     }
+}
+
+/// A page for [`prepare`]: as the scanner sent it, or as it was kept (see
+/// [`crate::raw_scans`]) with the frame the user cut it with.
+struct ToPrepare {
+    page: Page,
+    opt: Prep,
+    frame: Option<lectoscan_doc::edit::Frame>,
 }
 
 /// How a page scanned at `dpi` is prepared for the profile `p` (as [`Core::scan_with`] does for
@@ -5378,7 +5430,12 @@ struct Prepared {
 /// turn, not blank. The `first` page of a scan (and the back of its first sheet, see
 /// [`prepare_all`]) also gives what the document says about itself: from the reading for its
 /// turn, read again (reduced in size) only when that gave no text and a pattern needs it.
-fn prepare(mut p: Page, opt: Prep, first: bool) -> Prepared {
+fn prepare(job: ToPrepare, first: bool) -> Prepared {
+    let ToPrepare {
+        page: mut p,
+        opt,
+        frame,
+    } = job;
     let first = first || opt.every_text;
     if opt.upside_down
         && let Ok(upright) = lectoscan_doc::page::turned_jpeg(&p.jpeg, 180)
@@ -5386,7 +5443,10 @@ fn prepare(mut p: Page, opt: Prep, first: bool) -> Prepared {
         p.jpeg = upright;
     }
     let raw = Some(p.jpeg.clone());
-    let done = lectoscan_doc::page::prepare(&p.jpeg, opt.page_options());
+    let done = match &frame {
+        Some(f) => lectoscan_doc::page::prepare_framed(&p.jpeg, f, opt.page_options()),
+        None => lectoscan_doc::page::prepare(&p.jpeg, opt.page_options()),
+    };
     let (blank, tone, ccitt, size, brightness, askew, cut_off) = match done {
         Ok(d) => {
             if let Some(jpeg) = d.jpeg {
@@ -5498,8 +5558,8 @@ fn prepare(mut p: Page, opt: Prep, first: bool) -> Prepared {
 /// order. Each thread reads with its own text recognition (Windows: its own `OcrEngine`;
 /// elsewhere separate Tesseract runs). A page whose preparation crashes stays as scanned.
 fn prepare_all(
-    rx: std::sync::mpsc::Receiver<(usize, Page)>,
-    opt: Prep,
+    rx: std::sync::mpsc::Receiver<(usize, ToPrepare)>,
+    doc_text: bool,
     threads: usize,
     tracker: &Tracker,
     log: &Log,
@@ -5512,16 +5572,16 @@ fn prepare_all(
                 loop {
                     // one thread waits for the next page, the others for their turn to wait
                     let next = rx.lock().unwrap_or_else(|p| p.into_inner()).recv();
-                    let Ok((i, page)) = next else {
+                    let Ok((i, job)) = next else {
                         break;
                     };
-                    let kept = page.clone();
+                    let kept = job.page.clone();
                     // the first page, and the back of the first sheet: a sheet printed on one
                     // side only and fed the other way round has its text there (its front is
                     // blank and left out), and the document's text comes from the first page
                     // that has it
-                    let first = i == 0 || (i == 1 && page.side == Side::Back);
-                    let done = std::panic::catch_unwind(move || prepare(page, opt, first))
+                    let first = i == 0 || (i == 1 && kept.side == Side::Back);
+                    let done = std::panic::catch_unwind(move || prepare(job, first))
                         .unwrap_or_else(|_| {
                             log.error(format!("page preparation crashed on page {}", i + 1));
                             Prepared {
@@ -5553,9 +5613,7 @@ fn prepare_all(
     let mut out = out.into_inner().unwrap_or_else(|p| p.into_inner());
     out.sort_by_key(|(i, _)| *i);
     let out: Vec<Prepared> = out.into_iter().map(|(_, p)| p).collect();
-    if opt.doc_text
-        && let Some(line) = name_page_log(&out)
-    {
+    if doc_text && let Some(line) = name_page_log(&out) {
         log.info(line);
     }
     out
