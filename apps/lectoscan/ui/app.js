@@ -49,6 +49,7 @@ const ui = {
   edit: null,         // profile in the editor (a copy; id '' for a new one)
   editIconOther: false, // the editor's panel icon is a number of its own, not a named one
   editHasPw: false,   // a PDF password is stored for the profile in the editor
+  editHasDavPw: false, // a WebDAV password is stored for the profile in the editor
   editHasToken: false, // a Paperless token is stored for the profile in the editor
   imported: null,     // profiles found in ScanSnap Home, waiting for a choice
   parts: { key: '', sizes: [] }, // page counts of the documents saving makes (split scans)
@@ -138,6 +139,7 @@ function profileInfo(p) {
   } else if (sendsToPaperless(p)) {
     parts.push(p.destination === 'both' ? T('profiles.info_both') : T('profiles.info_paperless'));
   }
+  if (sendsToWebdav(p)) parts.push(T('profiles.info_webdav'));
   if (p.ask_targets) parts.push(T('profiles.info_ask'));
   return parts.join(' \u00b7 ');
 }
@@ -147,6 +149,8 @@ function sendsToPaperless(p) {
   if (Array.isArray(p.targets) && p.targets.length) return p.targets.some((t) => t.kind === 'paperless');
   return p.destination === 'paperless' || p.destination === 'both';
 }
+
+function sendsToWebdav(p) { return !!p && Array.isArray(p.targets) && p.targets.some((t) => t.kind === 'webdav'); }
 
 // ---------- targets: where a profile saves ----------
 
@@ -163,10 +167,10 @@ function targetFolders(p) { return targetsOf(p).filter((t) => t.kind === 'folder
 function targetsText(p) {
   let list = targetsOf(p);
   if (p.format === 'jpeg') {
-    list = list.filter((t) => t.kind === 'folder');
+    list = list.filter((t) => t.kind !== 'paperless');
     if (!list.length) list = [{ kind: 'folder', path: p.folder || '' }];
   }
-  return list.map((t) => (t.kind === 'paperless' ? T('targets.paperless') : shortFolder(t.path))).join(', ');
+  return list.map(targetName).join(', ');
 }
 // The mirror older versions read, from the targets (as `Profile::fix_targets` in Rust): the main
 // folder (kept without one, for PDFs Paperless-ngx did not take) and folder, Paperless or both.
@@ -536,6 +540,7 @@ function render() {
     const copies = r.copies || [];
     $('savedTitle').textContent = r.missed ? T('saved.partly_title') : r.failed ? T('saved.not_sent_title')
       : r.sent ? T('saved.paperless_title')
+      : r.uploaded ? T('saved.webdav_title')
       : several ? T('saved.documents', { n: r.documents }) : T('saved.title');
     // a split scan: every file, one per line; then the copies in the other folders
     $('savedPath').textContent = (several ? (r.paths || []).join('\n') : r.path || '')
@@ -552,6 +557,7 @@ function render() {
   const dest = activeProfile();
   const hints = [];
   if (sendsToPaperless(dest)) hints.push(dest.destination === 'both' ? T('file.to_both') : T('file.to_paperless'));
+  if (sendsToWebdav(dest)) hints.push(targetFolders(dest).length ? T('file.to_webdav_too') : T('file.to_webdav'));
   // the profile's other folders get a copy
   const copies = dest ? targetFolders(dest).slice(1) : [];
   if (copies.length) hints.push(T('file.copies', { folders: copies.map(shortFolder).join(', ') }));
@@ -715,7 +721,7 @@ function refreshOffer() {
   const p = activeProfile();
   const s = ui.settings;
   const key = JSON.stringify([p && p.id, p && p.ask_targets, p && p.targets, p && p.last_targets, p && p.format,
-    p && p.paperless_url, s && s.favorite_folders, I18N.lang]);
+    p && p.paperless_url, p && p.webdav_url, s && s.favorite_folders, I18N.lang]);
   if (key === ui.offer.key) return;
   const id = (p && p.id) || '';
   if (id !== ui.offer.id) { ui.picked = new Map(); ui.extraTargets = []; }
@@ -2137,6 +2143,13 @@ function openEditor(p) {
   $('pePlCorr').value = p.paperless_correspondent || '';
   $('pePlType').value = p.paperless_document_type || '';
   $('pePlTags').value = (p.paperless_tags || []).join(', ');
+  $('peDavUrl').value = p.webdav_url || '';
+  $('peDavUser').value = p.webdav_user || '';
+  $('peDavFolder').value = p.webdav_folder || '';
+  $('peDavPw').value = '';
+  $('peDavCheckText').textContent = '';
+  $('peDavCheckText').classList.remove('err');
+  ui.editHasDavPw = false;
   $('pePlCheckText').textContent = '';
   $('pePlCheckText').classList.remove('err');
   ui.editHasToken = false;
@@ -2146,6 +2159,11 @@ function openEditor(p) {
       ui.editHasPw = !!has;
       renderEditor();
     }, () => {});
+    invoke('profile_has_webdav_password', { id: p.id }).then((has) => {
+      if (ui.edit !== p) return;
+      ui.editHasDavPw = !!has;
+      renderEditor();
+    }).catch(() => {});
     invoke('profile_has_token', { id: p.id }).then((has) => {
       if (ui.edit !== p) return;
       ui.editHasToken = !!has;
@@ -2215,6 +2233,9 @@ function renderEditor() {
   $('pePaperless').hidden = !sends;
   $('pePlToken').placeholder = ui.editHasToken ? T('profiles.password_unchanged') : '';
   $('pePlHttp').hidden = !/^\s*http:\/\//i.test($('pePlUrl').value);
+  $('peWebdav').hidden = !sendsToWebdav(p);
+  $('peDavPw').placeholder = ui.editHasDavPw ? T('profiles.password_unchanged') : '';
+  $('peDavHttp').hidden = !/^\s*http:\/\//i.test($('peDavUrl').value);
   $('peIcon').value = ui.editIconOther ? 'other' : String(p.panel_icon);
   $('peIconNr').hidden = !ui.editIconOther;
   $('peIconHint').hidden = !ui.editIconOther;
@@ -2258,7 +2279,7 @@ function renderEditor() {
     $('peOcrRow'), $('peReceipt').closest('.pechecks')];
   for (const el of own) el.hidden = auto;
   if (auto) {
-    for (const id of ['peProtectBox', 'pePwBox', 'pePaperless', 'peOcrHint', 'peExtractHint']) $(id).hidden = true;
+    for (const id of ['peProtectBox', 'pePwBox', 'pePaperless', 'peWebdav', 'peOcrHint', 'peExtractHint']) $(id).hidden = true;
   }
 }
 
@@ -2278,7 +2299,7 @@ function renderEditorTargets(p, jpeg) {
     const info = document.createElement('span');
     info.className = 'pname';
     const name = document.createElement('strong');
-    name.textContent = t.kind === 'paperless' ? T('targets.paperless') : shortFolder(t.path);
+    name.textContent = targetName(t);
     if (i === main) {
       const tag = document.createElement('span');
       tag.className = 'tag';
@@ -2323,8 +2344,33 @@ function renderEditorTargets(p, jpeg) {
     box.append(row);
   });
   if (focused && $(focused)) $(focused).focus();
-  // JPEG files always go into a folder
+  $('peAddWebdav').hidden = list.some((t) => t.kind === 'webdav');
+  // Paperless-ngx takes PDFs only
   $('peAddPaperless').hidden = jpeg || list.some((t) => t.kind === 'paperless');
+}
+
+// "Test connection" for WebDAV, with the password typed now or the stored one
+async function checkWebdav() {
+  const p = ui.edit;
+  if (!p) return;
+  const out = $('peDavCheckText');
+  out.classList.remove('err');
+  out.textContent = T('profiles.paperless_checking');
+  $('peDavCheck').disabled = true;
+  try {
+    out.textContent = await invoke('webdav_check', {
+      url: $('peDavUrl').value.trim(),
+      user: $('peDavUser').value.trim(),
+      folder: $('peDavFolder').value.trim(),
+      password: $('peDavPw').value || null,
+      id: p.id || '',
+    });
+  } catch (e) {
+    out.textContent = errText(e);
+    out.classList.add('err');
+  } finally {
+    $('peDavCheck').disabled = false;
+  }
 }
 
 // "Test connection": GET /api/ with the token typed now, or the stored one
@@ -2354,6 +2400,7 @@ function closeEditor() {
   $('pePw').value = '';
   $('pePw2').value = '';
   $('pePlToken').value = '';
+  $('peDavPw').value = '';
   $('profEdit').hidden = true;
 }
 
@@ -2418,6 +2465,19 @@ async function saveEditor() {
       return;
     }
   }
+  let webdavPassword = null;
+  if (sendsToWebdav(p)) {
+    webdavPassword = $('peDavPw').value || null;
+    const [problem, field] = !$('peDavUrl').value.trim() ? [T('webdav.error.no_url'), 'peDavUrl']
+      : !$('peDavUser').value.trim() ? [T('webdav.error.no_user'), 'peDavUser']
+      : !webdavPassword && !ui.editHasDavPw ? [T('webdav.error.no_password'), 'peDavPw'] : ['', ''];
+    if (problem) {
+      $('peError').textContent = problem;
+      $('peError').hidden = false;
+      $(field).focus();
+      return;
+    }
+  }
   // the targets with the mirror an older version reads (folder, destination)
   const profile = {
     ...withMirror(p.targets.length ? p : { ...p, targets: targetsOf(p) }),
@@ -2449,11 +2509,14 @@ async function saveEditor() {
     paperless_correspondent: $('pePlCorr').value.trim(),
     paperless_document_type: $('pePlType').value.trim(),
     paperless_tags: tags,
+    webdav_url: $('peDavUrl').value.trim(),
+    webdav_user: $('peDavUser').value.trim(),
+    webdav_folder: $('peDavFolder').value.trim(),
     after_save: p.after_save,
     open_with: p.open_with,
   };
   try {
-    ui.settings = await invoke('profile_save', { profile, password, token });
+    ui.settings = await invoke('profile_save', { profile, password, token, webdavPassword });
   } catch (e) {
     $('peError').textContent = errText(e);
     $('peError').hidden = false;
@@ -3252,6 +3315,7 @@ function recentRow(e) {
   if (copies.length) line(T('recent.copies', { folders: copies.join(', ') }));
   if (e.paperless_task) line(T('recent.sent', { task: e.paperless_task }));
   else if (e.destination !== 'folder') line(T('recent.not_sent'));
+  if (e.webdav) line(T('recent.webdav', { file: e.webdav }));
   row.append(info);
 
   const edit = ui.recentEdit && ui.recentEdit.id === e.id ? ui.recentEdit : null;
@@ -3573,6 +3637,13 @@ function wire() {
     renderEditor();
     $('pePlUrl').focus();
   };
+  $('peAddWebdav').onclick = () => {
+    const p = ui.edit;
+    if (!p || sendsToWebdav(p)) return;
+    p.targets.push({ kind: 'webdav' });
+    renderEditor();
+    $('peDavUrl').focus();
+  };
   $('peAsk').onchange = () => { if (ui.edit) ui.edit.ask_targets = $('peAsk').checked; };
   // further folders to tick after the scan
   $('favAdd').onclick = async () => {
@@ -3593,6 +3664,8 @@ function wire() {
   $('peSave').onclick = saveEditor;
   $('pePlUrl').oninput = () => { $('pePlHttp').hidden = !/^\s*http:\/\//i.test($('pePlUrl').value); };
   $('pePlCheck').onclick = checkPaperless;
+  $('peDavUrl').oninput = () => { $('peDavHttp').hidden = !/^\s*http:\/\//i.test($('peDavUrl').value); };
+  $('peDavCheck').onclick = checkWebdav;
   // "Open with": the program comes from a file dialog only, checked by the app
   $('peProgramPick').onclick = async () => {
     const p = ui.edit;

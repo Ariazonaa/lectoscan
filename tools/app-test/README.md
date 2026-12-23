@@ -100,6 +100,8 @@ port, not announced, each system's firewall hint); no server is started. In the 
 listens on 127.0.0.1 only and announces nothing while the test scanner is on.
 `mock/raw-scans.mjs` checks the card *Original scans* (off by default, what is kept and where,
 deleting) and *Work on it again* in the recently saved list; nothing is scanned or deleted.
+`mock/webdav.mjs` checks a WebDAV server among a profile's targets (adding, what is missing, testing
+the connection, saving, the password never shown again); nothing is sent anywhere.
 `mock/layout.mjs` checks the layout at the default window sizes in German and English: the
 buttons under the page stay on one line (also with *Keep it* and *Undo*), and the small window
 asks for the height its fields and hints need (`quick_fit`), with Save in sight on a low screen.

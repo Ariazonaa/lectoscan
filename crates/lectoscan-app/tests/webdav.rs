@@ -423,7 +423,7 @@ async fn the_password_goes_with_the_target() {
     outside.webdav_folder = "../other".into();
     assert!(store(&r, outside).is_err());
     let p = store(&r, p).unwrap();
-    assert_eq!(r.store.ids_of(Kind::WebdavPassword), [p.id.clone()]);
+    assert_eq!(r.store.ids_of(Kind::WebdavPassword), [p.id.as_str()]);
     plain(p.clone()).unwrap();
     assert_eq!(r.store.ids_of(Kind::WebdavPassword).len(), 1, "kept");
     let mut p = p;
@@ -446,4 +446,71 @@ async fn webdav_is_offered_when_the_profile_asks() {
     let mut without = p.clone();
     without.webdav_url.clear();
     assert_eq!(offer(&without), [(out, true)]);
+}
+
+#[test]
+fn every_message_is_filled_in() {
+    use webdav::Error as E;
+    let why = || "der Grund".to_owned();
+    for e in [E::Certificate(why()), E::Connect(why()), E::Other(why())] {
+        let m = webdav::error_message(&e);
+        assert!(m.contains("der Grund") && !m.contains('{'), "{m}");
+    }
+    for e in [E::Redirect(599), E::Server(599), E::Status(599)] {
+        let m = webdav::error_message(&e);
+        assert!(m.contains("599") && !m.contains('{'), "{m}");
+    }
+}
+
+/// Against a real server, by hand (say a throwaway Nextcloud): needs `LECTOSCAN_WEBDAV_URL`,
+/// `LECTOSCAN_WEBDAV_USER` and `LECTOSCAN_WEBDAV_PASSWORD`. Makes a new folder there.
+#[tokio::test]
+#[ignore]
+async fn a_real_server_takes_the_scans() {
+    let var = |n: &str| std::env::var(n).unwrap_or_else(|_| panic!("{n} is not set"));
+    let url = var("LECTOSCAN_WEBDAV_URL");
+    let (user, password) = (
+        var("LECTOSCAN_WEBDAV_USER"),
+        var("LECTOSCAN_WEBDAV_PASSWORD"),
+    );
+    let r = setup("real").await;
+    let folder = format!("Lectoscan-Test {}/Post & Büro #1", std::process::id());
+    let check = |pw: &'static str, given: Option<String>| {
+        let (core, url, user, folder) = (&r.core, &url, &user, &folder);
+        async move {
+            let pw = given.unwrap_or_else(|| pw.to_owned());
+            core.check_webdav(url, user, folder, Some(&pw), "").await
+        }
+    };
+    eprintln!("wrong password: {:?}", check("falsch", None).await);
+    let before = check("", Some(password.clone())).await.unwrap();
+    assert!(before.contains("creates the folder"), "{before}");
+    let mut p = profile(&r, &url, vec![SaveTarget::Webdav]);
+    p.webdav_user = user.clone();
+    p.webdav_folder = folder.clone();
+    let secrets = NewSecrets {
+        webdav_password: Some(&password),
+        ..NewSecrets::default()
+    };
+    r.core.save_profile_all(p, &secrets).unwrap();
+    let order = scan(&r).await;
+    for want in ["Brief 100% Ü.pdf", "Brief 100% Ü-2.pdf"] {
+        let saved = save(&r, &order, "Brief 100% Ü").await.unwrap();
+        assert_eq!(saved.webdav_error, None);
+        assert_eq!(saved.webdav, [format!("{folder}/{want}")]);
+    }
+    let after = check("", Some(password.clone())).await.unwrap();
+    assert!(!after.contains("creates the folder"), "{after}");
+    // what lies there is the PDF
+    let mut at = webdav::base_url(&url).unwrap();
+    at.path_segments_mut()
+        .unwrap()
+        .pop_if_empty()
+        .extend(folder.split('/'))
+        .push("Brief 100% Ü-2.pdf");
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let get = http.get(at).basic_auth(&user, Some(&password)).send();
+    let body = get.await.unwrap().bytes().await.unwrap();
+    assert!(body.starts_with(b"%PDF") && body.len() > 1000);
+    eprintln!("{} bytes read back", body.len());
 }

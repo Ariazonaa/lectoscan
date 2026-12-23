@@ -1,6 +1,6 @@
 'use strict';
 
-// Where a profile saves (its targets: folders and Paperless-ngx), shared by the main and the
+// Where a profile saves (its targets: folders, Paperless-ngx and WebDAV), shared by the main and the
 // small window: the checkboxes before saving when a profile asks where to save after the scan.
 
 // a folder by its last part (the whole path for a drive)
@@ -9,11 +9,18 @@ function shortFolder(f) {
   return parts.pop() || f;
 }
 
-// one target compared with another: Paperless-ngx, or a folder written alike (without a
+// a target as the windows name it
+function targetName(t) {
+  if (t.kind === 'paperless') return T('targets.paperless');
+  if (t.kind === 'webdav') return T('targets.webdav');
+  return shortFolder(t.path);
+}
+
+// one target compared with another: Paperless-ngx, WebDAV, or a folder written alike (without a
 // separator at the end, in any case)
 function sameTarget(a, b) {
   const norm = (f) => (f || '').replace(/[\\/]+$/, '').toLowerCase();
-  return a.kind === b.kind && (a.kind === 'paperless' || norm(a.path) === norm(b.path));
+  return a.kind === b.kind && (a.kind !== 'folder' || norm(a.path) === norm(b.path));
 }
 
 // The checkboxes before saving: `offer` as the app's `target_choices` gives it, `picked` the

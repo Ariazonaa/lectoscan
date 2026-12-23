@@ -3,6 +3,11 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
+## 0.3.2
+
+### New
+- Profiles can save to a WebDAV server such as Nextcloud, alone or next to folders and Paperless-ngx. The service and the Docker image can do it too.
+
 ## 0.3.1
 
 ### New

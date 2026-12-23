@@ -104,6 +104,7 @@ function showDone(saved, note) {
   const copies = saved.copies || [];
   $('doneTitle').textContent = saved.missed ? T('saved.partly_title') : saved.failed ? T('saved.not_sent_title')
     : saved.sent ? T('saved.paperless_title')
+    : saved.uploaded ? T('saved.webdav_title')
     : several ? T('saved.documents', { n: saved.documents }) : T('saved.title');
   // then the copies in the profile's other folders
   $('doneText').textContent = (several ? (saved.paths || []).join('\n') : savedPath)

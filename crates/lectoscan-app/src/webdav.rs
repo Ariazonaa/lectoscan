@@ -87,8 +87,6 @@ impl From<paperless::Error> for Error {
 
 /// The message for `e` in the active language.
 pub fn error_message(e: &Error) -> String {
-    let code = |key: &str, code: &u16| tf(key, &[("code", &code.to_string())]);
-    let detail = |key: &str, detail: &str| tf(key, &[("error", detail)]);
     match e {
         Error::NoUrl => t("webdav.error.no_url"),
         Error::BadUrl => t("webdav.error.bad_url"),
@@ -100,16 +98,16 @@ pub fn error_message(e: &Error) -> String {
         Error::Forbidden => t("webdav.error.forbidden"),
         Error::NotFound => t("webdav.error.not_found"),
         Error::NotWebdav => t("webdav.error.not_webdav"),
-        Error::Redirect(c) => code("webdav.error.redirect", c),
+        Error::Redirect(c) => tf("webdav.error.redirect", &[("code", &c.to_string())]),
         Error::Full => t("webdav.error.full"),
         Error::TooLarge => t("webdav.error.too_large"),
-        Error::Server(c) => code("webdav.error.server", c),
-        Error::Status(c) => code("webdav.error.status", c),
+        Error::Server(c) => tf("webdav.error.server", &[("code", &c.to_string())]),
+        Error::Status(c) => tf("webdav.error.status", &[("code", &c.to_string())]),
         Error::NamesTaken => t("webdav.error.names_taken"),
         Error::Timeout => t("webdav.error.timeout"),
-        Error::Certificate(d) => detail("webdav.error.certificate", d),
-        Error::Connect(d) => detail("webdav.error.connect", d),
-        Error::Other(d) => detail("webdav.error.other", d),
+        Error::Certificate(d) => tf("webdav.error.certificate", &[("error", d)]),
+        Error::Connect(d) => tf("webdav.error.connect", &[("error", d)]),
+        Error::Other(d) => tf("webdav.error.other", &[("error", d)]),
     }
 }
 

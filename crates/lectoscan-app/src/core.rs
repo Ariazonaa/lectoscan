@@ -765,12 +765,11 @@ impl Saved {
         }
         if let Some(e) = &self.webdav_error {
             // another place may have taken it when no folder could
-            let key = if self.path.is_some() {
-                "webdav.kept_local"
+            parts.push(if self.path.is_some() {
+                tf("webdav.kept_local", &[("error", e)])
             } else {
-                "webdav.not_sent"
-            };
-            parts.push(tf(key, &[("error", e)]));
+                tf("webdav.not_sent", &[("error", e)])
+            });
         } else if !self.webdav.is_empty() {
             parts.push(tf("webdav.sent", &[("file", &self.webdav.join(", "))]));
         }
@@ -1671,11 +1670,11 @@ impl Core {
         match result {
             Ok(there) => {
                 self.log.info("WebDAV connection check: ok");
-                Ok(t(if there {
-                    "webdav.check_ok"
+                Ok(if there {
+                    t("webdav.check_ok")
                 } else {
-                    "webdav.check_ok_new"
-                }))
+                    t("webdav.check_ok_new")
+                })
             }
             Err(e) => {
                 self.log

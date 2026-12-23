@@ -64,7 +64,7 @@ sends color, the PC converts). Common options go **before** the command, e.g.
 `lectoscan-service` (built from `tools/lectoscan-service`) runs Lectoscan without a window on Linux
 (x86_64 and ARM64) and macOS (new, not tested much yet), so the Scan button works with no PC switched on: each scan is prepared like in
 the app and saved right away with the profile chosen on the panel, into the profile's folder (a
-mounted network share works) or to Paperless-ngx. It reconnects on its own, logs to standard output
+mounted network share works), to Paperless-ngx or to a WebDAV server. It reconnects on its own, logs to standard output
 (the journal, `docker logs`) with the same redacted log as the app, and a stop lets a running scan
 finish first. A scan that cannot be saved where its profile says goes into `unsaved` in the
 configuration folder.
@@ -80,15 +80,27 @@ lectoscan-service --config /var/lib/lectoscan run      # the service itself
   `--folder` puts every profile's scans into one folder of this machine, `--with-identity` takes
   the app's pairing too (then use only one of the two with the scanner). Or write `settings.json`
   by hand: `{"folder": "/srv/scans", "language": "de"}` is enough for the four standard profiles.
-- **Secrets** (Paperless-ngx token, PDF password) never go into `settings.json`: put them into
+- **Secrets** (Paperless-ngx token, PDF password, WebDAV password) never go into `settings.json`: put them into
   `secrets.json` next to it, readable by its owner only (`chmod 600`, the service refuses it
-  otherwise), or into the environment as `LECTOSCAN_PAPERLESS_TOKEN` and `LECTOSCAN_PDF_PASSWORD`.
+  otherwise), or into the environment as `LECTOSCAN_PAPERLESS_TOKEN`, `LECTOSCAN_PDF_PASSWORD`
+  and `LECTOSCAN_WEBDAV_PASSWORD` (in the file: `webdav_password`).
   A profile's own entry (by name) wins over the environment, which wins over the file's value for
   all profiles:
 
   ```json
   { "paperless_token": "...", "profiles": { "Invoices": { "paperless_token": "..." } } }
   ```
+- **WebDAV** (Nextcloud, ownCloud, a NAS): easiest set up in the desktop app and taken over with
+  `import`. By hand, a profile in `settings.json` needs:
+
+  ```json
+  "targets": [{ "kind": "webdav" }],
+  "webdav_url": "https://cloud.example/remote.php/dav/files/name",
+  "webdav_user": "name",
+  "webdav_folder": "Scans/Letters"
+  ```
+
+  Add `{ "kind": "folder", "path": "/srv/scans" }` in front to keep a copy here as well.
 - **Scanner password** (iX500, iX100, iX110 only, when it is not the factory one, the last four
   digits of the serial number): `scanner_password` in `secrets.json` or
   `LECTOSCAN_SCANNER_PASSWORD`; the command-line tool reads `LECTOSCAN_SCANNER_PASSWORD` too.

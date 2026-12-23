@@ -36,7 +36,7 @@ use std::time::{Duration, Instant};
 use lectoscan_app::after_save::{self, AfterSave, Launch, Os, Runner as _};
 use lectoscan_app::backup::{BackupInfo, ImportOutcome};
 use lectoscan_app::core::{
-    AppDirs, AutoDoc, Connection, Core, ImportView, OcrLanguages, PairOutcome, Poll,
+    AppDirs, AutoDoc, Connection, Core, ImportView, NewSecrets, OcrLanguages, PairOutcome, Poll,
     ROLLER_SET_SHEETS, SavedParts, ScanProgress, ScanResult, TargetChoice,
     ocr_languages as core_ocr_languages, progress_message, roller_due_soon, save_order,
     targets_text,
@@ -167,7 +167,9 @@ struct SavedView {
     documents: usize,
     /// Paperless-ngx took the PDF (of a split scan: at least one).
     sent: bool,
-    /// Sending to Paperless-ngx failed; the PDF is at `path` instead (of a split scan: for at
+    /// The WebDAV server took the files (of a split scan: at least one document's).
+    uploaded: bool,
+    /// Sending to Paperless-ngx or the WebDAV server failed; the PDF is at `path` instead (of a split scan: for at
     /// least one document).
     failed: bool,
     /// A folder among the targets could not be written; the others took the document (the
@@ -216,7 +218,11 @@ impl From<&SavedParts> for SavedView {
                 .collect(),
             documents: s.parts.len(),
             sent: s.parts.iter().any(|p| p.paperless_task.is_some()),
-            failed: s.parts.iter().any(|p| p.paperless_error.is_some()),
+            uploaded: s.parts.iter().any(|p| !p.webdav.is_empty()),
+            failed: s
+                .parts
+                .iter()
+                .any(|p| p.paperless_error.is_some() || p.webdav_error.is_some()),
             missed: s.parts.iter().any(|p| !p.target_errors.is_empty()),
             note: (!notes.is_empty()).then(|| notes.join("\n")),
             files: s
@@ -1638,7 +1644,7 @@ fn profile_select(st: State<'_, AppState>, id: String) -> Result<Settings, Strin
 }
 
 /// Stores a profile (a new one when its id is empty or unknown) and, if given, its new PDF
-/// password and Paperless-ngx token (into the system's credential store, never the settings);
+/// password, Paperless-ngx token and WebDAV password (into the system's credential store, never the settings);
 /// returns the settings. Off the main thread: the credential store may take a moment (or ask to
 /// be unlocked).
 #[tauri::command]
@@ -1647,10 +1653,18 @@ async fn profile_save(
     profile: Profile,
     password: Option<String>,
     token: Option<String>,
+    webdav_password: Option<String>,
 ) -> Result<Settings, String> {
     let core = st.core.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        core.save_profile_secrets(profile, password.as_deref(), token.as_deref())
+        core.save_profile_all(
+            profile,
+            &NewSecrets {
+                password: password.as_deref(),
+                token: token.as_deref(),
+                webdav_password: webdav_password.as_deref(),
+            },
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1663,6 +1677,31 @@ async fn profile_has_token(st: State<'_, AppState>, id: String) -> Result<bool, 
     tauri::async_runtime::spawn_blocking(move || core.has_paperless_token(&id))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// Whether a WebDAV password is stored for the profile `id` (the editor shows "unchanged").
+#[tauri::command]
+async fn profile_has_webdav_password(st: State<'_, AppState>, id: String) -> Result<bool, String> {
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.has_webdav_password(&id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Checks a WebDAV address, user and folder with `password`, or without one the password stored
+/// for the profile `id`; returns what to show.
+#[tauri::command]
+async fn webdav_check(
+    st: State<'_, AppState>,
+    url: String,
+    user: String,
+    folder: String,
+    password: Option<String>,
+    id: String,
+) -> Result<String, String> {
+    st.core
+        .check_webdav(&url, &user, &folder, password.as_deref(), &id)
+        .await
 }
 
 /// Checks a Paperless-ngx address with `token`, or without one the token stored for the
@@ -3464,6 +3503,8 @@ fn main() {
             profile_save,
             profile_has_password,
             profile_has_token,
+            profile_has_webdav_password,
+            webdav_check,
             paperless_check,
             profile_delete,
             profile_move,

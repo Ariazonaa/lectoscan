@@ -201,6 +201,26 @@ rustls-platform-verifier 0.7; tested against Paperless-ngx in a throwaway contai
   add documents limits what a leaked token can do (worth a line in the guide later). Plain
   `http://` exposes the token to anyone on the path; it is the user's explicit choice.
 
+## WebDAV upload
+
+Reviewed 2026-12-23 on branch `webdav` (tested against Nextcloud 35.0.4 in a throwaway container).
+
+- **Connection**: the client of the Paperless-ngx upload, with the same rules (HTTPS unless
+  `http://` is typed, the system's certificate check, no proxy, no redirects, timeouts).
+- **Password**: in the system's credential store (`webdav-password:<profile id>`), never in
+  `settings.json`, a backup, the log or the diagnostics; no command returns it. It goes when the
+  profile no longer uploads there. User, password, folder and host are registered with the log's
+  redactor.
+- **Nothing is replaced**: a taken name is found out first (`PROPFIND`), and the upload says
+  `If-None-Match: *` as well. A server that ignores that header could still replace a file made in
+  the moment between the two.
+- **Staying below the address**: the folder's parts and the file name are added as single,
+  percent-encoded path segments; `.` and `..` are refused.
+- **Never losing a scan**: when uploading fails and no folder is a target, the file goes into the
+  main folder; when that fails too, the pages stay in the window. After a timeout the server may
+  hold an incomplete file next to the complete one here.
+- Residual: the password has the rights of its user; an app password can be withdrawn on its own.
+
 ## Network: data from the network and capture files
 
 Review of everything Lectoscan reads from the local network (a malicious device can answer instead
