@@ -1396,25 +1396,17 @@ mod tests {
     #[test]
     fn a_torn_corner_and_the_paper_end_of_a_receipt_are_blank() {
         for dpi in [150, 300] {
-            for dark in [130, 140] {
+            for dark in [115, 130, 140] {
                 let mut s = receipt_back(dpi);
-                // the shadow along a corner torn off: curved, in two pieces
-                s.hand(
-                    (3.0, 170.0),
-                    1.0,
-                    0.0,
-                    &[arc(0.0, 17.0, 17.0, -90.0, -38.0)],
-                    0.8,
-                    dark,
-                );
-                s.hand(
-                    (3.0, 170.0),
-                    1.0,
-                    0.0,
-                    &[arc(0.0, 17.0, 17.0, -30.0, -12.0)],
-                    0.6,
-                    dark,
-                );
+                // the shadow along a corner torn off, in two pieces, with the measures of a real
+                // one: 13.5 x 5.3 mm and 4.7 x 3.9 mm (one torn off rounder can pass for pale
+                // writing: such a page is kept)
+                let torn = [
+                    arc(0.0, 19.9, 19.9, -90.0, -47.2),
+                    vec![(13.9, 8.3), (16.0, 10.4), (18.6, 12.2)],
+                ];
+                s.hand((3.0, 170.0), 1.0, 0.0, &torn[..1], 0.8, dark);
+                s.hand((3.0, 170.0), 1.0, 0.0, &torn[1..], 0.6, dark);
                 // and the straight end of the paper
                 s.line((25.0, 195.0), (81.0, 195.4), 1.0, 165);
                 let i = s.ink();
