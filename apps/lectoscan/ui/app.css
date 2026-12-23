@@ -3,6 +3,7 @@
    go into every block, nowhere else in the page files stands one (tests/ui_colours.rs checks it).
    A new theme: a block here, an id and its name in settings.rs (Appearance), its background in
    src-tauri/src/appearance.rs and the name in both language files.
+   --accented names the colours that take the hue of an accent the user chose (appearance.js).
    One accent per theme: blue, crimson in Glass. -line is for lines and outlines, -ink for text and
    icons. Panels, edges and shadows are whole values, so a theme can be flat or like glass. */
 :root {
@@ -73,6 +74,7 @@
   --crop-grid: rgb(47 107 255 / .35);
   --handle: #ffffff;
   --chevron: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23a8a8b0%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22m8 10 4-4 4 4M8 14l4 4 4-4%22/%3E%3C/svg%3E");
+  --accented: --tint --tint-edge --nav --nav-edge --accent --accent-line --accent-ink --tag --on-tag --meter --glow --focus --flag --crop-grid;
   color-scheme: dark;
 }
 
@@ -144,6 +146,7 @@
   --crop-grid: rgb(47 107 255 / .35);
   --handle: #ffffff;
   --chevron: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2352525b%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22m8 10 4-4 4 4M8 14l4 4 4-4%22/%3E%3C/svg%3E");
+  --accented: --tint --tint-edge --nav --nav-edge --accent --accent-line --accent-ink --tag --on-tag --meter --glow --focus --flag --crop-grid;
   color-scheme: light;
 }
 
@@ -215,6 +218,7 @@
   --crop-grid: rgb(47 107 255 / .35);
   --handle: #ffffff;
   --chevron: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23b8b8c0%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22m8 10 4-4 4 4M8 14l4 4 4-4%22/%3E%3C/svg%3E");
+  --accented: --tint --tint-edge --nav --nav-edge --accent --accent-line --accent-ink --tag --on-tag --meter --glow --focus --flag --crop-grid;
   color-scheme: dark;
 }
 
@@ -286,6 +290,7 @@
   --crop-grid: rgb(47 107 255 / .35);
   --handle: #ffffff;
   --chevron: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23574e3e%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22m8 10 4-4 4 4M8 14l4 4 4-4%22/%3E%3C/svg%3E");
+  --accented: --tint --tint-edge --nav --nav-edge --accent --accent-line --accent-ink --tag --on-tag --meter --glow --focus --flag --crop-grid;
   color-scheme: light;
 }
 
@@ -357,6 +362,7 @@
   --crop-grid: rgb(47 107 255 / .5);
   --handle: #ffffff;
   --chevron: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23ffffff%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22m8 10 4-4 4 4M8 14l4 4 4-4%22/%3E%3C/svg%3E");
+  --accented: --on --tint --tint-edge --nav --nav-edge --accent --accent-line --accent-ink --tag --on-tag --meter --glow --focus --flag --crop-grid;
   color-scheme: dark;
 }
 
@@ -430,6 +436,7 @@
   --crop-grid: rgb(234 74 100 / .35);
   --handle: #ffffff;
   --chevron: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23d8c6cc%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22m8 10 4-4 4 4M8 14l4 4 4-4%22/%3E%3C/svg%3E");
+  --accented: --bg --backdrop --panel --raised --dialog --solid --push --overlay --viewer --well --bar --primary --primary-edge --flag-ring --tint --tint-edge --nav --nav-edge --accent --accent-line --accent-ink --tag --on-tag --meter --glow --focus --crop-grid;
   color-scheme: dark;
 }
 
@@ -615,6 +622,18 @@ button:not(:disabled):active { scale: .97; filter: brightness(1.15); }
 select.input { appearance: none; -webkit-appearance: none; padding-right: 26px; background: var(--chevron) right 7px center / 13px no-repeat, var(--fill2); box-shadow: var(--fill-edge); text-overflow: ellipsis; }
 select.input option { background: var(--solid); color: var(--text); }
 .hint { font-size: 12px; color: var(--dim); }
+/* the accent colours to choose from: round, the chosen one with a ring; the last opens the system's picker */
+.swatches { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.swatch { flex: none; width: 26px; height: 26px; padding: 0; border: none; border-radius: 50%; box-shadow: var(--well-edge); cursor: pointer; }
+.swatch.on, .swatches .outline.on { outline: 2px solid var(--strong); outline-offset: 2px; }
+input.swatch { overflow: hidden; -webkit-appearance: none; appearance: none; }
+input.swatch::-webkit-color-swatch-wrapper { padding: 0; }
+input.swatch::-webkit-color-swatch { border: none; border-radius: 50%; }
+/* until a colour of one's own is chosen: a plus */
+.ownswatch { position: relative; display: flex; align-items: center; gap: 8px; }
+.ownswatch .swatch:not(.on) { background: var(--fill3); }
+.ownswatch .swatch:not(.on)::-webkit-color-swatch { opacity: 0; }
+.ownswatch:not(:has(.on))::before { content: '+'; position: absolute; left: 0; width: 26px; text-align: center; font-size: 17px; line-height: 26px; color: var(--strong); pointer-events: none; }
 .hint.lines { white-space: pre-line; }
 .muted { color: var(--muted); overflow-wrap: anywhere; }
 .err { color: var(--bad); overflow-wrap: anywhere; }

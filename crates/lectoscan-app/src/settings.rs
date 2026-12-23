@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 use crate::i18n::{self, Lang};
@@ -105,6 +105,39 @@ impl Appearance {
     }
 }
 
+/// An accent colour offered in the settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AccentView {
+    pub colour: &'static str,
+    /// In the active language.
+    pub name: String,
+}
+
+/// The accent colours to choose from, in the order offered. No red: it says that something is
+/// wrong (it can still be picked as one's own).
+pub fn accents() -> Vec<AccentView> {
+    let view = |colour, name| AccentView { colour, name };
+    vec![
+        view("#2f6bff", i18n::t("settings.accent.blue")),
+        view("#14b8a6", i18n::t("settings.accent.teal")),
+        view("#22c55e", i18n::t("settings.accent.green")),
+        view("#eab308", i18n::t("settings.accent.yellow")),
+        view("#f97316", i18n::t("settings.accent.orange")),
+        view("#ec4899", i18n::t("settings.accent.pink")),
+        view("#8b5cf6", i18n::t("settings.accent.violet")),
+    ]
+}
+
+/// `#rrggbb` in lower case, or empty for anything else (it goes into the pages as it is).
+fn read_accent<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    let ok = |s: &&str| {
+        s.strip_prefix('#')
+            .is_some_and(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+    };
+    Ok(v.as_str().filter(ok).unwrap_or("").to_ascii_lowercase())
+}
+
 /// Everything the user can set.
 ///
 /// The scan and save values (`folder` to `drop_blank`) always mirror the active profile: what
@@ -150,6 +183,10 @@ pub struct Settings {
     pub language: Language,
     /// How the windows look (desktop app; the service has none).
     pub appearance: Appearance,
+    /// Accent colour of the windows as `#rrggbb`, empty for the theme's own. Anything else reads
+    /// as empty.
+    #[serde(deserialize_with = "read_accent")]
+    pub accent: String,
     /// Scan profiles in the order shown (see [`crate::profiles`]); empty only in files written
     /// before profiles existed, filled by [`Settings::ensure_profiles`].
     pub profiles: Vec<Profile>,
@@ -272,6 +309,7 @@ impl Default for Settings {
             update_check: true,
             language: Language::Auto,
             appearance: Appearance::Black,
+            accent: String::new(),
             profiles: Vec::new(),
             profile: String::new(),
             panel_profiles: true,
@@ -732,6 +770,32 @@ mod tests {
         assert_eq!(s.appearance, Appearance::Black);
         assert_eq!(s.dpi, 600);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_accent_is_a_colour_or_none() {
+        let read = |v: &str| {
+            let s: Settings =
+                serde_json::from_str(&format!(r#"{{"accent": {v}, "dpi": 600}}"#)).unwrap();
+            assert_eq!(s.dpi, 600);
+            s.accent
+        };
+        assert_eq!(Settings::default().accent, "");
+        assert_eq!(read("\"#EC4899\""), "#ec4899");
+        for bad in [
+            "\"\"",
+            "\"red\"",
+            "\"#fff\"",
+            "\"#12345g\"",
+            "\"';alert(1)//\"",
+            "7",
+            "null",
+        ] {
+            assert_eq!(read(bad), "", "{bad}");
+        }
+        for a in accents() {
+            assert_eq!(read(&format!("\"{}\"", a.colour)), a.colour);
+        }
     }
 
     #[test]

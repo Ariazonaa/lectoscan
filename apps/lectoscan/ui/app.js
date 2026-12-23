@@ -1780,6 +1780,19 @@ function initHotkey() {
   });
 }
 
+// The accent colour in use: the theme's own, one of those offered or another.
+function renderAccent() {
+  const accent = (ui.settings && ui.settings.accent) || '';
+  const mark = (b, on) => { b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); };
+  const offered = [...$('accents').children];
+  mark($('accentNone'), !accent);
+  for (const b of offered) mark(b, b.dataset.colour === accent);
+  const own = !!accent && !offered.some((b) => b.dataset.colour === accent);
+  $('accentOwn').classList.toggle('on', own);
+  const start = accent || (offered[0] && offered[0].dataset.colour);
+  if (start && document.activeElement !== $('accentOwn')) $('accentOwn').value = start;
+}
+
 function renderSettings() {
   const s = ui.settings;
   if (!s) return;
@@ -1794,6 +1807,7 @@ function renderSettings() {
   renderOcr();
   if (document.activeElement !== $('language')) $('language').value = s.language || 'auto';
   if (document.activeElement !== $('appearance')) $('appearance').value = s.appearance || 'black';
+  renderAccent();
   const box = $('modes');
   box.replaceChildren();
   for (const m of modes()) {
@@ -3575,6 +3589,22 @@ function wire() {
     if (ui.settings) $('appearance').value = ui.settings.appearance;
   }, () => {});
   $('appearance').onchange = () => saveSettings({ appearance: $('appearance').value });
+  invoke('accents').then((list) => {
+    $('accents').replaceChildren(...(list || []).map((a) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'swatch';
+      b.title = a.name;
+      b.setAttribute('aria-label', a.name);
+      b.dataset.colour = a.colour;
+      b.style.background = a.colour;
+      b.onclick = () => saveSettings({ accent: a.colour });
+      return b;
+    }));
+    renderAccent();
+  }, () => {});
+  $('accentNone').onclick = () => saveSettings({ accent: '' });
+  $('accentOwn').onchange = () => saveSettings({ accent: $('accentOwn').value });
   // the frame editor's canvas is painted with the colours of the appearance
   document.addEventListener('appearance', drawCrop);
   $('ip').onchange = async () => {

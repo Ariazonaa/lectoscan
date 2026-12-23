@@ -3,6 +3,11 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
+## 0.3.3
+
+### New
+- Pick your own accent colour for any theme. Its brightness adapts so that everything stays readable.
+
 ## 0.3.2
 
 ### New

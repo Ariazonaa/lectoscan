@@ -173,6 +173,13 @@ fn every_theme_names_the_same_variables_and_all_used_ones_exist() {
             "{id}"
         );
     }
+    // what takes a chosen accent exists and has a colour
+    for (id, head) in themes() {
+        let own = variables(&css, &head);
+        for name in own["--accented"].split(' ') {
+            assert!(!colours(&own[name]).is_empty(), "{id}: {name}");
+        }
+    }
     // no block without a theme in the settings
     assert_eq!(css.matches("\n:root").count(), themes().len());
     // the default look: true black, one accent
@@ -182,7 +189,14 @@ fn every_theme_names_the_same_variables_and_all_used_ones_exist() {
     // the font and the icons' shapes, the same in every theme
     let shapes = variables(&css, "\nhtml {");
     let mut used = BTreeSet::new();
-    for file in ["app.css", "quick.html", "index.html", "app.js", "quick.js"] {
+    for file in [
+        "app.css",
+        "quick.html",
+        "index.html",
+        "app.js",
+        "quick.js",
+        "appearance.js",
+    ] {
         let src = read(file);
         for call in ["var(", "colour('"] {
             for (i, _) in src.match_indices(call) {

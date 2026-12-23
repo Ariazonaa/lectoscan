@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <title>Lectoscan</title>
-<script src="appearance.js"></script>
 <link rel="stylesheet" href="app.css">
+<script src="appearance.js"></script>
 </head>
 <body>
 <div class="app" id="app">
@@ -205,6 +205,15 @@
         <label class="field">
           <select class="input" id="appearance" data-i18n-aria="settings.appearance.title"></select>
         </label>
+        <div class="field" style="margin-top:14px" role="group" aria-labelledby="accentTitle">
+          <span id="accentTitle" data-i18n="settings.accent.title"></span>
+          <div class="swatches">
+            <button type="button" class="outline" id="accentNone" data-i18n="settings.accent.theme"></button>
+            <span class="swatches" id="accents" style="margin:0"></span>
+            <label class="muted ownswatch"><input type="color" class="swatch" id="accentOwn"><span data-i18n="settings.accent.own"></span></label>
+          </div>
+        </div>
+        <div class="hint" style="margin-top:8px" data-i18n="settings.accent.hint"></div>
       </section>
 
       <section class="card" data-tab="general">

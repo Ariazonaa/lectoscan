@@ -48,7 +48,7 @@ use lectoscan_app::i18n::{self as texts, t, tf};
 use lectoscan_app::legacy::{self, FolderMove, OldInstall};
 use lectoscan_app::profiles::{Format, Profile, SaveTarget};
 use lectoscan_app::scansnap_home;
-use lectoscan_app::settings::{AfterButton, Appearance, Language, Settings};
+use lectoscan_app::settings::{AccentView, AfterButton, Appearance, Language, Settings};
 use lectoscan_automation::{Event as AutoEvent, Source};
 use lectoscan_net::Trigger;
 use serde::Serialize;
@@ -1608,11 +1608,15 @@ fn settings_get(st: State<'_, AppState>) -> Settings {
 fn settings_set(app: AppHandle, st: State<'_, AppState>, settings: Settings) -> Result<(), String> {
     let want = settings.autostart;
     let language = settings.language;
-    let (before, looks) = (st.core.settings().appearance, settings.appearance);
+    let before = st.core.settings();
+    let (looks, accent) = (settings.appearance, settings.accent.clone());
     st.core.set_settings(settings)?;
     // before the language, which reloads the windows
-    if looks != before {
+    if looks != before.appearance {
         appearance::apply(&app, looks);
+    }
+    if accent != before.accent {
+        appearance::apply_accent(&app, &accent);
     }
     apply_language(&app, language);
     // a conflict shows next to the shortcut in the settings, it does not undo the saving
@@ -1638,6 +1642,12 @@ fn appearances() -> Vec<AppearanceView> {
             name: a.title(),
         })
         .collect()
+}
+
+/// The accent colours to choose from.
+#[tauri::command]
+fn accents() -> Vec<AccentView> {
+    lectoscan_app::settings::accents()
 }
 
 /// Makes the profile `id` the active one; returns the settings.
@@ -2267,6 +2277,7 @@ async fn backup_import(
     if done.settings_replaced {
         let s = st.core.settings();
         appearance::apply(&app, s.appearance);
+        appearance::apply_accent(&app, &s.accent);
         apply_language(&app, s.language);
         apply_hotkey(&app);
         let _ = automation::apply(&app).await;
@@ -3479,6 +3490,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             appearances,
+            accents,
             old_install,
             old_uninstall,
             panel_rename,

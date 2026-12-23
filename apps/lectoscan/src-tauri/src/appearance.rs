@@ -45,9 +45,12 @@ fn background(choice: Appearance, now: Theme) -> Color {
         .map_or(Color(0, 0, 0, 255), |(_, color)| color)
 }
 
-/// Tells the page its appearance before its first line runs.
-fn page_script(choice: Appearance) -> String {
-    format!("window.LECTOSCAN_APPEARANCE = '{}';", choice.id())
+/// Tells the page its appearance and accent colour (`#rrggbb` or empty, see the setting) before its first line runs.
+fn page_script(choice: Appearance, accent: &str) -> String {
+    format!(
+        "window.LECTOSCAN_APPEARANCE = '{}'; window.LECTOSCAN_ACCENT = '{accent}';",
+        choice.id()
+    )
 }
 
 /// The setting as stored.
@@ -70,7 +73,10 @@ pub fn dress<'a, M: Manager<tauri::Wry>>(
     window
         .theme(theme(choice))
         .background_color(background(choice, Theme::Dark))
-        .initialization_script(page_script(choice))
+        .initialization_script(page_script(
+            choice,
+            &app.state::<AppState>().core.settings().accent,
+        ))
 }
 
 /// The background of a window that follows the system, now that its theme is known.
@@ -93,6 +99,11 @@ pub fn apply(app: &AppHandle, choice: Appearance) {
         paint(&w, choice);
     }
     let _ = app.emit("appearance-changed", choice.id());
+}
+
+/// Gives the open windows the accent colour `accent` (empty: the theme's own).
+pub fn apply_accent(app: &AppHandle, accent: &str) {
+    let _ = app.emit("accent-changed", accent);
 }
 
 /// What a window does when its theme became `now`.
@@ -194,18 +205,26 @@ mod tests {
     fn the_page_learns_the_choice_by_its_stored_id() {
         for a in Appearance::ALL {
             assert_eq!(serde_json::to_value(a).unwrap(), a.id());
-            assert!(page_script(a).ends_with(&format!("'{}';", a.id())));
+            assert_eq!(
+                page_script(a, "#ec4899"),
+                format!(
+                    "window.LECTOSCAN_APPEARANCE = '{}'; window.LECTOSCAN_ACCENT = '#ec4899';",
+                    a.id()
+                )
+            );
         }
     }
 
     #[test]
-    fn both_pages_load_the_appearance_before_their_styles() {
+    fn both_pages_set_the_appearance_before_anything_is_drawn() {
         for page in [
             include_str!("../../ui/index.html"),
             include_str!("../../ui/quick.html"),
         ] {
             let script = page.find("<script src=\"appearance.js\">").expect("script");
-            assert!(script < page.find("app.css").unwrap());
+            // it reads the theme's colours, so the styles come first; the body is not there yet
+            assert!(page.find("app.css").unwrap() < script);
+            assert!(script < page.find("</head>").unwrap());
         }
     }
 }
