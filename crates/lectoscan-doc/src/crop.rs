@@ -125,6 +125,8 @@ const MIN_GLOW_STEP: f32 = 3.0;
 /// Its edge is a shadow line at least this much darker than the paper and the feeder (measured:
 /// about 20).
 const MIN_SHADOW: f32 = 8.0;
+/// …over at least this share of the scan's width (0.25 mm; measured: 4-6 px at 300 dpi).
+const MIN_SHADOW_RUN: f32 = 0.0011;
 /// The margin next to that line is plain: nine tenths of it at most this much darker than the
 /// paper (measured: 2-5; next to a text column: 40 and more).
 const MAX_MARGIN_PRINT: f32 = 6.0;
@@ -1080,7 +1082,7 @@ fn light_sheet(
         return Some((e, Default::default()));
     };
     let e = off_light(e, &wide, &paper, gray, feeder);
-    if paper_past_sides(&e, gray, feeder) {
+    if paper_past_sides(&e, gray, feeder) || shadow_past_sides(&e, gray, feeder) {
         return None;
     }
     let e = past_glow(e, gray, feeder);
@@ -1136,6 +1138,51 @@ fn paper_past_sides(e: &Edges, gray: &GrayImage, feeder: f32) -> bool {
                 v += 8.0;
             }
             rows > 0 && on * 10 >= rows
+        })
+}
+
+/// Whether a sheet's shadow line lies further out than one of the side lines of `e`: in 1 row
+/// of 4, past 1 mm or more as light as the paper or the `feeder`, a run at least
+/// [`MIN_SHADOW_RUN`] wide and twice [`MIN_SHADOW`] darker than both. Then that line is no side
+/// of the sheet but the edge of its text: paper almost as grey as the feeder shows no step at
+/// its own side, whose shadow stays below [`EDGE`], and looks the same on both sides of the
+/// text's edge, so nothing else tells (see [`paper_past_sides`] for darker paper). Beyond a
+/// real side only its own shadow lies, right at the line, and then the plain feeder.
+fn shadow_past_sides(e: &Edges, gray: &GrayImage, feeder: f32) -> bool {
+    let w = gray.width() as f32;
+    let Some(paper) = side_grey(e, gray) else {
+        return false;
+    };
+    let base = paper.min(feeder);
+    let light = (STRAIGHT_MARGIN * w).ceil() as usize;
+    let dark = (MIN_SHADOW_RUN * w).ceil() as usize;
+    [(e.u0, -1.0f32), (e.u1, 1.0)]
+        .into_iter()
+        .any(|(pos, out)| {
+            let (mut rows, mut shaded) = (0, 0);
+            let mut v = e.v0 + 0.05 * (e.v1 - e.v0);
+            while v < e.v1 - 0.05 * (e.v1 - e.v0) {
+                rows += 1;
+                let (mut lit, mut run) = (0, 0);
+                let line = (0..).map_while(|d| grey_at(gray, e, pos + out * d as f32, v));
+                for g in line {
+                    if lit < light {
+                        lit = if g >= base - MIN_SHADOW { lit + 1 } else { 0 };
+                        continue;
+                    }
+                    run = if g <= base - 2.0 * MIN_SHADOW {
+                        run + 1
+                    } else {
+                        0
+                    };
+                    if run >= dark {
+                        shaded += 1;
+                        break;
+                    }
+                }
+                v += 8.0;
+            }
+            shaded * 4 >= rows && rows > 0
         })
 }
 
@@ -5204,6 +5251,47 @@ mod tests {
             // of the line stay (11 px of it are dark in every column)
             assert!(left < 2480 * 3 / 2, "{what}: {left} left");
         }
+    }
+
+    #[test]
+    fn a_grey_letter_almost_like_the_feeder_is_not_cut_at_its_text() {
+        // paper 5 to 11 darker than the feeder: the shadows along its sides are too faint for
+        // the first look, and past the edge of its text the paper is as light as before it. In
+        // the middle and shifted sideways, its trailing edge square and slanted: none of its
+        // print is cut off and nothing of it painted
+        let mut cases = Vec::new();
+        for handled in [false, true] {
+            for paper in [234.0f32, 236.0, 238.0] {
+                for (deg, slant) in [(0.0f32, 0.0f32), (0.0, -0.6), (-0.6, 0.6), (0.6, 1.2)] {
+                    for cx in [1264.0f32, 1304.0, 1344.0] {
+                        cases.push((handled, paper, deg, slant, cx));
+                    }
+                }
+            }
+        }
+        let bad = std::sync::Mutex::new(Vec::new());
+        std::thread::scope(|scope| {
+            for part in cases.chunks(cases.len().div_ceil(6)) {
+                let bad = &bad;
+                scope.spawn(move || {
+                    for &(handled, paper, deg, slant, cx) in part {
+                        let (sheet, img) = if handled {
+                            handled_letter_at(paper, deg, slant, false, cx)
+                        } else {
+                            slanted_letter_at(paper, deg, slant, 177.0, false, cx)
+                        };
+                        let rgb = decode(&encode(&img)).unwrap();
+                        let (painted, cut_off, _) = slanted_result(&rgb, sheet);
+                        if (painted, cut_off) != (0, 0) {
+                            let case = (handled, paper, deg, slant, cx);
+                            bad.lock().unwrap().push((case, painted, cut_off));
+                        }
+                    }
+                });
+            }
+        });
+        let bad = bad.into_inner().unwrap();
+        assert!(bad.is_empty(), "{} of {}: {bad:?}", bad.len(), cases.len());
     }
 
     #[test]
