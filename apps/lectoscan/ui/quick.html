@@ -45,8 +45,13 @@
   <div class="qhead"><strong id="head"></strong><span class="muted" id="profile"></span></div>
 
   <div class="scanning wait" id="wait" hidden>
-    <div class="sheet"><div class="sweep"></div></div>
+    <div class="sheet"><div class="sweep" id="sweep"></div></div>
     <div class="sub" id="waitText" role="status"></div>
+    <!-- the profile's waiting time before a scan by shortcut -->
+    <div class="row" id="waitRow" hidden>
+      <button type="button" class="white" id="waitNow" data-i18n="scan.now"></button>
+      <button type="button" class="outline" id="waitCancel" data-i18n="common.cancel"></button>
+    </div>
   </div>
 
   <div class="qbody" id="open">

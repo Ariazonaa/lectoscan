@@ -76,7 +76,7 @@
           </div>
 
           <div class="scanning" id="scanning" hidden>
-            <div class="sheet"><div class="sweep"></div></div>
+            <div class="sheet"><div class="sweep" id="sweep"></div></div>
             <div class="sub" id="scanningText" role="status" data-i18n="scan.running"></div>
           </div>
 
@@ -121,7 +121,7 @@
         </div>
         <div class="dock">
           <div class="strip" id="strip" hidden></div>
-          <div class="bar"><button type="button" class="primary" id="scanBtn" data-i18n="scan.start"></button></div>
+          <div class="bar"><button type="button" class="primary" id="scanBtn" data-i18n="scan.start"></button><button type="button" class="pill" id="scanCancel" data-i18n="common.cancel" hidden></button></div>
         </div>
       </main>
 
@@ -616,6 +616,12 @@
       <label class="check"><input type="checkbox" id="pePaper"><span data-i18n="profiles.scan_on_paper"></span></label>
     </div>
     <div class="hint" data-i18n="profiles.feeder_hint"></div>
+    <!-- started on this computer: time to put the paper in before the scan -->
+    <label class="field">
+      <span data-i18n="profiles.wait"></span>
+      <select class="input" id="peWait"></select>
+      <span class="hint" data-i18n="profiles.wait_hint"></span>
+    </label>
     <!-- the scanner stops when it pulls in two sheets at once (on by default, as in ScanSnap Home) -->
     <div class="pechecks">
       <label class="check"><input type="checkbox" id="peDouble"><span data-i18n="profiles.double_feed"></span></label>

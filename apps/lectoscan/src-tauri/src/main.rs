@@ -9,6 +9,7 @@ mod airscan;
 mod appearance;
 mod automation;
 mod continuous;
+mod countdown;
 #[cfg(feature = "fake")]
 mod dev;
 mod hotkey;
@@ -60,6 +61,7 @@ use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_dialog::{DialogExt as _, MessageDialogButtons, MessageDialogKind};
 
 use continuous::{Collect, Next, QuickHold};
+use countdown::{Countdown, End};
 use main_window::{CloseAction, MainState, Pending, close_action};
 use updater::{UpdateInfo, UpdateState};
 
@@ -76,6 +78,8 @@ struct StateView {
     /// How far the running scan is (`stage`: `scanning`, or `preparing` with `done` and
     /// `total` pages); `None` without a scan.
     progress: Option<ScanProgress>,
+    /// The profile's waiting time before a scan counts down; `None` otherwise.
+    waiting: Option<Waiting>,
     /// The scanner is busy and ScanSnap Home runs on this PC (Windows only): the window offers
     /// to end it.
     scansnap_home: bool,
@@ -89,6 +93,15 @@ struct StateView {
     /// The connection state behind `text`, to word it again when the language changes.
     #[serde(skip)]
     conn: Option<Connection>,
+}
+
+/// The countdown before a scan, as the windows show it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+struct Waiting {
+    /// Seconds left.
+    left: u16,
+    /// The small window shows it (a scan by shortcut); the main window shows every countdown.
+    quick: bool,
 }
 
 /// The scanner as the settings' Scanner card and the roller set reminder show it. Never its
@@ -352,6 +365,8 @@ struct AppState {
     asking_quit: AtomicBool,
     /// "Continue scanning": the document waiting for more paper (see [`set_collect`]).
     collect: Mutex<Option<Collect>>,
+    /// The profile's waiting time before a scan (see [`wait_first`]).
+    countdown: Countdown,
     /// The small window was asked to close by its own buttons and is not gone yet: a scan
     /// arriving meanwhile gets a new window once it is (see [`close_quick`]).
     quick_closing: AtomicBool,
@@ -391,9 +406,9 @@ fn scansnap_home_dir() -> PathBuf {
 fn publish(app: &AppHandle, c: &Connection, scanning: bool) {
     let st = app.state::<AppState>();
     // what stays as it is, read once: a guard lives to the end of the statement it is made in
-    let (progress, saving, collect) = {
+    let (progress, waiting, saving, collect) = {
         let v = lock(&st.view);
-        (v.progress, v.saving, v.collect)
+        (v.progress, v.waiting, v.saving, v.collect)
     };
     let view = StateView {
         state: state_name(c),
@@ -405,6 +420,7 @@ fn publish(app: &AppHandle, c: &Connection, scanning: bool) {
         conn: Some(c.clone()),
         scanning,
         progress: if scanning { progress } else { None },
+        waiting,
         saving,
         collect,
         device: device_view(&st.core),
@@ -428,6 +444,9 @@ fn set_scanning(app: &AppHandle, scanning: bool) {
     // the counters are read again after a scan
     v.device = device_view(&st.core);
     v.progress = scanning.then_some(ScanProgress::Scanning);
+    if scanning {
+        v.waiting = None;
+    }
     v.text = if scanning {
         t("status.scanning")
     } else if v.state == "connected" {
@@ -436,6 +455,22 @@ fn set_scanning(app: &AppHandle, scanning: bool) {
         v.text
     };
     *lock(&st.view) = v.clone();
+    let _ = app.emit("scanner-state", v);
+    refresh_tray_tip(app);
+}
+
+/// Shows the countdown before a scan (`None`: it ended without one) in the windows and in the
+/// tray icon's tooltip.
+fn set_waiting(app: &AppHandle, waiting: Option<Waiting>) {
+    let v = {
+        let st = app.state::<AppState>();
+        let mut v = lock(&st.view);
+        if v.waiting == waiting {
+            return;
+        }
+        v.waiting = waiting;
+        v.clone()
+    };
     let _ = app.emit("scanner-state", v);
     refresh_tray_tip(app);
 }
@@ -456,10 +491,19 @@ fn set_progress(app: &AppHandle, p: ScanProgress) {
     refresh_tray_tip(app);
 }
 
-/// The tray icon's tooltip: what a running scan does, else a waiting update, else the name.
+/// The tray icon's tooltip: what a running scan does or how long until it starts, else a waiting update, else the name.
 fn tray_tip(app: &AppHandle) -> String {
-    if let Some(p) = lock(&app.state::<AppState>().view).progress {
+    let (progress, waiting) = {
+        let st = app.state::<AppState>();
+        let v = lock(&st.view);
+        (v.progress, v.waiting)
+    };
+    if let Some(p) = progress {
         return tf("tray.busy", &[("status", &progress_message(p))]);
+    }
+    if let Some(w) = waiting {
+        let status = tf("scan.waiting", &[("n", &w.left.to_string())]);
+        return tf("tray.busy", &[("status", &status)]);
     }
     match updater::known(app).version {
         Some(v) => tf("tray.update_available", &[("version", &v)]),
@@ -679,10 +723,18 @@ fn show_quick(app: &AppHandle) {
                 }
                 // Closed by its own buttons while a new scan came in (paper put in right after
                 // saving): the new pages get a window of their own.
-                let reopen = st.quick_closing.swap(false, Ordering::SeqCst)
-                    && lock(&st.quick)
-                        .as_ref()
-                        .is_some_and(|q| q.saved.is_none() && !q.result.pages.is_empty());
+                // The same for a countdown that began meanwhile; closed while it shows one, the
+                // window cancels it.
+                let own = st.quick_closing.swap(false, Ordering::SeqCst);
+                let counting = lock(&st.view).waiting.is_some_and(|w| w.quick);
+                if counting && !own {
+                    st.countdown.cancel();
+                }
+                let reopen = own
+                    && (counting
+                        || lock(&st.quick)
+                            .as_ref()
+                            .is_some_and(|q| q.saved.is_none() && !q.result.pages.is_empty()));
                 if reopen {
                     let handle = handle.clone();
                     tauri::async_runtime::spawn(async move { show_quick(&handle) });
@@ -763,6 +815,57 @@ enum How {
     Hotkey,
 }
 
+/// The active profile's waiting time before a scan started on this computer, 0 for none: also
+/// while another scan runs (this one is refused at once) and while the profile's document waits
+/// for more paper ("Continue scanning").
+fn wait_secs(st: &AppState) -> u16 {
+    let s = st.core.settings();
+    let Some(p) = s.active() else {
+        return 0;
+    };
+    let more = lock(&st.collect)
+        .as_ref()
+        .is_some_and(|c| c.c.profile == p.id);
+    if more || st.core.is_scanning() {
+        0
+    } else {
+        p.wait_before_scan()
+    }
+}
+
+/// Counts the active profile's waiting time down before a scan started in the main window or by
+/// shortcut (`hotkey`: the window that will show the pages shows the countdown too). `false`
+/// when it was cancelled. The scanner is not used meanwhile: its Scan button and paper put in
+/// scan as always, in place of this scan.
+async fn wait_first(app: &AppHandle, hotkey: bool) -> bool {
+    let st = app.state::<AppState>();
+    if st.countdown.press() {
+        // one runs already: this press belongs to it
+        return false;
+    }
+    let secs = wait_secs(&st);
+    if secs == 0 {
+        return true;
+    }
+    let quick = hotkey && st.core.settings().after_button != AfterButton::MainWindow;
+    let show = |left| set_waiting(app, Some(Waiting { left, quick }));
+    st.core
+        .log()
+        .info(format!("scan in {secs} s (the profile's waiting time)"));
+    show(secs);
+    if quick {
+        show_quick(app);
+    } else if hotkey {
+        show_main(app);
+    }
+    let go = st.countdown.run(secs, show).await == End::Scan;
+    if !go {
+        st.core.log().info("the wait before the scan was cancelled");
+        set_waiting(app, None);
+    }
+    go
+}
+
 /// The panel's Scan button was pressed, paper was put into the feeder or "Scan more" was
 /// chosen: scan, then do what the settings say. A profile that continues scanning collects the
 /// pages until "Finish" (see [`collect_scan`]).
@@ -773,6 +876,8 @@ async fn on_scan(app: &AppHandle, how: How) {
         How::Button | How::More(_) => Source::Button,
         How::Hotkey => Source::App,
     };
+    // it takes the place of a scan still counting down
+    app.state::<AppState>().countdown.cancel();
     set_scanning(app, true);
     show_scan_start(app, core.settings().after_button);
     let before = core.settings().profile;
@@ -1175,12 +1280,15 @@ async fn collect_timer(app: AppHandle) {
 
 /// The "Scan" keyboard shortcut was pressed: scans with the active profile, the pages go where
 /// the Scan button setting says (also with the window hidden). A press while a scan runs starts
-/// nothing.
+/// nothing; one during the wait before a scan starts it at once.
 fn on_hotkey(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let keys = app.state::<hotkey::HotkeyState>();
         let core = app.state::<AppState>().core.clone();
+        if app.state::<AppState>().countdown.press() {
+            return;
+        }
         if !keys.start() {
             return;
         }
@@ -1189,7 +1297,9 @@ fn on_hotkey(app: &AppHandle) {
                 .info("scan shortcut pressed while a scan runs: nothing started");
         } else {
             core.log().info("scan shortcut pressed");
-            on_scan(&app, How::Hotkey).await;
+            if wait_first(&app, true).await {
+                on_scan(&app, How::Hotkey).await;
+            }
         }
         keys.done();
     });
@@ -1294,6 +1404,9 @@ fn has_identity(st: State<'_, AppState>) -> bool {
 /// would stay held without anyone showing them. This way the reopened window gets them.
 #[tauri::command]
 async fn scan(app: AppHandle, st: State<'_, AppState>) -> Result<(), String> {
+    if !wait_first(&app, false).await {
+        return Ok(());
+    }
     set_scanning(&app, true);
     let handle = app.clone();
     let r = st
@@ -1319,6 +1432,16 @@ async fn scan(app: AppHandle, st: State<'_, AppState>) -> Result<(), String> {
     }
     to_main(&app, r);
     Ok(())
+}
+
+/// During the wait before a scan: starts it at once (`start`) or cancels it.
+#[tauri::command]
+fn scan_wait(st: State<'_, AppState>, start: bool) {
+    if start {
+        st.countdown.press();
+    } else {
+        st.countdown.cancel();
+    }
 }
 
 /// "Scan more" in the small window: scans with the profile of the document collected there
@@ -2709,7 +2832,7 @@ fn announce_update(app: &AppHandle, info: &UpdateInfo) {
 fn update_blocked(app: &AppHandle) -> Result<(), String> {
     let st = app.state::<AppState>();
     let v = lock(&st.view);
-    if v.scanning || v.saving {
+    if v.scanning || v.waiting.is_some() || v.saving {
         return Err(t("update.wait_scan"));
     }
     drop(v);
@@ -3155,6 +3278,7 @@ fn main() {
                 text: t("status.searching"),
                 scanning: false,
                 progress: None,
+                waiting: None,
                 scansnap_home: false,
                 saving: false,
                 device: None,
@@ -3165,6 +3289,7 @@ fn main() {
             main: Mutex::new(MainState::default()),
             asking_quit: AtomicBool::new(false),
             collect: Mutex::new(None),
+            countdown: Countdown::default(),
             quick_closing: AtomicBool::new(false),
             quick_windows: AtomicU64::new(0),
             quick_content: AtomicU64::new(0),
@@ -3325,6 +3450,7 @@ fn main() {
             status,
             has_identity,
             scan,
+            scan_wait,
             save_pdf,
             target_choices,
             part_sizes,

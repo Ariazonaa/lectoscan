@@ -43,13 +43,44 @@ const review = makeReview($('fieldsBox'), {
 });
 const marks = makeMarks(() => showMarks());
 let markPages = [];
+// the profile's waiting time before a scan by shortcut counts down over what the window showed
+// (`behind`: the view and its headings), which comes back when it is cancelled
+let counting = false;
+let behind = null;
 
 function plural(n) { return n === 1 ? T('pages.one') : T('pages.many', { n }); }
+
+// The waiting time before a scan by shortcut (`s`: the scanner state).
+const counts = (s) => !!(s.waiting && s.waiting.quick && !s.scanning);
+function showCountdown(s) {
+  const first = !counting;
+  if (first) {
+    const id = ['open', 'done'].find((v) => !$(v).hidden && $('head').textContent);
+    behind = id ? { id, head: $('head').textContent, profile: $('profile').textContent } : null;
+  }
+  counting = true;
+  showWait(s);
+  if (first) $('waitNow').focus();
+}
+
+// The countdown ended without a scan: what was there before, or nothing.
+function endCountdown() {
+  counting = false;
+  if (!behind) { load(); return; }
+  $('wait').hidden = true;
+  $(behind.id).hidden = false;
+  $('head').textContent = behind.head;
+  $('profile').textContent = behind.profile;
+}
 
 // A button scan runs: the window opens at once and shows how far it is (`s`: the scanner state).
 function showWait(s) {
   const p = s.progress;
-  $('waitText').textContent = s.saving && !s.scanning ? T('file.saving')
+  const wait = counts(s);
+  $('sweep').hidden = wait;
+  $('waitRow').hidden = !wait;
+  $('waitText').textContent = wait ? T('scan.waiting', { n: s.waiting.left })
+    : s.saving && !s.scanning ? T('file.saving')
     : p && p.stage === 'preparing' ? T('scan.preparing', { done: p.done, total: p.total })
     : T('scan.running');
   $('head').textContent = 'Lectoscan';
@@ -106,6 +137,9 @@ function showAfter(saved) {
 }
 
 async function load() {
+  const now = await invoke('status');
+  if (now && counts(now)) { showCountdown(now); return; }
+  counting = false;
   const q = await invoke('quick_get');
   if (!q) {
     // no pages yet: a button scan is still running (or its pages are being saved)
@@ -336,6 +370,8 @@ $('name').onkeydown = (e) => { if (e.key === 'Enter') save(); if (e.key === 'Esc
 $('review').onclick = () => invoke('quick_review');
 $('drop').onclick = () => invoke('quick_discard');
 $('close').onclick = () => invoke('quick_close');
+$('waitNow').onclick = () => invoke('scan_wait', { start: true });
+$('waitCancel').onclick = () => invoke('scan_wait', { start: false });
 $('allRecent').onclick = () => invoke('quick_recent');
 $('targetAdd').onclick = async () => {
   const f = await invoke('pick_folder');
@@ -349,7 +385,11 @@ $('openPdf').onclick = () => {
   else invoke('open_file', { path: savedPath });
   invoke('quick_close');
 };
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('done').hidden) invoke('quick_close'); });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (!$('waitRow').hidden && !$('wait').hidden) invoke('scan_wait', { start: false });
+  else if (!$('done').hidden) invoke('quick_close');
+});
 
 loadTexts().then(() => {
   invoke('ocr_languages').then((o) => { ocrLangs = (o && o.installed) || []; review.draw(); }, () => {});
@@ -361,6 +401,9 @@ loadTexts().then(() => {
   // an action after saving that ran by itself failed (e.g. no mail program)
   listen('after-failed', (e) => { if (after && !$('done').hidden) after.fail(e.payload); });
   listen('scanner-state', (e) => {
+    if (counts(e.payload)) { showCountdown(e.payload); return; }
+    if (counting && !e.payload.scanning) { endCountdown(); return; }
+    counting = false;
     const waiting = !$('wait').hidden || (collecting && !$('open').hidden);
     if (waiting && (e.payload.scanning || e.payload.saving)) showWait(e.payload);
   });

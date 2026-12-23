@@ -56,7 +56,7 @@ present in a smaller form, **no** = missing, **n/a** = does not apply (other mod
 | Document size | Automatic detection, A4, A5, A6, B5, B6, Letter, Legal, postcard, business card, custom sizes (50.8–216 × 50.8–360 mm, "Automatic length") | L-Sub `TextPaperSize*`, `TextAddCustomPaper*` | partly (always full width; edges found on the PC by cropping) |
 | Feed mode | Normal scan (whole stack), Continuous scan (several batches into one file, "Finish/Continue scanning"), Manual scan (one by one), Manual scan with front/back merging | L-Sub `TextMode*`, `ButtonScanConfirm*`, L-XML `Continue` | partly ("Weiter scannen" adds a batch; no manual-feed mode) |
 | Auto-scan next sheet | During continuous scan, start automatically when the next sheet is inserted | L-Sub `CheckAutoScanIx1300`, L-XML `AutoScan` | no |
-| Waiting time before scan | Delay after pressing [Scan] | L-Sub `CheckScanWaitTime` | no |
+| Waiting time before scan | Delay after pressing [Scan] | L-Sub `CheckScanWaitTime` | yes (per profile, up to 30 s, for scans started in the app or by shortcut) |
 | Merge both sides | Merges the front and back of a document folded in half into one image (A3 in two passes) | L-Sub `CheckFrontBackMerging`, `TextForceConcatenated*` (merge at top/bottom/left/right edge if automatic merging fails) | no |
 | Carrier sheet | Scan A3/B4/11×17 folded in the carrier sheet and save as one spread, or fragile documents as two images; size auto/A3/B4/11×17 | L-Sub `CarrierSheet*`, L-Dir `Option\SSCarrierSheetOption`, `A4ToA3.dll` | no |
 | Long page scanning | Documents longer than the scan area (iX1600: up to 3000 mm, 863 mm in some modes, Normal/Better quality only, hold [Scan]) | L-Sub `TextScanningLongPaper`, L-Main `CloudMsgLongPaperError`; W-Spec | no |

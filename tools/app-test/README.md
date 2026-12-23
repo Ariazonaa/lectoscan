@@ -93,6 +93,8 @@ progress, saving right after typing), the hints on the thumbnails with *Check ma
 the folded fields and the hint line of the small window.
 `mock/shortcut-double-feed.mjs` checks the settings' scan shortcut (recording a press, a refused
 or taken shortcut) and the profile editor's *Detect double feeds* switch the same way.
+`mock/scan-wait.mjs` checks the waiting time before a scan: the countdown in both windows, *Scan now*,
+cancelling, and the choice in the profile editor.
 `mock/airscan.mjs` checks the AirScan card (off by default, on and off at once, a taken or wrong
 port, not announced, each system's firewall hint); no server is started. In the app itself AirScan
 listens on 127.0.0.1 only and announces nothing while the test scanner is on.

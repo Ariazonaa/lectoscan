@@ -248,6 +248,8 @@ impl UseFor {
 
 /// The page count a profile splits after (with [`Split::Pages`]) when none was chosen.
 pub const DEFAULT_SPLIT_PAGES: u16 = 2;
+/// The longest waiting time before a scan, in seconds, whatever the settings file says.
+pub const MAX_SCAN_WAIT: u16 = 30;
 /// The highest page count the profile editor accepts.
 pub const MAX_SPLIT_PAGES: u16 = 999;
 
@@ -362,6 +364,10 @@ pub struct Profile {
     /// Scan as soon as paper is put into the feeder while this profile is chosen on the panel
     /// (or active in the app), after a short wait (see [`crate::feeder::PaperWatch`]).
     pub scan_on_paper: bool,
+    /// Seconds between starting a scan in the app or by shortcut and the scan, to put the paper
+    /// in meanwhile (see [`Profile::wait_before_scan`]); 0: none. The Scan button on the scanner,
+    /// `scan_on_paper`, "Scan more" while continuing, AirScan and scripts never wait.
+    pub scan_wait_secs: u16,
     /// What happens with each document once it is saved (see [`crate::after_save`]).
     pub after_save: AfterSave,
     /// The program [`AfterSave::OpenWith`] opens the documents with: a full path to an
@@ -436,6 +442,7 @@ impl Default for Profile {
             high_compression: false,
             continue_scanning: false,
             scan_on_paper: false,
+            scan_wait_secs: 0,
             after_save: AfterSave::Nothing,
             open_with: PathBuf::new(),
         }
@@ -520,6 +527,11 @@ impl Profile {
     /// The pages per PDF with [`Split::Pages`], kept within 1 to [`MAX_SPLIT_PAGES`].
     pub fn pages_per_part(&self) -> u16 {
         self.split_pages.clamp(1, MAX_SPLIT_PAGES)
+    }
+
+    /// The seconds to wait before a scan started in the app, at most [`MAX_SCAN_WAIT`].
+    pub fn wait_before_scan(&self) -> u16 {
+        self.scan_wait_secs.min(MAX_SCAN_WAIT)
     }
 
     /// Whether the profile sends its files to Paperless-ngx (PDFs only).
@@ -941,6 +953,16 @@ mod tests {
         assert!(p.double_feed);
         let p: Profile = serde_json::from_str(r#"{"id":"p1","double_feed":false}"#).unwrap();
         assert!(!p.double_feed);
+    }
+
+    #[test]
+    fn the_wait_before_a_scan_is_off_for_older_profiles_and_never_long() {
+        let p: Profile = serde_json::from_str(r#"{"id":"p1","name":"Dokument"}"#).unwrap();
+        assert_eq!(p.wait_before_scan(), 0);
+        let p: Profile = serde_json::from_str(r#"{"id":"p1","scan_wait_secs":10}"#).unwrap();
+        assert_eq!(p.wait_before_scan(), 10);
+        let p: Profile = serde_json::from_str(r#"{"id":"p1","scan_wait_secs":3600}"#).unwrap();
+        assert_eq!(p.wait_before_scan(), MAX_SCAN_WAIT);
     }
 
     #[test]

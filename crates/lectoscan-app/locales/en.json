@@ -57,6 +57,8 @@
   "scan.start": "Scan",
   "scan.add": "Scan more",
   "scan.running": "Scanning …",
+  "scan.waiting": "Scanning in {n} s, put the paper in now",
+  "scan.now": "Scan now",
   "scan.preparing": "Preparing pages ({done} of {total})",
 
   "banner.again": "Keep scanning",
@@ -197,6 +199,9 @@
   "profiles.continue_scanning": "Continue scanning: wait for more paper after the stack",
   "profiles.scan_on_paper": "Scan as soon as paper is in the feeder",
   "profiles.feeder_hint": "Continue scanning makes one document of several runs until you press Finish. With paper in the feeder the scan starts without pressing Scan while this profile is active (last used on the scanner or chosen here). Both together: sheet by sheet.",
+  "profiles.wait": "Waiting time before the scan",
+  "profiles.wait_none": "None",
+  "profiles.wait_hint": "For scans you start on the computer or with the shortcut, so you can still put the paper in afterwards. Pressing Scan again starts at once. The Scan button on the scanner never waits.",
   "profiles.double_feed": "Detect double feeds (two sheets at once)",
   "profiles.double_feed_hint": "When the scanner pulls in two sheets at once, it stops; the pages so far are kept. Switch off for paper it wrongly takes for two sheets (such as envelopes or sheets with a note stuck on).",
   "error.ocr_language": "“{language}” is not a valid text recognition language",

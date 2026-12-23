@@ -226,9 +226,13 @@ function preparing(c) {
   return p && p.stage === 'preparing' ? { done: p.done, total: p.total } : null;
 }
 
+// The profile's waiting time before a scan: { n: seconds left }, null while none counts down.
+function waitingFor(c) { return c.waiting && !c.scanning ? { n: c.waiting.left } : null; }
+
 function renderStatus() {
   const c = ui.conn;
-  const scanning = c.scanning || ui.busy;
+  const wait = waitingFor(c);
+  const scanning = c.scanning || ui.busy || !!wait;
   const SHORT = {
     connected: T('status_short.connected'), searching: T('status_short.searching'),
     not_paired: T('status_short.not_paired'), not_selected: T('status_short.not_selected'),
@@ -236,7 +240,8 @@ function renderStatus() {
     profile_missing: T('status_short.profile_missing'),
   };
   const prep = preparing(c);
-  $('statusText').textContent = prep ? T('status.preparing', prep)
+  $('statusText').textContent = wait ? T('scan.waiting', wait)
+    : prep ? T('status.preparing', prep)
     : scanning ? T('status.scanning')
     : c.saving ? (ui.settings && ui.settings.ocr ? T('status_short.reading_text') : T('status_short.saving'))
     : SHORT[c.state] || c.text;
@@ -473,7 +478,8 @@ function render() {
   stashDoc();
   renderStatus();
   const c = ui.conn;
-  const scanning = c.scanning || ui.busy;
+  const wait = waitingFor(c);
+  const scanning = c.scanning || ui.busy || !!wait;
   const has = ui.pages.length > 0;
   const gone = goneSet();
   const kept = ui.pages.length - gone.size;
@@ -520,7 +526,8 @@ function render() {
   }
   $('scanning').hidden = !(scanning && !has);
   const prep = preparing(c);
-  $('scanningText').textContent = prep ? T('scan.preparing', prep) : T('scan.running');
+  $('sweep').hidden = !!wait;
+  $('scanningText').textContent = wait ? T('scan.waiting', wait) : prep ? T('scan.preparing', prep) : T('scan.running');
   $('preview').hidden = !has;
   $('msgSaved').hidden = !(ui.saved && !has && !scanning);
   if (ui.saved) {
@@ -592,8 +599,9 @@ function render() {
   renderProfiles();
 
   const scanBtn = $('scanBtn');
-  scanBtn.textContent = scanning ? T('scan.running') : has ? T('scan.add') : T('scan.start');
-  scanBtn.disabled = scanning || c.state === 'not_paired';
+  scanBtn.textContent = wait ? T('scan.now') : scanning ? T('scan.running') : has ? T('scan.add') : T('scan.start');
+  scanBtn.disabled = !wait && (scanning || c.state === 'not_paired');
+  $('scanCancel').hidden = !wait;
 
   renderFolders();
   // the automatic profile: each document goes where its own profile says, named by its pattern
@@ -756,6 +764,8 @@ function addPages(result) {
 }
 
 async function doScan() {
+  // pressed again during the wait before a scan: it starts at once
+  if (waitingFor(ui.conn)) { invoke('scan_wait', { start: true }).catch(() => {}); return; }
   if (ui.busy || ui.conn.scanning) return;
   ui.busy = true;
   ui.banner = '';
@@ -2082,6 +2092,11 @@ function openEditor(p) {
   $('peCard').onchange = renderEditor;
   $('peContinue').checked = !!p.continue_scanning;
   $('pePaper').checked = !!p.scan_on_paper;
+  // the waiting time before a scan started in the app (0: none)
+  p.scan_wait_secs = p.scan_wait_secs || 0;
+  fillChoice($('peWait'), p.scan_wait_secs,
+    [0, 3, 5, 10, 15, 20, 30].map((v) => [v, v ? T('settings.seconds', { n: v }) : T('profiles.wait_none')]),
+    (v) => { p.scan_wait_secs = v; });
   $('peError').hidden = true;
   // the password is never sent to the window; it only learns whether one is stored
   $('pePw').value = '';
@@ -2415,6 +2430,7 @@ async function saveEditor() {
     card_vcard: $('peCard').checked,
     continue_scanning: $('peContinue').checked,
     scan_on_paper: $('pePaper').checked,
+    scan_wait_secs: p.scan_wait_secs,
     use_for: p.use_for,
     paperless_url: $('pePlUrl').value.trim(),
     paperless_correspondent: $('pePlCorr').value.trim(),
@@ -3328,6 +3344,7 @@ function recentRow(e) {
 
 function wire() {
   $('scanBtn').onclick = doScan;
+  $('scanCancel').onclick = () => { invoke('scan_wait', { start: false }).catch(() => {}); };
   $('collectFinish').onclick = save;
   $('bannerAgain').onclick = () => { ui.banner = ''; doScan(); };
   $('bannerClose').onclick = () => { ui.banner = ''; render(); };

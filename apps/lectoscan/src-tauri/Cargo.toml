@@ -44,7 +44,7 @@ windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Noti
 
 [dev-dependencies]
 lectoscan-net = { path = "../../../crates/lectoscan-net", features = ["fake"] }
-tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "test-util"] }
 
 [features]
 # Built-in test scanner for trying the app without hardware: LECTOSCAN_FAKE=1
