@@ -54,6 +54,7 @@ mod edit;
 mod follow;
 mod raw_scans;
 mod review;
+mod text_models;
 pub use edit::{Frame, FrameView, MAX_FILE_MB, can_add_pdf};
 pub use review::{
     FIELD_KEYS, FieldView, MarkView, PageMark, PageMarks, ReviewView, parse_amount, parse_date,
@@ -541,6 +542,10 @@ pub struct Core {
     /// The raw scans kept of them; `None` where the user cannot choose that (see
     /// [`Core::with_raw_scans`]).
     raw_scans: Option<Arc<crate::raw_scans::RawScans>>,
+    /// The PaddleOCR models' folder (desktop app only).
+    text_models: Option<crate::text_models::TextModels>,
+    /// They are being fetched.
+    fetching_models: AtomicBool,
     /// Held while a receipts list is read and written back: one change at a time.
     receipts_lock: Mutex<()>,
     /// Told whenever that list changed (the tray menu and the windows follow).
@@ -1111,6 +1116,8 @@ impl Core {
             paperless_timeout: paperless::UPLOAD_TIMEOUT,
             history: Arc::new(Mutex::new(History::load(&dirs.base))),
             raw_scans: None,
+            text_models: None,
+            fetching_models: AtomicBool::new(false),
             receipts_lock: Mutex::new(()),
             history_listener: Mutex::new(None),
             ocr_missing_told: AtomicBool::new(false),
@@ -1279,6 +1286,7 @@ impl Core {
         s.save(&self.dirs.base)
             .map_err(|e| tf("error.settings_not_saved", &[("error", &e.to_string())]))?;
         lectoscan_doc::ocr::set_languages(&s.ocr_languages);
+        self.apply_text_models(&s);
         *self.settings.lock().unwrap_or_else(|p| p.into_inner()) = s.clone();
         self.forget_secrets(&old, &s);
         if let Some(ident) = &ident

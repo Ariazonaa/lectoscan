@@ -280,10 +280,14 @@ pub(crate) fn lines_scaled(
 }
 
 /// The lines of an upright page: read with the PaddleOCR models if they are in use (see
-/// `crate::paddle`), else, or when they fail on it, with the system's text recognition.
+/// `crate::paddle`), else, or when they fail on it, with the system's text recognition. That one
+/// also reads a document whose language was picked by hand (see [`with_languages`]): the models
+/// know one script only and take no language.
 fn lines_of(img: &GrayImage, dpi: u16) -> Result<Option<Vec<TextLine>>, OcrError> {
     #[cfg(feature = "paddle")]
-    if let Some(read) = crate::paddle::lines(img) {
+    if THREAD_LANGUAGES.with(|l| l.borrow().is_none())
+        && let Some(read) = crate::paddle::lines(img)
+    {
         return or_else_system(read.map(plausible_lines), || backend::lines(img, dpi));
     }
     backend::lines(img, dpi)

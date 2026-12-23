@@ -368,9 +368,17 @@
         <div class="hint" style="margin-top:8px;overflow-wrap:anywhere" id="rawInfo" role="status"></div>
       </section>
 
-      <!-- text recognition: automatic languages or a choice of the installed ones -->
+      <!-- text recognition: what reads, then automatic languages or a choice of the installed ones -->
       <section class="card" data-tab="documents">
         <h2 data-i18n="settings.ocr.title"></h2>
+        <label class="check"><input type="radio" name="ocrEngine" id="ocrSystem"><span id="ocrSystemName"></span></label>
+        <label class="check"><input type="radio" name="ocrEngine" id="ocrPaddle"><span data-i18n="settings.ocr.paddle"></span></label>
+        <div class="hint" data-i18n="settings.ocr.paddle_hint"></div>
+        <div class="line" style="margin-top:10px">
+          <button type="button" class="outline" id="ocrLoad" data-i18n="settings.ocr.paddle_load"></button>
+          <button type="button" class="outline" id="ocrRemove" data-i18n="settings.ocr.paddle_remove"></button>
+        </div>
+        <div class="hint" style="margin:8px 0 18px" id="ocrLoadText" role="status"></div>
         <label class="check"><input type="radio" name="ocrMode" id="ocrAuto"><span data-i18n="settings.ocr.auto"></span></label>
         <div class="hint" id="ocrAutoHint"></div>
         <label class="check"><input type="radio" name="ocrMode" id="ocrPick"><span data-i18n="settings.ocr.chosen"></span></label>

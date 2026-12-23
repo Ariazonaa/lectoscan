@@ -21,6 +21,17 @@ pub enum AfterButton {
     MainWindow,
 }
 
+/// What reads the text on the pages (desktop app; the service has its own option).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OcrEngine {
+    /// The system's text recognition: Windows' own, macOS' Vision, Tesseract.
+    #[default]
+    System,
+    /// The PaddleOCR models, once loaded (see [`crate::text_models`]).
+    Paddle,
+}
+
 /// The language of the window and messages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -201,6 +212,8 @@ pub struct Settings {
     /// (`de-DE`) or Tesseract codes (`deu`). Empty: automatic (see
     /// [`lectoscan_doc::ocr::set_languages`]).
     pub ocr_languages: Vec<String>,
+    /// What reads the text on the pages.
+    pub ocr_engine: OcrEngine,
     /// Scripts and Home Assistant: the local API and MQTT (desktop app; the service takes its
     /// own switches).
     pub automation: Automation,
@@ -314,6 +327,7 @@ impl Default for Settings {
             profile: String::new(),
             panel_profiles: true,
             ocr_languages: Vec::new(),
+            ocr_engine: OcrEngine::default(),
             automation: Automation::default(),
             airscan: AirScan::default(),
             continue_timeout_secs: crate::feeder::DEFAULT_CONTINUE_SECS,

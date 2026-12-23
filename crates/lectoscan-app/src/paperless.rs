@@ -198,7 +198,7 @@ impl std::fmt::Debug for Server {
 /// need a C and assembler tool chain for the build). rustls marks it deprecated only because it
 /// lacks the post-quantum key exchange.
 #[allow(deprecated)]
-fn crypto() {
+pub(crate) fn crypto() {
     // an error only says that one is installed already
     let _ = rustls::crypto::ring::default_provider().install_default();
 }

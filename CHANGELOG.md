@@ -6,6 +6,7 @@ release notes, which the app also shows in its update note.
 ## 0.3.3
 
 ### New
+- PaddleOCR in the app: a second text recognition that reads receipts, tables, small and faint print much better. Load it once under Settings > Documents (13 MB); it runs on your computer.
 - Pick your own accent colour for any theme. Its brightness adapts so that everything stays readable.
 - Docker image: PaddleOCR now reads the text if there are at least 2 GB of memory. It is better than Tesseract with tables, receipts and faint print, but slower. `LECTOSCAN_OCR=tesseract` switches back. The service without Docker does the same once you add the models.
 

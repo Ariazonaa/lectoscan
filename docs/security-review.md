@@ -221,6 +221,18 @@ Reviewed 2026-12-23 on branch `webdav` (tested against Nextcloud 35.0.4 in a thr
   hold an incomplete file next to the complete one here.
 - Residual: the password has the rights of its user; an app password can be withdrawn on its own.
 
+## PaddleOCR models
+
+Own check while building it, 2026-12-23.
+
+- **Only on a click**: the desktop app fetches two fixed files from modelscope.cn, nothing about
+  the user or the scans is sent (the request says `Lectoscan` without a version). The pages are
+  read on the computer.
+- **Only the known files**: HTTPS only, also after a redirect; size and SHA-256 are in the program.
+  A file is written as `.part` and takes its name only when both match.
+- Residual: later starts check the size only. Whoever can write into the app's folder could swap a
+  model, but could change the settings as well.
+
 ## Network: data from the network and capture files
 
 Review of everything Lectoscan reads from the local network (a malicious device can answer instead

@@ -57,6 +57,16 @@ pub fn use_models(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Reads with the system's text recognition again and lets go of the models.
+pub fn stop() {
+    *ENGINE.write().unwrap_or_else(|p| p.into_inner()) = None;
+}
+
+/// Whether the models are in use (see [`use_models`]).
+pub fn in_use() -> bool {
+    ENGINE.read().unwrap_or_else(|p| p.into_inner()).is_some()
+}
+
 /// The lines on `img`, if the models are in use (see [`use_models`]).
 pub(crate) fn lines(img: &GrayImage) -> Option<Result<Vec<TextLine>, OcrError>> {
     let engine = ENGINE.read().unwrap_or_else(|p| p.into_inner()).clone()?;

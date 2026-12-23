@@ -69,6 +69,8 @@ const ui = {
   editing: false,     // a page edit asks the app (join, add, move)
   editError: '',      // why the last page edit failed
   onlyMarked: false,  // the strip shows only the pages with a hint ("Check marked pages")
+  textModels: null,   // { ready, active }: the PaddleOCR models
+  modelsProgress: null, // { done, total } of their download
   ocrLangs: [],       // the installed text recognition languages, for reading again
 };
 
@@ -2840,7 +2842,61 @@ async function loadOcr() {
   } catch (e) {
     ui.ocr = null;
   }
+  try {
+    ui.textModels = await invoke('text_models_info');
+  } catch (e) {
+    ui.textModels = null;
+  }
   renderOcr();
+}
+
+// loads or deletes the PaddleOCR models; the choice in the settings goes with it
+async function changeModels(cmd) {
+  if (ui.modelsProgress) return;
+  ui.modelsProgress = { done: 0, total: 0 };
+  renderEngine();
+  let failed = null;
+  try {
+    await invoke(cmd);
+  } catch (e) {
+    failed = e;
+  }
+  ui.modelsProgress = null;
+  ui.settings = await invoke('settings_get');
+  await loadOcr();
+  if (failed) note(errText(failed), true);
+  else note(T('settings.saved'));
+}
+
+async function setEngine(engine) {
+  await saveSettings({ ocr_engine: engine });
+  await loadOcr();
+}
+
+// What reads the text: the system's text recognition or PaddleOCR, which is loaded once first.
+function renderEngine() {
+  const m = ui.textModels || { ready: false, active: false };
+  const busy = ui.modelsProgress;
+  const system = (ui.ocr && ui.ocr.system) || '';
+  $('ocrSystemName').textContent = {
+    windows: T('settings.ocr.engine_windows'),
+    macos: T('settings.ocr.engine_macos'),
+  }[system] || 'Tesseract';
+  $('ocrPaddle').checked = m.active;
+  $('ocrSystem').checked = !m.active;
+  $('ocrPaddle').disabled = !m.ready || !!busy;
+  $('ocrSystem').disabled = !!busy;
+  $('ocrPaddle').onchange = () => setEngine('paddle');
+  $('ocrSystem').onchange = () => setEngine('system');
+  $('ocrLoad').hidden = m.ready;
+  $('ocrRemove').hidden = !m.ready;
+  $('ocrLoad').disabled = $('ocrRemove').disabled = !!busy;
+  $('ocrLoad').onclick = () => changeModels('text_models_fetch');
+  $('ocrRemove').onclick = () => changeModels('text_models_remove');
+  $('ocrLoadText').textContent = busy && !m.ready
+    ? T('settings.ocr.paddle_loading', { percent: busy.total ? Math.floor(busy.done * 100 / busy.total) : 0 })
+    : m.active ? T('settings.ocr.paddle_languages')
+      : m.ready ? '' : T('settings.ocr.paddle_source');
 }
 
 async function setOcr(list) {
@@ -2853,6 +2909,8 @@ async function setOcr(list) {
 function renderOcr() {
   const s = ui.settings;
   if (!s) return;
+  renderEngine();
+  const paddle = !!(ui.textModels && ui.textModels.active);
   const o = ui.ocr || { system: '', installed: [], missing: [] };
   const chosen = s.ocr_languages || [];
   const same = (a, b) => a.toLowerCase() === b.toLowerCase();
@@ -2922,7 +2980,7 @@ function renderOcr() {
   const add = {
     windows: [T('settings.ocr.add_windows'), ''],
     tesseract: [T('settings.ocr.add_tesseract'), 'sudo apt install tesseract-ocr-fra'],
-    missing: [T('settings.ocr.no_tesseract'), 'sudo apt install tesseract-ocr tesseract-ocr-deu tesseract-ocr-eng'],
+    missing: [paddle ? T('settings.ocr.no_tesseract_paddle') : T('settings.ocr.no_tesseract'), 'sudo apt install tesseract-ocr tesseract-ocr-deu tesseract-ocr-eng'],
   }[o.system];
   $('ocrAdd').hidden = !add;
   if (add) {
@@ -3811,6 +3869,11 @@ async function start() {
     await refreshName(false);
     renderSettings();
     render();
+  });
+  await listen('text-models-progress', (e) => {
+    if (!ui.modelsProgress) return;
+    ui.modelsProgress = e.payload;
+    renderEngine();
   });
   await listen('update-progress', (e) => { ui.updateProgress = e.payload; render(); });
   // a document saved, renamed, moved or taken off the list (from any window or the tray)

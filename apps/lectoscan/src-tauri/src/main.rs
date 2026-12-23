@@ -20,6 +20,7 @@ mod notify;
 mod page_edit;
 mod raw_scans;
 mod review;
+mod text_models;
 #[cfg(target_os = "linux")]
 mod tray_host;
 mod updater;
@@ -3300,14 +3301,14 @@ fn main() {
             Some(store) => core.with_secret_store(store),
             None => core,
         };
-        let core = core.with_raw_scans();
+        let core = core.with_raw_scans().with_text_models();
         match dev::scansnap_profiles_file() {
             Some(file) => Arc::new(core.with_scansnap_file(file)),
             None => Arc::new(core),
         }
     };
     #[cfg(not(feature = "fake"))]
-    let core = Arc::new(Core::new(dirs).with_raw_scans());
+    let core = Arc::new(Core::new(dirs).with_raw_scans().with_text_models());
     diag::install_panic_hook(core.log().clone());
     texts::set_language(core.settings().language.resolve());
     builder
@@ -3559,6 +3560,9 @@ fn main() {
             raw_scans::recent_again,
             raw_scans::raw_scans_info,
             raw_scans::raw_scans_delete,
+            text_models::text_models_info,
+            text_models::text_models_fetch,
+            text_models::text_models_remove,
             after_run,
             pick_program,
             open_folder,

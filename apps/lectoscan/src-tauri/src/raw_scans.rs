@@ -14,7 +14,7 @@ use crate::AppState;
 const TIDY_EVERY: Duration = Duration::from_secs(3600);
 
 /// Runs `work` on the core off the main thread (it reads, writes or prepares pages).
-async fn blocking<R: Send + 'static>(
+pub(crate) async fn blocking<R: Send + 'static>(
     core: &Arc<Core>,
     work: impl FnOnce(&Core) -> R + Send + 'static,
 ) -> Result<R, String> {

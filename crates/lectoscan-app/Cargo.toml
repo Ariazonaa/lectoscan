@@ -10,7 +10,7 @@ description = "Lectoscan app logic without a window: settings, scanning, saving"
 [dependencies]
 lectoscan-proto = { path = "../lectoscan-proto" }
 lectoscan-net = { path = "../lectoscan-net" }
-lectoscan-doc = { path = "../lectoscan-doc" }
+lectoscan-doc = { path = "../lectoscan-doc", features = ["paddle"] }
 serde.workspace = true
 serde_json.workspace = true
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
@@ -28,6 +28,8 @@ keyring = "4.2"
 # (the same reqwest and rustls the updater already brings, with its ring crypto)
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# the PaddleOCR models a user loads: only the known files
+sha2 = "0.11"
 
 [target.'cfg(windows)'.dependencies]
 # finding and ending ScanSnap Home's programs; reading its home folder from the registry;
@@ -40,6 +42,6 @@ qrcode = { version = "0.15", default-features = false }
 # the end-to-end test of names from the document draws the test pages with their fonts
 ab_glyph = "0.2"
 lectoscan-net = { path = "../lectoscan-net", features = ["fake"] }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread"] }
 serde_json.workspace = true
 image = { version = "0.25", default-features = false, features = ["jpeg"] }

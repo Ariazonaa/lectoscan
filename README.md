@@ -27,7 +27,7 @@ Website and guide: [lectoscan.com](https://lectoscan.com/)
   ScanSnap Home profiles over in one click.
 - Pages get cropped, straightened and turned upright. Blank backs and punch holes are removed.
 - Text recognition runs on your PC, so the PDFs are searchable. PDF/A and password-protected PDFs
-  work too.
+  work too. For receipts, tables and faint print you can load PaddleOCR in the settings.
 - The file name comes from the letter: date, sender, subject, amount.
 - One scan can go to a folder, the NAS, Nextcloud (WebDAV) and Paperless-ngx at the same time. Or
   you pick where it goes after scanning.
