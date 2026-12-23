@@ -5827,6 +5827,15 @@ fn prepare(job: ToPrepare, first: bool) -> Prepared {
         .as_ref()
         .map(|l| l.iter().map(|line| line.words.len()).sum::<usize>());
     let lines = match reading.lines {
+        // the turn comes from the system's text recognition; PaddleOCR reads the file name better
+        Some(lines) if first && opt.doc_text && lectoscan_doc::paddle::in_use() => {
+            let start = Instant::now();
+            let better = lectoscan_doc::read_text(&p.jpeg, reading.turn.unwrap_or(0), opt.dpi)
+                .ok()
+                .flatten();
+            text_read = Some(start.elapsed());
+            better.filter(|l| !l.is_empty()).or(Some(lines))
+        }
         Some(lines) if first => Some(lines),
         _ if first && opt.doc_text && !blank && !opt.orient => {
             let start = Instant::now();

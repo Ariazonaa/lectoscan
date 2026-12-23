@@ -9,6 +9,8 @@
 //! faint print. It only reads: which way up a page is stays with [`crate::orient`].
 
 use std::collections::BTreeMap;
+use std::collections::VecDeque;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::path::Path;
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -81,6 +83,36 @@ struct Engine {
     characters: Vec<String>,
     /// One page at a time: a reading uses all processor cores and up to 700 MB.
     turn: Mutex<()>,
+    /// The pages read last: the first page's text gives the file name before it goes into the PDF.
+    known: Mutex<Known>,
+}
+
+/// The text of the last few pictures, only in memory and gone with the models.
+#[derive(Default)]
+struct Known(VecDeque<(u64, Vec<TextLine>)>);
+
+impl Known {
+    /// Pictures remembered.
+    const MOST: usize = 4;
+
+    /// Tells pictures apart by their size and every pixel.
+    fn key(img: &GrayImage) -> u64 {
+        let mut h = DefaultHasher::new();
+        img.dimensions().hash(&mut h);
+        img.as_raw().hash(&mut h);
+        h.finish()
+    }
+
+    fn get(&self, key: u64) -> Option<Vec<TextLine>> {
+        self.0.iter().find(|k| k.0 == key).map(|k| k.1.clone())
+    }
+
+    fn keep(&mut self, key: u64, lines: &[TextLine]) {
+        if self.0.len() == Self::MOST {
+            self.0.pop_front();
+        }
+        self.0.push_back((key, lines.to_vec()));
+    }
 }
 
 /// A line of text on the page: its middle, the direction it runs in (length 1) and its size.
@@ -121,11 +153,17 @@ impl Engine {
             read: model(RECOGNIZER, read)?,
             characters,
             turn: Mutex::new(()),
+            known: Mutex::default(),
         })
     }
 
     fn lines(&self, img: &GrayImage) -> Result<Vec<TextLine>, OcrError> {
         let _turn = self.turn.lock().unwrap_or_else(|p| p.into_inner());
+        let known = || self.known.lock().unwrap_or_else(|p| p.into_inner());
+        let key = Known::key(img);
+        if let Some(lines) = known().get(key) {
+            return Ok(lines);
+        }
         let strips = self.strips(img)?;
         let read: Vec<Result<TextLine, OcrError>> =
             rten::thread_pool().run(|| strips.par_iter().map(|s| self.words(img, s)).collect());
@@ -136,7 +174,9 @@ impl Engine {
                 lines.push(line);
             }
         }
-        Ok(in_reading_order(lines))
+        let lines = in_reading_order(lines);
+        known().keep(key, &lines);
+        Ok(lines)
     }
 
     /// Where the lines of text are.
@@ -690,6 +730,24 @@ fn fields(mut data: &[u8]) -> impl Iterator<Item = (u64, &[u8])> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_last_pictures_are_known_again() {
+        let picture = |v: u8| GrayImage::from_pixel(4, 2, image::Luma([v]));
+        let mut known = Known::default();
+        for v in 0..=4 {
+            let key = Known::key(&picture(v));
+            assert!(known.get(key).is_none());
+            known.keep(key, &[TextLine { words: Vec::new() }]);
+        }
+        assert!(
+            known.get(Known::key(&picture(0))).is_none(),
+            "the oldest went"
+        );
+        assert_eq!(known.get(Known::key(&picture(4))).map(|l| l.len()), Some(1));
+        let turned = GrayImage::from_pixel(2, 4, image::Luma([4]));
+        assert!(known.get(Known::key(&turned)).is_none());
+    }
 
     /// `text` as read: a word per part, `gap` steps between them.
     fn read(text: &str, gap: usize) -> Vec<Piece> {
