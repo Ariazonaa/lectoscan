@@ -23,7 +23,8 @@
 //! paper sticks out of the scan at a side turned or at both sides, the page stays as it is. The
 //! cut keeps about 1 mm of the feeder around a straight sheet and 3 mm around a turned one. A
 //! turn of up to 6 degrees is looked for, in a short scan up to 12 for a small object with four
-//! straight edges (a card, a note, a receipt not torn off). A
+//! straight edges (a card, a note, a receipt not torn off). A coloured note whose edges are wavy is
+//! cut around its colour when nothing else lies on the scan (see [`coloured_note`]). A
 //! sheet of light neutral paper of A5 size or larger is cut about 1 mm inside the paper instead
 //! at every edge that has no print near it (see [`trims`]): no shadow line stays there. Where
 //! an edge keeps its margin, dark dirt in it (the dark backing and its shadow under the
@@ -189,6 +190,11 @@ const CHROMA_WEIGHT: f32 = 2.0;
 /// The colour grey is looked at only when at least this share of the scan is coloured (a 76 mm
 /// sticky note fills about a quarter of a 221 x 91 mm scan).
 const MIN_COLOURED: f32 = 0.01;
+/// Colour fills at least this share of the rectangle around a coloured note (see
+/// [`coloured_note`]): writing on it and its waves leave out little.
+const MIN_FILLED: f32 = 0.85;
+/// …and the shadow under its end runs along at least this share of its width.
+const END_SHADE: f32 = 0.7;
 /// A margin of the cut holds dirt (see [`clear_margins`]) where its pixels are this much darker
 /// (0..255) than the feeder: the dark backing (60-90 on the device, the feeder about 240), the
 /// shadow line right under a trailing edge, dust. The shadow ramps along a sheet's sides reach
@@ -291,7 +297,118 @@ fn locate_rgb(rgb: &RgbImage) -> Option<(Paper, Clear)> {
     {
         return near;
     }
-    look(FAR_TENTHS).or(near)
+    look(FAR_TENTHS)
+        .or(near)
+        .or_else(|| Some((coloured_note(rgb, &luma)?, Clear::default())))
+}
+
+/// A small sheet of coloured paper whose edges are no straight lines (a sticky note that curled
+/// waves by a millimetre): the smallest rectangle, turned by up to [`FAR_TENTHS`], around all
+/// colour in the scan. Looked for last, and only taken when nothing can be lost by it: the
+/// colour fills [`MIN_FILLED`] of the rectangle, which is as large as a card or a note, and past
+/// [`MARGIN`] around it lies only the plain neutral feeder, not a single darker spot. The shadow
+/// under one end of it tells the sheet from a coloured area printed on a white page.
+fn coloured_note(rgb: &RgbImage, luma: &GrayImage) -> Option<Paper> {
+    if !has_colour(rgb) {
+        return None;
+    }
+    let full = (rgb.width() as f32, rgb.height() as f32);
+    let w = full.0;
+    let f = rgb.width().max(rgb.height()).div_ceil(800).max(1);
+    let step = f as f32;
+    // the cells of f x f px: their mean colour, and their darkest pixel
+    let mut coloured = Vec::new();
+    let mut plain = Vec::new();
+    for sy in 0..rgb.height() / f {
+        for sx in 0..rgb.width() / f {
+            let (mut sum, mut darkest) = ([0u32; 3], 255u8);
+            for (x, y) in (0..f * f).map(|k| (sx * f + k % f, sy * f + k / f)) {
+                for (a, b) in sum.iter_mut().zip(rgb.get_pixel(x, y).0) {
+                    *a += u32::from(b);
+                }
+                darkest = darkest.min(luma.get_pixel(x, y)[0]);
+            }
+            let [r, g, b] = sum.map(|v| v as f32 / (f * f) as f32);
+            let at = (
+                (sx as f32 + 0.5) * step - full.0 / 2.0,
+                (sy as f32 + 0.5) * step - full.1 / 2.0,
+            );
+            if r.max(g).max(b) - r.min(g).min(b) > NEUTRAL_CHROMA {
+                coloured.push(at);
+            } else {
+                plain.push((at, f32::from(darkest)));
+            }
+        }
+    }
+    let least = (MIN_PAPER * w / step).powi(2) * MIN_FILLED;
+    if (coloured.len() as f32) < least {
+        return None;
+    }
+    let frame = |(x, y): (f32, f32), (s, c): (f32, f32)| (x * c + y * s, -x * s + y * c);
+    let around = |angle: f32| {
+        let turn = angle.to_radians().sin_cos();
+        let (us, vs): (Vec<f32>, Vec<f32>) = coloured.iter().map(|&p| frame(p, turn)).unzip();
+        let ((u0, u1), (v0, v1)) = (range(&us), range(&vs));
+        let half = step / 2.0;
+        Edges {
+            angle,
+            u0: u0 - half,
+            u1: u1 + half,
+            v0: v0 - half,
+            v1: v1 + half,
+            sides_only: false,
+        }
+    };
+    let area = |e: &Edges| (e.u1 - e.u0) * (e.v1 - e.v0);
+    // every half degree: a rectangle around everything loses nothing by a turn a little off
+    // (looked for further than taken, as in `locate_with`)
+    let half_degrees = (FAR_TENTHS + PAST_FAR_TENTHS) / 5;
+    let e = (-half_degrees..=half_degrees)
+        .map(|k| around(k as f32 / 2.0))
+        .min_by(|a, b| area(a).total_cmp(&area(b)))?;
+    let sides = [e.u1 - e.u0, e.v1 - e.v0];
+    if 10.0 * e.angle.abs() > FAR_TENTHS as f32
+        || sides
+            .iter()
+            .any(|&l| !(MIN_PAPER * w..=MAX_FAR_WIDTH * w).contains(&l))
+        || (coloured.len() as f32) * step * step < MIN_FILLED * area(&e)
+    {
+        return None;
+    }
+    // past the margin nothing but the feeder
+    let turn = e.angle.to_radians().sin_cos();
+    let m = MARGIN * w;
+    let out = |p: (f32, f32)| {
+        let (u, v) = frame(p, turn);
+        (e.u0 - u).max(u - e.u1).max(e.v0 - v).max(v - e.v1)
+    };
+    let beyond: Vec<f32> = plain
+        .iter()
+        .filter(|(p, _)| out(*p) > m)
+        .map(|(_, g)| *g)
+        .collect();
+    let feeder = median(beyond.clone())?;
+    if feeder < MIN_BACKGROUND || beyond.iter().any(|&g| g < feeder - 2.0 * MIN_SHADOW) {
+        return None;
+    }
+    // the shadow under one end: dark in most columns within the margin past it
+    let columns = ((e.u1 - e.u0) / step) as usize + 1;
+    let mut shaded = [vec![false; columns], vec![false; columns]];
+    for &(p, g) in &plain {
+        let (u, v) = frame(p, turn);
+        let past = [e.v0 - v, v - e.v1].map(|d| (-m..=m).contains(&d));
+        if g < feeder - DIRT && (e.u0..e.u1).contains(&u) {
+            for (end, near) in shaded.iter_mut().zip(past) {
+                end[((u - e.u0) / step) as usize] |= near;
+            }
+        }
+    }
+    let most =
+        |end: &Vec<bool>| end.iter().filter(|&&d| d).count() as f32 >= END_SHADE * columns as f32;
+    if !shaded.iter().any(most) {
+        return None;
+    }
+    finish(e, full)
 }
 
 /// Whether at least [`MIN_COLOURED`] of a scan is coloured (see [`colour_grey`]), judged on
@@ -6481,12 +6598,26 @@ mod tests {
     /// sides and a dark shadow under its trailing edge (as on the scan of a light cyan note).
     /// With `writing`, a row of handwritten loops in blue ballpoint across its middle.
     fn sticky_note(deg: f32, rgb: [f32; 3], writing: bool) -> ((f32, f32, f32, f32, f32), Vec<u8>) {
+        wavy_note(deg, rgb, writing, 0.0)
+    }
+
+    /// [`sticky_note`] whose four edges wave by `wave` px to either side.
+    fn wavy_note(
+        deg: f32,
+        rgb: [f32; 3],
+        writing: bool,
+        wave: f32,
+    ) -> ((f32, f32, f32, f32, f32), Vec<u8>) {
         let (cx, cy, w, h) = (1230.0f32, 530.0f32, 898.0f32, 898.0f32);
         let (s, c) = deg.to_radians().sin_cos();
         let img = RgbImage::from_fn(2608, 1072, |x, y| {
             let (dx, dy) = (x as f32 - cx, y as f32 - cy);
             let u = dx * c + dy * s + w / 2.0;
             let v = -dx * s + dy * c + h / 2.0;
+            let (u, v) = (
+                u + wave * (v / 95.0).sin(),
+                v + wave * (u / 80.0 + 1.0).sin(),
+            );
             let feeder = 236.0 + 6.0 * x as f32 / 2608.0;
             let along = (0.0..h + 20.0).contains(&v);
             let across = (0.0..w).contains(&u);
@@ -6556,6 +6687,58 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_wavy_sticky_note_is_cut_whole() {
+        // its edges wave by 0.7 to 1.5 mm to either side: no straight lines. Cut around all of
+        // its colour, straight and turned, at most 5 mm larger than the note and its waves
+        // (3 mm of margin each side among it)
+        for rgb in NOTES {
+            for (wave, deg) in [(8.0f32, 0.0f32), (12.0, -2.0), (18.0, 4.0), (12.0, 9.0)] {
+                let (at, j) = wavy_note(0.0, rgb, true, wave);
+                let (note, img) = turned_scan(at, &decode(&j).unwrap(), deg);
+                let img = decode(&encode(&img)).unwrap();
+                let what = format!("{rgb:?} {wave} {deg}");
+                let p = paper_cut(&img).unwrap_or_else(|| panic!("{what}: not cut"));
+                assert!((p.angle - deg).abs() <= 1.0, "{what}: {p:?}");
+                let most = 898.0 + 2.0 * wave + 2.0 * MARGIN * 2608.0 + 24.0;
+                assert!(p.width <= most && p.height <= most, "{what}: {p:?}");
+                assert_eq!(sheet_changed(&img, note), 0, "{what}");
+                // and none of its coloured pixels lies outside the cut
+                let (s, c) = p.angle.to_radians().sin_cos();
+                let lost = img.enumerate_pixels().filter(|(x, y, px)| {
+                    let (dx, dy) = (*x as f32 + 0.5 - p.cx, *y as f32 + 0.5 - p.cy);
+                    let (u, v) = (dx * c + dy * s, -dx * s + dy * c);
+                    let chroma = px.0.iter().max().unwrap() - px.0.iter().min().unwrap();
+                    chroma > 40 && (u.abs() > p.width / 2.0 || v.abs() > p.height / 2.0)
+                });
+                assert_eq!(lost.count(), 0, "{what}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_wavy_note_with_anything_beside_it_stays_whole() {
+        // a pencil dot beside the note, or no shadow under it (a coloured area on a white
+        // page): more than the note is on the scan
+        let (_, j) = wavy_note(0.0, NOTES[0], false, 12.0);
+        let img = decode(&j).unwrap();
+        assert!(paper_cut(&img).is_some());
+        let mut dot = img.clone();
+        for (x, y) in (0..36).map(|k| (2100 + k % 6, 500 + k / 6)) {
+            dot.put_pixel(x, y, Rgb([205; 3]));
+        }
+        let mut page = img;
+        for px in page.pixels_mut() {
+            if px.0.iter().max().unwrap() - px.0.iter().min().unwrap() < 30 {
+                *px = Rgb([250; 3]);
+            }
+        }
+        for (what, img) in [("dot", dot), ("page", page)] {
+            let img = decode(&encode(&img)).unwrap();
+            assert_eq!(paper_cut(&img), None, "{what}");
         }
     }
 
