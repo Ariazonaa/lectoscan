@@ -18,8 +18,9 @@
 //!
 //! Filed letters have punch holes near one edge: the feeder shows through grey, and the rim's
 //! shadow, torn fibres or a bent flap leave dark marks of about 5–15 mm² each. Compact marks of hole
-//! size with their centre near an edge do not count, as long as there are only a few of them
-//! (a few handwritten words in the margin have more). Neither do short bars right at the edge:
+//! size with their centre near an edge do not count when they lie in a row of holes a standard
+//! distance apart, as long as there are only a few of them (a few handwritten words in the margin
+//! have more, a lone word has no other hole). Neither do short bars right at the edge:
 //! marks printed there for the mailing machine and pieces of the paper's dark edge where the
 //! scan was not cut. Text near an edge still counts: its letters are smaller than a hole.
 //!
@@ -87,6 +88,16 @@ const HOLE_LONG_MM: std::ops::RangeInclusive<f32> = 4.0..=12.0;
 const HOLE_WIDE_MM: f32 = 1.5;
 /// …do not count while a page has at most this many: four holes, each torn into two marks.
 const MAX_HOLES: usize = 8;
+/// Holes come in rows: a mark is taken for one only when another mark lies at the same distance
+/// from the same edge, within this much (a torn hole's marks lie up to half its length off its
+/// centre)…
+const ROW_MM: f32 = 4.0;
+/// …and one of these distances away, within as much: two holes 70, 80 or 108 mm apart, three or
+/// four in a row. A lone mark of hole size is a small word: a blank page is kept rather than a
+/// note lost.
+const ROW_SPACINGS_MM: [f32; 6] = [70.0, 80.0, 108.0, 160.0, 216.0, 240.0];
+/// Marks this close to a hole of a row belong to it (torn fibres, a flap).
+const HOLE_PART_MM: f32 = 8.0;
 /// Paper whose colour (largest minus smallest channel, 0..255) is at least this is coloured: the
 /// feeder and white paper measured 5-10, a light cyan sticky note about 80, pale yellow or pink
 /// paper 35-65.
@@ -134,6 +145,11 @@ const DIR_SHARE: f32 = 0.05;
 /// time, large ones are seen turning in the larger squares). A sheet crumpled into dozens of
 /// creases running every way can pass for writing: such a page is kept rather than a note lost.
 const TURN_SHARE: f32 = 0.12;
+/// Small upright letters run in two directions only, but turn at nearly every step (words of 4 to
+/// 5 mm: 0.47 to 0.65 of their pieces): from this share on two directions are enough…
+const SMALL_TURN_SHARE: f32 = 0.4;
+/// …when the pieces turn at least this often (in pieces of one grid).
+const SMALL_MIN_TURNS: f32 = 3.0;
 /// Strokes that do not turn are writing too when at least two of them lie close together, one is
 /// as dark as print ([`DARK`]) along at least this much of it (where creases cross, their shadows
 /// add up in a spot; creases measured below 115)…
@@ -251,8 +267,10 @@ pub fn ink(img: &RgbImage, dpi: u16) -> Ink {
             Some(px) => part[i] = (px / 4).min(all[i].area),
         }
     }
-    let mut holes = Vec::new();
-    for ((m, kind), part) in all.iter().zip(kinds).zip(part) {
+    let rows = in_rows(&all, &kinds, w, h, px_mm);
+    // too many for holes: writing, also those a hole's spacing apart by chance
+    let few = kinds.iter().filter(|k| **k == Some(Kind::Hole)).count() <= MAX_HOLES;
+    for (((m, kind), part), row) in all.iter().zip(kinds).zip(part).zip(rows) {
         out.content += part as f32 / mm2;
         let area = (m.area - part) as f32 / mm2;
         match kind {
@@ -260,15 +278,10 @@ pub fn ink(img: &RgbImage, dpi: u16) -> Ink {
             Some(Kind::Line) => out.lines += area,
             Some(Kind::Faint) => out.faint += area,
             Some(Kind::Edge) => out.edge += area,
-            Some(Kind::Hole) => holes.push(area),
+            Some(Kind::Hole) if row && few => out.edge += area,
+            Some(Kind::Hole) => out.content += area,
             Some(Kind::Content) => out.content += area,
         }
-    }
-    let sum: f32 = holes.iter().sum();
-    if holes.len() <= MAX_HOLES {
-        out.edge += sum;
-    } else {
-        out.content += sum;
     }
     out
 }
@@ -510,9 +523,9 @@ fn is_writing(turns: f32, dirs: [usize; 4]) -> bool {
         .iter()
         .filter(|&&n| n > 0 && n as f32 >= DIR_SHARE * straight as f32)
         .count();
-    turns >= 4.0 * MIN_TURNS
-        && ways >= MIN_DIRS
-        && (ways == 4 || turns >= TURN_SHARE * (turns + straight as f32))
+    let share = turns / (turns + straight as f32).max(1.0);
+    turns >= 4.0 * MIN_TURNS && ways >= MIN_DIRS && (ways == 4 || share >= TURN_SHARE)
+        || turns >= 4.0 * SMALL_MIN_TURNS && ways >= 2 && share >= SMALL_TURN_SHARE
 }
 
 /// Centre, spread across the main direction as a share of the spread along it, and the main
@@ -561,6 +574,56 @@ fn is_edge_bar(m: &Mark, w: usize, h: usize, px_mm: f32) -> bool {
     reach <= BAR_EDGE_MM * px_mm
         && m.area as f32 >= BAR_MIN_MM2 * px_mm * px_mm
         && m.area as f32 >= BAR_FILL * mw * mh
+}
+
+/// Which of the marks taken for holes ([`Kind::Hole`]) lie in a row of holes (see
+/// [`ROW_SPACINGS_MM`]) or next to one that does. The other hole's mark may be too pale to be
+/// ink ([`Kind::Faint`]).
+fn in_rows(marks: &[Mark], kinds: &[Option<Kind>], w: usize, h: usize, px_mm: f32) -> Vec<bool> {
+    let centre = |m: &Mark| {
+        (
+            (m.x0 + m.x1) as f32 / 2.0 / px_mm,
+            (m.y0 + m.y1) as f32 / 2.0 / px_mm,
+        )
+    };
+    let (w_mm, h_mm) = (w as f32 / px_mm, h as f32 / px_mm);
+    // depth from each edge and place along it
+    let places = |(x, y): (f32, f32)| [(x, y), (w_mm - x, y), (y, x), (h_mm - y, x)];
+    let others: Vec<(usize, (f32, f32))> = marks
+        .iter()
+        .zip(kinds)
+        .enumerate()
+        .filter(|(_, (m, kind))| match kind {
+            Some(Kind::Hole) => true,
+            Some(Kind::Faint) => is_hole(m, w, h, px_mm),
+            _ => false,
+        })
+        .map(|(i, (m, _))| (i, centre(m)))
+        .collect();
+    let paired = |i: usize, c: (f32, f32)| {
+        others.iter().any(|&(j, o)| {
+            i != j
+                && places(c).into_iter().zip(places(o)).any(|(a, b)| {
+                    a.0 <= HOLE_EDGE_MM
+                        && (a.0 - b.0).abs() <= ROW_MM
+                        && ROW_SPACINGS_MM
+                            .iter()
+                            .any(|s| ((a.1 - b.1).abs() - s).abs() <= ROW_MM)
+                })
+        })
+    };
+    let holes: Vec<(f32, f32)> = others
+        .iter()
+        .filter(|&&(i, c)| paired(i, c))
+        .map(|&(_, c)| c)
+        .collect();
+    let mut out = vec![false; marks.len()];
+    for &(i, c) in &others {
+        out[i] = holes
+            .iter()
+            .any(|o| (c.0 - o.0).hypot(c.1 - o.1) <= HOLE_PART_MM);
+    }
+    out
 }
 
 /// How far a mark is from the nearest edge of the image, in pixels.
@@ -1166,6 +1229,65 @@ mod tests {
             })
         });
         assert!(!s.ink().is_blank(), "signature: {:?}", s.ink());
+    }
+
+    #[test]
+    fn a_small_word_alone_at_the_edge_is_not_blank() {
+        // as large as a punch hole and as near to the edge, but nothing a hole's spacing away
+        for dpi in [150, 300] {
+            for dark in [130, 150, 200] {
+                for (x, y) in [(4.0, 175.0), (6.0, 60.0), (66.0, 90.0)] {
+                    let mut s = receipt_back(dpi);
+                    s.hand((x, y), 5.0, 0.0, &test_word(), 0.4, dark);
+                    let i = s.ink();
+                    assert!(!i.is_blank(), "{dpi} dpi, {dark}, {x} {y}: {i:?}");
+                }
+            }
+            // also next to real holes
+            let mut s = a4_back(dpi);
+            s.punch(true);
+            s.hand((6.0, 145.0), 5.0, 0.0, &test_word(), 0.4, 200);
+            assert!(!s.ink().is_blank(), "{dpi} dpi, punched: {:?}", s.ink());
+        }
+    }
+
+    #[test]
+    fn many_marks_of_hole_size_at_the_edge_are_no_holes() {
+        // ten in the margin, some of them a hole's spacing apart by chance
+        let mut s = a4_back(150);
+        for k in 0..10 {
+            s.hole((12.0, 30.0 + 20.0 * k as f32), 5.5, 5.5, false);
+        }
+        let i = s.ink();
+        assert!(!i.is_blank(), "{i:?}");
+        // one more or less in a row does not matter: eight in rows, two that are in none
+        let mut s = a4_back(150);
+        for y in [30.0, 110.0, 40.0, 120.0, 50.0, 130.0, 60.0, 140.0] {
+            s.hole((12.0, y), 5.5, 5.5, false);
+        }
+        s.hole((17.5, 240.0), 5.5, 5.5, false);
+        s.hole((195.0, 260.0), 5.5, 5.5, false);
+        let i = s.ink();
+        assert!(i.edge == 0.0, "{i:?}");
+    }
+
+    #[test]
+    fn holes_with_one_pale_shadow_are_blank() {
+        // one hole's rim dark, the other's too pale to be ink; along every edge
+        for (a, b) in [
+            ((12.0, 108.5), (12.0, 188.5)),
+            ((198.0, 94.5), (198.0, 202.5)),
+            ((65.0, 12.0), (145.0, 12.0)),
+        ] {
+            let mut s = a4_back(150);
+            s.hole(a, 5.5, 5.5, false);
+            s.paint(100, None, |u, v| {
+                let q = ((u - b.0).powi(2) + (v - b.1).powi(2)).sqrt();
+                v < b.1 + 0.5 && (2.2..2.75).contains(&q)
+            });
+            let i = s.ink();
+            assert!(i.is_blank(), "{a:?} {b:?}: {i:?}");
+        }
     }
 
     #[test]
