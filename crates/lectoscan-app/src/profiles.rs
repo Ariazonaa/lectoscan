@@ -297,6 +297,9 @@ pub struct Profile {
     pub remove_holes: Option<bool>,
     /// Sharper, a little darker print (see `lectoscan_doc::tone::sharpen_text`); off unless chosen.
     pub sharpen_text: bool,
+    /// Gentle white balance and contrast for scanned photos (see `lectoscan_doc::photo::enhance`);
+    /// off unless chosen, and only applied to photo profiles (see [`Profile::enhances_photos`]).
+    pub enhance_photos: bool,
     /// The scanner stops when it pulls in two sheets at once (ultrasonic double feed detection,
     /// see `lectoscan_proto::mode::D4_DOUBLE_FEED`); the pages before stay. On unless switched
     /// off, as in ScanSnap Home.
@@ -420,6 +423,7 @@ impl Default for Profile {
             clean_background: None,
             remove_holes: None,
             sharpen_text: false,
+            enhance_photos: false,
             double_feed: true,
             panel_id: String::new(),
             panel_icon: DEFAULT_PANEL_ICON,
@@ -512,6 +516,19 @@ impl Profile {
     /// and off for photos (see [`Profile::is_document`]).
     pub fn removes_holes(&self) -> bool {
         self.remove_holes.unwrap_or(self.is_document())
+    }
+
+    /// Whether the profile scans photos: JPEG files, the photo icon, or chosen for photos under
+    /// "Use for" (never the automatic profile itself, which delegates to the target profile).
+    pub fn is_photo(&self) -> bool {
+        !self.automatic && (!self.is_document() || self.uses() == UseFor::Photos)
+    }
+
+    /// Whether scanned photos get gentle white balance and contrast (see `enhance_photos`):
+    /// only when chosen and only for photo profiles (see [`Profile::is_photo`]); documents are
+    /// never changed.
+    pub fn enhances_photos(&self) -> bool {
+        self.enhance_photos && self.is_photo()
     }
 
     /// How the profile splits its scans: as chosen for PDFs, never for JPEG files (one per page
@@ -941,6 +958,53 @@ mod tests {
             serde_json::from_str(r#"{"id":"p1","remove_holes":false,"sharpen_text":true}"#)
                 .unwrap();
         assert_eq!((p.remove_holes, p.sharpen_text), (Some(false), true));
+    }
+
+    #[test]
+    fn photos_are_enhanced_only_when_chosen_and_never_on_documents() {
+        let list = defaults_from(&Settings::default(), NAMES);
+        // off by default on every profile, including Foto
+        assert!(
+            list.iter()
+                .all(|p| !p.enhance_photos && !p.enhances_photos())
+        );
+        // profiles of an older version have no choice yet: stays off
+        let old: Profile = serde_json::from_str(r#"{"id":"p1","name":"Foto"}"#).unwrap();
+        assert!(!old.enhance_photos);
+        let chosen: Profile =
+            serde_json::from_str(r#"{"id":"p1","panel_icon":12,"enhance_photos":true}"#).unwrap();
+        assert!(chosen.enhance_photos && chosen.enhances_photos());
+        // turning it on works for Foto, JPEG and PDF profiles chosen for photos
+        let photo_pdf = Profile {
+            enhance_photos: true,
+            ..list[2].clone()
+        };
+        assert!(photo_pdf.enhances_photos());
+        let photo_jpeg = Profile {
+            format: Format::Jpeg,
+            enhance_photos: true,
+            ..Profile::default()
+        };
+        assert!(photo_jpeg.enhances_photos());
+        let photo_use = Profile {
+            use_for: Some(UseFor::Photos),
+            enhance_photos: true,
+            ..Profile::default()
+        };
+        assert!(photo_use.enhances_photos());
+        // documents and the automatic profile are never enhanced even if the flag is set
+        for doc in [&list[0], &list[1], &list[3]] {
+            let p = Profile {
+                enhance_photos: true,
+                ..doc.clone()
+            };
+            assert!(!p.enhances_photos(), "{}", p.name);
+        }
+        let auto = Profile {
+            enhance_photos: true,
+            ..Profile::new_automatic("Automatisch")
+        };
+        assert!(!auto.enhances_photos());
     }
 
     #[test]

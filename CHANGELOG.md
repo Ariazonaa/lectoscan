@@ -7,6 +7,8 @@ release notes, which the app also shows in its update note.
 
 ### New
 - Optional: keep the original scans for some days and work on a saved document again without scanning it again (off by default, desktop app).
+- Profiles can wait up to 30 seconds before a scan started on the computer or with the shortcut, so you can put the paper in afterwards. Press Scan again to start at once.
+- Photo profiles can freshen up faded photos and colour casts (off by default).
 - Restoring a backup can replace this computer's scanner identity. A copy of the old one stays.
 
 ### Fixed

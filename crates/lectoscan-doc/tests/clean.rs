@@ -208,6 +208,7 @@ fn a_cleaned_letter_reads_as_well_and_gets_smaller() {
         clean,
         holes: false,
         sharpen: false,
+        enhance_photo: false,
     };
     let mut sizes = Vec::new();
     for gray in [false, true] {

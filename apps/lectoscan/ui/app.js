@@ -2019,6 +2019,12 @@ function removesHoles(p) {
   return p.format !== 'jpeg' && p.panel_icon !== PHOTO_PANEL_ICON;
 }
 
+/** Whether a profile scans photos (as `Profile::is_photo`): JPEG files, the photo icon or
+ * chosen for photos under "Use for". */
+function isPhotoProfile(p) {
+  return !p.automatic && (p.format === 'jpeg' || p.panel_icon === PHOTO_PANEL_ICON || useOf(p) === 'photos');
+}
+
 function openEditor(p) {
   if (!Number.isInteger(p.panel_icon)) p.panel_icon = DEFAULT_PANEL_ICON;
   ui.edit = p;
@@ -2045,6 +2051,7 @@ function openEditor(p) {
   $('peClean').checked = cleansBackground(p);
   $('peHoles').checked = removesHoles(p);
   $('peSharpen').checked = !!p.sharpen_text;
+  $('pePhoto').checked = !!p.enhance_photos;
   // on unless switched off (profiles of older versions have no such field)
   $('peDouble').checked = p.double_feed !== false;
   $('peRotate').checked = p.auto_rotate;
@@ -2085,7 +2092,7 @@ function openEditor(p) {
     return o;
   }));
   $('peUse').value = p.use_for;
-  $('peUse').onchange = () => { p.use_for = $('peUse').value; };
+  $('peUse').onchange = () => { p.use_for = $('peUse').value; renderEditor(); };
   $('peReceipt').checked = !!p.receipt_csv;
   $('peCard').checked = !!p.card_vcard;
   $('peReceipt').onchange = renderEditor;
@@ -2219,6 +2226,11 @@ function renderEditor() {
   $('peMetaRow').classList.toggle('off', jpeg);
   $('peMrc').disabled = jpeg;
   $('peMrcRow').classList.toggle('off', jpeg);
+  // photo enhancement only applies to photo profiles: the switch keeps its value for when the
+  // profile scans photos again
+  const photo = isPhotoProfile(p);
+  $('pePhoto').disabled = !photo;
+  $('pePhotoRow').classList.toggle('off', !photo);
   // JPEG files are one per page anyway: no splitting
   $('peSplitBox').hidden = jpeg;
   $('peSplitPages').hidden = p.split !== 'pages';
@@ -2242,7 +2254,7 @@ function renderEditor() {
   const own = [$('peTargetsBox'), $('pePattern').closest('label'), $('peDpi').closest('.field'),
     $('peColor').closest('.field'), $('peSides').closest('.field'), $('peFormat').closest('.field'), $('peSizeBox'), $('peMrcRow'),
     $('peUseBox'), $('peAfterBox'), $('peCrop').closest('label'), $('peClean').closest('label'), $('peHoles').closest('label'),
-    $('peSharpen').closest('label'), $('peRotate').closest('label'),
+    $('peSharpen').closest('label'), $('pePhotoRow'), $('peRotate').closest('label'),
     $('peOcrRow'), $('peReceipt').closest('.pechecks')];
   for (const el of own) el.hidden = auto;
   if (auto) {
@@ -2417,6 +2429,7 @@ async function saveEditor() {
     clean_background: $('peClean').checked,
     remove_holes: $('peHoles').checked,
     sharpen_text: $('peSharpen').checked,
+    enhance_photos: $('pePhoto').checked,
     double_feed: $('peDouble').checked,
     auto_rotate: $('peRotate').checked,
     drop_blank: $('peBlank').checked,

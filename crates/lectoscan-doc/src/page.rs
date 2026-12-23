@@ -52,6 +52,9 @@ pub struct Options {
     pub holes: bool,
     /// Sharper, a little darker print (see [`crate::tone::sharpen_text`]).
     pub sharpen: bool,
+    /// Gentle white balance and contrast for scanned photos (see [`crate::photo::enhance`]). For
+    /// photos, not for documents.
+    pub enhance_photo: bool,
     /// The JPEG quality of a page that is encoded again (see [`Quality::colour_quality`] and
     /// [`Quality::gray_quality`]).
     pub quality: Quality,
@@ -240,6 +243,13 @@ fn finish(
     if opt.sharpen && !blank && crate::tone::sharpen_text(&mut img, opt.dpi) {
         changed = true;
     }
+    if opt.enhance_photo
+        && !blank
+        && opt.mode != Mode::BlackWhite
+        && crate::photo::enhance(&mut img)
+    {
+        changed = true;
+    }
     let tone = opt.mode.tone(&img, opt.dpi);
     let brightness = crate::quality::brightness(&img);
     let mut ccitt = None;
@@ -415,6 +425,7 @@ mod tests {
             clean: false,
             holes: false,
             sharpen: false,
+            enhance_photo: false,
         };
         let p = prepare(&c, opt).unwrap();
         assert_eq!(
@@ -452,6 +463,7 @@ mod tests {
             clean: true,
             holes: false,
             sharpen: false,
+            enhance_photo: false,
         };
         let p = prepare(&jpeg(&img), opt).unwrap();
         let out = p.jpeg.expect("a new JPEG");
@@ -476,6 +488,7 @@ mod tests {
                 clean: false,
                 holes: false,
                 sharpen: false,
+                enhance_photo: false,
             },
         )
         .unwrap();
@@ -511,6 +524,7 @@ mod tests {
                 clean: false,
                 holes: false,
                 sharpen: false,
+                enhance_photo: false,
             },
         )
         .unwrap();
@@ -550,6 +564,7 @@ mod tests {
             clean: false,
             holes: false,
             sharpen: false,
+            enhance_photo: false,
         };
         let kept = prepare(&jpeg(&img), opt).unwrap();
         assert_eq!(kept.jpeg, None);
@@ -572,6 +587,72 @@ mod tests {
         )
         .unwrap();
         assert!(p.jpeg.is_some());
+    }
+
+    #[test]
+    fn faded_photo_is_enhanced_only_when_asked_and_white_page_stays() {
+        let faded = RgbImage::from_fn(240, 180, |x, y| {
+            let (fx, fy) = (x as f32 / 240.0, y as f32 / 180.0);
+            let orig: [f32; 3] = if y < 70 {
+                if (fx - 0.5).hypot((fy - 0.18) * 1.5) < 0.14 {
+                    [242.0, 242.0, 244.0]
+                } else {
+                    [90.0, 155.0, 225.0]
+                }
+            } else if y < 115 && x < 90 {
+                [200.0, 72.0, 60.0]
+            } else if y < 115 && x < 160 {
+                [132.0, 132.0, 132.0]
+            } else if y < 115 {
+                [14.0, 16.0, 15.0]
+            } else {
+                [70.0, 142.0, 56.0]
+            };
+            Rgb([
+                (48.0 + 0.68 * orig[0]).round() as u8,
+                (44.0 + 0.65 * orig[1]).round() as u8,
+                (28.0 + 0.50 * orig[2]).round() as u8,
+            ])
+        });
+        let scan = jpeg(&faded);
+        let opt = Options {
+            dpi: 300,
+            crop: false,
+            straighten_text: false,
+            quality: Default::default(),
+            mode: Mode::Color,
+            clean: false,
+            holes: false,
+            sharpen: false,
+            enhance_photo: false,
+        };
+        assert_eq!(prepare(&scan, opt).unwrap().jpeg, None);
+        let enhanced = prepare(
+            &scan,
+            Options {
+                enhance_photo: true,
+                ..opt
+            },
+        )
+        .unwrap();
+        let out = decode(&enhanced.jpeg.expect("a new JPEG")).unwrap();
+        let before = faded.get_pixel(125, 92).0;
+        let after = out.get_pixel(125, 92).0;
+        assert!(
+            after[0].abs_diff(after[2]) < before[0].abs_diff(before[2]),
+            "grey cast did not shrink: {before:?} -> {after:?}"
+        );
+        // a white page is left as scanned even when photo enhancement is on
+        let white = jpeg(&RgbImage::from_pixel(240, 180, Rgb([248, 248, 246])));
+        let kept = prepare(
+            &white,
+            Options {
+                enhance_photo: true,
+                ..opt
+            },
+        )
+        .unwrap();
+        assert_eq!(kept.jpeg, None);
     }
 
     #[test]

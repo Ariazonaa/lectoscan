@@ -19,6 +19,7 @@ pub mod page;
 pub mod pdf;
 mod pdf_crypt;
 pub mod pdf_pages;
+pub mod photo;
 pub mod qr;
 pub mod quality;
 pub mod receipt;

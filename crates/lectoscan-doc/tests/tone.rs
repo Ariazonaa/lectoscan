@@ -99,6 +99,7 @@ fn prepared(jpeg: &[u8], mode: Mode) -> Prepared {
             clean: true,
             holes: false,
             sharpen: false,
+            enhance_photo: false,
         },
     )
     .unwrap()

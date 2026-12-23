@@ -5261,6 +5261,8 @@ struct Prep {
     holes: bool,
     /// Sharper, a little darker print.
     sharpen: bool,
+    /// Gentle white balance and contrast for scanned photos.
+    enhance_photo: bool,
     /// JPEG quality of pages encoded again.
     quality: lectoscan_doc::mrc::Quality,
     /// Find the turn that makes the page readable.
@@ -5310,6 +5312,7 @@ impl Prep {
             clean: s.active().is_none_or(Profile::cleans_background),
             holes: s.active().is_none_or(Profile::removes_holes),
             sharpen: s.active().is_some_and(|p| p.sharpen_text),
+            enhance_photo: s.active().is_some_and(Profile::enhances_photos),
             quality: s
                 .active()
                 .map_or_else(Default::default, |p| p.file_size.quality()),
@@ -5337,6 +5340,7 @@ impl Prep {
             clean: self.clean,
             holes: self.holes,
             sharpen: self.sharpen,
+            enhance_photo: self.enhance_photo,
             quality: self.quality,
         }
     }
@@ -5361,6 +5365,7 @@ fn prep_of(p: &Profile, dpi: u16) -> lectoscan_doc::page::Options {
         clean: p.cleans_background(),
         holes: p.removes_holes(),
         sharpen: p.sharpen_text,
+        enhance_photo: p.enhances_photos(),
         quality: p.file_size.quality(),
     }
 }
@@ -5981,6 +5986,7 @@ mod tests {
             clean: true,
             holes: true,
             sharpen: false,
+            enhance_photo: false,
             quality: Default::default(),
             orient: true,
             doc_text: false,

@@ -6301,6 +6301,7 @@ mod tests {
                     sharpen: false,
                     straighten_text: false,
                     quality: Default::default(),
+                    enhance_photo: false,
                 };
                 let plain = crate::page::prepare(&sticky_note(0.8, rgb, false).1, opt).unwrap();
                 assert!(plain.blank, "{rgb:?} crop {crop}: {plain:?}");
@@ -6370,6 +6371,7 @@ mod tests {
                 sharpen: false,
                 straighten_text: false,
                 quality: Default::default(),
+                enhance_photo: false,
             };
             let page = crate::page::prepare(&j, opt).unwrap();
             assert_eq!(page.blank, !print, "{print}: {page:?}");

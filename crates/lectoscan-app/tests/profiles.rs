@@ -562,3 +562,85 @@ async fn a_deleted_profile_falls_back_to_the_active_one() {
     assert_eq!(path, dir.join("b").join("Rest_01.jpg"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn photo_enhancement_improves_faded_photos_only_when_enabled_on_photo_profiles() {
+    let (core, h, dir) = setup("photo-enhance").await;
+    let faded = image::RgbImage::from_fn(240, 180, |x, y| {
+        let (fx, fy) = (x as f32 / 240.0, y as f32 / 180.0);
+        let orig: [f32; 3] = if y < 70 {
+            if (fx - 0.5).hypot((fy - 0.18) * 1.5) < 0.14 {
+                [242.0, 242.0, 244.0]
+            } else {
+                [90.0, 155.0, 225.0]
+            }
+        } else if y < 115 && x < 90 {
+            [200.0, 72.0, 60.0]
+        } else if y < 115 && x < 160 {
+            [132.0, 132.0, 132.0]
+        } else if y < 115 {
+            [14.0, 16.0, 15.0]
+        } else {
+            [70.0, 142.0, 56.0]
+        };
+        image::Rgb([
+            (48.0 + 0.68 * orig[0]).round() as u8,
+            (44.0 + 0.65 * orig[1]).round() as u8,
+            (28.0 + 0.50 * orig[2]).round() as u8,
+        ])
+    });
+    let mut raw = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut raw, 92)
+        .encode_image(&faded)
+        .unwrap();
+    h.images(vec![raw.clone(), raw.clone()], 240, 180);
+    core.connect().await;
+
+    // Foto profile with enhance_photos off (default): scanner's JPEG stays as delivered
+    let mut foto = core.settings().profiles[2].clone();
+    assert!(!foto.enhance_photos);
+    foto.crop = false;
+    foto.auto_rotate = false;
+    foto.duplex = false;
+    core.save_profile(foto.clone()).unwrap();
+    core.select_profile(&foto.id).unwrap();
+    h.pages(1);
+    let r = core.scan(Trigger::Pc).await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    assert_eq!(core.page_jpeg(r.pages[0].id).unwrap(), raw);
+
+    // Foto profile with enhance_photos on: neutral grey patch loses much of its yellow cast
+    foto.enhance_photos = true;
+    core.save_profile(foto.clone()).unwrap();
+    h.pages(1);
+    let r = core.scan(Trigger::Pc).await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    let enhanced_jpeg = core.page_jpeg(r.pages[0].id).unwrap();
+    assert_ne!(enhanced_jpeg, raw);
+    let enhanced = image::load_from_memory_with_format(&enhanced_jpeg, image::ImageFormat::Jpeg)
+        .unwrap()
+        .to_rgb8();
+    let before = faded.get_pixel(125, 92).0;
+    let after = enhanced.get_pixel(125, 92).0;
+    assert!(
+        after[0].abs_diff(after[2]) < before[0].abs_diff(before[2]),
+        "grey cast did not shrink: {before:?} -> {after:?}"
+    );
+
+    // Document profile: never enhanced even when enhance_photos is set
+    let mut doc = core.settings().profiles[0].clone();
+    doc.crop = false;
+    doc.auto_rotate = false;
+    doc.duplex = false;
+    doc.clean_background = Some(false);
+    doc.remove_holes = Some(false);
+    doc.enhance_photos = true;
+    core.save_profile(doc.clone()).unwrap();
+    core.select_profile(&doc.id).unwrap();
+    h.pages(1);
+    let r = core.scan(Trigger::Pc).await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    assert_eq!(core.page_jpeg(r.pages[0].id).unwrap(), raw);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
