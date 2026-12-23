@@ -113,6 +113,9 @@ pub enum SaveTarget {
     /// Paperless-ngx with the profile's address, token and names (PDFs only; JPEGs go into the
     /// folder).
     Paperless,
+    /// A WebDAV server with the profile's address, user, password and folder there (PDFs and
+    /// JPEGs, see [`crate::webdav`]). An older Lectoscan skips it and keeps the rest.
+    Webdav,
 }
 
 impl SaveTarget {
@@ -125,7 +128,7 @@ impl SaveTarget {
     pub fn path(&self) -> Option<&Path> {
         match self {
             SaveTarget::Folder { path } => Some(path),
-            SaveTarget::Paperless => None,
+            SaveTarget::Paperless | SaveTarget::Webdav => None,
         }
     }
 }
@@ -141,8 +144,8 @@ pub fn same_folder(a: &Path, b: &Path) -> bool {
     norm(a) == norm(b)
 }
 
-/// `list` without empty folders, without a folder written twice and with Paperless-ngx at most
-/// once; the order stays.
+/// `list` without empty folders, without a folder written twice and with Paperless-ngx and
+/// WebDAV at most once; the order stays.
 pub fn clean_targets(list: Vec<SaveTarget>) -> Vec<SaveTarget> {
     let mut out: Vec<SaveTarget> = Vec::new();
     for t in list {
@@ -153,7 +156,7 @@ pub fn clean_targets(list: Vec<SaveTarget>) -> Vec<SaveTarget> {
                         .iter()
                         .any(|o| o.path().is_some_and(|q| same_folder(q, path)))
             }
-            SaveTarget::Paperless => out.contains(&SaveTarget::Paperless),
+            SaveTarget::Paperless | SaveTarget::Webdav => out.contains(&t),
         };
         if !twice {
             out.push(t);
@@ -333,6 +336,12 @@ pub struct Profile {
     pub paperless_correspondent: String,
     pub paperless_document_type: String,
     pub paperless_tags: Vec<String>,
+    /// The WebDAV server's address (`https://` unless the user typed `http://`), the user's name
+    /// there and the folder below the address (`Scans/Post`, made when missing; empty: the
+    /// address itself). The password is in the system's credential store.
+    pub webdav_url: String,
+    pub webdav_user: String,
+    pub webdav_folder: String,
     /// Split a scan into several PDFs (PDF only, see [`Profile::splits`]).
     pub split: Split,
     /// Pages per PDF with [`Split::Pages`] (1 to [`MAX_SPLIT_PAGES`]).
@@ -435,6 +444,9 @@ impl Default for Profile {
             paperless_correspondent: String::new(),
             paperless_document_type: String::new(),
             paperless_tags: Vec::new(),
+            webdav_url: String::new(),
+            webdav_user: String::new(),
+            webdav_folder: String::new(),
             split: Split::Off,
             split_pages: DEFAULT_SPLIT_PAGES,
             receipt_csv: false,
@@ -556,6 +568,11 @@ impl Profile {
         self.format == Format::Pdf && self.destination != Destination::Folder
     }
 
+    /// Whether the profile uploads its files to a WebDAV server.
+    pub fn sends_to_webdav(&self) -> bool {
+        self.targets.contains(&SaveTarget::Webdav)
+    }
+
     /// The folders among the targets, the main one first.
     pub fn target_folders(&self) -> Vec<&Path> {
         self.targets.iter().filter_map(SaveTarget::path).collect()
@@ -566,7 +583,8 @@ impl Profile {
     /// mirror says something else than the targets, it was changed by an older version or by a
     /// caller that knows only the mirror, and it wins: `folder` becomes the main folder (the
     /// other folders stay), `destination` adds or removes Paperless-ngx (and "Paperless only"
-    /// the folders). Folders written twice and empty ones go. Changes nothing when they agree.
+    /// the folders). The mirror knows nothing of WebDAV: with it no folder is needed. Folders
+    /// written twice and empty ones go. Changes nothing when they agree.
     pub fn fix_targets(&mut self) {
         let folder = || SaveTarget::folder(self.folder.clone());
         let mut list = if self.targets.is_empty() {
@@ -578,6 +596,7 @@ impl Profile {
         } else {
             clean_targets(self.targets.clone())
         };
+        let webdav = list.contains(&SaveTarget::Webdav);
         if self.destination == Destination::Paperless {
             list.retain(|t| t.path().is_none());
         } else {
@@ -587,6 +606,7 @@ impl Profile {
                         path.clone_from(&self.folder);
                     }
                 }
+                _ if webdav && self.destination == Destination::Folder => {}
                 _ => list.insert(0, folder()),
             }
         }

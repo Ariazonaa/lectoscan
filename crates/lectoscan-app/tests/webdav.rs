@@ -3,10 +3,18 @@
 //! and the scan kept in the folder when uploading fails.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use lectoscan_app::core::{AppDirs, Core, NewSecrets, Saved};
+use lectoscan_app::diag::Environment;
+use lectoscan_app::i18n::{Lang, set_language};
+use lectoscan_app::profiles::{Format, Profile, SaveTarget};
+use lectoscan_app::secrets::{Kind, MemoryStore, SecretStore};
 use lectoscan_app::webdav::{self, Error, Server};
+use lectoscan_net::Trigger;
+use lectoscan_net::fake::{FakeHandle, FakeScanner};
 
 mod common;
 use common::{Mock, Reply, Request};
@@ -187,4 +195,255 @@ fn addresses_and_folders_are_checked() {
     let new = |user: &str, pw: &str| Server::new("https://nas/", user, pw, t).unwrap_err();
     assert_eq!(new(" ", "x"), Error::NoUser);
     assert_eq!(new("a", ""), Error::NoPassword);
+}
+
+// ---------- saving with a profile ----------
+
+const IDENTITY: &str = r#"{
+  "host_id": "1122334455667788",
+  "host_mac": "020000000001",
+  "host_port": 55265,
+  "json_calls": [
+    {"sub": "0x0410", "request": {"current_user_id": "user-1"}},
+    {"sub": "0x0610", "request": {"prof_id": "prof-1"}}
+  ]
+}"#;
+
+struct Rig {
+    core: Arc<Core>,
+    store: Arc<MemoryStore>,
+    fake: FakeHandle,
+    dir: PathBuf,
+}
+
+/// A core with a fake scanner and secrets in memory, saving into `<dir>/out`.
+async fn setup(name: &str) -> Rig {
+    set_language(Lang::En);
+    let dir = std::env::temp_dir().join(format!("lectoscan-webdav-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("identity.json"), IDENTITY).unwrap();
+    let (ep, fake) = FakeScanner::start().await;
+    let store = Arc::new(MemoryStore::default());
+    let core = Arc::new(
+        Core::with_endpoint(AppDirs { base: dir.clone() }, ep)
+            .with_secret_store(store.clone() as Arc<dyn SecretStore>)
+            .with_paperless_timeout(Duration::from_secs(5)),
+    );
+    let mut s = core.settings();
+    s.folder = dir.join("out");
+    s.crop = false;
+    s.auto_rotate = false;
+    s.ocr = false;
+    core.set_settings(s).unwrap();
+    Rig {
+        core,
+        store,
+        fake,
+        dir,
+    }
+}
+
+async fn scan(r: &Rig) -> Vec<(u64, u16)> {
+    let page = |shade: u8| {
+        let img = image::RgbImage::from_pixel(400, 600, image::Rgb([shade, 90, 128]));
+        let mut out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90)
+            .encode_image(&img)
+            .unwrap();
+        out
+    };
+    r.fake.pages(1);
+    r.fake.images(vec![page(10), page(200)], 400, 600);
+    r.core.connect().await;
+    let res = r.core.scan(Trigger::Pc).await;
+    assert!(res.error.is_none(), "{:?}", res.error);
+    res.pages.iter().map(|p| (p.id, 0)).collect()
+}
+
+/// The active profile saving to `targets`, with the WebDAV values for `url`.
+fn profile(r: &Rig, url: &str, targets: Vec<SaveTarget>) -> Profile {
+    let mut p = r.core.settings().active().unwrap().clone();
+    p.webdav_url = url.to_owned();
+    p.webdav_user = format!(" {USER} ");
+    p.webdav_folder = "/Scans/Post/".into();
+    p.set_targets(targets);
+    p
+}
+
+fn store(r: &Rig, p: Profile) -> Result<Profile, String> {
+    let secrets = NewSecrets {
+        webdav_password: Some(PASSWORD),
+        ..NewSecrets::default()
+    };
+    r.core.save_profile_all(p, &secrets)?;
+    Ok(r.core.settings().active().unwrap().clone())
+}
+
+async fn save(r: &Rig, order: &[(u64, u16)], name: &str) -> Result<Saved, String> {
+    let p = r.core.settings().active().unwrap().clone();
+    r.core.save_as(order, Some(name), &p).await
+}
+
+fn names_in(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .map(|d| {
+            d.map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+#[tokio::test]
+async fn a_profile_saves_to_webdav_only() {
+    let (mock, files) = dav();
+    let r = setup("only").await;
+    let url = format!("{}{ROOT}", mock.url);
+    let p = store(&r, profile(&r, &url, vec![SaveTarget::Webdav])).unwrap();
+    // stored and read again it is still WebDAV only, tidied up
+    assert_eq!(p.targets, [SaveTarget::Webdav]);
+    assert_eq!(
+        (p.webdav_user.as_str(), p.webdav_folder.as_str()),
+        (USER, "Scans/Post")
+    );
+    let order = scan(&r).await;
+    let saved = save(&r, &order, "Brief").await.unwrap();
+    assert_eq!(saved.webdav, ["Scans/Post/Brief.pdf"]);
+    assert_eq!((&saved.path, &saved.webdav_error), (&None, &None));
+    assert!(saved.note().unwrap().contains("Scans/Post/Brief.pdf"));
+    assert!(names_in(&r.dir.join("out")).is_empty(), "no copy here");
+    assert!(files.lock().unwrap()[&format!("{ROOT}/Scans/Post/Brief.pdf")].starts_with(b"%PDF"));
+    // it is in the list of saved documents
+    let history = std::fs::read_to_string(r.dir.join("history.json")).unwrap();
+    assert!(history.contains("Scans/Post/Brief.pdf"));
+    // the password, the user, the server and the folder never appear
+    let log = r.core.diagnostics(&Environment {
+        os: "Testsystem".into(),
+        webview: None,
+    });
+    let host = mock.url.trim_start_matches("http://");
+    for s in [PASSWORD, host, "Scans/Post"] {
+        assert!(!log.contains(s), "the diagnostics hold {s:?}:\n{log}");
+    }
+    let settings = std::fs::read_to_string(r.dir.join("settings.json")).unwrap();
+    assert!(!settings.contains(PASSWORD));
+}
+
+#[tokio::test]
+async fn folder_and_webdav_both_get_the_pdf() {
+    let (mock, files) = dav();
+    let r = setup("both").await;
+    let out = SaveTarget::folder(r.dir.join("out"));
+    let url = format!("{}{ROOT}", mock.url);
+    let p = store(&r, profile(&r, &url, vec![out.clone(), SaveTarget::Webdav])).unwrap();
+    assert_eq!(p.targets, [out, SaveTarget::Webdav]);
+    let order = scan(&r).await;
+    let saved = save(&r, &order, "Brief").await.unwrap();
+    let here = std::fs::read(saved.path.unwrap()).unwrap();
+    assert_eq!(
+        files.lock().unwrap()[&format!("{ROOT}/Scans/Post/Brief.pdf")],
+        here
+    );
+}
+
+#[tokio::test]
+async fn jpegs_go_to_webdav_too() {
+    let (mock, files) = dav();
+    let r = setup("jpeg").await;
+    let mut p = profile(&r, &format!("{}{ROOT}", mock.url), vec![SaveTarget::Webdav]);
+    p.format = Format::Jpeg;
+    store(&r, p).unwrap();
+    let order = scan(&r).await;
+    let saved = save(&r, &order, "Foto").await.unwrap();
+    assert_eq!(saved.webdav.len(), 2);
+    assert!(saved.path.is_none());
+    let files = files.lock().unwrap();
+    for n in &saved.webdav {
+        assert!(
+            files[&format!("{ROOT}/{n}")].starts_with(&[0xFF, 0xD8]),
+            "{n}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_failed_upload_keeps_the_scan_in_the_folder() {
+    for format in [Format::Pdf, Format::Jpeg] {
+        let mock = Mock::start(|_| status(503));
+        let r = setup(&format!("fail-{format:?}")).await;
+        let mut p = profile(&r, &mock.url, vec![SaveTarget::Webdav]);
+        p.format = format;
+        store(&r, p).unwrap();
+        let order = scan(&r).await;
+        let saved = save(&r, &order, "Brief").await.unwrap();
+        assert!(saved.path.is_some() && saved.webdav.is_empty());
+        assert!(saved.webdav_error.as_ref().unwrap().contains("503"));
+        assert!(saved.note().unwrap().contains("The file is in the folder."));
+        let want = if format == Format::Pdf { 1 } else { 2 };
+        assert_eq!(names_in(&r.dir.join("out")).len(), want, "{format:?}");
+    }
+}
+
+#[tokio::test]
+async fn without_server_and_folder_the_pages_stay() {
+    for format in [Format::Pdf, Format::Jpeg] {
+        let mock = Mock::start(|_| status(503));
+        let r = setup(&format!("none-{format:?}")).await;
+        // a file where the folder should be
+        std::fs::write(r.dir.join("out"), b"x").unwrap();
+        let mut p = profile(&r, &mock.url, vec![SaveTarget::Webdav]);
+        p.format = format;
+        store(&r, p).unwrap();
+        let order = scan(&r).await;
+        let e = save(&r, &order, "Brief").await.unwrap_err();
+        assert!(
+            e.contains("503") && e.contains("The pages stay here."),
+            "{e}"
+        );
+        // still there: another try reaches the server again
+        let before = mock.requests().len();
+        assert!(save(&r, &order, "Brief").await.is_err());
+        assert!(mock.requests().len() > before);
+    }
+}
+
+#[tokio::test]
+async fn the_password_goes_with_the_target() {
+    let r = setup("password").await;
+    let url = "https://cloud.example/dav";
+    let p = profile(&r, url, vec![SaveTarget::Webdav]);
+    let plain = |p: Profile| r.core.save_profile_all(p, &NewSecrets::default());
+    assert!(plain(p.clone()).is_err(), "no password yet");
+    let mut nobody = p.clone();
+    nobody.webdav_user = " ".into();
+    assert!(store(&r, nobody).is_err());
+    let mut outside = p.clone();
+    outside.webdav_folder = "../other".into();
+    assert!(store(&r, outside).is_err());
+    let p = store(&r, p).unwrap();
+    assert_eq!(r.store.ids_of(Kind::WebdavPassword), [p.id.clone()]);
+    plain(p.clone()).unwrap();
+    assert_eq!(r.store.ids_of(Kind::WebdavPassword).len(), 1, "kept");
+    let mut p = p;
+    p.set_targets(vec![SaveTarget::folder(r.dir.join("out"))]);
+    plain(p).unwrap();
+    assert!(r.store.ids_of(Kind::WebdavPassword).is_empty());
+}
+
+#[tokio::test]
+async fn webdav_is_offered_when_the_profile_asks() {
+    let r = setup("ask").await;
+    let out = SaveTarget::folder(r.dir.join("out"));
+    let p = profile(&r, "https://cloud.example/dav", vec![out.clone()]);
+    let offer = |p: &Profile| -> Vec<(SaveTarget, bool)> {
+        let list = r.core.target_choices(p);
+        list.into_iter().map(|c| (c.target, c.on)).collect()
+    };
+    let both = [(out.clone(), true), (SaveTarget::Webdav, false)];
+    assert_eq!(offer(&p), both);
+    let mut without = p.clone();
+    without.webdav_url.clear();
+    assert_eq!(offer(&without), [(out, true)]);
 }

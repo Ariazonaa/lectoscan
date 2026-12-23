@@ -145,6 +145,9 @@ pub fn describe_scan(v: &Value) -> String {
         if let Some(task) = d["paperless_task"].as_str() {
             out.push(format!("Sent to Paperless-ngx (task {task})"));
         }
+        if let Some(file) = d["webdav"].as_str() {
+            out.push(format!("Uploaded to WebDAV: {file}"));
+        }
         if let Some(note) = d["note"].as_str() {
             out.push(format!("  {note}"));
         }

@@ -9,9 +9,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use lectoscan_app::paperless;
-use lectoscan_app::profiles::{Destination, Format, PdfProtection, Profile};
+use lectoscan_app::profiles::{Format, PdfProtection, Profile};
 use lectoscan_app::secrets::{Kind, MemoryStore, SecretStore};
 use lectoscan_app::settings::Settings;
+use lectoscan_app::webdav;
 use serde::Deserialize;
 
 /// The settings file in the configuration folder (the desktop app's own format).
@@ -24,6 +25,8 @@ pub const SECRETS: &str = "secrets.json";
 pub const ENV_TOKEN: &str = "LECTOSCAN_PAPERLESS_TOKEN";
 /// Environment variable with the password for every profile that saves PDFs with a password.
 pub const ENV_PASSWORD: &str = "LECTOSCAN_PDF_PASSWORD";
+/// Environment variable with the WebDAV password for every profile that uploads there.
+pub const ENV_WEBDAV_PASSWORD: &str = "LECTOSCAN_WEBDAV_PASSWORD";
 /// Environment variable with the local API's token (wins over `api_token` in the secrets file).
 pub const ENV_API_TOKEN: &str = "LECTOSCAN_API_TOKEN";
 /// Environment variable with the MQTT broker's password (wins over `mqtt_password`).
@@ -79,6 +82,7 @@ pub fn check_identity(dir: &Path) -> Result<(), String> {
 pub struct ProfileSecrets {
     pub paperless_token: Option<String>,
     pub pdf_password: Option<String>,
+    pub webdav_password: Option<String>,
 }
 
 /// `secrets.json`: values for every profile, and per profile (by name or id) values that win
@@ -88,6 +92,7 @@ pub struct ProfileSecrets {
 /// {
 ///   "paperless_token": "...",
 ///   "pdf_password": "...",
+///   "webdav_password": "...",
 ///   "profiles": { "Invoices": { "paperless_token": "..." } }
 /// }
 /// ```
@@ -96,6 +101,7 @@ pub struct ProfileSecrets {
 pub struct SecretsFile {
     pub paperless_token: Option<String>,
     pub pdf_password: Option<String>,
+    pub webdav_password: Option<String>,
     #[serde(default)]
     pub profiles: BTreeMap<String, ProfileSecrets>,
     /// The token for the local API (written at the first start with the API on).
@@ -111,6 +117,7 @@ pub struct SecretsFile {
 pub struct EnvSecrets {
     pub paperless_token: Option<String>,
     pub pdf_password: Option<String>,
+    pub webdav_password: Option<String>,
 }
 
 impl EnvSecrets {
@@ -120,6 +127,7 @@ impl EnvSecrets {
         EnvSecrets {
             paperless_token: var(ENV_TOKEN),
             pdf_password: var(ENV_PASSWORD),
+            webdav_password: var(ENV_WEBDAV_PASSWORD),
         }
     }
 }
@@ -255,6 +263,7 @@ fn pick<'a>(
 fn needs(p: &Profile, kind: Kind) -> bool {
     match kind {
         Kind::PaperlessToken => p.sends_to_paperless(),
+        Kind::WebdavPassword => p.sends_to_webdav(),
         Kind::PdfPassword => p.format == Format::Pdf && p.pdf_protection == PdfProtection::Password,
         // the automation's and the scanner's, not a profile's
         Kind::ApiToken | Kind::MqttPassword | Kind::ScannerPassword => false,
@@ -285,7 +294,11 @@ pub fn fill_store(
             .profiles
             .get(&p.id)
             .or_else(|| file.profiles.get(&p.name));
-        for kind in [Kind::PaperlessToken, Kind::PdfPassword] {
+        for kind in [
+            Kind::PaperlessToken,
+            Kind::PdfPassword,
+            Kind::WebdavPassword,
+        ] {
             if !needs(p, kind) {
                 continue;
             }
@@ -299,6 +312,11 @@ pub fn fill_store(
                     own.and_then(|o| o.pdf_password.as_ref()),
                     env.pdf_password.as_ref(),
                     file.pdf_password.as_ref(),
+                ),
+                Kind::WebdavPassword => pick(
+                    own.and_then(|o| o.webdav_password.as_ref()),
+                    env.webdav_password.as_ref(),
+                    file.webdav_password.as_ref(),
                 ),
                 Kind::ApiToken | Kind::MqttPassword | Kind::ScannerPassword => None,
             };
@@ -327,6 +345,13 @@ pub struct Report {
 /// The resolutions the scanner knows.
 const DPIS: [u16; 4] = [150, 200, 300, 600];
 
+/// Whether the profile saves to servers only: its folder takes just what they did not.
+pub fn keeps_only_failures(p: &Profile) -> bool {
+    let mut p = p.clone();
+    p.fix_targets();
+    p.target_folders().is_empty()
+}
+
 /// Checks every profile of `s` for what a service cannot ask about later: a resolution the
 /// scanner knows, a full folder path on this system, a readable Paperless-ngx address, and the
 /// secrets in `store`. Every profile counts, as any may be chosen on the panel.
@@ -354,7 +379,8 @@ pub fn check_profiles(s: &Settings, store: &dyn SecretStore) -> Report {
                     if i == 0 { "folder" } else { "targets" }
                 ));
             } else if !folder.is_dir()
-                && !(i == 0 && p.sends_to_paperless() && p.destination == Destination::Paperless)
+                // without a folder among the targets it is made only when sending fails
+                && !(i == 0 && keeps_only_failures(p))
             {
                 r.warnings.push(format!(
                     "{name}: the folder {} does not exist yet; it is made at the first scan (a \
@@ -385,6 +411,30 @@ pub fn check_profiles(s: &Settings, store: &dyn SecretStore) -> Report {
                 ));
             }
         }
+        if p.sends_to_webdav() {
+            match webdav::base_url(&p.webdav_url) {
+                Err(e) => r.errors.push(format!("{name}: WebDAV address: {e}")),
+                Ok(_) if webdav::is_plain_http(&p.webdav_url) => r.warnings.push(format!(
+                    "{name}: WebDAV is reached over plain http; the password crosses the \
+                     network unencrypted"
+                )),
+                Ok(_) => {}
+            }
+            if let Err(e) = webdav::folder_parts(&p.webdav_folder) {
+                r.errors.push(format!("{name}: \"webdav_folder\": {e}"));
+            }
+            if p.webdav_user.trim().is_empty() {
+                r.errors.push(format!(
+                    "{name} uploads to WebDAV but \"webdav_user\" is empty"
+                ));
+            }
+            if !has(Kind::WebdavPassword, &p.id) {
+                r.errors.push(format!(
+                    "{name} uploads to WebDAV but has no password: put \"webdav_password\" into \
+                     {SECRETS} or set {ENV_WEBDAV_PASSWORD}"
+                ));
+            }
+        }
         if needs(p, Kind::PdfPassword) && !has(Kind::PdfPassword, &p.id) {
             r.errors.push(format!(
                 "{name} saves PDFs with a password but none is given: put \"pdf_password\" into \
@@ -410,6 +460,7 @@ pub fn new_store() -> std::sync::Arc<MemoryStore> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lectoscan_app::profiles::{Destination, SaveTarget};
 
     fn profile(name: &str, id: &str) -> Profile {
         Profile {
@@ -459,7 +510,7 @@ mod tests {
         .unwrap();
         let env = EnvSecrets {
             paperless_token: Some("env-token".into()),
-            pdf_password: None,
+            ..EnvSecrets::default()
         };
         let store = MemoryStore::default();
         let filled = fill_store(&s, &file, &env, &store).unwrap();
@@ -532,6 +583,34 @@ mod tests {
         let r = check_profiles(&s, &store);
         assert!(r.errors.is_empty(), "{:?}", r.errors);
         assert_eq!(r.warnings.len(), 2, "{:?}", r.warnings);
+    }
+
+    #[test]
+    fn a_webdav_profile_needs_address_user_and_password() {
+        let mut p = profile("Cloud", "p1");
+        p.folder = std::env::temp_dir().join("lectoscan-not-there");
+        p.webdav_url = "https://cloud.example/dav".into();
+        p.webdav_user = "lecto".into();
+        p.set_targets(vec![SaveTarget::Webdav]);
+        let s = settings(vec![p.clone()]);
+        let store = MemoryStore::default();
+        let report = check_profiles(&s, &store);
+        assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
+        assert!(report.errors[0].contains(ENV_WEBDAV_PASSWORD));
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        let file: SecretsFile = serde_json::from_str(
+            r#"{"webdav_password": "file", "profiles": {"Cloud": {"webdav_password": "own"}}}"#,
+        )
+        .unwrap();
+        fill_store(&s, &file, &EnvSecrets::default(), &store).unwrap();
+        let stored = store.get(Kind::WebdavPassword, "p1").unwrap();
+        assert_eq!(stored.as_deref(), Some("own"));
+        assert!(check_profiles(&s, &store).errors.is_empty());
+        p.webdav_url = "http://nas/dav".into();
+        p.webdav_user.clear();
+        p.webdav_folder = "../x".into();
+        let report = check_profiles(&settings(vec![p]), &store);
+        assert_eq!((report.errors.len(), report.warnings.len()), (2, 1));
     }
 
     #[test]

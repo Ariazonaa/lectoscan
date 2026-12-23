@@ -1,4 +1,4 @@
-//! Secrets of the profiles (PDF passwords, Paperless-ngx API tokens), of the automation (the
+//! Secrets of the profiles (PDF passwords, Paperless-ngx API tokens, WebDAV passwords), of the automation (the
 //! local API's token, the MQTT password) and of the scanner (the Wi-Fi password of an iX500,
 //! iX100 or iX110), kept in the system's credential store (Windows
 //! Credential Manager, the Secret Service on Linux), never in `settings.json`, a backup, the log
@@ -18,6 +18,8 @@ pub enum Kind {
     PdfPassword,
     /// The API token a profile sends its PDFs to Paperless-ngx with.
     PaperlessToken,
+    /// The password a profile uploads its files to a WebDAV server with.
+    WebdavPassword,
     /// The token scripts use for Lectoscan's local API (one, under [`AUTOMATION`]).
     ApiToken,
     /// The password for the MQTT broker (one, under [`AUTOMATION`]).
@@ -54,6 +56,7 @@ fn account(kind: Kind, id: &str) -> String {
     match kind {
         Kind::PdfPassword => format!("pdf-password:{id}"),
         Kind::PaperlessToken => format!("paperless-token:{id}"),
+        Kind::WebdavPassword => format!("webdav-password:{id}"),
         Kind::ApiToken => format!("api-token:{id}"),
         Kind::MqttPassword => format!("mqtt-password:{id}"),
         Kind::ScannerPassword => format!("scanner-password:{id}"),

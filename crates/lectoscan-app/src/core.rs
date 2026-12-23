@@ -47,6 +47,7 @@ use crate::scansnap_profiles::{self, ImportError, Imported, Note};
 use crate::secrets::{Kind, SecretStore, SystemStore};
 use crate::settings::Settings;
 use crate::split::{self, Mark, Part, Piece, ScanPage};
+use crate::webdav;
 
 mod edit;
 mod follow;
@@ -530,7 +531,7 @@ pub struct Core {
     /// Where the profiles' PDF passwords and Paperless-ngx tokens are kept (see
     /// [`crate::secrets`]).
     secrets: Arc<dyn SecretStore>,
-    /// Longest time for an upload to Paperless-ngx.
+    /// Longest time for an upload to Paperless-ngx or a WebDAV server.
     paperless_timeout: Duration,
     /// The documents saved last (see [`crate::history`]).
     history: Arc<Mutex<History>>,
@@ -626,7 +627,7 @@ fn effective_targets(p: &Profile) -> Vec<SaveTarget> {
     let mut p = p.clone();
     p.fix_targets();
     if p.format == Format::Jpeg {
-        p.targets.retain(|t| t.path().is_some());
+        p.targets.retain(|t| *t != SaveTarget::Paperless);
         if p.targets.is_empty() {
             p.targets.push(SaveTarget::folder(p.folder.clone()));
         }
@@ -642,6 +643,7 @@ pub fn targets_text(p: &Profile) -> String {
         .map(|target| match target {
             SaveTarget::Folder { path } => short_folder(path),
             SaveTarget::Paperless => t("targets.paperless"),
+            SaveTarget::Webdav => t("targets.webdav"),
         })
         .collect::<Vec<_>>()
         .join(", ")
@@ -663,6 +665,17 @@ pub struct TargetChoice {
     pub own: bool,
 }
 
+/// New secrets for a profile from its editor; `None` or empty keeps the stored one.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NewSecrets<'a> {
+    /// The password its PDFs get.
+    pub password: Option<&'a str>,
+    /// Paperless-ngx's API token.
+    pub token: Option<&'a str>,
+    /// The WebDAV server's password.
+    pub webdav_password: Option<&'a str>,
+}
+
 /// What saving did.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 pub struct Saved {
@@ -677,6 +690,11 @@ pub struct Saved {
     pub paperless_not_allowed: Vec<String>,
     /// Why sending to Paperless-ngx failed, in the user's language; the PDF is kept at `path`.
     pub paperless_error: Option<String>,
+    /// Where the document lies on the WebDAV server, below the profile's address (each JPEG
+    /// page), when it was uploaded.
+    pub webdav: Vec<String>,
+    /// Why uploading it failed, in the user's language; the document is kept at `path`.
+    pub webdav_error: Option<String>,
     /// What reading the document as a receipt or business card gave (the line added to the
     /// receipts list, the contact saved, or why not), in the user's language.
     pub extract_notes: Vec<String>,
@@ -744,6 +762,17 @@ impl Saved {
                 ));
             }
             parts.push(text);
+        }
+        if let Some(e) = &self.webdav_error {
+            // another place may have taken it when no folder could
+            let key = if self.path.is_some() {
+                "webdav.kept_local"
+            } else {
+                "webdav.not_sent"
+            };
+            parts.push(tf(key, &[("error", e)]));
+        } else if !self.webdav.is_empty() {
+            parts.push(tf("webdav.sent", &[("file", &self.webdav.join(", "))]));
         }
         parts.extend(self.extract_notes.iter().cloned());
         (!parts.is_empty()).then(|| parts.join(" "))
@@ -832,6 +861,11 @@ struct Target {
     paperless_correspondent: String,
     paperless_document_type: String,
     paperless_tags: Vec<String>,
+    /// Whether a WebDAV server is a target; its address, the user and the folder there.
+    webdav: bool,
+    webdav_url: String,
+    webdav_user: String,
+    webdav_folder: String,
     /// How the pages split into documents (never for JPEG), and pages per document.
     split: Split,
     split_pages: u16,
@@ -899,6 +933,10 @@ impl Target {
             paperless_correspondent: p.paperless_correspondent.clone(),
             paperless_document_type: p.paperless_document_type.clone(),
             paperless_tags: p.paperless_tags.clone(),
+            webdav: fixed.sends_to_webdav(),
+            webdav_url: p.webdav_url.clone(),
+            webdav_user: p.webdav_user.clone(),
+            webdav_folder: p.webdav_folder.clone(),
             split: p.splits(),
             split_pages: p.pages_per_part(),
             receipt_csv: p.receipt_csv,
@@ -938,10 +976,10 @@ impl Target {
     }
 
     /// The folders a document is written into: `main` (the folder saving was given) when it is
-    /// a target or the files are JPEGs, then the other folders, each once.
+    /// a target or nothing else takes the files, then the other folders, each once.
     fn folders(&self, main: &Path) -> Vec<PathBuf> {
         let mut out: Vec<PathBuf> = Vec::new();
-        if !self.sends() || self.into_folder {
+        if self.into_folder || !(self.sends() || self.webdav) {
             out.push(main.to_path_buf());
         }
         for c in &self.copies {
@@ -1329,10 +1367,33 @@ impl Core {
     /// send those.
     pub fn save_profile_secrets(
         &self,
-        mut p: Profile,
+        p: Profile,
         password: Option<&str>,
         token: Option<&str>,
     ) -> Result<Settings, String> {
+        self.save_profile_all(
+            p,
+            &NewSecrets {
+                password,
+                token,
+                webdav_password: None,
+            },
+        )
+    }
+
+    /// Like [`save_profile_secrets`](Self::save_profile_secrets), with a new WebDAV password as
+    /// well: a profile that uploads to a WebDAV server needs a readable address, a user name, a
+    /// usable folder and a password, given now or stored before.
+    pub fn save_profile_all(
+        &self,
+        mut p: Profile,
+        secrets: &NewSecrets<'_>,
+    ) -> Result<Settings, String> {
+        let NewSecrets {
+            password,
+            token,
+            webdav_password,
+        } = *secrets;
         p.name = p.name.trim().to_owned();
         if p.name.is_empty() {
             return Err(t("profiles.name_missing"));
@@ -1384,6 +1445,22 @@ impl Core {
                 return Err(t("profiles.paperless_token_missing"));
             }
         }
+        p.webdav_url = p.webdav_url.trim().to_owned();
+        p.webdav_user = p.webdav_user.trim().to_owned();
+        let webdav_password = webdav_password.filter(|pw| !pw.is_empty());
+        if p.sends_to_webdav() {
+            let wrong = |e: webdav::Error| webdav::error_message(&e);
+            webdav::base_url(&p.webdav_url).map_err(wrong)?;
+            p.webdav_folder = webdav::folder_parts(&p.webdav_folder)
+                .map_err(wrong)?
+                .join("/");
+            if p.webdav_user.is_empty() {
+                return Err(wrong(webdav::Error::NoUser));
+            }
+            if webdav_password.is_none() && !self.has_webdav_password(&p.id)? {
+                return Err(wrong(webdav::Error::NoPassword));
+            }
+        }
         let password = password.filter(|pw| !pw.is_empty());
         if p.pdf_protection == PdfProtection::Password {
             match password {
@@ -1402,6 +1479,13 @@ impl Core {
         {
             self.secrets
                 .set(Kind::PaperlessToken, &p.id, token)
+                .map_err(|e| tf("error.password_store", &[("error", &e)]))?;
+        }
+        if p.sends_to_webdav()
+            && let Some(pw) = webdav_password
+        {
+            self.secrets
+                .set(Kind::WebdavPassword, &p.id, pw)
                 .map_err(|e| tf("error.password_store", &[("error", &e)]))?;
         }
         self.change(|s| {
@@ -1456,6 +1540,11 @@ impl Core {
         self.has_secret(Kind::PaperlessToken, id)
     }
 
+    /// Whether a WebDAV password is stored for the profile `id`.
+    pub fn has_webdav_password(&self, id: &str) -> Result<bool, String> {
+        self.has_secret(Kind::WebdavPassword, id)
+    }
+
     fn has_secret(&self, kind: Kind, id: &str) -> Result<bool, String> {
         self.secrets
             .get(kind, id)
@@ -1470,10 +1559,15 @@ impl Core {
         let uses = |p: &Profile, kind: Kind| match kind {
             Kind::PdfPassword => p.pdf_protection == PdfProtection::Password,
             Kind::PaperlessToken => p.destination != Destination::Folder,
+            Kind::WebdavPassword => p.sends_to_webdav(),
             // not a profile's
             Kind::ApiToken | Kind::MqttPassword | Kind::ScannerPassword => false,
         };
-        for kind in [Kind::PdfPassword, Kind::PaperlessToken] {
+        for kind in [
+            Kind::PdfPassword,
+            Kind::PaperlessToken,
+            Kind::WebdavPassword,
+        ] {
             for p in old.profiles.iter().filter(|p| uses(p, kind)) {
                 let kept = new.profiles.iter().any(|q| q.id == p.id && uses(q, kind));
                 if !kept && let Err(e) = self.secrets.delete(kind, &p.id) {
@@ -1482,6 +1576,7 @@ impl Core {
                         match kind {
                             Kind::PdfPassword => "PDF password",
                             Kind::PaperlessToken => "Paperless-ngx token",
+                            Kind::WebdavPassword => "WebDAV password",
                             Kind::ApiToken => "API token",
                             Kind::MqttPassword => "MQTT password",
                             Kind::ScannerPassword => "scanner password",
@@ -1502,7 +1597,7 @@ impl Core {
     ) -> Result<String, String> {
         let token = match token.map(str::trim).filter(|t| !t.is_empty()) {
             Some(t) => Some(t.to_owned()),
-            None => self.stored_token(id).await?,
+            None => self.stored_secret(Kind::PaperlessToken, id).await?,
         };
         let Some(token) = token else {
             return Err(paperless::error_message(&paperless::Error::NoToken));
@@ -1528,12 +1623,12 @@ impl Core {
         }
     }
 
-    /// The Paperless-ngx token stored for the profile `id` (asking the store may block, hence
-    /// off the async threads).
-    async fn stored_token(&self, id: &str) -> Result<Option<String>, String> {
+    /// The secret of `kind` stored for the profile `id` (asking the store may block, hence off
+    /// the async threads).
+    async fn stored_secret(&self, kind: Kind, id: &str) -> Result<Option<String>, String> {
         let store = self.secrets.clone();
         let id = id.to_owned();
-        tokio::task::spawn_blocking(move || store.get(Kind::PaperlessToken, &id))
+        tokio::task::spawn_blocking(move || store.get(kind, &id))
             .await
             .map_err(|e| tf("error.password_store", &[("error", &e.to_string())]))?
             .map(|t| t.filter(|t| !t.is_empty()))
@@ -1548,6 +1643,92 @@ impl Core {
         }
     }
 
+    /// Checks a WebDAV address, user, folder and password: `password`, or when it is `None` or
+    /// empty the one stored for the profile `id`. Returns what to show, in the active language.
+    pub async fn check_webdav(
+        &self,
+        url: &str,
+        user: &str,
+        folder: &str,
+        password: Option<&str>,
+        id: &str,
+    ) -> Result<String, String> {
+        let password = match password.filter(|p| !p.is_empty()) {
+            Some(p) => p.to_owned(),
+            None => self
+                .stored_secret(Kind::WebdavPassword, id)
+                .await?
+                .unwrap_or_default(),
+        };
+        self.protect_webdav(url, user, folder, &password);
+        let result = async {
+            let folder = webdav::folder_parts(folder)?;
+            webdav::Server::new(url, user, &password, paperless::CHECK_TIMEOUT)?
+                .check(&folder)
+                .await
+        }
+        .await;
+        match result {
+            Ok(there) => {
+                self.log.info("WebDAV connection check: ok");
+                Ok(t(if there {
+                    "webdav.check_ok"
+                } else {
+                    "webdav.check_ok_new"
+                }))
+            }
+            Err(e) => {
+                self.log
+                    .warn(format!("WebDAV connection check failed: {e}"));
+                Err(webdav::error_message(&e))
+            }
+        }
+    }
+
+    /// Keeps a password, the user, the folder and the WebDAV server's host out of the log,
+    /// should one ever reach it.
+    fn protect_webdav(&self, url: &str, user: &str, folder: &str, password: &str) {
+        self.log.protect(diag::Secret::Id, password);
+        self.log.protect(diag::Secret::Id, user.trim());
+        self.log.protect(diag::Secret::Id, folder.trim());
+        if let Some(host) = webdav::host(url) {
+            self.log.protect(diag::Secret::Pc, &host);
+        }
+    }
+
+    /// Uploads `files` (name without extension, and data) to the WebDAV server of `target`;
+    /// returns where they lie there.
+    async fn send_to_webdav(
+        &self,
+        target: &Target,
+        ext: &str,
+        files: &[(&str, &[u8])],
+    ) -> Result<Vec<String>, webdav::Error> {
+        let password = self
+            .stored_secret(Kind::WebdavPassword, &target.profile)
+            .await
+            .map_err(webdav::Error::Other)?
+            .ok_or(webdav::Error::NoPassword)?;
+        self.protect_webdav(
+            &target.webdav_url,
+            &target.webdav_user,
+            &target.webdav_folder,
+            &password,
+        );
+        let folder = webdav::folder_parts(&target.webdav_folder)?;
+        let server = webdav::Server::new(
+            &target.webdav_url,
+            &target.webdav_user,
+            &password,
+            self.paperless_timeout,
+        )?;
+        let mut done = Vec::with_capacity(files.len());
+        for (name, data) in files {
+            done.push(server.upload(&folder, name, ext, data).await?);
+        }
+        Ok(done)
+    }
+
     /// Sends the PDF `pdf` named `name` (without `.pdf`) to the Paperless-ngx of `target`,
     /// titled with the name, created on `date` (the document's own date, when read).
     async fn send_to_paperless(
@@ -1558,7 +1739,7 @@ impl Core {
         date: Option<(i32, u8, u8)>,
     ) -> Result<paperless::Sent, paperless::Error> {
         let token = self
-            .stored_token(&target.profile)
+            .stored_secret(Kind::PaperlessToken, &target.profile)
             .await
             .map_err(paperless::Error::Other)?
             .ok_or(paperless::Error::NoToken)?;
@@ -2919,19 +3100,27 @@ impl Core {
         if paperless_ok {
             list.push(SaveTarget::Paperless);
         }
+        let webdav_ok = !p.webdav_url.trim().is_empty();
+        if webdav_ok {
+            list.push(SaveTarget::Webdav);
+        }
         let list = clean_targets(list);
         let same = |a: &SaveTarget, b: &SaveTarget| match (a.path(), b.path()) {
             (Some(x), Some(y)) => same_folder(x, y),
-            (None, None) => true,
-            _ => false,
+            _ => a == b,
         };
         let ticked = if last.is_empty() { &own } else { &last };
         list.into_iter()
-            .filter(|t| t.path().is_some() || paperless_ok)
+            .filter(|t| match t {
+                SaveTarget::Folder { .. } => true,
+                SaveTarget::Paperless => paperless_ok,
+                SaveTarget::Webdav => webdav_ok,
+            })
             .map(|target| TargetChoice {
                 name: match &target {
                     SaveTarget::Folder { path } => short_folder(path),
                     SaveTarget::Paperless => t("targets.paperless"),
+                    SaveTarget::Webdav => t("targets.webdav"),
                 },
                 path: target
                     .path()
@@ -3223,6 +3412,10 @@ impl Core {
                         "sent {what} to Paperless-ngx, task {task}{left_out}"
                     ));
                 }
+                if !saved.webdav.is_empty() {
+                    self.log
+                        .info(format!("uploaded {what} to the WebDAV server"));
+                }
                 if let Some(path) = &saved.path {
                     // the main folder, or the first other one when it failed
                     let dir = match path.parent() {
@@ -3399,14 +3592,55 @@ impl Core {
                         }
                     }
                 }
+                let mut uploaded = Vec::new();
+                let mut webdav_error = None;
+                if target.webdav {
+                    // under the names the files have in the folder
+                    let names = stems
+                        .clone()
+                        .unwrap_or_else(|| numbered_stems(&name, files.len()));
+                    let list: Vec<(&str, &[u8])> = names
+                        .iter()
+                        .map(String::as_str)
+                        .zip(files.iter().map(|f| f.as_slice()))
+                        .collect();
+                    match self.send_to_webdav(target, "jpg", &list).await {
+                        Ok(files) => uploaded = files,
+                        Err(e) => {
+                            self.log
+                                .warn(format!("uploading to the WebDAV server failed: {e}"));
+                            webdav_error = Some(webdav::error_message(&e));
+                            // never lose the scan: into the folder instead
+                            if by_folder.is_empty() && failed.is_empty() {
+                                match write_jpegs_numbered(folder, &pattern, &name, &files) {
+                                    Ok(paths) => by_folder.push(paths),
+                                    Err(e) => failed.push(e),
+                                }
+                            }
+                        }
+                    }
+                }
+                if by_folder.is_empty() && uploaded.is_empty() {
+                    let folder_error = failed.join("; ");
+                    return Err(match webdav_error {
+                        None => folder_error,
+                        Some(e) => tf(
+                            "save.not_sent_not_saved",
+                            &[
+                                ("error", &tf("webdav.not_sent", &[("error", &e)])),
+                                ("folder_error", &folder_error),
+                            ],
+                        ),
+                    });
+                }
                 let mut by_folder = by_folder.into_iter();
-                let Some(files) = by_folder.next() else {
-                    return Err(failed.join("; "));
-                };
+                let files = by_folder.next().unwrap_or_default();
                 let mut saved = Saved {
                     path: files.first().cloned(),
                     copies: by_folder.flatten().collect(),
                     target_errors: failed,
+                    webdav: uploaded,
+                    webdav_error,
                     ..Saved::default()
                 };
                 self.extract(&mut saved, target, &texts, &shown);
@@ -3436,7 +3670,7 @@ impl Core {
         }
         let Some(path) = saved.path.clone() else {
             self.log
-                .info("receipt or business card not read: the PDF went to Paperless-ngx only");
+                .info("receipt or business card not read: the document is in no folder here");
             return;
         };
         let (Some(folder), Some(file), Some(stem)) =
@@ -3539,11 +3773,10 @@ impl Core {
 
     /// Puts the built PDF where `target` says: into `folder` (the main folder) and the other
     /// folders, each under the same name, and to Paperless-ngx (created on `date`, the document's
-    /// own date when it was read). A target that fails does not stop the others: the document
+    /// own date when it was read) and the WebDAV server. A target that fails does not stop the others: the document
     /// counts as saved when one took it, and [`Saved::target_errors`]
-    /// names the folders that failed. When the upload fails and no folder took the PDF, it goes
-    /// into `folder` (Paperless-ngx only) and the reason is kept; only when nothing took it is it
-    /// an error (the pages stay for another try).
+    /// names the folders that failed. When an upload fails and no folder is a target, the PDF
+    /// goes into `folder` and the reason is kept; only when nothing took it is it an error (the pages stay for another try).
     async fn deliver_pdf(
         &self,
         folder: &Path,
@@ -3559,7 +3792,7 @@ impl Core {
             match write_unique(dir, name, "pdf", bytes) {
                 Ok(path) => written.push(path),
                 Err(e) => {
-                    if folders.len() > 1 || target.sends() {
+                    if folders.len() > 1 || target.sends() || target.webdav {
                         self.log.warn(format!(
                             "writing the PDF into folder \"{}\" failed: {e}",
                             folder_name(dir)
@@ -3569,6 +3802,8 @@ impl Core {
                 }
             }
         }
+        // why each server that should have taken the PDF did not (for the user)
+        let mut refused: Vec<String> = Vec::new();
         if target.sends() {
             match self.send_to_paperless(target, name, bytes, date).await {
                 Ok(sent) => {
@@ -3577,35 +3812,49 @@ impl Core {
                     saved.paperless_not_allowed = sent.not_allowed;
                 }
                 Err(e) => {
+                    self.log
+                        .warn(format!("sending to Paperless-ngx failed: {e}"));
                     let reason = paperless::error_message(&e);
-                    if written.is_empty() {
-                        // never lose the scan: into the folder instead
-                        let fallback = if folders.is_empty() {
-                            write_unique(folder, name, "pdf", bytes)
-                                .map_err(|io| save_error(folder, &io))
-                        } else {
-                            Err(saved.target_errors.join("; "))
-                        };
-                        match fallback {
-                            Ok(path) => written.push(path),
-                            Err(folder_error) => {
-                                self.log
-                                    .error(format!("sending to Paperless-ngx failed: {e}"));
-                                return Err(tf(
-                                    "paperless.not_sent_not_saved",
-                                    &[("error", &reason), ("folder_error", &folder_error)],
-                                ));
-                            }
-                        }
-                    }
-                    self.log.warn(format!(
-                        "sending to Paperless-ngx failed: {e}; the PDF was saved into the folder"
-                    ));
+                    refused.push(tf("paperless.not_sent", &[("error", &reason)]));
                     saved.paperless_error = Some(reason);
                 }
             }
-        } else if written.is_empty() {
-            return Err(saved.target_errors.join("; "));
+        }
+        if target.webdav {
+            match self.send_to_webdav(target, "pdf", &[(name, bytes)]).await {
+                Ok(files) => saved.webdav = files,
+                Err(e) => {
+                    self.log
+                        .warn(format!("uploading to the WebDAV server failed: {e}"));
+                    let reason = webdav::error_message(&e);
+                    refused.push(tf("webdav.not_sent", &[("error", &reason)]));
+                    saved.webdav_error = Some(reason);
+                }
+            }
+        }
+        // never lose the scan: what a server did not take goes into the folder instead
+        if !refused.is_empty() && folders.is_empty() {
+            match write_unique(folder, name, "pdf", bytes) {
+                Ok(path) => {
+                    self.log.info("the PDF was saved into the folder instead");
+                    written.push(path);
+                }
+                Err(io) => saved.target_errors.push(save_error(folder, &io)),
+            }
+        }
+        if written.is_empty() && saved.paperless_task.is_none() && saved.webdav.is_empty() {
+            let folder_error = saved.target_errors.join("; ");
+            if refused.is_empty() {
+                return Err(folder_error);
+            }
+            self.log.error("no place took the PDF");
+            return Err(tf(
+                "save.not_sent_not_saved",
+                &[
+                    ("error", &refused.join(" ")),
+                    ("folder_error", &folder_error),
+                ],
+            ));
         }
         let mut written = written.into_iter();
         saved.path = written.next();
@@ -3634,7 +3883,7 @@ impl Core {
         pages: usize,
         target: &Target,
     ) -> Option<u64> {
-        if files.is_empty() && saved.paperless_task.is_none() {
+        if files.is_empty() && saved.paperless_task.is_none() && saved.webdav.is_empty() {
             return None;
         }
         let entry = Entry {
@@ -3648,6 +3897,7 @@ impl Core {
             copies: saved.copies.clone(),
             destination: target.destination(),
             paperless_task: saved.paperless_task.clone(),
+            webdav: saved.webdav.first().cloned(),
             extras: Some(saved.extras.clone()),
         };
         Some(self.change_history(|h| h.add(entry)))
@@ -4684,6 +4934,16 @@ impl Core {
                     ),
                 },
             );
+            if p.sends_to_webdav() {
+                line.push_str(if p.target_folders().is_empty() {
+                    " (kept there only when uploading fails) and WebDAV"
+                } else {
+                    " and WebDAV"
+                });
+                if webdav::is_plain_http(&p.webdav_url) {
+                    line.push_str(" (plain http)");
+                }
+            }
             // several folders by count only: their names stay out
             let folders = p.target_folders().len();
             if folders > 1 {

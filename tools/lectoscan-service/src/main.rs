@@ -12,7 +12,7 @@ use lectoscan_app::core::{AppDirs, Core};
 use lectoscan_app::diag::{self, Secret};
 use lectoscan_app::i18n;
 use lectoscan_app::legacy::{self, FolderMove};
-use lectoscan_app::profiles::{Destination, Format, Profile};
+use lectoscan_app::profiles::{Format, Profile, SaveTarget};
 use lectoscan_app::secrets::MemoryStore;
 use lectoscan_app::settings::Settings;
 use lectoscan_automation::{DEFAULT_API_PORT, Hub, api, mqtt};
@@ -629,7 +629,7 @@ fn describe(p: &Profile) -> String {
         Format::Jpeg => "JPEG",
     };
     let mut to: Vec<String> = Vec::new();
-    if !(p.sends_to_paperless() && p.destination == Destination::Paperless) {
+    if !config::keeps_only_failures(p) {
         to.push(p.folder.display().to_string());
     }
     // the profile's other folders
@@ -641,6 +641,9 @@ fn describe(p: &Profile) -> String {
     );
     if p.sends_to_paperless() {
         to.push("Paperless-ngx".to_owned());
+    }
+    if p.sends_to_webdav() {
+        to.push("WebDAV".to_owned());
     }
     let asks = if p.ask_targets && !p.automatic {
         " (asks where to save in the desktop app; here without asking)"
@@ -704,8 +707,12 @@ fn import(dir: &Path, file: &Path, with_identity: bool, folder: Option<&Path>) -
     if let Some(f) = folder {
         s.folder = f.to_path_buf();
         for p in &mut s.profiles {
-            // one folder instead of the desktop's folders; Paperless-ngx stays
+            // one folder instead of the desktop's folders; Paperless-ngx and WebDAV stay
+            let folders = !p.target_folders().is_empty();
             p.targets.retain(|t| t.path().is_none());
+            if folders {
+                p.targets.insert(0, SaveTarget::folder(f));
+            }
             p.last_targets.clear();
             p.folder = f.to_path_buf();
             p.fix_targets();

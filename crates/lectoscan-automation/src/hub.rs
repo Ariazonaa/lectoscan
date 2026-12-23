@@ -48,6 +48,9 @@ pub struct Document {
     pub files: Vec<String>,
     /// The task Paperless-ngx consumes it with.
     pub paperless_task: Option<String>,
+    /// Where it lies on the WebDAV server, below the profile's address (the first of several
+    /// JPEGs).
+    pub webdav: Option<String>,
 }
 
 impl From<&Entry> for Document {
@@ -70,6 +73,7 @@ impl From<&Entry> for Document {
                 .map(|f| f.display().to_string())
                 .collect(),
             paperless_task: e.paperless_task.clone(),
+            webdav: e.webdav.clone(),
         }
     }
 }
@@ -150,6 +154,9 @@ pub struct SavedDoc {
     /// The file (the first of several JPEGs); `None` for a PDF sent to Paperless-ngx only.
     pub file: Option<String>,
     pub paperless_task: Option<String>,
+    /// Where it lies on the WebDAV server, below the profile's address (the first of several
+    /// JPEGs).
+    pub webdav: Option<String>,
     /// Sent to Paperless-ngx or why not, a receipt read and so on (user's language).
     pub note: Option<String>,
 }
@@ -159,6 +166,7 @@ impl From<&Saved> for SavedDoc {
         SavedDoc {
             file: s.path.as_ref().map(|p| p.display().to_string()),
             paperless_task: s.paperless_task.clone(),
+            webdav: s.webdav.first().cloned(),
             note: s.note(),
         }
     }
