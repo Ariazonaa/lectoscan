@@ -71,6 +71,8 @@ pub fn net_error_in(lang: Lang, e: &Error) -> String {
         Error::Scanner(sense) => {
             let what = if sense.is_paper_jam() {
                 t("net.paper_jam")
+            } else if sense.is_cover_open() {
+                t("net.cover_open")
             } else if sense.is_double_feed() {
                 t("net.double_feed")
             } else if sense.is_feeder_empty() {

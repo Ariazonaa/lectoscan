@@ -75,6 +75,12 @@ impl Sense {
         self.key == 3 && self.asc == 0x80 && self.ascq == 0x01
     }
 
+    /// Cover open: key 3, ASC 0x80, ASCQ 0x02. An iX1600 answered it when its cover was opened
+    /// during a scan to free a sheet.
+    pub fn is_cover_open(&self) -> bool {
+        self.key == 3 && self.asc == 0x80 && self.ascq == 0x02
+    }
+
     /// Double feed (two sheets pulled in at once): key 3, ASC 0x80, ASCQ 0x07. The code the
     /// SANE `fujitsu` backend's sense handler names "double feed" for the Fujitsu/PFU scanners
     /// and panelbeater lists for the iX1500; not seen on the iX1600 yet (see
@@ -94,6 +100,8 @@ impl Sense {
     pub fn description(&self) -> Option<&'static str> {
         if self.is_paper_jam() {
             Some("paper jam: take the sheet out, then scan again")
+        } else if self.is_cover_open() {
+            Some("cover open: close it, then scan again")
         } else if self.is_double_feed() {
             Some("double feed: two sheets were pulled in at once")
         } else if self.is_feeder_empty() {
@@ -446,6 +454,17 @@ mod tests {
         assert_eq!(s.key, 0);
         assert_eq!(s.info, 0x002e_5744);
         assert!(!s.is_feeder_empty());
+    }
+
+    #[test]
+    fn sense_cover_open() {
+        let s = parse_sense(&hex("f00003000000000a00000000800200000000")).unwrap();
+        assert!(s.is_cover_open());
+        assert!(!s.is_paper_jam() && !s.is_feeder_empty() && !s.is_double_feed());
+        assert_eq!(
+            s.description(),
+            Some("cover open: close it, then scan again")
+        );
     }
 
     #[test]

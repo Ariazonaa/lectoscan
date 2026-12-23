@@ -184,6 +184,8 @@ Learnt from a capture of ScanSnap Home saving a profile and from failed attempts
 - Discovery by broadcast finds the scanner in about 2.5 s when no other host holds a session.
 - **Stop on the panel** while a sheet is fed: sense 3/80/20 (seen once; SANE's `fujitsu` backend
   calls it "Stop button").
+- **Cover open** (opened during a scan to free a sheet): sense 3/80/02; the sheets before it are
+  complete, the one in the feeder ends where it was
 - **Paper jam** (sheet held while feeding): `E0` → CHECK CONDITION, sense 3/80/01; after D6 the
   scanner answers again at once. A crumpled sheet and two stacked sheets were fed without error
   (the scanner separated the two); no double-feed sense could be provoked.

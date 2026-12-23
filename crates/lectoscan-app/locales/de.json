@@ -891,6 +891,7 @@
   "net.feeder_empty": "Kein Papier im Einzug",
   "net.partial": "Scan nach {count} Seiten abgebrochen: {cause}",
   "net.stopped": "Am Scanner gestoppt",
+  "net.cover_open": "Die Abdeckung des Scanners ist offen: schließen, dann erneut scannen",
   "net.paper_jam": "Papierstau: Blatt herausnehmen, dann erneut scannen",
   "net.double_feed": "Zwei Blätter auf einmal eingezogen: die Blätter wieder einlegen und erneut scannen",
   "net.double_feed_kept": "Zwei Blätter auf einmal eingezogen: die Seiten bis dahin bleiben erhalten. Die Blätter wieder einlegen und weiterscannen",
