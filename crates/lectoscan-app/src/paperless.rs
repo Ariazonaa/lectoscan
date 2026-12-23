@@ -95,6 +95,17 @@ pub fn error_message(e: &Error) -> String {
 /// `api/`). Without a scheme it is HTTPS; `http://` only when typed. A trailing `/api` is left
 /// off, so the address of the API works as well as the one of the web page.
 pub fn base_url(input: &str) -> Result<Url, Error> {
+    let mut url = server_url(input)?;
+    let path = url.path().trim_end_matches('/');
+    let path = path.strip_suffix("/api").unwrap_or(path);
+    let path = format!("{path}/");
+    url.set_path(&path);
+    Ok(url)
+}
+
+/// The address `input` of a server documents are sent to, ending in `/`: HTTPS without a scheme,
+/// no credentials, query or fragment.
+pub(crate) fn server_url(input: &str) -> Result<Url, Error> {
     let input = input.trim();
     if input.is_empty() {
         return Err(Error::NoUrl);
@@ -117,9 +128,7 @@ pub fn base_url(input: &str) -> Result<Url, Error> {
     }
     url.set_query(None);
     url.set_fragment(None);
-    let path = url.path().trim_end_matches('/');
-    let path = path.strip_suffix("/api").unwrap_or(path);
-    let path = format!("{path}/");
+    let path = format!("{}/", url.path().trim_end_matches('/'));
     url.set_path(&path);
     Ok(url)
 }
@@ -194,6 +203,21 @@ fn crypto() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
+/// The HTTP client for sending documents (see the module's notes on the connection); requests
+/// end after `timeout`.
+pub(crate) fn client(timeout: Duration) -> Result<Client, Error> {
+    crypto();
+    Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        // shorter than the whole request, so a missing server reads as such
+        .connect_timeout(CONNECT_TIMEOUT.min(timeout / 2))
+        .timeout(timeout)
+        .user_agent(concat!("Lectoscan/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| Error::Other(cause(&e)))
+}
+
 impl Server {
     /// The server at `url` (see [`base_url`]) with `token`; requests end after `timeout`.
     pub fn new(url: &str, token: &str, timeout: Duration) -> Result<Server, Error> {
@@ -202,16 +226,7 @@ impl Server {
         if token.is_empty() {
             return Err(Error::NoToken);
         }
-        crypto();
-        let client = Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            // shorter than the whole request, so a missing server reads as such
-            .connect_timeout(CONNECT_TIMEOUT.min(timeout / 2))
-            .timeout(timeout)
-            .user_agent(concat!("Lectoscan/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .map_err(|e| Error::Other(cause(&e)))?;
+        let client = client(timeout)?;
         Ok(Server {
             base,
             token: token.to_owned(),
@@ -402,7 +417,7 @@ fn certificate_error(e: &(dyn std::error::Error + 'static)) -> Option<String> {
     e.source().and_then(certificate_error)
 }
 
-fn request_error(e: reqwest::Error) -> Error {
+pub(crate) fn request_error(e: reqwest::Error) -> Error {
     let e = e.without_url();
     if let Some(c) = certificate_error(&e) {
         return Error::Certificate(c);

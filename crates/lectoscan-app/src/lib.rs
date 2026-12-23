@@ -24,3 +24,4 @@ pub mod secrets;
 pub mod settings;
 pub mod split;
 pub mod update_backup;
+pub mod webdav;
