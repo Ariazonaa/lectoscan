@@ -351,7 +351,16 @@ mod tests {
             )
         );
         drop(other);
-        assert!(s.apply(&core, &dir, Some(here(Some(port)))).await.is_some());
+        // a test beside this one can get the free port for a moment
+        let mut open = None;
+        for _ in 0..50 {
+            open = s.apply(&core, &dir, Some(here(Some(port)))).await;
+            if open.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(open.is_some(), "{:?}", s.view().error);
         assert_eq!((s.view().port, s.view().error), (port, None));
         s.apply(&core, &dir, None).await;
         core.shutdown().await;
