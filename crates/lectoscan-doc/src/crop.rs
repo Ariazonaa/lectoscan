@@ -22,6 +22,8 @@
 //! edges, and the cut keeps that side at the scan's border. Without clear edges, or when the
 //! paper sticks out of the scan at a side turned or at both sides, the page stays as it is. The
 //! cut keeps about 1 mm of the feeder around a straight sheet and 3 mm around a turned one. A
+//! turn of up to 6 degrees is looked for, in a short scan up to 12 for a small object with four
+//! straight edges (a card, a note, a receipt not torn off). A
 //! sheet of light neutral paper of A5 size or larger is cut about 1 mm inside the paper instead
 //! at every edge that has no print near it (see [`trims`]): no shadow line stays there. Where
 //! an edge keeps its margin, dark dirt in it (the dark backing and its shadow under the
@@ -73,6 +75,24 @@ const EDGE: f32 = 15.0;
 const FAINT_EDGE: f32 = 9.0;
 /// Largest skew looked for, in tenths of a degree.
 const MAX_TENTHS: i32 = 60;
+/// …and for a small object (a card, a receipt) that is not found within it: nothing guides it
+/// in the feeder.
+const FAR_TENTHS: i32 = 120;
+/// The search for it runs this much further: a card turned beyond [`FAR_TENTHS`] is then seen to
+/// be, instead of being cut at the wrong angle with the last turn tried.
+const PAST_FAR_TENTHS: i32 = 40;
+/// A corner of it may lie this share of the scan's width (4 mm; measured: 2.4 mm on two cards
+/// turned by 9 degrees) before the scan's start or past its end: the scan begins where the paper
+/// is first seen, and all that was scanned of the object lies in the cut all the same.
+const MAX_CORNER_OFF: f32 = 0.018;
+/// Found turned by this much (degrees) or more, it can be turned further: its edges, spread over
+/// the bins at the end of the first range, can still give four lines there.
+const NEAR_LIMIT: f32 = 5.0;
+/// Such an object is looked for only in a scan no longer than this share of its width (265 mm;
+/// the scan ends shortly after the paper, so a page of A4 never takes the time)…
+const MAX_FAR_LENGTH: f32 = 1.2;
+/// …and is no wider than this share of it (110 mm).
+const MAX_FAR_WIDTH: f32 = 0.5;
 /// Inside each side edge the paper may be at most this much darker than the background outside
 /// (negative: a little noise is allowed).
 const MIN_STEP: f32 = -1.0;
@@ -249,17 +269,29 @@ pub fn find_paper(jpeg: &[u8]) -> Result<Option<Paper>, CropError> {
 /// pages and everything found in grey come out exactly as before. Where neither finds it, grey
 /// is looked at once more with fainter edges (see [`FAINT_EDGE`]). With it what of the margins
 /// is proven to lie beyond the paper and may be cleared (see [`clear_margins`]): only for light
-/// paper found in grey.
+/// paper found in grey. Last, in a short scan where nothing is found or only near the
+/// largest turn, the same three looks for a small object turned further (see [`FAR_TENTHS`]).
 fn locate_rgb(rgb: &RgbImage) -> Option<(Paper, Clear)> {
     let luma = image::DynamicImage::ImageRgb8(rgb.clone()).to_luma8();
-    locate_with(&luma, EDGE)
-        .or_else(|| {
-            Some((
-                locate_with(&colour_grey(rgb, &luma)?, EDGE)?.0,
-                Clear::default(),
-            ))
-        })
-        .or_else(|| locate_with(&luma, FAINT_EDGE))
+    let colour = std::cell::OnceCell::new();
+    let look = |turns: i32| {
+        locate_with(&luma, EDGE, turns)
+            .or_else(|| {
+                let colour = colour.get_or_init(|| colour_grey(rgb, &luma)).as_ref()?;
+                Some((locate_with(colour, EDGE, turns)?.0, Clear::default()))
+            })
+            .or_else(|| locate_with(&luma, FAINT_EDGE, turns))
+    };
+    let short = rgb.height() as f32 <= MAX_FAR_LENGTH * rgb.width() as f32;
+    let near = look(MAX_TENTHS);
+    if !short
+        || near
+            .as_ref()
+            .is_some_and(|(p, _)| p.angle.abs() < NEAR_LIMIT)
+    {
+        return near;
+    }
+    look(FAR_TENTHS).or(near)
 }
 
 /// Whether at least [`MIN_COLOURED`] of a scan is coloured (see [`colour_grey`]), judged on
@@ -402,7 +434,7 @@ fn end_line(gray: &GrayImage, edge: f32) -> Option<Beyond> {
     let full = (gray.width() as f32, gray.height() as f32);
     let bin = small.f;
     let min_side = MIN_PAPER * full.0;
-    let (e, _, _) = search(&pts, bin, None)?;
+    let (e, _, _) = search(&pts, bin, None, MAX_TENTHS)?;
     let found = e;
     let e = to_scan_edges(e, full, min_side);
     let whole = e == found;
@@ -843,20 +875,25 @@ struct Edges {
     sides_only: bool,
 }
 
-/// Tries every turn and keeps the one whose outermost lines run the longest together (see
-/// [`lines`]): at the paper's own turn its straight edges each fall into a few bins. A thick
+/// Tries every turn up to `turns` tenths of a degree and keeps the one whose outermost lines run
+/// the longest together (see [`lines`]): at the paper's own turn its straight edges each fall into a few bins. A thick
 /// shadow line a little out of square with the sides (an envelope's trailing edge) must not
 /// outweigh both sides by its many points. With `length` (the scan's) only the side lines count
 /// and the edges span that length. Returns the edges with the line length (in bins) on the
 /// weakest side and on the weaker of top and bottom.
-fn search(pts: &[(f32, f32)], bin: f32, length: Option<f32>) -> Option<(Edges, usize, usize)> {
+fn search(
+    pts: &[(f32, f32)],
+    bin: f32,
+    length: Option<f32>,
+    turns: i32,
+) -> Option<(Edges, usize, usize)> {
     let (xs, ys): (Vec<f32>, Vec<f32>) = pts.iter().copied().unzip();
     let mut us = vec![0f32; pts.len()];
     let mut vs = vec![0f32; pts.len()];
     let mut bins = Vec::with_capacity(pts.len());
     let mut best: Option<(usize, Edges, usize, usize)> = None;
     // 0, +0.1, -0.1, +0.2, ...: on equal scores the smaller skew wins
-    for k in 0..=2 * MAX_TENTHS {
+    for k in 0..=2 * turns {
         let tenths = if k % 2 == 1 { (k + 1) / 2 } else { -(k / 2) };
         let angle = tenths as f32 / 10.0;
         let (s, c) = angle.to_radians().sin_cos();
@@ -895,8 +932,9 @@ fn search(pts: &[(f32, f32)], bin: f32, length: Option<f32>) -> Option<(Edges, u
 }
 
 /// The paper in a grey scan (see [`locate_rgb`]) from the edge points stronger than `edge`, and
-/// the sides whose margin is cleared.
-fn locate_with(gray: &GrayImage, edge: f32) -> Option<(Paper, Clear)> {
+/// the sides whose margin is cleared. Turned by up to `turns` tenths of a degree; with more than
+/// [`MAX_TENTHS`] only a small object turned further than that, all four edges of which are found.
+fn locate_with(gray: &GrayImage, edge: f32, turns: i32) -> Option<(Paper, Clear)> {
     let (w, h) = gray.dimensions();
     let (pts, small) = edge_points(gray, edge);
     let bin = small.f;
@@ -907,7 +945,17 @@ fn locate_with(gray: &GrayImage, edge: f32) -> Option<(Paper, Clear)> {
     // is 50.8 mm: anything narrower or shorter is not a sheet (a text block, a logo).
     let min_side = MIN_PAPER * w as f32;
     let full = (w as f32, h as f32);
-    let found = search(&pts, bin, None);
+    let far = turns > MAX_TENTHS;
+    let tried = if far { turns + PAST_FAR_TENTHS } else { turns };
+    let found = search(&pts, bin, None, tried);
+    if far
+        && !found.is_some_and(|(e, _, _)| {
+            (MAX_TENTHS + 1..=turns).contains(&((10.0 * e.angle.abs()).round() as i32))
+                && e.u1 - e.u0 <= MAX_FAR_WIDTH * w as f32
+        })
+    {
+        return None;
+    }
     let four = found.filter(|&(e, nu, nv)| {
         e.u1 - e.u0 >= min_side
             && e.v1 - e.v0 >= min_side
@@ -926,7 +974,12 @@ fn locate_with(gray: &GrayImage, edge: f32) -> Option<(Paper, Clear)> {
         }
     }
     if let Some((e, _, _)) = four {
-        if let Some((paper, clear)) = light_sheet(e, &pts, &small, gray) {
+        // turned that far, light paper must show at one side at least (print can run along the
+        // other), or a page whose edges cannot be seen would be cut at its text
+        let shows = |(pos, inward)| real_side(&e, &small, full, pos, inward);
+        if (!far || [(e.u0, 1.0), (e.u1, -1.0)].into_iter().any(shows))
+            && let Some((paper, clear)) = light_sheet(e, &pts, &small, gray)
+        {
             // a band of the backing proven under an end: its outer edge, a little out of square
             // with the paper, can have turned the paper found. Looked at again without the
             // points beyond the paper's end, the paper's own edge there is the line. That look
@@ -944,7 +997,7 @@ fn locate_with(gray: &GrayImage, edge: f32) -> Option<(Paper, Clear)> {
                 })
                 .collect();
             let again = (clear[2].is_some() || clear[3].is_some())
-                .then(|| search(&kept, bin, None))
+                .then(|| search(&kept, bin, None, turns))
                 .flatten()
                 .filter(|(a, _, _)| {
                     a.angle != paper.angle
@@ -972,6 +1025,9 @@ fn locate_with(gray: &GrayImage, edge: f32) -> Option<(Paper, Clear)> {
         if let Some(d) = dark_object(e, &pts, &small, gray) {
             return plain(d, full);
         }
+    }
+    if far {
+        return None;
     }
     // the only line across is one end of the sheet: the nearly empty back of a letter, with no
     // print to give a line at its other end, where the light feeder shows no edge either (only
@@ -1015,7 +1071,7 @@ fn locate_with(gray: &GrayImage, edge: f32) -> Option<(Paper, Clear)> {
     // straight lines and whose end can run out of the scan. The sides still run along the grey
     // feeder: if both are clear lines over most of the scan's length, the width is cut and the
     // page straightened; the length stays as scanned.
-    let (e, nu, _) = search(&pts, bin, Some(full.1))?;
+    let (e, nu, _) = search(&pts, bin, Some(full.1), turns)?;
     if e.u1 - e.u0 < min_side || (nu as f32) < MIN_SIDE_RUN * full.1 / bin {
         return None;
     }
@@ -1643,13 +1699,7 @@ fn grey_side(e: &Edges, small: &Small, full: (f32, f32), pos: f32, inward: f32) 
 /// beyond it. Returns which ends (top, bottom) were taken from the sides: widening there would
 /// run on into the glow, which is lighter than the feeder too.
 fn side_ends(e: Edges, pts: &[(f32, f32)], small: &Small, full: (f32, f32)) -> (Edges, [bool; 2]) {
-    let real = !e.sides_only
-        && sides_hold(&e, pts, small, full, |pos, inward| {
-            matches!(side_band(&e, small, full, pos, inward),
-                Some((i, o)) if i - o >= MIN_ENDS_STEP)
-                || grey_side(&e, small, full, pos, inward)
-        });
-    if !real {
+    if e.sides_only || !real_sides(&e, pts, small, full) {
         return (e, [false, false]);
     }
     let bin = small.f;
@@ -1665,6 +1715,21 @@ fn side_ends(e: Edges, pts: &[(f32, f32)], small: &Small, full: (f32, f32)) -> (
         settled[1] = true;
     }
     (out, settled)
+}
+
+/// Whether both side lines of `e` are a sheet's own (see [`real_side`]).
+fn real_sides(e: &Edges, pts: &[(f32, f32)], small: &Small, full: (f32, f32)) -> bool {
+    sides_hold(e, pts, small, full, |pos, inward| {
+        real_side(e, small, full, pos, inward)
+    })
+}
+
+/// Whether the side line of `e` at `pos` is a sheet's own: the paper next to it clearly lighter
+/// than the feeder, or grey with its shadow line (see [`grey_side`]). The edge of a text column
+/// has paper on both sides.
+fn real_side(e: &Edges, small: &Small, full: (f32, f32), pos: f32, inward: f32) -> bool {
+    matches!(side_band(e, small, full, pos, inward), Some((i, o)) if i - o >= MIN_ENDS_STEP)
+        || grey_side(e, small, full, pos, inward)
 }
 
 /// Where the edge points of the two side lines start and end along the paper.
@@ -1719,11 +1784,8 @@ fn one_end(
 /// sides, judged along their whole length as in [`side_ends`], each a long straight line (see
 /// [`long_side`]).
 fn long_real_sides(e: &Edges, pts: &[(f32, f32)], small: &Small, full: (f32, f32)) -> bool {
-    sides_hold(e, pts, small, full, |pos, inward| {
-        matches!(side_band(e, small, full, pos, inward),
-            Some((i, o)) if i - o >= MIN_ENDS_STEP)
-            || grey_side(e, small, full, pos, inward)
-    }) && long_side(e, pts, small.f, full, true)
+    real_sides(e, pts, small, full)
+        && long_side(e, pts, small.f, full, true)
         && long_side(e, pts, small.f, full, false)
 }
 
@@ -3200,13 +3262,18 @@ fn plain_surroundings(e: &Edges, pts: &[(f32, f32)], small: &Small, full: (f32, 
     // nothing of it is lost. A blank back's length is the scan's own, only its sides count.
     {
         let tol = 2.0 * bin;
+        let tol_y = if (10.0 * angle.abs()).round() as i32 > MAX_TENTHS {
+            MAX_CORNER_OFF * full.0
+        } else {
+            tol
+        };
         for (u, v) in [(u0, v0), (u1, v0), (u0, v1), (u1, v1)] {
             let x = full.0 / 2.0 + u * c - v * s;
             let y = full.1 / 2.0 + u * s + v * c;
             if x < -tol || x > full.0 + tol {
                 return false;
             }
-            if !sides_only && (y < -tol || y > full.1 + tol) {
+            if !sides_only && (y < -tol_y || y > full.1 + tol_y) {
                 return false;
             }
         }
@@ -6155,6 +6222,123 @@ mod tests {
         // green, about 150 grey (170 at its lightest)
         for deg in [0.0f32, -1.5] {
             assert_card_cut(deg, [90.0, 190.0, 110.0], 20.0);
+        }
+    }
+
+    /// The scan `src` of a straight object (centre, size, turn 0) turned by `deg` about its
+    /// middle, longer by what that needs; past its border the pixels of the border go on.
+    fn turned_scan(
+        (cx, cy, w, h, _): (f32, f32, f32, f32, f32),
+        src: &RgbImage,
+        deg: f32,
+    ) -> ((f32, f32, f32, f32, f32), RgbImage) {
+        let (iw, ih) = (src.width() as f32, src.height() as f32);
+        let (s, c) = deg.to_radians().sin_cos();
+        let long = src.height() + (iw * s.abs()).ceil() as u32;
+        let img = RgbImage::from_fn(src.width(), long, |x, y| {
+            let (u, v) = (
+                x as f32 + 0.5 - iw / 2.0,
+                y as f32 + 0.5 - long as f32 / 2.0,
+            );
+            let fx = (iw / 2.0 + u * c + v * s).clamp(0.0, iw - 1.0);
+            let fy = (ih / 2.0 - u * s + v * c).clamp(0.0, ih - 1.0);
+            *src.get_pixel(fx as u32, fy as u32)
+        });
+        let (dx, dy) = (cx - iw / 2.0, cy - ih / 2.0);
+        let at = (
+            iw / 2.0 + dx * c - dy * s,
+            long as f32 / 2.0 + dx * s + dy * c,
+        );
+        ((at.0, at.1, w, h, deg), img)
+    }
+
+    /// Where an object lies on a scan (centre, size, turn), and the scan.
+    type Placed = ((f32, f32, f32, f32, f32), RgbImage);
+
+    /// A white card, two plastic cards and two sticky notes, straight.
+    fn small_objects() -> Vec<Placed> {
+        let read = |(at, j): (_, Vec<u8>)| (at, decode(&j).unwrap());
+        vec![
+            read(real_card(0.0)),
+            lit_card(0.0, Ends::Bar),
+            read(plastic_card(0.0, [20.0, 30.0, 90.0], 70.0)),
+            read(plastic_card(0.0, [90.0, 190.0, 110.0], 20.0)),
+            read(sticky_note(0.0, NOTES[0], true)),
+            read(sticky_note(0.0, NOTES[1], true)),
+        ]
+    }
+
+    #[test]
+    fn a_small_object_turned_by_up_to_twelve_degrees_is_cut_straight() {
+        // cut at its own turn, not at the largest one of the first search, close to its size
+        // (3 mm of margin each side and at most 2 mm more), and nothing of it lost
+        for (i, (at, img)) in small_objects().into_iter().enumerate() {
+            for deg in [-11.5f32, -9.0, -6.5, 6.5, 8.0, 11.5] {
+                let (sheet, img) = turned_scan(at, &img, deg);
+                let rgb = decode(&encode(&img)).unwrap();
+                let p = paper_cut(&rgb).unwrap_or_else(|| panic!("{i} {deg}: not cut"));
+                assert!((p.angle - deg).abs() <= 0.5, "{i} {deg}: {p:?}");
+                let (dw, dh) = (p.width - sheet.2, p.height - sheet.3);
+                assert!(dw < 95.0 && dh < 95.0, "{i} {deg}: {dw} {dh} {p:?}");
+                assert_eq!(sheet_changed(&rgb, sheet), 0, "{i} {deg}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_far_turned_card_with_a_corner_before_the_scans_start_is_cut() {
+        // the scan starts a little after the card's first corner: 2 mm of it missing, the card
+        // is cut at its turn and all of it that was scanned lies in the cut; with 6 mm missing
+        // nothing of it is lost either
+        let (at, card) = {
+            let (at, j) = real_card(0.0);
+            (at, decode(&j).unwrap())
+        };
+        for deg in [-9.0f32, 9.0] {
+            for off in [24.0f32, 71.0] {
+                let ((cx, cy, w, h, _), img) = turned_scan(at, &card, deg);
+                let (s, c) = deg.to_radians().sin_cos();
+                let first = cy - (w * s.abs() + h * c) / 2.0;
+                let from = (first + off).round() as u32;
+                let img =
+                    image::imageops::crop_imm(&img, 0, from, img.width(), img.height() - from)
+                        .to_image();
+                let sheet = (cx, cy - from as f32, w, h, deg);
+                let rgb = decode(&encode(&img)).unwrap();
+                let p = paper_cut(&rgb);
+                assert_eq!(sheet_changed(&rgb, sheet), 0, "{deg} {off}");
+                if off < 48.0 {
+                    let p = p.unwrap_or_else(|| panic!("{deg}: not cut"));
+                    assert!((p.angle - deg).abs() <= 0.5, "{deg}: {p:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_far_turned_page_whose_edges_cannot_be_seen_is_not_cut_at_its_text() {
+        // a page (A5, landscape) as light as the feeder, without shadows, with a block of text
+        // 100 mm wide
+        let img = RgbImage::from_fn(2608, 1440, |x, y| {
+            let text = (704..1904).contains(&x) && (300..1140).contains(&y);
+            let ink = text && y % 60 < 20 && x % 26 < 16;
+            Rgb([if ink { 45 } else { 243 }; 3])
+        });
+        for deg in [-7.0f32, 7.0] {
+            let (_, img) = turned_scan((1304.0, 720.0, 1748.0, 1240.0, 0.0), &img, deg);
+            let rgb = decode(&encode(&img)).unwrap();
+            assert_eq!(paper_cut(&rgb), None, "{deg}");
+        }
+    }
+
+    #[test]
+    fn a_small_object_turned_further_is_not_cut_at_a_wrong_angle() {
+        for (i, (at, img)) in small_objects().into_iter().enumerate() {
+            for deg in [-16.0f32, -13.5, 13.5, 16.0] {
+                let (_, img) = turned_scan(at, &img, deg);
+                let rgb = decode(&encode(&img)).unwrap();
+                assert_eq!(paper_cut(&rgb), None, "{i} {deg}");
+            }
         }
     }
 
