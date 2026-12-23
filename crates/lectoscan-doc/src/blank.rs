@@ -57,6 +57,14 @@ const SLIVER_MM: f32 = 5.0;
 /// …count as lines when thinner than this: pieces of creases measured 0.15–0.3 mm, a letter
 /// of 8 pt text about 0.5 mm, words written by hand more.
 const SLIVER_THICK_MM: f32 = 0.4;
+/// The shadow along a torn edge or corner: a thin mark within this distance of an edge of the
+/// image…
+const TORN_EDGE_MM: f32 = 5.0;
+/// …from this length on (a corner torn off a receipt measured 13.5 mm)…
+const TORN_MM: f32 = 10.0;
+/// …and less dark than this (it measured 138 at its darkest; a pen reaches more, and joined up
+/// writing in a light one is still found by its turns, see [`writing`]).
+const TORN_DARK: f32 = 160.0;
 /// Where the paper around itself is darker than this (0..255), the page has a picture or dark
 /// paper: white paper measured 240–253, the feeder 238.
 const DARK_PAPER: f32 = 170.0;
@@ -217,6 +225,10 @@ pub fn ink(img: &RgbImage, dpi: u16) -> Ink {
             Some(
                 if (long >= LINE_MM * px_mm && thick < LINE_THICK_MM * px_mm)
                     || (long >= SLIVER_MM * px_mm && thick < SLIVER_THICK_MM * px_mm)
+                    || (long >= TORN_MM * px_mm
+                        && thick < LINE_THICK_MM * px_mm
+                        && m.peak < TORN_DARK
+                        && edge_gap(m, w, h) <= TORN_EDGE_MM * px_mm)
                 {
                     Kind::Line
                 } else if m.peak < DARK {
@@ -549,6 +561,11 @@ fn is_edge_bar(m: &Mark, w: usize, h: usize, px_mm: f32) -> bool {
     reach <= BAR_EDGE_MM * px_mm
         && m.area as f32 >= BAR_MIN_MM2 * px_mm * px_mm
         && m.area as f32 >= BAR_FILL * mw * mh
+}
+
+/// How far a mark is from the nearest edge of the image, in pixels.
+fn edge_gap(m: &Mark, w: usize, h: usize) -> f32 {
+    m.x0.min(m.y0).min(w - 1 - m.x1).min(h - 1 - m.y1) as f32
 }
 
 /// Whether a mark has the size of a punch hole and its centre near an edge (see
@@ -1363,6 +1380,67 @@ mod tests {
                     -8.0,
                     &[loops.clone(), vec![(-2.0, 5.0), (32.0, 4.0)]],
                     0.25,
+                    dark,
+                );
+                let i = s.ink();
+                assert!(!i.is_blank(), "{dpi} dpi, {dark}: {i:?}");
+            }
+        }
+    }
+
+    /// The back of a till receipt (80 mm wide, thin paper).
+    fn receipt_back(dpi: u16) -> Scan {
+        Scan::paper(dpi, 85.0, 200.0)
+    }
+
+    #[test]
+    fn a_torn_corner_and_the_paper_end_of_a_receipt_are_blank() {
+        for dpi in [150, 300] {
+            for dark in [130, 140] {
+                let mut s = receipt_back(dpi);
+                // the shadow along a corner torn off: curved, in two pieces
+                s.hand(
+                    (3.0, 170.0),
+                    1.0,
+                    0.0,
+                    &[arc(0.0, 17.0, 17.0, -90.0, -38.0)],
+                    0.8,
+                    dark,
+                );
+                s.hand(
+                    (3.0, 170.0),
+                    1.0,
+                    0.0,
+                    &[arc(0.0, 17.0, 17.0, -30.0, -12.0)],
+                    0.6,
+                    dark,
+                );
+                // and the straight end of the paper
+                s.line((25.0, 195.0), (81.0, 195.4), 1.0, 165);
+                let i = s.ink();
+                assert!(i.is_blank(), "{dpi} dpi, {dark}: {i:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn writing_at_the_edge_of_a_receipt_is_not_blank() {
+        // joined up writing in a light pen, as dark as the shadow of a torn edge
+        let loops: Vec<(f32, f32)> = (0..=100)
+            .map(|k| {
+                let s = k as f32 * 5.0 * std::f32::consts::PI / 100.0;
+                (0.8 * s - 1.8 * s.sin(), -2.0 * s.cos())
+            })
+            .collect();
+        for dpi in [150, 300] {
+            for dark in [130, 150] {
+                let mut s = receipt_back(dpi);
+                s.hand(
+                    (5.0, 180.0),
+                    1.0,
+                    0.0,
+                    std::slice::from_ref(&loops),
+                    0.4,
                     dark,
                 );
                 let i = s.ink();

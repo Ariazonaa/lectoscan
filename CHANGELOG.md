@@ -3,6 +3,11 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
+## 0.3.1
+
+### Fixed
+- The blank back of a receipt with a torn corner is now recognized as blank and left out.
+
 ## 0.3.0
 
 ### New
