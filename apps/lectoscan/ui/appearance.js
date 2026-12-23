@@ -120,4 +120,9 @@
     sessionStorage.setItem('lectoscan.accent', accent);
     show();
   });
+  // while a colour is being picked: shown in this window, stored only when it is chosen
+  document.addEventListener('accent-preview', (e) => {
+    accent = e.detail;
+    show();
+  });
 }

@@ -145,7 +145,27 @@ async function choosing(browser, lang) {
   await p.waitForFunction(() => document.querySelector('#accents .on'));
   check((await sent()) === OFFERED[4][0] && (await on()) === t[OFFERED[4][1]] && (await accent()) !== '#2f6bff', `${lang}: ${await on()} chosen, ${await accent()}`);
   if (shots) await p.screenshot({ path: join(shots, `accent-settings-${lang}.png`) });
-  await p.locator('#accentOwn').evaluate((e) => { e.value = '#7a3cff'; e.dispatchEvent(new Event('change')); });
+  // the window follows while the colour is being picked, nothing is stored yet
+  const pick = (c, ...events) => p.locator('#accentOwn').evaluate((e, [v, names]) => { e.value = v; names.forEach((n) => e.dispatchEvent(new Event(n))); }, [c, events]);
+  const saved = await p.evaluate(() => window.__mock.calls.filter(([c]) => c === 'settings_set').length);
+  const seen = [];
+  for (const c of ['#00c853', '#7a00ff']) {
+    await pick(c, 'input');
+    await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    seen.push(await accent());
+  }
+  check(new Set([...seen, '#f36d06']).size === 3 && (await on()) === 'accentOwn', `${lang}: follows live ${seen}`);
+  check((await p.evaluate(() => window.__mock.calls.filter(([c]) => c === 'settings_set').length)) === saved, `${lang}: not stored while picking`);
+  // left with Escape: the browser puts the first colour back, the window the one stored
+  await p.locator('#accentOwn').evaluate((e) => { e.addEventListener('click', (x) => x.preventDefault(), { once: true }); e.value = '#2f6bff'; e.click(); });
+  await pick('#7a00ff', 'input');
+  await pick('#2f6bff', 'input');
+  await p.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await p.waitForTimeout(300);
+  check((await accent()) === '#f36d06' && (await on()) === t[OFFERED[4][1]], `${lang}: Escape brings the stored one back`);
+  const ms = await p.evaluate(() => { const t = performance.now(); for (let i = 0; i < 50; i++) document.dispatchEvent(new CustomEvent('accent-preview', { detail: `#7a3c${(16 + i).toString(16)}` })); return (performance.now() - t) / 50; });
+  check(ms < 16, `${lang}: quick enough for every frame (${ms.toFixed(1)} ms)`);
+  await pick('#7a3cff', 'input', 'change');
   await p.waitForFunction(() => document.querySelector('#accentOwn.on'));
   check((await sent()) === '#7a3cff' && (await on()) === 'accentOwn', `${lang}: one's own chosen`);
   const now = await accent();

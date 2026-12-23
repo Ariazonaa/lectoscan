@@ -1781,13 +1781,13 @@ function initHotkey() {
 }
 
 // The accent colour in use: the theme's own, one of those offered or another.
-function renderAccent() {
-  const accent = (ui.settings && ui.settings.accent) || '';
+function renderAccent(picking) {
+  const accent = picking || (ui.settings && ui.settings.accent) || '';
   const mark = (b, on) => { b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); };
   const offered = [...$('accents').children];
   mark($('accentNone'), !accent);
-  for (const b of offered) mark(b, b.dataset.colour === accent);
-  const own = !!accent && !offered.some((b) => b.dataset.colour === accent);
+  for (const b of offered) mark(b, !picking && b.dataset.colour === accent);
+  const own = !!picking || !!accent && !offered.some((b) => b.dataset.colour === accent);
   $('accentOwn').classList.toggle('on', own);
   const start = accent || (offered[0] && offered[0].dataset.colour);
   if (start && document.activeElement !== $('accentOwn')) $('accentOwn').value = start;
@@ -3604,7 +3604,30 @@ function wire() {
     renderAccent();
   }, () => {});
   $('accentNone').onclick = () => saveSettings({ accent: '' });
-  $('accentOwn').onchange = () => saveSettings({ accent: $('accentOwn').value });
+  // the window follows while the colour is being picked, at most once per frame
+  let frame = 0, start = null;
+  const preview = (colour) => document.dispatchEvent(new CustomEvent('accent-preview', { detail: colour }));
+  $('accentOwn').onclick = () => { start = $('accentOwn').value; };
+  $('accentOwn').oninput = () => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      const colour = $('accentOwn').value;
+      preview(colour);
+      renderAccent(colour);
+    });
+  };
+  $('accentOwn').onchange = () => {
+    cancelAnimationFrame(frame);
+    start = null;
+    saveSettings({ accent: $('accentOwn').value });
+  };
+  // the picker was left without a choice (Escape): it has put its first colour back
+  window.addEventListener('focus', () => setTimeout(() => {
+    if (start === null || $('accentOwn').value !== start) return;
+    start = null;
+    preview((ui.settings && ui.settings.accent) || '');
+    renderAccent();
+  }, 200));
   // the frame editor's canvas is painted with the colours of the appearance
   document.addEventListener('appearance', drawCrop);
   $('ip').onchange = async () => {
