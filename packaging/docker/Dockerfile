@@ -45,7 +45,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --user-group --home-dir /config --shell /usr/sbin/nologin lectoscan \
     && install -d -o lectoscan -g lectoscan -m 700 /config \
-    && install -d -o lectoscan -g lectoscan -m 755 /scans
+    && install -d -o lectoscan -g lectoscan -m 755 /scans \
+    && install -d -m 755 /usr/share/lectoscan /usr/share/lectoscan/paddle
 # The PaddleOCR models (PP-OCRv5, Apache-2.0, as ONNX files from RapidOCR) for
 # -e LECTOSCAN_OCR=paddle; without that they are not used
 ADD --chmod=644 --checksum=sha256:4d97c44a20d30a81aad087d6a396b08f786c4635742afc391f6621f5c6ae78ae \
