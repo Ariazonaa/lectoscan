@@ -95,6 +95,12 @@ impl Sense {
         self.key == 3 && self.asc == 0x80 && self.ascq == 0x20
     }
 
+    /// Wi-Fi is on, so nothing is scanned over USB: key 3, ASC 0x80, ASCQ 0x33. An iX1600 answers
+    /// it to every feed until Wi-Fi is switched off on its panel, connected or not.
+    pub fn is_wifi_on(&self) -> bool {
+        self.key == 3 && self.asc == 0x80 && self.ascq == 0x33
+    }
+
     /// A fault in the scanner itself: key 4, "hardware error" in the SCSI standard (motor, lamp,
     /// optics). Not seen on a ScanSnap yet; the code next to the text says more.
     pub fn is_fault(&self) -> bool {
@@ -114,6 +120,10 @@ impl Sense {
             Some("no paper in the feeder")
         } else if self.is_stopped() {
             Some("stopped on the scanner")
+        } else if self.is_wifi_on() {
+            Some(
+                "the scanner does not scan over USB while its Wi-Fi is on: switch it off on the scanner",
+            )
         } else if self.is_fault() {
             Some("fault in the scanner: switch it off and on, then scan again")
         } else {

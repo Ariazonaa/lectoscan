@@ -407,6 +407,16 @@ fn a_jam_keeps_the_sheets_before_it_and_stops_the_scan() {
 }
 
 #[test]
+fn wifi_left_on_is_said_in_words() {
+    let mut state = with(&[(10, 10)]);
+    state.faults = vec![(0x31, 0, (3, 0x80, 0x33))];
+    let (_, mut s) = open(state);
+    let (pages, end) = scan(&mut s, SETTINGS);
+    assert!(pages.is_empty());
+    assert!(end.unwrap_err().to_string().contains("Wi-Fi"));
+}
+
+#[test]
 fn a_double_feed_is_an_error_and_its_sheet_is_not_handed_on() {
     let mut state = with(&[(10, 10)]);
     state.faults = vec![(0x28, 3, DOUBLE)];

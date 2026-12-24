@@ -14,8 +14,12 @@ it would take. Sources are listed at the end; every claim carries a certainty ma
 ## State (2026-12-24)
 
 - `crates/lectoscan-usb` has the USB connection and a scan with the classic command set (path B below):
-  colour, both sides, 150 to 600 dpi, double feed detection. It is tested against a simulated scanner
-  only, **not on a real one yet**, and the app does not use it.
+  colour, both sides, 150 to 600 dpi, double feed detection. An iX1600 scanned with it under Linux
+  (300 dpi, both sides, 3.7 s for one sheet). The other models are untested, and the app does not use
+  it yet.
+- **Wi-Fi has to be off on the iX1600.** While it is on, the scanner takes every setting over USB but
+  refuses to feed (sense 3/80/33), even with no computer connected over Wi-Fi.
+- The page length mode needs the overscan bits too, or a sheet that goes in askew loses 1 to 3 mm.
 - Try it: `cargo run -p lectoscan-usb --example usb-scan` lists the scanner and moves no paper;
   with a folder name it scans the feeder into it.
 - On Linux the user needs access to the device: `packaging/linux/70-lectoscan-usb.rules`. On Windows it
@@ -272,8 +276,7 @@ models as owners show up.
    set? Its files point to the classic set **[local]**; a capture would prove it (step 6.2).
 2. Is ScanSnap Home's kernel driver `usbscan.sys`? Check `SSiX1500-x64.inf` on a machine where the
    scanner was connected over USB, or Device Manager → Driver details.
-3. Does the iX1600 refuse USB scans while it holds a Wi-Fi session (sense 3/80/33)? Is switching Wi-Fi
-   off on the panel enough?
+3. Answered: the iX1600 refuses USB scans while its Wi-Fi is on, and switching it off is enough.
 4. Do the classic commands also work through the Wi-Fi tunnel? Then one command layer could serve both
    transports **[guess]**.
 5. Do Ricoh-branded units (05ca:03cb etc.) behave exactly like the 04c5 ones? ScanSnap Home uses

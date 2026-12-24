@@ -2,7 +2,7 @@
 //!
 //! Facts about it (opcodes, offsets, order) are collected with their sources in
 //! `docs/scanners-usb.md`; the byte layouts match the USB captures in the Apache-2.0 iX500 driver
-//! of stapelberg/scan2drive. Not tried on a real scanner by Lectoscan yet.
+//! of stapelberg/scan2drive. Tried on an iX1600.
 
 use crate::scsi::Side;
 
@@ -207,9 +207,12 @@ fn mode_page(page: u8, b2: u8, b3: u8) -> [u8; 12] {
     [0, 0, 0, 0, page, 6, b2, b3, 0, 0, 0, 0]
 }
 
-/// The scan ends where the paper ends.
+/// The scan ends where the paper ends, with a margin before and after it. Without the margin an
+/// iX1600 cut 1 to 3 mm off a sheet that went in slightly askew.
 pub fn page_length_mode() -> [u8; 12] {
-    mode_page(0x3c, 0, 0x80)
+    let mut m = mode_page(0x3c, 0, 0x80);
+    m[9] = 0xc0;
+    m
 }
 
 /// Double feed detection by ultrasound: the scanner stops with sense 3/80/07. Off: never.
@@ -496,6 +499,11 @@ mod tests {
             [0, 0, 0, 0, 0x38, 6, 0, 0, 0, 0, 0, 0]
         );
         assert_eq!(double_feed_mode(true)[6], 0x90);
+        // not from that capture: tried on an iX1600
+        assert_eq!(
+            page_length_mode(),
+            [0, 0, 0, 0, 0x3c, 6, 0, 0x80, 0, 0xc0, 0, 0]
+        );
         assert_eq!(cdb::mode_select(12), [0x15, 0x10, 0, 0, 0x0c, 0]);
         assert_eq!(
             cdb::image_ready(Side::Back, 252_960),
