@@ -99,7 +99,7 @@ The iX1300, iX500, iX100 and iX110 have no touch panel, so setup works a bit dif
 | ScanSnap iX1500 | Supported | Not yet, [reports welcome](https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml) |
 | ScanSnap iX2500 | Supported | Not yet, [reports welcome](https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml) |
 | ScanSnap iX1300 | Supported | Yes |
-| ScanSnap iX500 | Supported | Yes, except gray, 150 dpi and 600 dpi |
+| ScanSnap iX500 | Supported | Yes, except 150 dpi |
 | ScanSnap iX100, iX110 | Supported | Not yet, [reports welcome](https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml) |
 | ScanSnap iX1400 | Supported, USB only | Not yet, [reports welcome](https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml) |
 | iX2400, S1300i, S1100i, SV600 (USB only) | Later | |

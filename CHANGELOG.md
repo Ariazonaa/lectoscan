@@ -3,10 +3,11 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
-## Unreleased
+## 0.4.0
 
 ### New
-- Windows and Linux: scan over a USB cable, without pairing. Works in the app, the service and Docker. Tried on an iX1600, whose Wi-Fi has to be off for it. See [docs/usb.md](docs/usb.md).
+- Windows and Linux: scan over a USB cable, without pairing. Tried on an iX1600 with the Scan button and from the PC; its Wi-Fi has to be off for it. The iX1500, iX1400, iX1300, iX500 and iX100 should work too, but nobody has tried them over USB yet, nor USB in Docker. See [docs/usb.md](https://github.com/Ariazonaa/lectoscan/blob/main/docs/usb.md).
+- iX1400: supported over USB, not tested on a real one yet.
 
 ## 0.3.3
 

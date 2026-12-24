@@ -311,7 +311,8 @@ host-started scans did; Lectoscan solved this (C2 byte 14).
   factory settings, no ScanSnap Home set-up. Scan button, scans from Home Assistant, both sides,
   page orientation and "paper in feeder" work. After the reset the scanner answered unknown host
   IDs with `-6`, not `-7`, and took the Connect Application's registration without a host ID
-  (status 0). Gray, 150 and 600 dpi were not tried.
+  (status 0). With 0.3.3 it paired on its own, and gray (300 dpi, one side) and
+  colour at 600 dpi worked too. 150 dpi and `pair` with a changed Wi-Fi password were not tried.
 - **Built (2026-12-20):** `lectoscan_proto::model::IX500`
   (`Api::VensOld`), the bytes in `lectoscan_proto::ix500`, sessions in `lectoscan_net::ix500`,
   every fact marked with its source.

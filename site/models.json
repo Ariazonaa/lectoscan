@@ -29,7 +29,7 @@
     "model": "iX500",
     "status": "supported",
     "dialect": "VENS",
-    "note": "Tested by a user with the Docker service: Scan button, both sides, Paperless-ngx and Home Assistant. Gray, 150 dpi and 600 dpi are not tested yet. Asks for the scanner's Wi-Fi password if it is not the factory one."
+    "note": "Tested by a user with the Docker service: Scan button, both sides, gray, 600 dpi, Paperless-ngx and Home Assistant. 150 dpi is not tested yet. Asks for the scanner's Wi-Fi password if it is not the factory one."
   },
   {
     "model": "iX100",

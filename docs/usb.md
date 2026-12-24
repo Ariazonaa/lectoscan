@@ -41,7 +41,7 @@ the second for Docker. Then plug the scanner in again.
 
 ## Docker
 
-Add this to the service in `compose.yaml`:
+Nobody has tried this with a real scanner yet. Add this to the service in `compose.yaml`:
 
 ```yaml
     volumes:
