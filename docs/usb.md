@@ -11,8 +11,11 @@ There is nothing to pair.
 **On an iX1600, switch Wi-Fi off on the scanner.** It refuses to scan over USB while Wi-Fi is on. If Wi-Fi
 is on and this computer is paired, Lectoscan scans over Wi-Fi.
 
-Over USB there are no Lectoscan profiles on the scanner's touch panel and no page counter. Scans use the
-profile chosen in the app or the settings. With an address set by hand (`--ip`), USB is not used.
+The Scan button on the touch panel (iX1600, iX1500) works while the app or the service runs. The panel
+shows the profiles that were put there over Wi-Fi, and the button uses the one chosen there if this
+computer has it. Otherwise it uses the active profile. Changes to profiles do not reach the panel over USB,
+and there is no page counter. A scanner that never had a profile keeps its button locked: scan from the
+app, or set it up over Wi-Fi once. With an address set by hand (`--ip`), USB is not used.
 
 ## Access to the scanner
 

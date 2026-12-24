@@ -36,6 +36,15 @@ pub struct State {
     pub silent: Option<u8>,
     /// Pulled out: every transfer fails.
     pub gone: bool,
+    /// The user ID on its profiles; empty: it has no profiles.
+    pub user_id: String,
+    /// The ID of the profile chosen on its panel.
+    pub chosen: String,
+    /// Who signed in, and what the panel's mode was last set to.
+    pub signed_in: Option<String>,
+    pub panel_mode: Option<u8>,
+    /// It sleeps.
+    pub asleep: bool,
     /// The Scan button is held.
     pub button: bool,
     /// Byte 16 of the hardware status: not 0 while its Wi-Fi is on.
@@ -54,6 +63,10 @@ pub struct State {
 /// Where the scanner is in a scan; its own business.
 #[derive(Default)]
 pub struct Inner {
+    panel_step: u8,
+    panel_block: Vec<u8>,
+    panel_document: Vec<u8>,
+    panel_answer: Option<Vec<u8>>,
     expects: usize,
     command: Vec<u8>,
     replies: VecDeque<Vec<u8>>,
@@ -112,7 +125,7 @@ impl State {
         let c = std::mem::take(&mut self.inner.command);
         let op = c[0];
         let size = op == 0x28 && c[2] == 0x80;
-        let reads = matches!(op, 0x12 | 0xc2 | 0x28);
+        let reads = matches!(op, 0x12 | 0x1c | 0xc2 | 0x28);
         if op != 0x03 {
             self.log.push(if size { 0x80 } else { op });
         }
@@ -153,13 +166,21 @@ impl State {
             0xc2 => {
                 let mut d = vec![0u8; 32];
                 d[3] = if self.sheets.is_empty() { 0x80 } else { 0 };
-                (d[4], d[16]) = (self.button.into(), self.wifi);
+                (d[4], d[16]) = (
+                    u8::from(self.button) | u8::from(self.asleep) << 7,
+                    self.wifi,
+                );
+                // set for no reason, as on an iX1600
+                d[14] = 0x20;
                 d.truncate(c[8].into());
                 self.answer(Some(d), 0);
             }
             0x15 => {
                 if out[4] == 0x38 {
                     self.double_feed = Some(out[6]);
+                }
+                if out[4] == 0x2c {
+                    self.panel_mode = Some(out[6]);
                 }
                 self.answer(None, 0);
             }
@@ -170,6 +191,14 @@ impl State {
                 self.inner.width = units * dpi / 1200;
                 self.answer(None, 0);
             }
+            0x1d if out.starts_with(b"SETUP PROF INFO ") => self.panel(&out[16..]),
+            0x1c => {
+                let asked = usize::from(u16::from_be_bytes([c[3], c[4]]));
+                let d = self.inner.panel_answer.take().expect("nothing to read");
+                assert_eq!(d.len(), asked, "answer read with another length");
+                self.answer(Some(d), 0);
+            }
+            0x31 if c[1] == 2 => self.answer(None, 0),
             0x31 => match self.sheets.pop_front() {
                 None => self.refuse(EMPTY, false),
                 Some((front, back)) => {
@@ -192,6 +221,59 @@ impl State {
             0x28 => self.read_image(&c),
             _ => self.answer(None, 0),
         }
+    }
+
+    /// One step of an exchange with the touch panel.
+    fn panel(&mut self, p: &[u8]) {
+        assert!(self.inner.panel_answer.is_none(), "answer not read");
+        assert_eq!(p[0], self.inner.panel_step, "step out of turn");
+        let count = u32::from_be_bytes(p[8..12].try_into().unwrap()) as usize;
+        let mut ack = vec![0u8; 8];
+        let mut next = p[0] + 1;
+        match p[0] {
+            0 => self.inner.panel_block = vec![0; count],
+            1 => {
+                assert_eq!(p.len() - 16, self.inner.panel_block.len());
+                self.inner.panel_block = p[16..].to_vec();
+            }
+            2 => {
+                let d = self.panel_document();
+                ack[4..].copy_from_slice(&(d.len() as u32).to_be_bytes());
+                next = if d.is_empty() { 4 } else { 3 };
+                self.inner.panel_document = d;
+            }
+            3 => {
+                ack = vec![0; 8];
+                ack.append(&mut self.inner.panel_document);
+                assert_eq!(ack.len(), count);
+                ack.resize(count + 8, 0);
+            }
+            _ => next = 0,
+        }
+        self.inner.panel_step = next;
+        self.inner.panel_answer = Some(ack);
+        self.answer(None, 0);
+    }
+
+    /// What it answers to the block of an exchange.
+    fn panel_document(&mut self) -> Vec<u8> {
+        let b = &self.inner.panel_block;
+        let doc = match (b[0], b[1]) {
+            (1, 0) if self.user_id.is_empty() => serde_json::json!({"profiles": []}),
+            (1, 0) => serde_json::json!({"profiles": [{"user_id": self.user_id}]}),
+            (2, 0) => serde_json::json!({"profiles": [{"prof_id": self.chosen}]}),
+            (2, 0x10) => {
+                let v: serde_json::Value = serde_json::from_slice(&b[16..]).unwrap();
+                self.signed_in = v["current_user_id"].as_str().map(str::to_owned);
+                return Vec::new();
+            }
+            other => panic!("nothing Lectoscan may ask for: {other:?}"),
+        };
+        let text = doc.to_string();
+        let mut d = vec![0u8; 12];
+        d.extend((text.len() as u32).to_le_bytes());
+        d.extend(text.bytes());
+        d
     }
 
     fn window_lines(&self) -> usize {
@@ -265,7 +347,8 @@ impl Pipe for Fake {
         assert_eq!((data.len(), data[0]), (31, 0x43), "no command envelope");
         let c = data[19..].to_vec();
         s.inner.expects = match c[0] {
-            0x15 | 0x1b | 0x1d => c[4].into(),
+            0x15 | 0x1b => c[4].into(),
+            0x1d => u16::from_be_bytes([c[3], c[4]]).into(),
             0x24 | 0x2a => u32::from_be_bytes([0, c[6], c[7], c[8]]) as usize,
             _ => 0,
         };

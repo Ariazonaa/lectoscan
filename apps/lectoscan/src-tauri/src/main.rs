@@ -1389,7 +1389,7 @@ async fn watch(app: AppHandle) {
                     // profiles changed or a new session: bring the scanner's panel in line
                     // (writing closes the session; the next poll then connects again)
                     core.sync_panel().await;
-                    tokio::time::sleep(lectoscan_net::DEFAULT_POLL).await;
+                    tokio::time::sleep(core.poll_pause()).await;
                 }
                 Err(_) => break,
             }

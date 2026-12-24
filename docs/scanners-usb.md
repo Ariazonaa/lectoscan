@@ -20,6 +20,9 @@ it would take. Sources are listed at the end; every claim carries a certainty ma
   the service use it on Linux (`docs/usb.md`); Windows is next.
 - **Wi-Fi has to be off on the iX1600.** While it is on, the scanner takes every setting over USB but
   refuses to feed (sense 3/80/33), even with no computer connected over Wi-Fi.
+- The touch panel locks its Scan button until a computer signs in: JSON documents in SEND DIAGNOSTIC
+  `SETUP PROF INFO` (protocol description of panelbeater, iX1500; the iX1600 does the same). A press then
+  shows in byte 4 bit 0 of the status for one answer. Byte 14 bit 5 is set at rest and means nothing here.
 - The page length mode needs the overscan bits too, or a sheet that goes in askew loses 1 to 3 mm.
 - Try it: `cargo run -p lectoscan-usb --example usb-scan` lists the scanner and moves no paper;
   with a folder name it scans the feeder into it.

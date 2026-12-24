@@ -63,6 +63,7 @@ fn temp(name: &str) -> PathBuf {
 fn sheets(n: usize) -> State {
     State {
         sheets: std::iter::repeat_n((900, 900), n).collect(),
+        user_id: "0123456789abcdef0123456789abcdef".into(),
         ..State::default()
     }
 }
@@ -196,5 +197,44 @@ async fn wifi_is_used_while_the_scanners_wifi_is_on() {
     assert!(core.connection_text(&Connection::Connected).contains("USB"));
     assert_eq!(core.scan(Trigger::Pc).await.pages.len(), 2);
     drop(h);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_button_takes_the_profile_chosen_on_the_panel() {
+    let (core, plug, dir) = plugged("panel", sheets(1));
+    let mut s = core.settings();
+    s.panel_profiles = true;
+    let other = s.profiles.iter().position(|p| p.id != s.profile).unwrap();
+    s.profiles[other].panel_id = "00112233445566778899aabbccddeeff".into();
+    let id = s.profiles[other].id.clone();
+    core.set_settings(s).unwrap();
+    core.connect().await;
+    assert!(plug.scanner.state().signed_in.is_some());
+    assert_eq!(core.poll_pause(), lectoscan_app::usb::POLL);
+
+    plug.scanner.state().chosen = "00112233445566778899AABBCCDDEEFF".into();
+    let r = core.scan(Trigger::Button).await;
+    assert_eq!((r.pages.len(), r.profile), (2, id.clone()));
+    assert_eq!(plug.scanner.state().panel_mode, Some(5), "free again");
+
+    // one of another computer: the profile stays
+    plug.scanner.state().chosen = "ffffffffffffffffffffffffffffffff".into();
+    plug.scanner.state().sheets = [(900, 900)].into();
+    assert_eq!(core.scan(Trigger::Button).await.profile, id);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn signs_in_again_when_the_scanner_wakes_up() {
+    let (core, plug, dir) = plugged("wake", sheets(1));
+    core.connect().await;
+    plug.scanner.state().signed_in = None;
+    plug.scanner.state().asleep = true;
+    core.poll().await.unwrap();
+    assert_eq!(plug.scanner.state().signed_in, None);
+    plug.scanner.state().asleep = false;
+    core.poll().await.unwrap();
+    assert!(plug.scanner.state().signed_in.is_some());
     let _ = std::fs::remove_dir_all(dir);
 }

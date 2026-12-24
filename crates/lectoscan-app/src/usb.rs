@@ -5,14 +5,23 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use lectoscan_net::{Counters, Error, Inquiry, Model, Page, ScanSettings, Session, Trigger};
 use lectoscan_proto::status::Status;
+use lectoscan_proto::users::SelectedProfile;
 use lectoscan_usb::{End, UsbScanner};
 
 /// Whether this system's app looks for scanners on USB: Linux only so far. Windows gives a
 /// ScanSnap to ScanSnap Home's driver, macOS is untested.
 pub const SUPPORTED: bool = cfg!(target_os = "linux");
+
+/// Pause between two looks at the status: over USB a press of the Scan button may show in one
+/// answer only.
+pub const POLL: Duration = Duration::from_millis(50);
+
+/// How often this computer signs in again, so that the panel's Scan button stays unlocked.
+const SIGN_IN_AGAIN: Duration = Duration::from_secs(300);
 
 /// Where scanners are plugged in.
 pub trait Port: Send + Sync {
@@ -58,7 +67,22 @@ pub(crate) struct UsbLink {
     device: Inquiry,
     /// The Scan button was down at the last look: one press is reported once.
     button: bool,
+    /// The scanner slept at the last look.
+    asleep: bool,
+    signed_in: Instant,
     warnings: Vec<String>,
+}
+
+/// Signs in on the touch panel. A scanner that refuses scans all the same, only its button stays
+/// locked: that is a warning. A broken connection is an error.
+fn sign_in(s: &mut UsbScanner) -> Result<Option<String>, Error> {
+    match s.sign_in() {
+        Ok(_) => Ok(None),
+        Err(e @ (Error::Unreachable(_) | Error::Timeout(_))) => Err(e),
+        Err(e) => Ok(Some(format!(
+            "the Scan button on the scanner stays locked: {e}"
+        ))),
+    }
 }
 
 impl UsbLink {
@@ -68,10 +92,11 @@ impl UsbLink {
         let opened = tokio::task::spawn_blocking(move || {
             Some(port.open()?.and_then(|mut s| {
                 let wifi = s.wifi_on()?;
-                Ok((s, wifi))
+                let warning = if wifi { None } else { sign_in(&mut s)? };
+                Ok((s, wifi, warning))
             }))
         });
-        let (scanner, wifi) = match opened.await.unwrap_or_else(|_| Some(Err(gone())))? {
+        let (scanner, wifi, warning) = match opened.await.unwrap_or_else(|_| Some(Err(gone())))? {
             Ok(o) => o,
             Err(e) => return Some(Err(e)),
         };
@@ -87,26 +112,46 @@ impl UsbLink {
             device: scanner.device().clone(),
             scanner: Some(scanner),
             button: false,
-            warnings: Vec::new(),
+            asleep: false,
+            signed_in: Instant::now(),
+            warnings: warning.into_iter().collect(),
         };
         Some(Ok((link, wifi)))
     }
 
-    async fn status(&mut self) -> Result<Status, Error> {
+    /// Runs `f` on a thread of its own.
+    async fn call<T: Send + 'static>(
+        &mut self,
+        f: impl FnOnce(&mut UsbScanner) -> T + Send + 'static,
+    ) -> Result<T, Error> {
         let mut s = self.scanner.take().ok_or_else(gone)?;
-        let (s, status) = tokio::task::spawn_blocking(move || {
-            let st = s.hardware_status();
-            (s, st)
-        })
-        .await
-        .map_err(|_| gone())?;
+        let job = tokio::task::spawn_blocking(move || {
+            let r = f(&mut s);
+            (s, r)
+        });
+        let (s, r) = job.await.map_err(|_| gone())?;
         self.scanner = Some(s);
-        let mut status = status?;
+        Ok(r)
+    }
+
+    /// The profile chosen on the touch panel.
+    pub async fn selected_profile(&mut self) -> Result<Option<SelectedProfile>, Error> {
+        self.call(UsbScanner::selected_profile).await?
+    }
+
+    async fn status(&mut self) -> Result<Status, Error> {
+        let mut status = self.call(UsbScanner::hardware_status).await??;
+        let asleep = status.0[4] & 0x80 != 0;
+        if (self.asleep && !asleep) || self.signed_in.elapsed() > SIGN_IN_AGAIN {
+            self.signed_in = Instant::now();
+            // refused once, it was said when the connection opened
+            self.call(sign_in).await??;
+        }
+        self.asleep = asleep;
         let down = status.button_requested();
         if down && self.button {
             // still the same press
             status.0[4] &= !0x01;
-            status.0[14] &= !0x20;
         }
         self.button = down;
         Ok(status)
@@ -204,7 +249,7 @@ impl Link {
         }
     }
 
-    /// Settings the scanner refused in the last scan, for the log.
+    /// What did not go as asked since the last call, for the log.
     pub fn take_warnings(&mut self) -> Vec<String> {
         match self {
             Link::Net(_) => Vec::new(),

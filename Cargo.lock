@@ -2411,6 +2411,7 @@ dependencies = [
  "lectoscan-net",
  "lectoscan-proto",
  "nusb",
+ "serde_json",
 ]
 
 [[package]]

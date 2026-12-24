@@ -50,6 +50,9 @@ pub struct UsbModel {
     /// gamma table of 256 entries whatever it says, and must not be asked whether it is ready
     /// after a feed (iX500, iX100).
     pub early: bool,
+    /// Has a touch panel whose Scan button works once a computer has signed in (see
+    /// [`crate::usb_panel`]).
+    pub panel: bool,
 }
 
 /// ScanSnaps that speak the classic command set (`docs/scanners-usb.md`, section 2).
@@ -58,31 +61,37 @@ pub const USB_MODELS: &[UsbModel] = &[
         name: "ScanSnap iX1600",
         ids: &[(0x04c5, 0x1632), (0x05ca, 0x03cb)],
         early: false,
+        panel: true,
     },
     UsbModel {
         name: "ScanSnap iX1500",
         ids: &[(0x04c5, 0x159f)],
         early: false,
+        panel: true,
     },
     UsbModel {
         name: "ScanSnap iX1400",
         ids: &[(0x04c5, 0x1630), (0x05ca, 0x03ca)],
         early: false,
+        panel: false,
     },
     UsbModel {
         name: "ScanSnap iX1300",
         ids: &[(0x04c5, 0x162c), (0x05ca, 0x03c9)],
         early: false,
+        panel: false,
     },
     UsbModel {
         name: "ScanSnap iX500",
         ids: &[(0x04c5, 0x132b)],
         early: true,
+        panel: false,
     },
     UsbModel {
         name: "ScanSnap iX100",
         ids: &[(0x04c5, 0x13f4), (0x05ca, 0x03c8)],
         early: true,
+        panel: false,
     },
 ];
 
@@ -381,6 +390,23 @@ pub mod cdb {
     /// The same, 32 bytes: with the Wi-Fi bits in byte 16.
     pub fn long_status() -> [u8; 10] {
         [0xc2, 0, 0, 0, 0, 0, 0, 0, 32, 0]
+    }
+
+    /// SEND DIAGNOSTIC with `len` bytes of parameters, also more than 255.
+    pub fn send_long_diagnostic(len: u16) -> [u8; 6] {
+        let l = len.to_be_bytes();
+        [0x1d, 0, 0, l[0], l[1], 0]
+    }
+
+    /// RECEIVE DIAGNOSTIC RESULTS.
+    pub fn read_diagnostic(len: u16) -> [u8; 6] {
+        let l = len.to_be_bytes();
+        [0x1c, 0, 0, l[0], l[1], 0]
+    }
+
+    /// OBJECT POSITION: no more sheets are wanted (ends "Scanning" on a touch panel).
+    pub fn end_feed() -> [u8; 10] {
+        [0x31, 0x02, 0, 0, 0, 0, 0, 0, 0, 0]
     }
 
     /// SCANNER CONTROL: lamp on.

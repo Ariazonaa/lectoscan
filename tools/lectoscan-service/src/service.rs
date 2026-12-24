@@ -92,7 +92,7 @@ pub async fn run(hub: &Hub, mut stop: watch::Receiver<bool>, opts: &Options) {
                 Ok(Poll::Idle) => {
                     finish_due(hub, &mut held).await;
                     core.sync_panel().await;
-                    if pause(&mut stop, opts.poll).await {
+                    if pause(&mut stop, opts.poll.min(core.poll_pause())).await {
                         break 'connect;
                     }
                 }

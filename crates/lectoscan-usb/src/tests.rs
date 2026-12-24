@@ -135,6 +135,7 @@ fn the_order_of_the_commands() {
             0xc2, 0x15, 0x15, 0x15, 0x24, 0x2a, 0xf1, // settings, lamp
             0x31, 0x00, 0x1b, 0x80, 0x80, 0xf1, 0x28, 0xf1, 0x28, // the sheet
             0x31, // none left
+            0x31, 0x15, // the panel is free again
         ]
     );
 }
@@ -157,7 +158,7 @@ fn an_empty_feeder_starts_nothing() {
     let (fake, mut s) = open(with(&[]));
     let (pages, end) = scan(&mut s, SETTINGS);
     assert!(matches!(end, Err(Error::FeederEmpty)) && pages.is_empty());
-    assert_eq!(fake.state().log, [0xc2]);
+    assert_eq!(fake.state().log, [0xc2, 0x31, 0x15]);
 }
 
 #[test]
@@ -170,7 +171,7 @@ fn a_jam_keeps_the_sheets_before_it_and_stops_the_scan() {
         let (pages, end) = scan(&mut s, SETTINGS);
         assert!(matches!(end, Err(Error::Scanner(s)) if s.is_paper_jam()));
         assert_eq!(pages.len(), 2, "{op:02x}");
-        assert_eq!(fake.state().log.last(), Some(&0xf1));
+        assert!(fake.state().log.ends_with(&[0xf1, 0x31, 0x15]));
         // and the next scan works
         fake.state().sheets = [(10, 10)].into();
         assert_eq!(scan(&mut s, SETTINGS).0.len(), 2);
@@ -268,7 +269,7 @@ fn stopping_keeps_the_sheets_that_are_done() {
         stop.store(true, Ordering::SeqCst);
     });
     assert_eq!((end.unwrap(), pages), (End::Cancelled, 2));
-    assert_eq!(fake.state().log.last(), Some(&0xf1));
+    assert!(fake.state().log.ends_with(&[0xf1, 0x31, 0x15]));
 }
 
 #[test]
@@ -318,4 +319,38 @@ fn a_scanner_that_only_knows_the_short_status() {
     let before = fake.state().log.len();
     s.hardware_status().unwrap();
     assert_eq!(fake.state().log.len(), before + 1, "it is not asked again");
+}
+
+#[test]
+fn signs_in_so_that_the_panel_unlocks_its_button() {
+    let mut state = with(&[(10, 10)]);
+    state.user_id = "0123456789abcdef0123456789abcdef".into();
+    state.chosen = "profile-2".into();
+    let (fake, mut s) = open(state);
+    assert!(s.sign_in().unwrap());
+    let id = fake.state().user_id.clone();
+    assert_eq!(fake.state().signed_in, Some(id));
+    assert_eq!(fake.state().panel_mode, Some(6));
+    let chosen = s.selected_profile().unwrap().unwrap();
+    assert_eq!(chosen.prof_id, "profile-2");
+    // a scan leaves the panel free, one without paper too
+    scan(&mut s, SETTINGS).1.unwrap();
+    assert_eq!(fake.state().panel_mode, Some(5));
+    s.sign_in().unwrap();
+    assert!(scan(&mut s, SETTINGS).1.is_err());
+    assert_eq!(fake.state().panel_mode, Some(5));
+}
+
+#[test]
+fn a_scanner_without_profiles_or_panel_still_scans() {
+    let (fake, mut s) = open(with(&[(10, 10)]));
+    assert!(s.sign_in().is_err());
+    assert_eq!(scan(&mut s, SETTINGS).0.len(), 2);
+    assert_eq!(fake.state().signed_in, None);
+
+    let (fake, mut s) = open_as(with(&[(10, 10)]), 0x132b);
+    fake.state().log.clear();
+    assert!(!s.sign_in().unwrap());
+    assert_eq!(s.selected_profile().unwrap(), None);
+    assert!(fake.state().log.is_empty(), "an iX500 is not asked");
 }

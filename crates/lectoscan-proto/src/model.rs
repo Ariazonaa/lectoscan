@@ -475,11 +475,16 @@ const fn on_usb(base: Model) -> Model {
 static ON_USB: [Model; 6] = [
     Model {
         tested: true,
+        // named after a press, as over the network
+        panel_choice: true,
         // the page length mode brings a margin after the paper (seen on every scan)
         feeder_after_paper: true,
         ..on_usb(IX1600)
     },
-    on_usb(IX1500),
+    Model {
+        panel_choice: true,
+        ..on_usb(IX1500)
+    },
     // no Wi-Fi, otherwise an iX1500
     Model {
         name: "ScanSnap iX1400",
@@ -670,7 +675,7 @@ mod tests {
             let m = Model::over_usb(u.name).unwrap_or_else(|| panic!("{} missing", u.name));
             assert_eq!(
                 (m.api, m.counters, m.panel_choice),
-                (Api::Usb, false, false)
+                (Api::Usb, false, u.panel)
             );
             assert!(m.name.ends_with(m.short));
         }

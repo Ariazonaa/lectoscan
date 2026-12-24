@@ -11,6 +11,9 @@ use lectoscan_proto::classic::{
     self, Area, CAPABILITIES_LEN, Capabilities, UsbModel, cdb, parse_capabilities,
 };
 use lectoscan_proto::scsi::{Sense, Side, parse_inquiry};
+use lectoscan_proto::usb_panel::{self, Subject};
+use lectoscan_proto::users::{SelectedProfile, parse_selected_profile};
+use serde_json::Value;
 
 use crate::wire::{Pipe, Reply, Status, Wire};
 use crate::{Found, UsbPipe};
@@ -54,6 +57,8 @@ pub struct UsbScanner<P = Box<dyn Pipe + Send>> {
     warnings: Vec<String>,
     /// It answers the 32 byte status (not known of every model).
     long_status: bool,
+    /// Whom to sign in as, once the scanner told.
+    user_id: Option<String>,
     patience: Patience,
 }
 
@@ -157,6 +162,7 @@ impl<P: Pipe> UsbScanner<P> {
             caps,
             warnings: Vec::new(),
             long_status: true,
+            user_id: None,
             patience: Patience::DEFAULT,
         })
     }
@@ -212,6 +218,8 @@ impl<P: Pipe> UsbScanner<P> {
             return Err(Error::Protocol("status too short".into()));
         }
         data.resize(data.len().max(32), 0);
+        // over the network the press of the Scan button, over USB set for no reason (iX1600)
+        data[14] &= !0x20;
         Ok(lectoscan_proto::status::Status(data))
     }
 
@@ -245,6 +253,7 @@ impl<P: Pipe> UsbScanner<P> {
             });
         }
         if !self.paper_loaded()? {
+            self.free_panel();
             return Err(Error::FeederEmpty);
         }
         let result = self.run(settings, cancel, &mut on_page);
@@ -252,7 +261,90 @@ impl<P: Pipe> UsbScanner<P> {
             // the first error counts, not one about stopping
             let _ = self.wire.put(&cdb::cancel(), &[]);
         }
+        self.free_panel();
         result
+    }
+
+    /// Ends "Scanning" on the touch panel, also after a press that brought no scan.
+    fn free_panel(&mut self) {
+        if self.model.panel && !self.wire.is_broken() {
+            // the pages are read by now: a refusal changes nothing about them
+            let _ = self.wire.put(&cdb::end_feed(), &[]);
+            let done = usb_panel::panel_done();
+            let _ = self.wire.put(&cdb::mode_select(12), &done);
+        }
+    }
+
+    /// Tells a scanner with a touch panel that a computer is there: without that its Scan button
+    /// is locked. Nothing on the scanner is changed by it. Call it again now and then. `false`
+    /// if the scanner has no such panel.
+    pub fn sign_in(&mut self) -> Result<bool, Error> {
+        if !self.model.panel {
+            return Ok(false);
+        }
+        self.must(&cdb::ready(), &[])?;
+        if self.user_id.is_none() {
+            let users = self.exchange(Subject::Users, None)?;
+            let id = users
+                .as_ref()
+                .and_then(usb_panel::user_id)
+                .ok_or_else(|| Error::List("no profile on the scanner".into()))?;
+            self.user_id = Some(id.to_owned());
+        }
+        let me = usb_panel::sign_in(self.user_id.as_deref().unwrap_or_default());
+        self.exchange(Subject::Session, Some(&me))?;
+        self.must(&cdb::mode_select(12), &usb_panel::panel_ready())?;
+        Ok(true)
+    }
+
+    /// The profile chosen on the touch panel; `None` if there is none.
+    pub fn selected_profile(&mut self) -> Result<Option<SelectedProfile>, Error> {
+        if !self.model.panel {
+            return Ok(None);
+        }
+        match self.exchange(Subject::Session, None)? {
+            Some(v) => parse_selected_profile(&v).map_err(Error::UserList),
+            None => Ok(None),
+        }
+    }
+
+    /// Reads a document of the touch panel, or writes one; the answer, if there is one.
+    fn exchange(
+        &mut self,
+        subject: Subject,
+        document: Option<&[u8]>,
+    ) -> Result<Option<Value>, Error> {
+        let block = usb_panel::block(subject, document);
+        self.step(usb_panel::Step::Announce(&block))?;
+        self.step(usb_panel::Step::Block(&block))?;
+        let ack = self.step(usb_panel::Step::Ask)?;
+        let waiting = usb_panel::waiting(&ack)
+            .ok_or_else(|| Error::Protocol("panel: unusable answer length".into()))?;
+        let mut answer = None;
+        if waiting > 0 {
+            self.send_step(usb_panel::Step::Fetch(waiting))?;
+            let raw = self.receive(usb_panel::answer_len(waiting))?;
+            answer = usb_panel::document(&raw);
+        }
+        self.step(usb_panel::Step::End)?;
+        Ok(answer)
+    }
+
+    fn step(&mut self, step: usb_panel::Step) -> Result<Vec<u8>, Error> {
+        self.send_step(step)?;
+        self.receive(usb_panel::ACK_LEN)
+    }
+
+    fn send_step(&mut self, step: usb_panel::Step) -> Result<(), Error> {
+        let p = step.parameters();
+        let len = u16::try_from(p.len())
+            .map_err(|_| Error::Protocol("panel: document too long".into()))?;
+        self.must(&cdb::send_long_diagnostic(len), &p)
+    }
+
+    fn receive(&mut self, len: usize) -> Result<Vec<u8>, Error> {
+        let cdb = cdb::read_diagnostic(len as u16);
+        Ok(accept(&mut self.wire, |w| w.get(&cdb, len))?.data)
     }
 
     fn run(

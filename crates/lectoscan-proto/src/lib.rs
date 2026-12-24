@@ -10,6 +10,7 @@ pub mod model;
 pub mod probe;
 pub mod scsi;
 pub mod status;
+pub mod usb_panel;
 pub mod users;
 
 pub use mode::{ScanMode, ScanSettings};

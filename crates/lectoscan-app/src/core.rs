@@ -1967,7 +1967,7 @@ impl Core {
             }
             Err(e) => return Some(Connection::Failed(net_error(&e))),
         };
-        let link = Link::Usb(Box::new(link));
+        let mut link = Link::Usb(Box::new(link));
         let model = link.model();
         if let Some(d) = link.device() {
             self.log.info(format!(
@@ -1981,6 +1981,9 @@ impl Core {
                 "{} over USB is new and not tested on a real device yet",
                 model.name
             ));
+        }
+        for w in link.take_warnings() {
+            self.log.warn(w);
         }
         *self.usb_model.lock().unwrap_or_else(|p| p.into_inner()) = Some(model);
         // no users, profiles or counters over USB
@@ -2340,6 +2343,14 @@ impl Core {
         Ok(self.poll().await? == Poll::Button)
     }
 
+    /// How long to wait between two [`poll`](Self::poll)s.
+    pub fn poll_pause(&self) -> Duration {
+        match self.model() {
+            Some(m) if m.api == Api::Usb => usb::POLL,
+            _ => lectoscan_net::DEFAULT_POLL,
+        }
+    }
+
     /// One status poll, as [`button_pressed`](Self::button_pressed): [`Poll::Button`] when the
     /// panel's Scan button was pressed, [`Poll::Paper`] when paper put into the feeder rested
     /// for the settle time and a profile scans as soon as paper is in (see
@@ -2510,7 +2521,7 @@ impl Core {
             };
         };
         if trigger == Trigger::Button {
-            self.follow_panel().await;
+            self.follow_panel(session).await;
         }
         let s = values.unwrap_or_else(|| self.settings());
         // the scanner's double feed detection: the profile's choice, on without a profile
@@ -2588,7 +2599,7 @@ impl Core {
         drop(tx);
         for w in session.take_warnings() {
             self.log
-                .warn(format!("setting refused, scanned without it: {w}"));
+                .warn(format!("refused by the scanner, went on without it: {w}"));
         }
         tracker.scan_over();
         let scanned = Instant::now();
@@ -4495,14 +4506,14 @@ impl Core {
     /// The panel's Scan button was pressed: makes the profile chosen on the panel the active one
     /// when it is one of ours (0x0200 names it only now, after the press). Otherwise, or when the
     /// scanner cannot tell, the active profile stays and the log says why.
-    async fn follow_panel(&self) {
+    async fn follow_panel(&self, session: &mut Link) {
         let s = self.settings();
         if !s.panel_profiles
             || self
                 .model()
-                .is_some_and(|m| matches!(m.api, Api::VensOld | Api::VensNew | Api::Usb))
+                .is_some_and(|m| matches!(m.api, Api::VensOld | Api::VensNew))
         {
-            // no panel at all on the iX1300, iX500, iX100 and iX110, none for us over USB
+            // no panel at all on the iX1300, iX500, iX100 and iX110
             return;
         }
         if self.model().is_some_and(|m| !m.panel_choice) {
@@ -4513,14 +4524,20 @@ impl Core {
             ));
             return;
         }
-        let (Ok(id), Some(ip)) = (Identity::load(self.dirs.identity()), self.scanner_ip()) else {
-            return;
+        let asked = if let Link::Usb(u) = session {
+            // not cut short: the exchange has to be read to its end
+            Ok(u.selected_profile().await)
+        } else {
+            let (Ok(id), Some(ip)) = (Identity::load(self.dirs.identity()), self.scanner_ip())
+            else {
+                return;
+            };
+            tokio::time::timeout(
+                PANEL_WAIT,
+                lectoscan_net::selected_profile(self.endpoint(ip), &id),
+            )
+            .await
         };
-        let asked = tokio::time::timeout(
-            PANEL_WAIT,
-            lectoscan_net::selected_profile(self.endpoint(ip), &id),
-        )
-        .await;
         let fallback = |why: String| {
             self.log.warn(format!(
                 "panel: {why}; scanning with the active profile ({})",
