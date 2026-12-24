@@ -1,7 +1,7 @@
 # ScanSnap, fi and Ricoh scanners over USB: research notes
 
 Research of 2026-12-13: can Lectoscan drive PFU/Fujitsu/Ricoh scanners over USB, which models, and what
-it would take. No code was written. Sources are listed at the end; every claim carries a certainty mark:
+it would take. Sources are listed at the end; every claim carries a certainty mark:
 
 | Mark | Meaning |
 |---|---|
@@ -10,6 +10,19 @@ it would take. No code was written. Sources are listed at the end; every claim c
 | **[local]** | read in files that ScanSnap Home 4.1 installs (`C:\Program Files (x86)\PFU\ScanSnap\Home`); facts only, nothing copied |
 | **[forum]** | bug report, mailing list, issue comment |
 | **[guess]** | our own inference, not verified |
+
+## State (2026-12-24)
+
+- `crates/lectoscan-usb` has the USB connection and a scan with the classic command set (path B below):
+  colour, both sides, 150 to 600 dpi, double feed detection. It is tested against a simulated scanner
+  only, **not on a real one yet**, and the app does not use it.
+- Try it: `cargo run -p lectoscan-usb --example usb-scan` lists the scanner and moves no paper;
+  with a folder name it scans the feeder into it.
+- On Linux the user needs access to the device: `packaging/linux/70-lectoscan-usb.rules`. On Windows it
+  works with the WinUSB driver only so far.
+- ScanSnap Home's device layer for the iX100 to iX1600 holds the classic commands and not the ones it
+  uses over Wi-Fi, and reaches the scanner through Windows' still image interface (STI) **[local]**. The
+  layer for the iX2400 and iX2500 has the same set plus one unknown command (`F2`) **[local]**.
 
 ## Summary
 
@@ -256,7 +269,7 @@ models as owners show up.
 ## 7. Open questions
 
 1. Does ScanSnap Home 4.x drive an iX1600 over USB with the D-set (as over Wi-Fi) or with the classic
-   set? A single capture answers it (step 6.2 on our own scanner).
+   set? Its files point to the classic set **[local]**; a capture would prove it (step 6.2).
 2. Is ScanSnap Home's kernel driver `usbscan.sys`? Check `SSiX1500-x64.inf` on a machine where the
    scanner was connected over USB, or Device Manager → Driver details.
 3. Does the iX1600 refuse USB scans while it holds a Wi-Fi session (sense 3/80/33)? Is switching Wi-Fi

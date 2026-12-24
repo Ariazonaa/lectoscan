@@ -1,0 +1,8 @@
+# Lets the user at the computer use a ScanSnap on USB.
+# Copy to /etc/udev/rules.d/, run "udevadm control --reload", then plug the scanner in again.
+SUBSYSTEM!="usb", GOTO="lectoscan_end"
+ENV{DEVTYPE}!="usb_device", GOTO="lectoscan_end"
+# iX1600, iX1500, iX1400, iX1300, iX500, iX100
+ATTR{idVendor}=="04c5", ATTR{idProduct}=="1632|159f|1630|162c|132b|13f4", MODE="0660", TAG+="uaccess"
+ATTR{idVendor}=="05ca", ATTR{idProduct}=="03cb|03ca|03c9|03c8", MODE="0660", TAG+="uaccess"
+LABEL="lectoscan_end"

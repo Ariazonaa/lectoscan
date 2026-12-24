@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/lectoscan-proto", "crates/lectoscan-net", "crates/lectoscan-doc", "crates/lectoscan-app", "crates/lectoscan-escl", "crates/lectoscan-automation", "apps/lectoscan/src-tauri", "tools/lectoscan-cli", "tools/lectoscan-service"]
+members = ["crates/lectoscan-proto", "crates/lectoscan-net", "crates/lectoscan-doc", "crates/lectoscan-app", "crates/lectoscan-escl", "crates/lectoscan-automation", "crates/lectoscan-usb", "apps/lectoscan/src-tauri", "tools/lectoscan-cli", "tools/lectoscan-service"]
 
 [workspace.package]
 version = "0.3.3"

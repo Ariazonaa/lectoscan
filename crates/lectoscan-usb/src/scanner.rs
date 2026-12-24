@@ -1,0 +1,498 @@
+//! The scan itself: settings, then sheet after sheet.
+
+use std::io::Cursor;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use image::ExtendedColorType;
+use image::codecs::jpeg::{JpegEncoder, PixelDensity};
+use lectoscan_net::{Error, Inquiry, MAX_SHEETS, Page, ScanSettings, Step};
+use lectoscan_proto::classic::{
+    self, Area, CAPABILITIES_LEN, Capabilities, UsbModel, cdb, parse_capabilities,
+};
+use lectoscan_proto::scsi::{Sense, Side, parse_inquiry};
+
+use crate::wire::{Pipe, Reply, Status, Wire};
+use crate::{Found, UsbPipe};
+
+/// Image bytes asked for at once, at most.
+const CHUNK: usize = 256 << 10;
+/// JPEG quality of a page: high, as profiles compress again later.
+const QUALITY: u8 = 95;
+
+/// How long the scanner may take, and how often it is asked.
+#[derive(Debug, Clone, Copy)]
+struct Patience {
+    /// Between two questions.
+    poll: Duration,
+    /// Without any progress.
+    limit: Duration,
+}
+
+impl Patience {
+    const DEFAULT: Patience = Patience {
+        poll: Duration::from_millis(200),
+        limit: Duration::from_secs(30),
+    };
+}
+
+/// Why a scan ended without an error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    /// All sheets are read.
+    FeederEmpty,
+    /// The caller stopped it.
+    Cancelled,
+}
+
+/// A scanner connected over USB.
+pub struct UsbScanner<P = UsbPipe> {
+    wire: Wire<P>,
+    model: &'static UsbModel,
+    device: Inquiry,
+    caps: Capabilities,
+    warnings: Vec<String>,
+    patience: Patience,
+}
+
+impl UsbScanner {
+    /// Connects to a scanner [`find`](crate::find) listed.
+    pub fn open(found: &Found) -> Result<UsbScanner, Error> {
+        let pipe = UsbPipe::open(found).map_err(Error::Unreachable)?;
+        Self::with_pipe(pipe, found.model)
+    }
+}
+
+/// One side while it is read.
+struct Image {
+    side: Side,
+    width: u32,
+    /// Bytes at most, by the size the scanner names.
+    full: usize,
+    /// Red, green, blue; inverted, as the scanner sends it.
+    raw: Vec<u8>,
+    /// The last read brought less than asked.
+    short: bool,
+    done: bool,
+}
+
+impl Image {
+    fn line(&self) -> usize {
+        self.width as usize * 3
+    }
+
+    /// What to ask for next: whole lines, an even number of bytes unless it is the rest.
+    fn next(&self) -> usize {
+        let line = self.line();
+        let lines = (CHUNK / line).max(2) / 2 * 2;
+        (lines * line).min(self.full - self.raw.len())
+    }
+
+    fn into_page(mut self, sheet: u32, dpi: u16) -> Result<Page, Error> {
+        if self.raw.is_empty() {
+            return Err(Error::Protocol(format!(
+                "sheet {sheet}: no image of the {}",
+                match self.side {
+                    Side::Front => "front",
+                    Side::Back => "back",
+                }
+            )));
+        }
+        let line = self.line();
+        // a last line that is not whole is kept, white after its end
+        self.raw.resize(self.raw.len().next_multiple_of(line), 0);
+        for b in &mut self.raw {
+            *b = !*b;
+        }
+        let height = (self.raw.len() / line) as u32;
+        let mut jpeg = Vec::new();
+        let mut encoder = JpegEncoder::new_with_quality(Cursor::new(&mut jpeg), QUALITY);
+        encoder.set_pixel_density(PixelDensity::dpi(dpi));
+        encoder
+            .encode(&self.raw, self.width, height, ExtendedColorType::Rgb8)
+            .map_err(|e| Error::Protocol(format!("sheet {sheet}: {e}")))?;
+        Ok(Page {
+            side: self.side,
+            sheet,
+            jpeg,
+            width: self.width,
+            height,
+        })
+    }
+}
+
+/// Whether the sense data is only a remark: the end of the paper or a short read.
+fn harmless(s: &Sense) -> bool {
+    s.key == 0
+}
+
+/// Unit attention: something changed since the last command (switched on, cover closed), and
+/// this one was not carried out.
+fn attention(s: &Sense) -> bool {
+    s.key == 6
+}
+
+/// "No image data yet", in SANE's list of sense codes.
+fn not_yet(s: &Sense) -> bool {
+    s.key == 3 && s.asc == 0x80 && s.ascq == 0x13
+}
+
+impl<P: Pipe> UsbScanner<P> {
+    pub(crate) fn with_pipe(pipe: P, model: &'static UsbModel) -> Result<Self, Error> {
+        let mut wire = Wire::new(pipe);
+        let mut ask = |cdb: &[u8], len: usize| -> Result<Vec<u8>, Error> {
+            let r = accept(&mut wire, |w| w.get(cdb, len))?;
+            Ok(r.data)
+        };
+        let device = parse_inquiry(&ask(&cdb::inquiry(), 96)?)
+            .ok_or_else(|| Error::Protocol("the scanner does not name itself".into()))?;
+        let caps = parse_capabilities(&ask(&cdb::capabilities(), CAPABILITIES_LEN.into())?)
+            .ok_or_else(|| Error::Protocol("capabilities unreadable".into()))?;
+        Ok(UsbScanner {
+            wire,
+            model,
+            device,
+            caps,
+            warnings: Vec::new(),
+            patience: Patience::DEFAULT,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hurry(&mut self) {
+        self.patience = Patience {
+            poll: Duration::from_millis(1),
+            limit: Duration::from_millis(50),
+        };
+    }
+
+    /// Model and firmware as the scanner names them.
+    pub fn device(&self) -> &Inquiry {
+        &self.device
+    }
+
+    /// What it says it can do.
+    pub fn capabilities(&self) -> &Capabilities {
+        &self.caps
+    }
+
+    /// Settings the scanner refused in the last scan, for a log. The scan went on without them.
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+
+    /// The raw hardware status, 12 bytes.
+    pub fn status(&mut self) -> Result<Vec<u8>, Error> {
+        Ok(accept(&mut self.wire, |w| w.get(&cdb::status(), 12))?.data)
+    }
+
+    /// Whether there is paper in the feeder.
+    pub fn paper_loaded(&mut self) -> Result<bool, Error> {
+        classic::paper_loaded(&self.status()?)
+            .ok_or_else(|| Error::Protocol("status too short".into()))
+    }
+
+    /// Scans until the feeder is empty and hands on each page once its sheet is read. Pages come
+    /// in colour; gray is made from them, as over Wi-Fi. `cancel` is looked at all the time.
+    pub fn scan_each(
+        &mut self,
+        settings: ScanSettings,
+        cancel: &AtomicBool,
+        mut on_page: impl FnMut(Page),
+    ) -> Result<End, Error> {
+        self.warnings.clear();
+        if settings.dpi == 0 || settings.dpi > self.caps.max_dpi {
+            return Err(Error::Rejected(format!("{} dpi", settings.dpi)));
+        }
+        if !self.caps.color {
+            return Err(Error::NotSupported {
+                model: self.model.name,
+                what: "scanning over USB without colour",
+            });
+        }
+        if !self.paper_loaded()? {
+            return Err(Error::FeederEmpty);
+        }
+        let result = self.run(settings, cancel, &mut on_page);
+        if !matches!(result, Ok(End::FeederEmpty)) && !self.wire.is_broken() {
+            // the first error counts, not one about stopping
+            let _ = self.wire.put(&cdb::cancel(), &[]);
+        }
+        result
+    }
+
+    fn run(
+        &mut self,
+        settings: ScanSettings,
+        cancel: &AtomicBool,
+        on_page: &mut dyn FnMut(Page),
+    ) -> Result<End, Error> {
+        let sides: &[Side] = if settings.duplex && self.caps.duplex {
+            &[Side::Front, Side::Back]
+        } else {
+            &[Side::Front]
+        };
+        let area = Area::new(&self.caps, settings.dpi);
+        if area.width == 0 || area.height == 0 {
+            return Err(Error::Protocol("the scanner names no scan area".into()));
+        }
+        self.prepare(&area, sides, settings.double_feed)?;
+        for sheet in 1..=MAX_SHEETS {
+            if cancel.load(Ordering::SeqCst) {
+                return Ok(End::Cancelled);
+            }
+            if !self.feed(sides)? {
+                return if sheet == 1 {
+                    Err(Error::FeederEmpty)
+                } else {
+                    Ok(End::FeederEmpty)
+                };
+            }
+            let Some(images) = self.read_sheet(&area, sides, cancel)? else {
+                return Ok(End::Cancelled);
+            };
+            // both sides first: a sheet is handed on whole or not at all
+            let pages = images
+                .into_iter()
+                .map(|i| i.into_page(sheet, settings.dpi))
+                .collect::<Result<Vec<_>, _>>()?;
+            pages.into_iter().for_each(&mut *on_page);
+        }
+        Err(Error::Protocol(format!(
+            "more than {MAX_SHEETS} sheets in one scan; scan stopped"
+        )))
+    }
+
+    /// Everything before the first sheet.
+    fn prepare(&mut self, area: &Area, sides: &[Side], double_feed: bool) -> Result<(), Error> {
+        if self.model.early {
+            let p = classic::preread(area);
+            self.wish("resolution", &cdb::send_diagnostic(32), &p)?;
+        }
+        let mode = cdb::mode_select(12);
+        self.wish("page length", &mode, &classic::page_length_mode())?;
+        self.wish("buffer", &mode, &classic::buffer_mode())?;
+        let df = classic::double_feed_mode(double_feed);
+        if double_feed {
+            // two sheets at once would lose one without a word: no scan without it
+            self.must(&mode, &df)?;
+        } else {
+            self.wish("double feed", &mode, &df)?;
+        }
+        let gamma = self.caps.needs_gamma;
+        let w = classic::windows(area, sides, gamma);
+        self.must(&cdb::set_window(w.len() as u32), &w)?;
+        if gamma {
+            let depth = if self.model.early { 8 } else { self.caps.depth };
+            let t = classic::plain_gamma(depth);
+            self.must(&cdb::send_gamma(t.len() as u32), &t)?;
+        }
+        if self.model.early {
+            let q = classic::quantisation();
+            self.wish("tables", &cdb::send_quantisation(q.len() as u32), &q)?;
+        }
+        if self.caps.control {
+            self.lamp()?;
+        }
+        Ok(())
+    }
+
+    /// Lamp on; a cold one may need several tries.
+    fn lamp(&mut self) -> Result<(), Error> {
+        let start = Instant::now();
+        loop {
+            match self.wire.put(&cdb::lamp_on(), &[])?.status {
+                Status::Good => return Ok(()),
+                Status::Check { sense, .. } if sense.key == 5 => {
+                    self.warnings
+                        .push(format!("lamp: {}", Error::Scanner(sense)));
+                    return Ok(());
+                }
+                Status::Check { sense, .. } if sense.is_cover_open() || sense.is_fault() => {
+                    return Err(Error::Scanner(sense));
+                }
+                _ if start.elapsed() > self.patience.limit => {
+                    self.warnings.push("lamp: not ready".into());
+                    return Ok(());
+                }
+                _ => std::thread::sleep(self.patience.poll),
+            }
+        }
+    }
+
+    /// A setting the scan can do without.
+    fn wish(&mut self, what: &str, cdb: &[u8], out: &[u8]) -> Result<(), Error> {
+        match self.must(cdb, out) {
+            Err(Error::Scanner(s)) if s.key == 5 => {
+                self.warnings.push(format!("{what}: {}", Error::Scanner(s)));
+                Ok(())
+            }
+            other => other,
+        }
+    }
+
+    fn must(&mut self, cdb: &[u8], out: &[u8]) -> Result<(), Error> {
+        accept(&mut self.wire, |w| w.put(cdb, out)).map(|_| ())
+    }
+
+    /// Pulls in a sheet and starts reading it; `false` if there is none.
+    fn feed(&mut self, sides: &[Side]) -> Result<bool, Error> {
+        let ids: Vec<u8> = sides.iter().map(|&s| classic::window_id(s)).collect();
+        let start = Instant::now();
+        while let Err(e) = self.must(&cdb::feed(), &[]) {
+            match e {
+                Error::Scanner(s) if s.is_feeder_empty() => return Ok(false),
+                Error::Busy if start.elapsed() < self.patience.limit => {
+                    std::thread::sleep(self.patience.poll);
+                }
+                e => return Err(e),
+            }
+        }
+        if !self.model.early {
+            for _ in 0..3 {
+                if self.wire.put(&cdb::ready(), &[])?.status == Status::Good {
+                    break;
+                }
+            }
+        }
+        match self.must(&cdb::scan(ids.len() as u8), &ids) {
+            Err(Error::Scanner(s)) if s.is_feeder_empty() => Ok(false),
+            other => other.map(|()| true),
+        }
+    }
+
+    /// Reads all sides of a sheet, in turns; `None` if cancelled.
+    fn read_sheet(
+        &mut self,
+        area: &Area,
+        sides: &[Side],
+        cancel: &AtomicBool,
+    ) -> Result<Option<Vec<Image>>, Error> {
+        let mut images = Vec::new();
+        for &side in sides {
+            images.push(self.start_image(area, side)?);
+        }
+        let mut last = Instant::now();
+        let mut paper_ended = false;
+        while images.iter().any(|i| !i.done) {
+            let mut progress = false;
+            for k in 0..images.len() {
+                if cancel.load(Ordering::SeqCst) {
+                    return Ok(None);
+                }
+                // the back never gets ahead of the front, which the scanner reads first
+                let front = (images[0].done, images[0].raw.len());
+                let image = &mut images[k];
+                if image.done || (k > 0 && !front.0 && image.raw.len() > front.1) {
+                    continue;
+                }
+                let (some, ended) = self.read_chunk(image)?;
+                progress |= some || image.done;
+                paper_ended |= ended;
+                if paper_ended {
+                    // a side whose last read was short has nothing more to come
+                    for i in &mut images {
+                        progress |= i.short && !i.done;
+                        i.done |= i.short;
+                    }
+                }
+            }
+            if progress {
+                last = Instant::now();
+            } else if last.elapsed() > self.patience.limit {
+                return Err(Error::Timeout(Step::ScsiReply));
+            } else {
+                std::thread::sleep(self.patience.poll);
+            }
+        }
+        Ok(Some(images))
+    }
+
+    /// The size of a side's image: what the scanner says, else what was asked for.
+    fn start_image(&mut self, area: &Area, side: Side) -> Result<Image, Error> {
+        let r = accept(&mut self.wire, |w| w.get(&cdb::read_size(side), 32));
+        let (width, height) = match r {
+            Ok(r) => classic::parse_pixel_size(&r.data).unwrap_or((area.width, area.height)),
+            Err(Error::Scanner(s)) if s.key == 5 => (area.width, area.height),
+            Err(e) => return Err(e),
+        };
+        // the scanner may round, but an image much larger than the window is nonsense
+        if width > area.width * 2 || height > area.height * 2 {
+            return Err(Error::Protocol(format!(
+                "image of {width} x {height} pixels, {} x {} asked",
+                area.width, area.height
+            )));
+        }
+        Ok(Image {
+            side,
+            width,
+            full: width as usize * 3 * height as usize,
+            raw: Vec::new(),
+            short: false,
+            done: false,
+        })
+    }
+
+    /// One read. Returns whether data came and whether the paper has ended.
+    fn read_chunk(&mut self, image: &mut Image) -> Result<(bool, bool), Error> {
+        let len = image.next();
+        if image.raw.is_empty() && self.caps.control && !self.image_ready(image.side, len)? {
+            return Ok((false, false));
+        }
+        let r = self
+            .wire
+            .get(&cdb::read_image(image.side, len as u32), len)?;
+        let ended = match r.status {
+            Status::Busy => return Ok((false, false)),
+            Status::Good => {
+                image.short = false;
+                false
+            }
+            Status::Check { sense, .. } if not_yet(&sense) || attention(&sense) => {
+                // whatever came with it is no image data
+                return Ok((false, false));
+            }
+            Status::Check { sense, short } if harmless(&sense) => {
+                image.short = short;
+                sense.eom
+            }
+            Status::Check { sense, .. } => return Err(Error::Scanner(sense)),
+        };
+        image.raw.extend_from_slice(&r.data);
+        image.done = image.raw.len() >= image.full;
+        Ok((!r.data.is_empty(), ended))
+    }
+
+    /// Asks whether the first bytes of a side are there. Scanners that do not know the question
+    /// are taken as ready.
+    fn image_ready(&mut self, side: Side, len: usize) -> Result<bool, Error> {
+        let r = self.wire.put(&cdb::image_ready(side, len as u32), &[])?;
+        match r.status {
+            Status::Good => Ok(true),
+            Status::Busy => Ok(false),
+            Status::Check { sense, .. } if not_yet(&sense) => Ok(false),
+            Status::Check { sense, .. } if sense.key == 3 || sense.is_fault() => {
+                Err(Error::Scanner(sense))
+            }
+            Status::Check { .. } => Ok(true),
+        }
+    }
+}
+
+/// Runs a command that has to succeed; once more if the scanner only wanted to report a change.
+fn accept<P: Pipe>(
+    wire: &mut Wire<P>,
+    mut run: impl FnMut(&mut Wire<P>) -> Result<Reply, Error>,
+) -> Result<Reply, Error> {
+    let mut again = true;
+    loop {
+        let r = run(wire)?;
+        match &r.status {
+            Status::Good => return Ok(r),
+            Status::Busy => return Err(Error::Busy),
+            Status::Check { sense, .. } if harmless(sense) => return Ok(r),
+            Status::Check { sense, .. } if attention(sense) && again => again = false,
+            Status::Check { sense, .. } => return Err(Error::Scanner(*sense)),
+        }
+    }
+}

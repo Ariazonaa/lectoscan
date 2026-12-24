@@ -1,3 +1,4 @@
+pub mod classic;
 pub mod control;
 pub mod frame;
 pub mod image;
