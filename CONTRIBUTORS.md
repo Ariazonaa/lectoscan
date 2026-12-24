@@ -20,6 +20,9 @@ Public research that made the protocol work easier:
   iX1500/iX500 Wi-Fi write-up that started the protocol work; the iX1500 support takes its
   documented bytes and sequences (byte templates and sequences from its code, credited in
   `THIRD_PARTY_NOTICES.md`)
+- [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) (MIT,
+  Copyright (c) 2020 Shiqi Yu), the small face detection model that turns photos upright (credited
+  in `THIRD_PARTY_NOTICES.md`)
 - [snapctl](https://github.com/thecodinglab/snapctl) (MIT, Copyright (c) 2026 Florian Walter), the
   iX2500 Wi-Fi protocol description (`docs/protocol.md`) the iX2500 support is built from; the scan
   task, the profile archive and the pinned TLS verifier are adapted from its code (credited in

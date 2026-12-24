@@ -2,3 +2,4 @@
 Dockerfile text eol=lf
 THIRD_PARTY_NOTICES.md text eol=lf
 *.icc binary
+*.onnx binary

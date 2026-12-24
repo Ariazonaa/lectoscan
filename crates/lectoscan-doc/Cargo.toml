@@ -33,6 +33,8 @@ rayon = { version = "1", optional = true }
 [features]
 # reading with the PaddleOCR models: the service
 paddle = ["dep:rten", "dep:rten-tensor", "dep:rayon"]
+# turning photos by the faces on them (src/faces.rs)
+faces = ["dep:rten", "dep:rten-tensor"]
 
 [dev-dependencies]
 # the QR tests draw their codes (MIT OR Apache-2.0)

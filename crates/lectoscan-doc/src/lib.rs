@@ -8,6 +8,8 @@ mod com;
 pub mod crop;
 pub mod deskew;
 pub mod edit;
+#[cfg(feature = "faces")]
+pub mod faces;
 pub mod fields;
 mod glyphless;
 pub mod holes;

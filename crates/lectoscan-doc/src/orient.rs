@@ -6,8 +6,9 @@
 //! profile languages). macOS uses its Vision framework, which reads text in any direction: the
 //! direction the lines run in gives the turn. Other systems use the `tesseract` program if it is
 //! installed: first its own orientation detection, which is several times quicker, and the four
-//! readings only when that is unsure (little text). Without Tesseract pages are not turned. The recognition itself
-//! lives in [`crate::ocr`].
+//! readings only when that is unsure (little text). Without Tesseract pages with text are not
+//! turned. The recognition itself lives in [`crate::ocr`]. Where the text gives no answer, the
+//! faces on a photo do (see `crate::faces`).
 
 // macOS decides by the direction of the lines: the four readings and their scoring stay unused
 #![cfg_attr(target_os = "macos", allow(dead_code))]
@@ -57,6 +58,23 @@ pub struct Reading {
 /// comes without a second reading. When the turn is known without reading the page
 /// (Tesseract's own orientation detection), the page is read once more only with `text`.
 pub fn upright_reading(jpeg: &[u8], dpi: u16, text: bool) -> Result<Reading, OrientError> {
+    let reading = by_text(jpeg, dpi, text);
+    #[cfg(feature = "faces")]
+    if !matches!(&reading, Ok(r) if r.turn.is_some())
+        && let Ok(img) = crate::page::decode(jpeg)
+        && let Some(turn) = crate::faces::upright(&img)
+    {
+        // a word or two read on it lie the wrong way: they are of no use
+        let lines = reading.ok().and_then(|r| r.lines).filter(|_| turn == 0);
+        return Ok(Reading {
+            turn: Some(turn),
+            lines,
+        });
+    }
+    reading
+}
+
+fn by_text(jpeg: &[u8], dpi: u16, text: bool) -> Result<Reading, OrientError> {
     let img = decode(jpeg)?;
     #[cfg(target_os = "macos")]
     {
@@ -290,5 +308,32 @@ mod tests {
         ] {
             assert_eq!(plausible_chars(word), 0, "{word}");
         }
+    }
+}
+
+#[cfg(all(test, feature = "faces"))]
+mod photo_tests {
+    use image::{DynamicImage, ImageFormat, RgbImage, imageops};
+
+    use super::*;
+
+    fn jpeg(img: RgbImage) -> Vec<u8> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        DynamicImage::ImageRgb8(img)
+            .write_to(&mut out, ImageFormat::Jpeg)
+            .unwrap();
+        out.into_inner()
+    }
+
+    /// With the photo of `faces::tests::a_photo_is_turned_upright`.
+    #[test]
+    fn a_photo_without_text_goes_by_its_faces() {
+        let Ok(path) = std::env::var("LECTOSCAN_TEST_FACE") else {
+            return;
+        };
+        let img = image::open(path).unwrap().to_rgb8();
+        let r = upright_reading(&jpeg(imageops::rotate180(&img)), 300, true).unwrap();
+        assert_eq!((r.turn, r.lines), (Some(180), None));
+        assert_eq!(upright_rotation(&jpeg(img), 300).unwrap(), Some(0));
     }
 }

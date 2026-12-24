@@ -95,6 +95,12 @@ impl Sense {
         self.key == 3 && self.asc == 0x80 && self.ascq == 0x20
     }
 
+    /// A fault in the scanner itself: key 4, "hardware error" in the SCSI standard (motor, lamp,
+    /// optics). Not seen on a ScanSnap yet; the code next to the text says more.
+    pub fn is_fault(&self) -> bool {
+        self.key == 4
+    }
+
     /// Plain English text for the sense codes seen on the iX1600, `None` for unknown ones (the
     /// app shows its own translated texts).
     pub fn description(&self) -> Option<&'static str> {
@@ -108,6 +114,8 @@ impl Sense {
             Some("no paper in the feeder")
         } else if self.is_stopped() {
             Some("stopped on the scanner")
+        } else if self.is_fault() {
+            Some("fault in the scanner: switch it off and on, then scan again")
         } else {
             None
         }

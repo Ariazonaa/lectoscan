@@ -10,7 +10,7 @@ description = "Lectoscan app logic without a window: settings, scanning, saving"
 [dependencies]
 lectoscan-proto = { path = "../lectoscan-proto" }
 lectoscan-net = { path = "../lectoscan-net" }
-lectoscan-doc = { path = "../lectoscan-doc", features = ["paddle"] }
+lectoscan-doc = { path = "../lectoscan-doc", features = ["faces", "paddle"] }
 serde.workspace = true
 serde_json.workspace = true
 image = { version = "0.25", default-features = false, features = ["jpeg"] }

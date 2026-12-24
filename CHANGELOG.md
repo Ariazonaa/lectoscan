@@ -7,6 +7,7 @@ release notes, which the app also shows in its update note.
 
 ### New
 - PaddleOCR in the app: a second text recognition that reads receipts, tables, small and faint print much better. Load it once under Settings > Documents (13 MB); it runs on your computer.
+- Photos without text are turned upright by the faces on them. This runs on your computer; Lectoscan only looks for where a face is, not whose it is.
 - Pick your own accent colour for any theme. Its brightness adapts so that everything stays readable.
 - Docker image: PaddleOCR now reads the text if there are at least 2 GB of memory. It is better than Tesseract with tables, receipts and faint print, but slower. `LECTOSCAN_OCR=tesseract` switches back. The service without Docker does the same once you add the models.
 
@@ -14,6 +15,7 @@ release notes, which the app also shows in its update note.
 - Receipts: `{sender}` in the file name is now the shop when the receipt names no other sender.
 - Till receipts are no longer taken for invoices, and a company below the total is no longer taken for the shop.
 - iX1500, iX100 and iX110: the log no longer says double feed detection is off when it stays on.
+- When the scanner reports a fault in itself, the message says what to do.
 - PDF properties name the scanner that was used. They always said ScanSnap iX1600.
 - Home Assistant and the service's AirScan name show your scanner's model instead of always iX1600.
 

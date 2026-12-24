@@ -79,6 +79,8 @@ pub fn net_error_in(lang: Lang, e: &Error) -> String {
                 t("net.feeder_empty")
             } else if sense.is_stopped() {
                 t("net.stopped")
+            } else if sense.is_fault() {
+                t("net.fault")
             } else {
                 t("net.scanner_error")
             };
@@ -157,5 +159,29 @@ fn list_error(lang: Lang, e: &ListError) -> String {
         ListError::InvalidProfile(why) => {
             text_f(lang, "net.list_error.invalid_profile", &[("detail", why)])
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fault_in_the_scanner_says_what_to_do() {
+        let of = |key| {
+            net_error_in(
+                Lang::En,
+                &Error::Scanner(lectoscan_proto::scsi::Sense {
+                    key,
+                    asc: 0x80,
+                    ascq: 0x06,
+                    eom: false,
+                    info: 0,
+                }),
+            )
+        };
+        assert!(of(4).contains("switch it off and on"), "{}", of(4));
+        assert!(of(4).ends_with("(sense 4/80/06)"), "{}", of(4));
+        assert!(of(5).starts_with("Scanner reports an error"), "{}", of(5));
     }
 }
