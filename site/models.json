@@ -47,9 +47,10 @@
   },
   {
     "model": "iX1400",
-    "status": "later",
+    "status": "supported",
+    "tested": false,
     "dialect": "USB",
-    "note": "USB connection required."
+    "note": "USB only, on Windows and Linux. Tests use a simulated scanner."
   },
   {
     "model": "iX2400",

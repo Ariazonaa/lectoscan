@@ -243,7 +243,7 @@ function renderStatus() {
   const wait = waitingFor(c);
   const scanning = c.scanning || ui.busy || !!wait;
   const SHORT = {
-    connected: T('status_short.connected'), searching: T('status_short.searching'),
+    connected: c.device && c.device.usb ? T('status_short.connected_usb') : T('status_short.connected'), searching: T('status_short.searching'),
     not_paired: T('status_short.not_paired'), not_selected: T('status_short.not_selected'),
     busy: T('status_short.busy'), not_found: T('status_short.not_found'), failed: T('status_short.failed'),
     profile_missing: T('status_short.profile_missing'),

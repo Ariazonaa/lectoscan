@@ -115,6 +115,8 @@ struct DeviceView {
     /// The model's support has not been tried on a real device yet (iX1500): the card asks for
     /// a report.
     untested: bool,
+    /// On a USB cable: the status says so.
+    usb: bool,
     /// The firmware version; empty when not known.
     firmware: String,
     /// Pages scanned since the scanner was new; `None` until read.
@@ -148,6 +150,7 @@ fn device_view(core: &Core) -> Option<DeviceView> {
     Some(DeviceView {
         model,
         untested: known.is_some_and(|m| !m.tested),
+        usb: known.is_some_and(|m| m.api == lectoscan_proto::model::Api::Usb),
         firmware,
         pages_total,
         roller_sheets: ROLLER_SET_SHEETS,

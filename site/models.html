@@ -70,7 +70,7 @@
         <tr><th scope="row">iX500</th><td class="tested">Tested</td><td>VENS</td><td>Tested by a user with the Docker service: Scan button, both sides, Paperless-ngx and Home Assistant. Gray, 150 dpi and 600 dpi are not tested yet. Asks for the scanner's Wi-Fi password if it is not the factory one.</td></tr>
         <tr><th scope="row">iX100</th><td>Not tested yet</td><td>VENS</td><td>One side, one sheet at a time, 300 dpi. The code uses the protocol documented by scansnack. Tests use a simulated scanner.</td></tr>
         <tr><th scope="row">iX110</th><td>Not tested yet</td><td>VENS</td><td>Taken to work like the iX100, which it is with USB-C. Tests use a simulated scanner.</td></tr>
-        <tr><th scope="row">iX1400</th><td>Not supported</td><td>USB</td><td>USB connection required.</td></tr>
+        <tr><th scope="row">iX1400</th><td>Not tested yet</td><td>USB</td><td>USB only, on Windows and Linux. Tests use a simulated scanner.</td></tr>
         <tr><th scope="row">iX2400</th><td>Not supported</td><td>USB</td><td>USB connection required.</td></tr>
         <tr><th scope="row">S1300i</th><td>Not supported</td><td>USB</td><td>USB connection required.</td></tr>
         <tr><th scope="row">S1100i</th><td>Not supported</td><td>USB</td><td>USB connection required.</td></tr>
@@ -88,8 +88,10 @@
       </div>
     </section>
     <section class="band split">
-      <h2>Can I use a USB cable?</h2>
-      <div><p>Lectoscan uses Wi-Fi. A USB connection alone won’t work.</p></div>
+      <h2 id="usb">Can I use a USB cable?</h2>
+      <div><p>Yes, on Windows and Linux. Plug the scanner in and scan, there is nothing to pair. On an iX1600, switch Wi-Fi off on the scanner first.</p>
+        <p>It has been tried on an iX1600. The iX1500, iX1400, iX1300, iX500 and iX100 should work too, but nobody has tried them over USB yet.</p>
+        <p>On Linux the scanner needs a udev rule. The .deb and .rpm install it. <a href="https://github.com/Ariazonaa/lectoscan/blob/main/docs/usb.md">USB on Linux and in Docker</a></p></div>
     </section>
     <section class="band split">
       <h2>Have you tried your model?</h2>

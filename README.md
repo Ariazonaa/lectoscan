@@ -7,8 +7,8 @@
 
 I have a ScanSnap iX1600 (made by PFU, sold as Fujitsu and now as Ricoh) and wanted to use it without
 ScanSnap Home. Lectoscan is what came out of
-that: a free, open-source ScanSnap Home alternative that scans over Wi-Fi on Windows and Linux,
-and now on macOS too (new, not tested much yet).
+that: a free, open-source ScanSnap Home alternative that scans over Wi-Fi or USB on Windows and Linux,
+and now over Wi-Fi on macOS too (new, not tested much yet).
 No account, no cloud.
 
 You press Scan on the scanner, and a few seconds later the pages are on your PC as a searchable
@@ -76,6 +76,9 @@ Without it Lectoscan can't reach the scanner and says so. You can change it late
    the other users alone.
 3. On the touch panel, tap the user name at the top and pick **Lectoscan**.
 
+With a USB cable (Windows and Linux) there is nothing to pair: plug it in and scan. On an iX1600,
+switch Wi-Fi off on the scanner first. [docs/usb.md](docs/usb.md) has the details, also for Linux.
+
 Only one program can use the scanner at a time. To go back to ScanSnap Home, pick your old user on
 the panel.
 
@@ -98,7 +101,11 @@ The iX1300, iX500, iX100 and iX110 have no touch panel, so setup works a bit dif
 | ScanSnap iX1300 | Supported | Yes |
 | ScanSnap iX500 | Supported | Yes, except gray, 150 dpi and 600 dpi |
 | ScanSnap iX100, iX110 | Supported | Not yet, [reports welcome](https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml) |
-| USB-only models (iX1400, iX2400, S1300i, S1100i, SV600) | Later, with a USB transport | |
+| ScanSnap iX1400 | Supported, USB only | Not yet, [reports welcome](https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml) |
+| iX2400, S1300i, S1100i, SV600 (USB only) | Later | |
+
+USB works on Windows and Linux. I tried it on my iX1600. It should also work with the iX1500, iX1400,
+iX1300, iX500 and iX100, but nobody has tried those over USB yet.
 
 I only own an iX1600. The other models are built from protocol notes other people published and
 tested against a simulated scanner. If you have one of them, please try it and tell me what
@@ -113,7 +120,7 @@ explains how to record it and share it safely, and [CONTRIBUTING.md](CONTRIBUTIN
 
 ## ScanSnap iX1600 on Linux
 
-Lectoscan talks to the scanner over Wi-Fi itself, so you don't need ScanSnap Home, Wine or a
+Lectoscan talks to the scanner itself, over Wi-Fi or USB, so you don't need ScanSnap Home, Wine or a
 Windows VM. Without Tesseract the pages aren't turned upright and the PDFs have no text layer.
 
 ## Raspberry Pi, NAS, Docker, Home Assistant

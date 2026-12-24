@@ -24,6 +24,7 @@
   "status.local_network": "Lectoscan may not use the local network yet: allow it in System Settings → Privacy & Security → Local Network",
 
   "status_short.connected": "ready",
+  "status_short.connected_usb": "ready (USB)",
   "status_short.searching": "searching",
   "top.scanner": "Scanner",
   "status_short.not_paired": "not set up",
