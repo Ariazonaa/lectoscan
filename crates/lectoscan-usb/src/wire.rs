@@ -15,6 +15,16 @@ pub trait Pipe {
     fn read(&mut self, len: usize, limit: Duration) -> io::Result<Vec<u8>>;
 }
 
+impl<P: Pipe + ?Sized> Pipe for Box<P> {
+    fn write(&mut self, data: &[u8], limit: Duration) -> io::Result<()> {
+        (**self).write(data, limit)
+    }
+
+    fn read(&mut self, len: usize, limit: Duration) -> io::Result<Vec<u8>> {
+        (**self).read(len, limit)
+    }
+}
+
 /// Limit for each part of a command, as the SANE backend has it.
 const LIMIT: Duration = Duration::from_secs(30);
 

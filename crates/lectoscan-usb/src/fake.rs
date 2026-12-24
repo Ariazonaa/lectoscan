@@ -1,50 +1,59 @@
-//! A simulated scanner behind [`Pipe`], and the tests against it. It keeps to the order of the
-//! transfers strictly: anything out of turn is a timeout, as on a real one.
+//! A simulated scanner behind [`Pipe`], for tests. It keeps to the order of the transfers
+//! strictly: anything out of turn is a timeout, as on a real one.
 
-use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io;
-use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use lectoscan_net::{Error, Page, ScanSettings};
+use lectoscan_net::Error;
 use lectoscan_proto::classic::usb_model;
-use lectoscan_proto::scsi::Side;
 
+use crate::UsbScanner;
 use crate::wire::Pipe;
-use crate::{End, UsbScanner};
 
-type Sense = (u8, u8, u8);
+/// Key, ASC and ASCQ of an error.
+pub type Sense = (u8, u8, u8);
 const EMPTY: Sense = (3, 0x80, 0x03);
-const JAM: Sense = (3, 0x80, 0x01);
-const DOUBLE: Sense = (3, 0x80, 0x07);
-const NOT_YET: Sense = (3, 0x80, 0x13);
-const INVALID: Sense = (5, 0x26, 0x00);
-const ATTENTION: Sense = (6, 0x00, 0x00);
 
 /// Lines of the front and the back of a sheet.
-type Sheet = (usize, usize);
+pub type Sheet = (usize, usize);
 
+/// What the scanner has and does.
 #[derive(Default)]
-struct State {
-    sheets: VecDeque<Sheet>,
+pub struct State {
+    /// Sheets in the feeder.
+    pub sheets: VecDeque<Sheet>,
     /// Fills short reads up to the length asked for.
-    fills: bool,
+    pub fills: bool,
     /// Reports the end of the paper with the first side that is read to its end.
-    ends_early: bool,
+    pub ends_early: bool,
     /// Answers to give instead of doing a command: opcode, how many times to pass, sense.
-    faults: Vec<(u8, usize, Sense)>,
+    pub faults: Vec<(u8, usize, Sense)>,
     /// Loses this many bytes of the first image read.
-    loses: usize,
+    pub loses: usize,
     /// Never answers this opcode.
-    silent: Option<u8>,
+    pub silent: Option<u8>,
+    /// Pulled out: every transfer fails.
+    pub gone: bool,
+    /// The Scan button is held.
+    pub button: bool,
+    /// Byte 16 of the hardware status: not 0 while its Wi-Fi is on.
+    pub wifi: u8,
 
     /// Opcodes seen, READ of an image as 0x28 and of its size as 0x80.
-    log: Vec<u8>,
+    pub log: Vec<u8>,
     /// Parameters of the last MODE SELECT for double feeds.
-    double_feed: Option<u8>,
-    windows: Vec<u8>,
+    pub double_feed: Option<u8>,
+    /// Parameters of the last SET WINDOW.
+    pub windows: Vec<u8>,
+    /// Where it is in a scan.
+    pub inner: Inner,
+}
+
+/// Where the scanner is in a scan; its own business.
+#[derive(Default)]
+pub struct Inner {
     expects: usize,
     command: Vec<u8>,
     replies: VecDeque<Vec<u8>>,
@@ -57,8 +66,27 @@ struct State {
     taken: [usize; 2],
 }
 
+/// The scanner; clones are the same one, so a test can look at it and change it while it is open.
 #[derive(Clone, Default)]
-struct Fake(Rc<RefCell<State>>);
+pub struct Fake(Arc<Mutex<State>>);
+
+impl Fake {
+    /// A scanner in this state.
+    pub fn new(state: State) -> Fake {
+        Fake(Arc::new(Mutex::new(state)))
+    }
+
+    /// Its state.
+    pub fn state(&self) -> MutexGuard<'_, State> {
+        self.0.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Connects to it as an iX1600.
+    pub fn connect(&self) -> Result<UsbScanner, Error> {
+        let model = usb_model(0x04c5, 0x1632).expect("a known model");
+        UsbScanner::with_pipe(Box::new(self.clone()), model)
+    }
+}
 
 fn sense(s: Sense) -> [u8; 18] {
     let mut b = [0u8; 18];
@@ -68,20 +96,20 @@ fn sense(s: Sense) -> [u8; 18] {
 
 impl State {
     fn answer(&mut self, data: Option<Vec<u8>>, status: u8) {
-        self.replies.extend(data);
+        self.inner.replies.extend(data);
         let mut s = vec![0u8; 13];
         (s[0], s[9]) = (0x53, status);
-        self.replies.push_back(s);
+        self.inner.replies.push_back(s);
     }
 
     fn refuse(&mut self, s: Sense, reads: bool) {
-        self.sense = sense(s);
+        self.inner.sense = sense(s);
         // a read still has its data part
         self.answer(reads.then(Vec::new), 2);
     }
 
     fn run(&mut self, out: &[u8]) {
-        let c = std::mem::take(&mut self.command);
+        let c = std::mem::take(&mut self.inner.command);
         let op = c[0];
         let size = op == 0x28 && c[2] == 0x80;
         let reads = matches!(op, 0x12 | 0xc2 | 0x28);
@@ -102,7 +130,7 @@ impl State {
         }
         match op {
             0x03 => {
-                let s = self.sense;
+                let s = self.inner.sense;
                 self.answer(Some(s.to_vec()), 0);
             }
             0x12 if c[1] == 0 => {
@@ -123,8 +151,10 @@ impl State {
                 self.answer(Some(d), 0);
             }
             0xc2 => {
-                let mut d = vec![0u8; 12];
+                let mut d = vec![0u8; 32];
                 d[3] = if self.sheets.is_empty() { 0x80 } else { 0 };
+                (d[4], d[16]) = (self.button.into(), self.wifi);
+                d.truncate(c[8].into());
                 self.answer(Some(d), 0);
             }
             0x15 => {
@@ -137,24 +167,24 @@ impl State {
                 self.windows = out.to_vec();
                 let dpi = usize::from(u16::from_be_bytes([out[10], out[11]]));
                 let units = u32::from_be_bytes([out[22], out[23], out[24], out[25]]) as usize;
-                self.width = units * dpi / 1200;
+                self.inner.width = units * dpi / 1200;
                 self.answer(None, 0);
             }
             0x31 => match self.sheets.pop_front() {
                 None => self.refuse(EMPTY, false),
                 Some((front, back)) => {
-                    self.taken = [0, 0];
-                    self.image = [self.draw(front, 0), self.draw(back, 1)];
+                    self.inner.taken = [0, 0];
+                    self.inner.image = [self.draw(front, 0), self.draw(back, 1)];
                     self.answer(None, 0);
                 }
             },
             0x1b => {
-                self.sides = out.len();
+                self.inner.sides = out.len();
                 self.answer(None, 0);
             }
             0x28 if size => {
                 let mut d = vec![0u8; 32];
-                d[..4].copy_from_slice(&(self.width as u32).to_be_bytes());
+                d[..4].copy_from_slice(&(self.inner.width as u32).to_be_bytes());
                 // the window's length: it does not know the paper's yet
                 d[4..8].copy_from_slice(&(self.window_lines() as u32).to_be_bytes());
                 self.answer(Some(d), 0);
@@ -173,9 +203,9 @@ impl State {
     /// Inverted: the front red with a black last line, the back blue.
     fn draw(&self, lines: usize, side: usize) -> Vec<u8> {
         let color: [u8; 3] = [[0x20, 0xe0, 0xe0], [0xe0, 0xe0, 0x20]][side];
-        let mut b = color.repeat(self.width * lines);
+        let mut b = color.repeat(self.inner.width * lines);
         if side == 0 {
-            let from = b.len().saturating_sub(self.width * 3 * 16);
+            let from = b.len().saturating_sub(self.inner.width * 3 * 16);
             b[from..].fill(0xff);
         }
         b
@@ -184,11 +214,14 @@ impl State {
     fn read_image(&mut self, c: &[u8]) {
         let asked = u32::from_be_bytes([0, c[6], c[7], c[8]]) as usize;
         let side = usize::from(c[5] == 0x80);
-        assert!(side < self.sides, "side not scanned");
-        self.taken[side] += asked;
-        let room = self.width * 3 * self.window_lines();
-        assert!(self.taken[side] <= room, "asked for more than the image");
-        let rest = &mut self.image[side];
+        assert!(side < self.inner.sides, "side not scanned");
+        self.inner.taken[side] += asked;
+        let room = self.inner.width * 3 * self.window_lines();
+        assert!(
+            self.inner.taken[side] <= room,
+            "asked for more than the image"
+        );
+        let rest = &mut self.inner.image[side];
         let n = asked.min(rest.len());
         let mut data: Vec<u8> = rest.drain(..n).collect();
         data.truncate(n - self.loses.min(n));
@@ -196,11 +229,15 @@ impl State {
         if n == asked {
             return self.answer(Some(data), 0);
         }
-        self.sense = sense((0, 0, 0));
-        self.sense[2] |= 0x20;
-        self.sense[3..7].copy_from_slice(&((asked - n) as u32).to_be_bytes());
-        if self.ends_early || self.image[..self.sides].iter().all(Vec::is_empty) {
-            self.sense[2] |= 0x40;
+        self.inner.sense = sense((0, 0, 0));
+        self.inner.sense[2] |= 0x20;
+        self.inner.sense[3..7].copy_from_slice(&((asked - n) as u32).to_be_bytes());
+        if self.ends_early
+            || self.inner.image[..self.inner.sides]
+                .iter()
+                .all(Vec::is_empty)
+        {
+            self.inner.sense[2] |= 0x40;
         }
         if self.fills {
             data.resize(asked, 0x55);
@@ -211,316 +248,41 @@ impl State {
 
 impl Pipe for Fake {
     fn write(&mut self, data: &[u8], _: Duration) -> io::Result<()> {
-        let mut s = self.0.borrow_mut();
+        let mut s = self.state();
+        if s.gone {
+            return Err(io::ErrorKind::NotConnected.into());
+        }
         assert!(
-            s.replies.is_empty(),
+            s.inner.replies.is_empty(),
             "command before the last answer was read"
         );
-        if s.expects > 0 {
-            assert_eq!(data.len(), s.expects, "parameters of another length");
-            s.expects = 0;
+        if s.inner.expects > 0 {
+            assert_eq!(data.len(), s.inner.expects, "parameters of another length");
+            s.inner.expects = 0;
             s.run(data);
             return Ok(());
         }
         assert_eq!((data.len(), data[0]), (31, 0x43), "no command envelope");
         let c = data[19..].to_vec();
-        s.expects = match c[0] {
+        s.inner.expects = match c[0] {
             0x15 | 0x1b | 0x1d => c[4].into(),
             0x24 | 0x2a => u32::from_be_bytes([0, c[6], c[7], c[8]]) as usize,
             _ => 0,
         };
-        s.command = c;
-        if s.expects == 0 {
+        s.inner.command = c;
+        if s.inner.expects == 0 {
             s.run(&[]);
         }
         Ok(())
     }
 
     fn read(&mut self, len: usize, _: Duration) -> io::Result<Vec<u8>> {
-        let mut s = self.0.borrow_mut();
-        let d = s.replies.pop_front().ok_or(io::ErrorKind::TimedOut)?;
+        let mut s = self.state();
+        if s.gone {
+            return Err(io::ErrorKind::NotConnected.into());
+        }
+        let d = s.inner.replies.pop_front().ok_or(io::ErrorKind::TimedOut)?;
         assert!(d.len() <= len);
         Ok(d)
-    }
-}
-
-const SETTINGS: ScanSettings = ScanSettings {
-    color: true,
-    dpi: 150,
-    duplex: true,
-    double_feed: true,
-};
-
-fn open(state: State) -> (Fake, UsbScanner<Fake>) {
-    open_as(state, 0x1632)
-}
-
-fn open_as(state: State, product: u16) -> (Fake, UsbScanner<Fake>) {
-    let fake = Fake(Rc::new(RefCell::new(state)));
-    let model = usb_model(0x04c5, product).unwrap();
-    let mut scanner = UsbScanner::with_pipe(fake.clone(), model).unwrap();
-    scanner.hurry();
-    fake.0.borrow_mut().log.clear();
-    (fake, scanner)
-}
-
-fn with(sheets: &[Sheet]) -> State {
-    State {
-        sheets: sheets.iter().copied().collect(),
-        ..State::default()
-    }
-}
-
-fn scan(s: &mut UsbScanner<Fake>, settings: ScanSettings) -> (Vec<Page>, Result<End, Error>) {
-    let mut pages = Vec::new();
-    let end = s.scan_each(settings, &AtomicBool::new(false), |p| pages.push(p));
-    (pages, end)
-}
-
-fn pixel(p: &Page, x: u32, y: u32) -> [u8; 3] {
-    let i = image::load_from_memory(&p.jpeg).unwrap().to_rgb8();
-    assert_eq!((i.width(), i.height()), (p.width, p.height));
-    i.get_pixel(x, y).0
-}
-
-fn near(a: [u8; 3], b: [u8; 3]) -> bool {
-    a.iter().zip(b).all(|(&a, b)| a.abs_diff(b) < 12)
-}
-
-#[test]
-fn reads_every_sheet_with_both_sides_and_the_right_colours() {
-    // the first sheet needs several reads, front and back of different length
-    let (_, mut s) = open(with(&[(1700, 1690), (40, 40)]));
-    assert_eq!(s.device().product, "ScanSnap iX1600");
-    let (pages, end) = scan(&mut s, SETTINGS);
-    assert_eq!(end.unwrap(), End::FeederEmpty);
-    let got: Vec<_> = pages.iter().map(|p| (p.sheet, p.side, p.height)).collect();
-    assert_eq!(
-        got,
-        [
-            (1, Side::Front, 1700),
-            (1, Side::Back, 1690),
-            (2, Side::Front, 40),
-            (2, Side::Back, 40)
-        ]
-    );
-    assert!(near(pixel(&pages[0], 5, 5), [0xdf, 0x1f, 0x1f]));
-    assert!(near(pixel(&pages[0], 5, 1698), [0, 0, 0]), "last lines");
-    assert!(near(pixel(&pages[1], 5, 1685), [0x1f, 0x1f, 0xdf]));
-    assert!(s.warnings().is_empty());
-}
-
-#[test]
-fn filled_up_reads_do_not_become_image() {
-    let mut state = with(&[(700, 300)]);
-    state.fills = true;
-    let (_, mut s) = open(state);
-    let (pages, end) = scan(&mut s, SETTINGS);
-    end.unwrap();
-    assert_eq!((pages[0].height, pages[1].height), (700, 300));
-}
-
-#[test]
-fn a_side_that_ends_first_does_not_cut_the_other() {
-    for sheet in [(10, 1500), (1500, 10), (900, 1500)] {
-        let mut state = with(&[sheet]);
-        state.ends_early = true;
-        let (_, mut s) = open(state);
-        let (pages, end) = scan(&mut s, SETTINGS);
-        end.unwrap();
-        let got = (pages[0].height as usize, pages[1].height as usize);
-        assert_eq!(got, sheet);
-    }
-}
-
-#[test]
-fn a_sheet_as_long_as_the_window_ends_without_a_remark() {
-    let (_, mut s) = open(with(&[(2228, 2228)]));
-    let (pages, end) = scan(&mut s, SETTINGS);
-    end.unwrap();
-    assert_eq!((pages[0].height, pages[1].height), (2228, 2228));
-}
-
-#[test]
-fn simplex_asks_for_the_front_only() {
-    let (fake, mut s) = open(with(&[(30, 30)]));
-    let settings = ScanSettings {
-        duplex: false,
-        ..SETTINGS
-    };
-    let (pages, end) = scan(&mut s, settings);
-    end.unwrap();
-    assert_eq!(pages.len(), 1);
-    assert_eq!(fake.0.borrow().windows.len(), 72);
-}
-
-#[test]
-fn the_order_of_the_commands() {
-    let (fake, mut s) = open(with(&[(10, 10)]));
-    scan(&mut s, SETTINGS).1.unwrap();
-    assert_eq!(
-        fake.0.borrow().log,
-        [
-            0xc2, 0x15, 0x15, 0x15, 0x24, 0x2a, 0xf1, // settings, lamp
-            0x31, 0x00, 0x1b, 0x80, 0x80, 0xf1, 0x28, 0xf1, 0x28, // the sheet
-            0x31, // none left
-        ]
-    );
-}
-
-#[test]
-fn the_ix500_gets_its_extra_settings() {
-    let (fake, mut s) = open_as(with(&[(10, 10)]), 0x132b);
-    scan(&mut s, SETTINGS).1.unwrap();
-    let log = fake.0.borrow().log.clone();
-    assert_eq!(log[1], 0x1d);
-    assert_eq!(log.iter().filter(|&&c| c == 0x2a).count(), 2);
-    assert!(
-        !log.contains(&0x00),
-        "must not be asked whether it is ready"
-    );
-}
-
-#[test]
-fn an_empty_feeder_starts_nothing() {
-    let (fake, mut s) = open(with(&[]));
-    let (pages, end) = scan(&mut s, SETTINGS);
-    assert!(matches!(end, Err(Error::FeederEmpty)) && pages.is_empty());
-    assert_eq!(fake.0.borrow().log, [0xc2]);
-}
-
-#[test]
-fn a_jam_keeps_the_sheets_before_it_and_stops_the_scan() {
-    for op in [0x31, 0x28] {
-        let mut state = with(&[(10, 10), (10, 10)]);
-        // the second feed, or the first image read of the second sheet (four reads before it)
-        state.faults = vec![(op, if op == 0x31 { 1 } else { 6 }, JAM)];
-        let (fake, mut s) = open(state);
-        let (pages, end) = scan(&mut s, SETTINGS);
-        assert!(matches!(end, Err(Error::Scanner(s)) if s.is_paper_jam()));
-        assert_eq!(pages.len(), 2, "{op:02x}");
-        assert_eq!(fake.0.borrow().log.last(), Some(&0xf1));
-        // and the next scan works
-        fake.0.borrow_mut().sheets = [(10, 10)].into();
-        assert_eq!(scan(&mut s, SETTINGS).0.len(), 2);
-    }
-}
-
-#[test]
-fn wifi_left_on_is_said_in_words() {
-    let mut state = with(&[(10, 10)]);
-    state.faults = vec![(0x31, 0, (3, 0x80, 0x33))];
-    let (_, mut s) = open(state);
-    let (pages, end) = scan(&mut s, SETTINGS);
-    assert!(pages.is_empty());
-    assert!(end.unwrap_err().to_string().contains("Wi-Fi"));
-}
-
-#[test]
-fn a_double_feed_is_an_error_and_its_sheet_is_not_handed_on() {
-    let mut state = with(&[(10, 10)]);
-    state.faults = vec![(0x28, 3, DOUBLE)];
-    let (fake, mut s) = open(state);
-    let (pages, end) = scan(&mut s, SETTINGS);
-    assert!(matches!(end, Err(Error::Scanner(s)) if s.is_double_feed()));
-    assert!(pages.is_empty());
-    assert_eq!(fake.0.borrow().double_feed, Some(0x90));
-}
-
-#[test]
-fn no_scan_without_the_double_feed_detection_asked_for() {
-    let refused = || {
-        let mut state = with(&[(10, 10)]);
-        state.faults = vec![(0x15, 2, INVALID)]; // the third MODE SELECT
-        open(state).1
-    };
-    let (pages, end) = scan(&mut refused(), SETTINGS);
-    assert!(matches!(end, Err(Error::Scanner(_))) && pages.is_empty());
-    // not asked for: a warning
-    let mut s = refused();
-    let settings = ScanSettings {
-        double_feed: false,
-        ..SETTINGS
-    };
-    scan(&mut s, settings).1.unwrap();
-    assert_eq!(s.warnings().len(), 1);
-}
-
-#[test]
-fn waits_for_an_image_that_is_not_there_yet() {
-    let mut state = with(&[(10, 10)]);
-    state.faults = vec![(0x28, 2, NOT_YET), (0x28, 0, NOT_YET), (0xf1, 1, NOT_YET)];
-    let (_, mut s) = open(state);
-    let (pages, end) = scan(&mut s, SETTINGS);
-    end.unwrap();
-    assert_eq!(pages.len(), 2);
-}
-
-#[test]
-fn a_change_reported_first_is_no_error() {
-    let mut state = with(&[(10, 10)]);
-    state.faults = vec![(0xc2, 0, ATTENTION), (0x31, 0, ATTENTION)];
-    let (_, mut s) = open(state);
-    let (pages, end) = scan(&mut s, SETTINGS);
-    end.unwrap();
-    assert_eq!(pages.len(), 2);
-}
-
-#[test]
-fn lost_image_data_is_an_error_and_never_a_shorter_page() {
-    let mut state = with(&[(10, 10)]);
-    state.loses = 90;
-    let (_, mut s) = open(state);
-    let (pages, end) = scan(&mut s, SETTINGS);
-    assert!(matches!(end, Err(Error::Protocol(_))) && pages.is_empty());
-}
-
-#[test]
-fn after_a_timeout_nothing_more_is_sent() {
-    let mut state = with(&[(10, 10)]);
-    state.silent = Some(0x31);
-    let (fake, mut s) = open(state);
-    let (_, end) = scan(&mut s, SETTINGS);
-    assert!(matches!(end, Err(Error::Timeout(_))));
-    let sent = fake.0.borrow().log.len();
-    assert!(scan(&mut s, SETTINGS).1.is_err());
-    assert_eq!(fake.0.borrow().log.len(), sent);
-}
-
-#[test]
-fn stopping_keeps_the_sheets_that_are_done() {
-    let (fake, mut s) = open(with(&[(10, 10), (10, 10), (10, 10)]));
-    let stop = AtomicBool::new(false);
-    let mut pages = 0;
-    let end = s.scan_each(SETTINGS, &stop, |_| {
-        pages += 1;
-        stop.store(true, Ordering::SeqCst);
-    });
-    assert_eq!((end.unwrap(), pages), (End::Cancelled, 2));
-    assert_eq!(fake.0.borrow().log.last(), Some(&0xf1));
-}
-
-#[test]
-fn a_resolution_the_scanner_does_not_have() {
-    let (fake, mut s) = open(with(&[(10, 10)]));
-    let settings = ScanSettings {
-        dpi: 1200,
-        ..SETTINGS
-    };
-    assert!(matches!(scan(&mut s, settings).1, Err(Error::Rejected(_))));
-    assert!(fake.0.borrow().log.is_empty());
-}
-
-#[test]
-fn the_udev_rule_names_every_model() {
-    let rules = include_str!("../../../packaging/linux/70-lectoscan-usb.rules");
-    for m in lectoscan_proto::classic::USB_MODELS {
-        for (vendor, product) in m.ids {
-            let line = rules
-                .lines()
-                .find(|l| l.contains(&format!("\"{vendor:04x}\"")))
-                .unwrap();
-            assert!(line.contains(&format!("{product:04x}")), "{}", m.name);
-        }
     }
 }

@@ -1,0 +1,321 @@
+//! The scan against the simulated scanner.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use lectoscan_net::{Error, Page, ScanSettings};
+use lectoscan_proto::classic::usb_model;
+use lectoscan_proto::scsi::Side;
+
+use crate::fake::{Fake, Sense, Sheet, State};
+use crate::{End, UsbScanner};
+
+const JAM: Sense = (3, 0x80, 0x01);
+const DOUBLE: Sense = (3, 0x80, 0x07);
+const NOT_YET: Sense = (3, 0x80, 0x13);
+const INVALID: Sense = (5, 0x26, 0x00);
+const ATTENTION: Sense = (6, 0x00, 0x00);
+
+const SETTINGS: ScanSettings = ScanSettings {
+    color: true,
+    dpi: 150,
+    duplex: true,
+    double_feed: true,
+};
+
+fn open(state: State) -> (Fake, UsbScanner<Fake>) {
+    open_as(state, 0x1632)
+}
+
+fn open_as(state: State, product: u16) -> (Fake, UsbScanner<Fake>) {
+    let fake = Fake::new(state);
+    let model = usb_model(0x04c5, product).unwrap();
+    let mut scanner = UsbScanner::with_pipe(fake.clone(), model).unwrap();
+    scanner.hurry();
+    fake.state().log.clear();
+    (fake, scanner)
+}
+
+fn with(sheets: &[Sheet]) -> State {
+    State {
+        sheets: sheets.iter().copied().collect(),
+        ..State::default()
+    }
+}
+
+fn scan(s: &mut UsbScanner<Fake>, settings: ScanSettings) -> (Vec<Page>, Result<End, Error>) {
+    let mut pages = Vec::new();
+    let end = s.scan_each(settings, &AtomicBool::new(false), |p| pages.push(p));
+    (pages, end)
+}
+
+fn pixel(p: &Page, x: u32, y: u32) -> [u8; 3] {
+    let i = image::load_from_memory(&p.jpeg).unwrap().to_rgb8();
+    assert_eq!((i.width(), i.height()), (p.width, p.height));
+    i.get_pixel(x, y).0
+}
+
+fn near(a: [u8; 3], b: [u8; 3]) -> bool {
+    a.iter().zip(b).all(|(&a, b)| a.abs_diff(b) < 12)
+}
+
+#[test]
+fn reads_every_sheet_with_both_sides_and_the_right_colours() {
+    // the first sheet needs several reads, front and back of different length
+    let (_, mut s) = open(with(&[(1700, 1690), (40, 40)]));
+    assert_eq!(s.device().product, "ScanSnap iX1600");
+    let (pages, end) = scan(&mut s, SETTINGS);
+    assert_eq!(end.unwrap(), End::FeederEmpty);
+    let got: Vec<_> = pages.iter().map(|p| (p.sheet, p.side, p.height)).collect();
+    assert_eq!(
+        got,
+        [
+            (1, Side::Front, 1700),
+            (1, Side::Back, 1690),
+            (2, Side::Front, 40),
+            (2, Side::Back, 40)
+        ]
+    );
+    assert!(near(pixel(&pages[0], 5, 5), [0xdf, 0x1f, 0x1f]));
+    assert!(near(pixel(&pages[0], 5, 1698), [0, 0, 0]), "last lines");
+    assert!(near(pixel(&pages[1], 5, 1685), [0x1f, 0x1f, 0xdf]));
+    assert!(s.warnings().is_empty());
+}
+
+#[test]
+fn filled_up_reads_do_not_become_image() {
+    let mut state = with(&[(700, 300)]);
+    state.fills = true;
+    let (_, mut s) = open(state);
+    let (pages, end) = scan(&mut s, SETTINGS);
+    end.unwrap();
+    assert_eq!((pages[0].height, pages[1].height), (700, 300));
+}
+
+#[test]
+fn a_side_that_ends_first_does_not_cut_the_other() {
+    for sheet in [(10, 1500), (1500, 10), (900, 1500)] {
+        let mut state = with(&[sheet]);
+        state.ends_early = true;
+        let (_, mut s) = open(state);
+        let (pages, end) = scan(&mut s, SETTINGS);
+        end.unwrap();
+        let got = (pages[0].height as usize, pages[1].height as usize);
+        assert_eq!(got, sheet);
+    }
+}
+
+#[test]
+fn a_sheet_as_long_as_the_window_ends_without_a_remark() {
+    let (_, mut s) = open(with(&[(2228, 2228)]));
+    let (pages, end) = scan(&mut s, SETTINGS);
+    end.unwrap();
+    assert_eq!((pages[0].height, pages[1].height), (2228, 2228));
+}
+
+#[test]
+fn simplex_asks_for_the_front_only() {
+    let (fake, mut s) = open(with(&[(30, 30)]));
+    let settings = ScanSettings {
+        duplex: false,
+        ..SETTINGS
+    };
+    let (pages, end) = scan(&mut s, settings);
+    end.unwrap();
+    assert_eq!(pages.len(), 1);
+    assert_eq!(fake.state().windows.len(), 72);
+}
+
+#[test]
+fn the_order_of_the_commands() {
+    let (fake, mut s) = open(with(&[(10, 10)]));
+    scan(&mut s, SETTINGS).1.unwrap();
+    assert_eq!(
+        fake.state().log,
+        [
+            0xc2, 0x15, 0x15, 0x15, 0x24, 0x2a, 0xf1, // settings, lamp
+            0x31, 0x00, 0x1b, 0x80, 0x80, 0xf1, 0x28, 0xf1, 0x28, // the sheet
+            0x31, // none left
+        ]
+    );
+}
+
+#[test]
+fn the_ix500_gets_its_extra_settings() {
+    let (fake, mut s) = open_as(with(&[(10, 10)]), 0x132b);
+    scan(&mut s, SETTINGS).1.unwrap();
+    let log = fake.state().log.clone();
+    assert_eq!(log[1], 0x1d);
+    assert_eq!(log.iter().filter(|&&c| c == 0x2a).count(), 2);
+    assert!(
+        !log.contains(&0x00),
+        "must not be asked whether it is ready"
+    );
+}
+
+#[test]
+fn an_empty_feeder_starts_nothing() {
+    let (fake, mut s) = open(with(&[]));
+    let (pages, end) = scan(&mut s, SETTINGS);
+    assert!(matches!(end, Err(Error::FeederEmpty)) && pages.is_empty());
+    assert_eq!(fake.state().log, [0xc2]);
+}
+
+#[test]
+fn a_jam_keeps_the_sheets_before_it_and_stops_the_scan() {
+    for op in [0x31, 0x28] {
+        let mut state = with(&[(10, 10), (10, 10)]);
+        // the second feed, or the first image read of the second sheet (four reads before it)
+        state.faults = vec![(op, if op == 0x31 { 1 } else { 6 }, JAM)];
+        let (fake, mut s) = open(state);
+        let (pages, end) = scan(&mut s, SETTINGS);
+        assert!(matches!(end, Err(Error::Scanner(s)) if s.is_paper_jam()));
+        assert_eq!(pages.len(), 2, "{op:02x}");
+        assert_eq!(fake.state().log.last(), Some(&0xf1));
+        // and the next scan works
+        fake.state().sheets = [(10, 10)].into();
+        assert_eq!(scan(&mut s, SETTINGS).0.len(), 2);
+    }
+}
+
+#[test]
+fn wifi_left_on_is_said_in_words() {
+    let mut state = with(&[(10, 10)]);
+    state.faults = vec![(0x31, 0, (3, 0x80, 0x33))];
+    let (_, mut s) = open(state);
+    let (pages, end) = scan(&mut s, SETTINGS);
+    assert!(pages.is_empty());
+    assert!(end.unwrap_err().to_string().contains("Wi-Fi"));
+}
+
+#[test]
+fn a_double_feed_is_an_error_and_its_sheet_is_not_handed_on() {
+    let mut state = with(&[(10, 10)]);
+    state.faults = vec![(0x28, 3, DOUBLE)];
+    let (fake, mut s) = open(state);
+    let (pages, end) = scan(&mut s, SETTINGS);
+    assert!(matches!(end, Err(Error::Scanner(s)) if s.is_double_feed()));
+    assert!(pages.is_empty());
+    assert_eq!(fake.state().double_feed, Some(0x90));
+}
+
+#[test]
+fn no_scan_without_the_double_feed_detection_asked_for() {
+    let refused = || {
+        let mut state = with(&[(10, 10)]);
+        state.faults = vec![(0x15, 2, INVALID)]; // the third MODE SELECT
+        open(state).1
+    };
+    let (pages, end) = scan(&mut refused(), SETTINGS);
+    assert!(matches!(end, Err(Error::Scanner(_))) && pages.is_empty());
+    // not asked for: a warning
+    let mut s = refused();
+    let settings = ScanSettings {
+        double_feed: false,
+        ..SETTINGS
+    };
+    scan(&mut s, settings).1.unwrap();
+    assert_eq!(s.warnings().len(), 1);
+}
+
+#[test]
+fn waits_for_an_image_that_is_not_there_yet() {
+    let mut state = with(&[(10, 10)]);
+    state.faults = vec![(0x28, 2, NOT_YET), (0x28, 0, NOT_YET), (0xf1, 1, NOT_YET)];
+    let (_, mut s) = open(state);
+    let (pages, end) = scan(&mut s, SETTINGS);
+    end.unwrap();
+    assert_eq!(pages.len(), 2);
+}
+
+#[test]
+fn a_change_reported_first_is_no_error() {
+    let mut state = with(&[(10, 10)]);
+    state.faults = vec![(0xc2, 0, ATTENTION), (0x31, 0, ATTENTION)];
+    let (_, mut s) = open(state);
+    let (pages, end) = scan(&mut s, SETTINGS);
+    end.unwrap();
+    assert_eq!(pages.len(), 2);
+}
+
+#[test]
+fn lost_image_data_is_an_error_and_never_a_shorter_page() {
+    let mut state = with(&[(10, 10)]);
+    state.loses = 90;
+    let (_, mut s) = open(state);
+    let (pages, end) = scan(&mut s, SETTINGS);
+    assert!(matches!(end, Err(Error::Protocol(_))) && pages.is_empty());
+}
+
+#[test]
+fn after_a_timeout_nothing_more_is_sent() {
+    let mut state = with(&[(10, 10)]);
+    state.silent = Some(0x31);
+    let (fake, mut s) = open(state);
+    let (_, end) = scan(&mut s, SETTINGS);
+    assert!(matches!(end, Err(Error::Timeout(_))));
+    let sent = fake.state().log.len();
+    assert!(scan(&mut s, SETTINGS).1.is_err());
+    assert_eq!(fake.state().log.len(), sent);
+}
+
+#[test]
+fn stopping_keeps_the_sheets_that_are_done() {
+    let (fake, mut s) = open(with(&[(10, 10), (10, 10), (10, 10)]));
+    let stop = AtomicBool::new(false);
+    let mut pages = 0;
+    let end = s.scan_each(SETTINGS, &stop, |_| {
+        pages += 1;
+        stop.store(true, Ordering::SeqCst);
+    });
+    assert_eq!((end.unwrap(), pages), (End::Cancelled, 2));
+    assert_eq!(fake.state().log.last(), Some(&0xf1));
+}
+
+#[test]
+fn a_resolution_the_scanner_does_not_have() {
+    let (fake, mut s) = open(with(&[(10, 10)]));
+    let settings = ScanSettings {
+        dpi: 1200,
+        ..SETTINGS
+    };
+    assert!(matches!(scan(&mut s, settings).1, Err(Error::Rejected(_))));
+    assert!(fake.state().log.is_empty());
+}
+
+#[test]
+fn the_udev_rule_names_every_model() {
+    let rules = include_str!("../../../packaging/linux/70-lectoscan-usb.rules");
+    for m in lectoscan_proto::classic::USB_MODELS {
+        for (vendor, product) in m.ids {
+            let line = rules
+                .lines()
+                .find(|l| l.contains(&format!("\"{vendor:04x}\"")))
+                .unwrap();
+            assert!(line.contains(&format!("{product:04x}")), "{}", m.name);
+        }
+    }
+}
+
+#[test]
+fn the_long_status_has_the_button_and_the_wifi() {
+    let (fake, mut s) = open(with(&[(10, 10)]));
+    assert!(!s.wifi_on().unwrap());
+    fake.state().button = true;
+    fake.state().wifi = 0xd0;
+    let st = s.hardware_status().unwrap();
+    assert!(st.button_requested() && st.paper_loaded());
+    assert!(s.wifi_on().unwrap());
+}
+
+#[test]
+fn a_scanner_that_only_knows_the_short_status() {
+    let mut state = with(&[(10, 10)]);
+    state.faults = vec![(0xc2, 0, (5, 0x24, 0x00))];
+    state.button = true;
+    let (fake, mut s) = open(state);
+    let st = s.hardware_status().unwrap();
+    assert!(st.button_requested() && st.paper_loaded());
+    let before = fake.state().log.len();
+    s.hardware_status().unwrap();
+    assert_eq!(fake.state().log.len(), before + 1, "it is not asked again");
+}

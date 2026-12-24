@@ -38,6 +38,8 @@ const ui = {
   fixing: '',         // 'ssh' or 'profile' while that button's work runs
   fixError: '',
   setupStep: 1,
+  // opened from the settings, not on its own
+  setupAsked: false,
   restore: null,      // picked backup waiting for confirmation: { path, info }
   update: { current: '', version: null, notes: null }, // from update_known / update-available
   updateLater: '',    // version the user put off in this window
@@ -3809,7 +3811,7 @@ function wire() {
   $('imAdd').onclick = () => importApply(false);
   $('imCancel').onclick = closeImport;
   $('importDlg').onkeydown = (e) => { if (e.key === 'Escape') closeImport(); };
-  $('repair').onclick = () => { ui.view = 'setup'; setupStep(1, setupStart()); render(); refreshSetupKind(); };
+  $('repair').onclick = () => { ui.setupAsked = true; ui.view = 'setup'; setupStep(1, setupStart()); render(); refreshSetupKind(); };
 
   // setup
   $('setupPair').onclick = setupPair;
@@ -3835,7 +3837,9 @@ async function start() {
   ui.settings = await invoke('settings_get');
   ui.conn = await invoke('status');
   // no identity yet, or a scanner (iX2500) that has not approved this computer yet
-  if (!(await invoke('has_identity')) || ui.conn.state === 'not_paired') {
+  // (a scanner on USB needs no setup)
+  if (!(await invoke('is_set_up')) || ui.conn.state === 'not_paired') {
+    ui.setupAsked = false;
     ui.view = 'setup';
     setupStep(1, setupStart());
     refreshSetupKind();
@@ -3852,8 +3856,13 @@ async function start() {
   await listen('scanner-state', (e) => {
     ui.conn = e.payload;
     if (ui.conn.state === 'connected') ui.fixError = '';
+    if (ui.conn.state === 'connected' && ui.view === 'setup' && ui.setupStep === 1 && !ui.setupAsked) {
+      // plugged in over USB meanwhile: nothing to set up any more
+      ui.view = 'main';
+    }
     if (ui.conn.state === 'not_paired' && ui.view === 'main') {
       ui.view = 'setup';
+      ui.setupAsked = false;
       setupStep(1, setupStart());
       refreshSetupKind();
     }

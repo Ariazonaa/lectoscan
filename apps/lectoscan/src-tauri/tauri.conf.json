@@ -55,10 +55,16 @@
     "linux": {
       "deb": {
         "depends": ["libayatana-appindicator3-1"],
+        "files": {
+          "/usr/lib/udev/rules.d/70-lectoscan-usb.rules": "../../../packaging/linux/70-lectoscan-usb.rules"
+        },
         "recommends": ["tesseract-ocr", "tesseract-ocr-deu"]
       },
       "rpm": {
         "depends": ["libayatana-appindicator-gtk3"],
+        "files": {
+          "/usr/lib/udev/rules.d/70-lectoscan-usb.rules": "../../../packaging/linux/70-lectoscan-usb.rules"
+        },
         "recommends": ["tesseract", "tesseract-langpack-deu", "tesseract-osd"]
       }
     },

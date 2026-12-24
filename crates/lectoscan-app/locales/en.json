@@ -11,6 +11,7 @@
 
   "status.connected": "Connected",
   "status.connected_model": "Connected to {model}",
+  "status.connected_usb": "Connected to {model} (USB)",
   "status.ready": "ready",
   "status.scanning": "scanning",
   "status.preparing": "preparing pages ({done} of {total})",
@@ -969,6 +970,8 @@
   "net.double_feed": "Two sheets were pulled in at once: put the sheets back and scan again",
   "net.double_feed_kept": "Two sheets were pulled in at once: the pages so far are kept. Put the sheets back and continue scanning",
   "net.fault": "The scanner reports a fault in itself: switch it off and on, then scan again. If it comes back, clean the glass and the rollers",
+  "net.wifi_on": "The scanner only scans over USB while its Wi-Fi is off: switch it off in the settings on the scanner",
+  "usb.no_access": "No access to the scanner on the USB port: the udev rule for Lectoscan is missing (see the guide)",
   "net.scanner_error": "Scanner reports an error",
   "net.sense": "{text} (sense {code})",
   "net.overlap": "Double feed detected (an overlapping sheet or two sheets at once): check the last sheet and scan again",

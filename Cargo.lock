@@ -2239,6 +2239,7 @@ dependencies = [
  "lectoscan-doc",
  "lectoscan-net",
  "lectoscan-proto",
+ "lectoscan-usb",
  "qrcode",
  "reqwest",
  "roxmltree",

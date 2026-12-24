@@ -1,0 +1,222 @@
+//! A scanner on the USB port, used in place of a Wi-Fi session: [`Link`] is either of the two.
+//!
+//! The USB calls block, so they run on threads of their own. Nothing is paired: whoever may open
+//! the device can scan (Linux: `packaging/linux/70-lectoscan-usb.rules`).
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use lectoscan_net::{Counters, Error, Inquiry, Model, Page, ScanSettings, Session, Trigger};
+use lectoscan_proto::status::Status;
+use lectoscan_usb::{End, UsbScanner};
+
+/// Whether this system's app looks for scanners on USB: Linux only so far. Windows gives a
+/// ScanSnap to ScanSnap Home's driver, macOS is untested.
+pub const SUPPORTED: bool = cfg!(target_os = "linux");
+
+/// Where scanners are plugged in.
+pub trait Port: Send + Sync {
+    /// Whether a known scanner is there, without talking to it.
+    fn present(&self) -> bool;
+    /// Connects to it; `None` if there is none.
+    fn open(&self) -> Option<Result<UsbScanner, Error>>;
+}
+
+/// This computer's USB ports.
+pub struct System;
+
+impl Port for System {
+    fn present(&self) -> bool {
+        // no USB at all (a container without the devices) is no scanner
+        lectoscan_usb::find().is_ok_and(|f| !f.is_empty())
+    }
+
+    fn open(&self) -> Option<Result<UsbScanner, Error>> {
+        let found = lectoscan_usb::find().ok()?;
+        found.first().map(UsbScanner::open)
+    }
+}
+
+fn gone() -> Error {
+    Error::Unreachable(std::io::ErrorKind::NotConnected.into())
+}
+
+/// Sets the flag when dropped: a scan nobody waits for any more stops.
+struct StopOnDrop(Arc<AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// A connection over USB.
+pub(crate) struct UsbLink {
+    /// Away while a call runs; not back if the caller stopped waiting for it.
+    scanner: Option<UsbScanner>,
+    model: &'static Model,
+    device: Inquiry,
+    /// The Scan button was down at the last look: one press is reported once.
+    button: bool,
+    warnings: Vec<String>,
+}
+
+impl UsbLink {
+    /// Connects to the scanner at `port` and tells whether its Wi-Fi is on; `None` without a
+    /// scanner.
+    pub async fn open(port: Arc<dyn Port>) -> Option<Result<(UsbLink, bool), Error>> {
+        let opened = tokio::task::spawn_blocking(move || {
+            Some(port.open()?.and_then(|mut s| {
+                let wifi = s.wifi_on()?;
+                Ok((s, wifi))
+            }))
+        });
+        let (scanner, wifi) = match opened.await.unwrap_or_else(|_| Some(Err(gone())))? {
+            Ok(o) => o,
+            Err(e) => return Some(Err(e)),
+        };
+        let name = scanner.model().name;
+        let Some(model) = Model::over_usb(name) else {
+            return Some(Err(Error::NotSupported {
+                model: name,
+                what: "scanning over USB",
+            }));
+        };
+        let link = UsbLink {
+            model,
+            device: scanner.device().clone(),
+            scanner: Some(scanner),
+            button: false,
+            warnings: Vec::new(),
+        };
+        Some(Ok((link, wifi)))
+    }
+
+    async fn status(&mut self) -> Result<Status, Error> {
+        let mut s = self.scanner.take().ok_or_else(gone)?;
+        let (s, status) = tokio::task::spawn_blocking(move || {
+            let st = s.hardware_status();
+            (s, st)
+        })
+        .await
+        .map_err(|_| gone())?;
+        self.scanner = Some(s);
+        let mut status = status?;
+        let down = status.button_requested();
+        if down && self.button {
+            // still the same press
+            status.0[4] &= !0x01;
+            status.0[14] &= !0x20;
+        }
+        self.button = down;
+        Ok(status)
+    }
+
+    async fn scan_each(
+        &mut self,
+        settings: ScanSettings,
+        mut on_page: impl FnMut(Page) + Send,
+    ) -> Result<(), Error> {
+        let mut s = self.scanner.take().ok_or_else(gone)?;
+        let stop = StopOnDrop(Arc::default());
+        let cancel = stop.0.clone();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let job = tokio::task::spawn_blocking(move || {
+            let done = s.scan_each(settings, &cancel, |p| {
+                let _ = tx.send(p);
+            });
+            (s, done)
+        });
+        // ends when the scan has: the sender goes with it
+        while let Some(p) = rx.recv().await {
+            on_page(p);
+        }
+        let (s, done) = job.await.map_err(|_| gone())?;
+        self.warnings = s.warnings().to_vec();
+        self.scanner = Some(s);
+        done.map(|end| match end {
+            End::FeederEmpty | End::Cancelled => (),
+        })
+    }
+}
+
+/// An open connection to the scanner.
+pub(crate) enum Link {
+    Net(Session),
+    Usb(Box<UsbLink>),
+}
+
+impl Link {
+    pub fn is_usb(&self) -> bool {
+        matches!(self, Link::Usb(_))
+    }
+
+    /// What differs for this scanner.
+    pub fn model(&self) -> &'static Model {
+        match self {
+            Link::Net(s) => s.model(),
+            Link::Usb(u) => u.model,
+        }
+    }
+
+    /// Model and firmware as the scanner names them.
+    pub fn device(&self) -> Option<&Inquiry> {
+        match self {
+            Link::Net(s) => s.device(),
+            Link::Usb(u) => Some(&u.device),
+        }
+    }
+
+    pub async fn status(&mut self) -> Result<Status, Error> {
+        match self {
+            Link::Net(s) => s.status().await,
+            Link::Usb(u) => u.status().await,
+        }
+    }
+
+    /// See [`Session::take_button_press`]; over USB the button is in the status.
+    pub fn take_button_press(&self) -> bool {
+        match self {
+            Link::Net(s) => s.take_button_press(),
+            Link::Usb(_) => false,
+        }
+    }
+
+    pub async fn read_counters(&mut self) -> Result<Counters, Error> {
+        match self {
+            Link::Net(s) => s.read_counters().await,
+            Link::Usb(u) => Err(Error::NotSupported {
+                model: u.model.name,
+                what: "page counters over USB",
+            }),
+        }
+    }
+
+    pub async fn scan_each(
+        &mut self,
+        settings: ScanSettings,
+        trigger: Trigger,
+        on_page: impl FnMut(Page) + Send,
+    ) -> Result<(), Error> {
+        match self {
+            Link::Net(s) => s.scan_each(settings, trigger, on_page).await,
+            Link::Usb(u) => u.scan_each(settings, on_page).await,
+        }
+    }
+
+    /// Settings the scanner refused in the last scan, for the log.
+    pub fn take_warnings(&mut self) -> Vec<String> {
+        match self {
+            Link::Net(_) => Vec::new(),
+            Link::Usb(u) => std::mem::take(&mut u.warnings),
+        }
+    }
+
+    pub async fn close(self) -> Result<(), Error> {
+        match self {
+            Link::Net(s) => s.close().await,
+            // the device is free again once it is dropped
+            Link::Usb(_) => Ok(()),
+        }
+    }
+}

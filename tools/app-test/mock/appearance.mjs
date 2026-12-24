@@ -121,7 +121,7 @@ const mainAnswers = (lang, choice) => {
   const s = { ...JSON.parse(JSON.stringify(settings)), language: lang, appearance: choice };
   return {
     settings_get: s,
-    has_identity: true,
+    is_set_up: true,
     suggested_name: NAME,
     update_known: { version: null, notes: null, updated_from: null },
     main_ready: { pages: [], start_scan: false, show_recent: false },

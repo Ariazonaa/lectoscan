@@ -35,7 +35,7 @@ function mockInterface(init) {
     status: () => ({ state: 'connected', text: '', scanning: false, progress: null, scansnap_home: false, saving: false, device: init.device }),
     settings_get: () => stored,
     settings_set: ({ settings: s }) => { stored = s; },
-    has_identity: () => true,
+    is_set_up: () => true,
     update_known: () => ({ version: null, notes: null, updated_from: null }),
     main_ready: () => ({ pages: [], start_scan: false, show_recent: false }),
     suggested_name: () => '2026-12-23 Dokument 1',

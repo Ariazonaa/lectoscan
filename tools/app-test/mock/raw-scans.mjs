@@ -48,7 +48,7 @@ function mockInterface(init) {
       if (stored.raw_keep && !s.raw_keep) kept = { ...kept, documents: 0, bytes: 0 };
       stored = s;
     },
-    has_identity: () => true,
+    is_set_up: () => true,
     update_known: () => ({ version: null, notes: null, updated_from: null }),
     main_ready: () => ({ pages: [], start_scan: false, show_recent: false }),
     suggested_name: () => '2026-12-22 Dokument 4',

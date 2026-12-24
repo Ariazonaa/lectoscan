@@ -1,0 +1,200 @@
+//! The app with a scanner on USB (the simulated one): no pairing, PC and button scans through the
+//! page pipeline, and when Wi-Fi is used instead.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use lectoscan_app::core::{AppDirs, Connection, Core, PanelSync, Poll};
+use lectoscan_app::i18n::{t, tf};
+use lectoscan_app::usb::Port;
+use lectoscan_net::fake::FakeScanner;
+use lectoscan_net::{Error, Trigger};
+use lectoscan_usb::UsbScanner;
+use lectoscan_usb::fake::{Fake, State};
+
+const IDENTITY: &str = r#"{
+  "host_id": "1122334455667788",
+  "host_mac": "020000000001",
+  "host_port": 0,
+  "json_calls": [
+    {"sub": "0x0410", "request": {"current_user_id": "aaaabbbbccccddddeeeeffff00001111"}},
+    {"sub": "0x0610", "request": {"prof_id": "99998888777766665555444433332222"}}
+  ]
+}"#;
+
+/// A port with the simulated scanner, unless it is unplugged or may not be used.
+#[derive(Default)]
+struct Plug {
+    scanner: Fake,
+    unplugged: AtomicBool,
+    denied: AtomicBool,
+}
+
+impl Port for Plug {
+    fn present(&self) -> bool {
+        !self.unplugged.load(Ordering::SeqCst)
+    }
+
+    fn open(&self) -> Option<Result<UsbScanner, Error>> {
+        if !self.present() {
+            return None;
+        }
+        if self.denied.load(Ordering::SeqCst) {
+            let e = std::io::ErrorKind::PermissionDenied.into();
+            return Some(Err(Error::Unreachable(e)));
+        }
+        Some(self.scanner.connect())
+    }
+}
+
+fn temp(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("lectoscan-usb-app-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(
+        d.join("settings.json"),
+        r#"{"language": "en", "crop": false, "auto_rotate": false, "drop_blank": false}"#,
+    )
+    .unwrap();
+    d
+}
+
+fn sheets(n: usize) -> State {
+    State {
+        sheets: std::iter::repeat_n((900, 900), n).collect(),
+        ..State::default()
+    }
+}
+
+/// An app that was never set up, with this scanner plugged in. It must not search the network
+/// of the computer the tests run on: without an identity it never does.
+fn plugged(name: &str, state: State) -> (Core, Arc<Plug>, PathBuf) {
+    let dir = temp(name);
+    let plug = Arc::new(Plug {
+        scanner: Fake::new(state),
+        ..Plug::default()
+    });
+    let core = Core::new(AppDirs { base: dir.clone() }).with_usb(plug.clone());
+    (core, plug, dir)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn scans_without_any_setup() {
+    let (core, plug, dir) = plugged("scan", sheets(2));
+    assert!(core.usb_present() && !core.has_identity());
+    let c = core.connect().await;
+    assert_eq!(c, Connection::Connected);
+    assert_eq!(
+        core.connection_text(&c),
+        tf("status.connected_usb", &[("model", "ScanSnap iX1600")])
+    );
+    assert_eq!(core.poll().await, Ok(Poll::Idle));
+    assert_eq!(core.paper_loaded(), Some(true));
+    assert_eq!(core.sync_panel().await, PanelSync::Idle);
+
+    let r = core.scan(Trigger::Pc).await;
+    assert_eq!((r.pages.len(), r.error), (4, None));
+    let order: Vec<_> = r.pages.iter().map(|p| (p.id, p.rotate)).collect();
+    let mut s = core.settings();
+    s.folder = dir.join("out");
+    core.set_settings(s).unwrap();
+    let saved = core.save_pdf(&order, None).await.unwrap().path.unwrap();
+    assert!(saved.starts_with(&dir) && saved.metadata().unwrap().len() > 1000);
+
+    // the connection is still good after it
+    assert_eq!(core.poll().await, Ok(Poll::Idle));
+    assert_eq!(core.paper_loaded(), Some(false));
+    let r = core.scan(Trigger::Pc).await;
+    assert!(r.pages.is_empty() && r.error.is_some());
+    plug.scanner.state().sheets = [(900, 900)].into();
+    assert_eq!(core.scan(Trigger::Pc).await.pages.len(), 2);
+    core.shutdown().await;
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_press_of_the_button_is_one_scan() {
+    let (core, plug, dir) = plugged("button", sheets(1));
+    core.connect().await;
+    assert_eq!(core.poll().await, Ok(Poll::Idle));
+    plug.scanner.state().button = true;
+    assert_eq!(core.poll().await, Ok(Poll::Button));
+    assert_eq!(core.scan(Trigger::Button).await.pages.len(), 2);
+    // still held, or not cleared by the scanner
+    assert_eq!(core.poll().await, Ok(Poll::Idle));
+    plug.scanner.state().button = false;
+    assert_eq!(core.poll().await, Ok(Poll::Idle));
+    plug.scanner.state().button = true;
+    assert_eq!(core.poll().await, Ok(Poll::Button));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pulled_out_and_plugged_in_again() {
+    let (core, plug, dir) = plugged("unplug", sheets(1));
+    assert_eq!(core.connect().await, Connection::Connected);
+    plug.unplugged.store(true, Ordering::SeqCst);
+    plug.scanner.state().gone = true;
+    assert!(core.poll().await.is_err());
+    // never set up over Wi-Fi: the setup is what is left
+    assert_eq!(core.connect().await, Connection::NotPaired);
+    plug.unplugged.store(false, Ordering::SeqCst);
+    *plug.scanner.state() = sheets(1);
+    assert_eq!(core.connect().await, Connection::Connected);
+    assert_eq!(core.scan(Trigger::Pc).await.pages.len(), 2);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn says_what_to_do_when_usb_does_not_work() {
+    let mut state = sheets(1);
+    state.wifi = 0xd0;
+    let (core, plug, dir) = plugged("why", state);
+    assert_eq!(
+        core.connect().await,
+        Connection::Failed(t("net.wifi_on")),
+        "its Wi-Fi is on"
+    );
+    plug.denied.store(true, Ordering::SeqCst);
+    assert_eq!(core.connect().await, Connection::Failed(t("usb.no_access")));
+
+    // Wi-Fi switched on while connected: the scan says so and the next try looks again
+    plug.denied.store(false, Ordering::SeqCst);
+    plug.scanner.state().wifi = 0;
+    assert_eq!(core.connect().await, Connection::Connected);
+    plug.scanner.state().wifi = 0xd0;
+    plug.scanner.state().faults = vec![(0x31, 0, (3, 0x80, 0x33))];
+    let error = core.scan(Trigger::Pc).await.error.unwrap();
+    assert!(error.contains(&t("net.wifi_on")), "{error}");
+    assert_eq!(core.connect().await, Connection::Failed(t("net.wifi_on")));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn wifi_is_used_while_the_scanners_wifi_is_on() {
+    let dir = temp("both");
+    std::fs::write(dir.join("identity.json"), IDENTITY).unwrap();
+    let (ep, h) = FakeScanner::start().await;
+    let mut state = sheets(1);
+    state.wifi = 0xe0;
+    let plug = Arc::new(Plug {
+        scanner: Fake::new(state),
+        ..Plug::default()
+    });
+    let core = Core::with_endpoint(AppDirs { base: dir.clone() }, ep).with_usb(plug.clone());
+    let c = core.connect().await;
+    assert!(
+        matches!(c, Connection::Connected | Connection::ProfileMissing),
+        "{c:?}"
+    );
+    assert!(!core.connection_text(&Connection::Connected).contains("USB"));
+    core.shutdown().await;
+    // switched off on the scanner: over USB from now on, with the pairing left alone
+    plug.scanner.state().wifi = 0;
+    assert_eq!(core.connect().await, Connection::Connected);
+    assert!(core.connection_text(&Connection::Connected).contains("USB"));
+    assert_eq!(core.scan(Trigger::Pc).await.pages.len(), 2);
+    drop(h);
+    let _ = std::fs::remove_dir_all(dir);
+}

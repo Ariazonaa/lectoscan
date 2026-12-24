@@ -11,6 +11,7 @@
 
   "status.connected": "Verbunden",
   "status.connected_model": "Verbunden mit {model}",
+  "status.connected_usb": "Verbunden mit {model} (USB)",
   "status.ready": "bereit",
   "status.scanning": "scannt",
   "status.preparing": "bereitet Seiten auf ({done} von {total})",
@@ -969,6 +970,8 @@
   "net.double_feed": "Zwei Blätter auf einmal eingezogen: die Blätter wieder einlegen und erneut scannen",
   "net.double_feed_kept": "Zwei Blätter auf einmal eingezogen: die Seiten bis dahin bleiben erhalten. Die Blätter wieder einlegen und weiterscannen",
   "net.fault": "Der Scanner meldet einen Defekt am Gerät: aus- und wieder einschalten, dann erneut scannen. Kommt es wieder, Glas und Rollen reinigen",
+  "net.wifi_on": "Per USB scannt der Scanner nur, wenn sein WLAN aus ist: am Scanner in den Einstellungen ausschalten",
+  "usb.no_access": "Kein Zugriff auf den Scanner am USB-Anschluss: Die udev-Regel für Lectoscan fehlt (siehe Anleitung)",
   "net.scanner_error": "Scanner meldet Fehler",
   "net.sense": "{text} (Sense {code})",
   "net.overlap": "Doppeleinzug erkannt (ein überlappendes Blatt oder zwei Blätter auf einmal): das letzte Blatt prüfen und erneut scannen",

@@ -79,6 +79,8 @@ pub fn net_error_in(lang: Lang, e: &Error) -> String {
                 t("net.feeder_empty")
             } else if sense.is_stopped() {
                 t("net.stopped")
+            } else if sense.is_wifi_on() {
+                t("net.wifi_on")
             } else if sense.is_fault() {
                 t("net.fault")
             } else {

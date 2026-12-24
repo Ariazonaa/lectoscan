@@ -117,7 +117,7 @@ function mockInterface(d) {
     status,
     test_connection: status,
     pair: () => ({ profile_written: true }),
-    has_identity: () => true,
+    is_set_up: () => true,
     suggested_name: () => `${d.read.date} ${d.read.sender}`,
     update_known: () => ({ version: null, notes: null, updated_from: null }),
     main_ready: () => ({ pages: [], start_scan: false, show_recent: false }),

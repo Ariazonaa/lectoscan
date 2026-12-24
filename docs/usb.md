@@ -1,0 +1,44 @@
+# ScanSnap over USB (Linux)
+
+The app and `lectoscan-service` can scan over a USB cable on Linux. Plug the scanner in and scan.
+There is nothing to pair.
+
+| Model | State |
+|---|---|
+| iX1600 | Tried on a real scanner |
+| iX1500, iX1400, iX1300, iX500, iX100 | Should work, nobody has tried it yet |
+
+**On an iX1600, switch Wi-Fi off on the scanner.** It refuses to scan over USB while Wi-Fi is on. If Wi-Fi
+is on and this computer is paired, Lectoscan scans over Wi-Fi.
+
+Over USB there are no Lectoscan profiles on the scanner's touch panel and no page counter. Scans use the
+profile chosen in the app or the settings. With an address set by hand (`--ip`), USB is not used.
+
+## Access to the scanner
+
+Linux lets only root use the scanner until a udev rule allows it. The `.deb` and `.rpm` install the rule.
+Plug the scanner in again after the installation.
+
+For the AppImage, the service and Docker, install it yourself:
+
+```
+sudo cp packaging/linux/70-lectoscan-usb.rules /etc/udev/rules.d/
+sudo udevadm control --reload
+```
+
+The rule gives the scanner to whoever is logged in at the computer. A service has nobody logged in: remove
+the `#` in front of one of the two `OWNER` lines at the end of the file, the first for `lectoscan.service`,
+the second for Docker. Then plug the scanner in again.
+
+## Docker
+
+Add this to the service in `compose.yaml`:
+
+```yaml
+    volumes:
+      - /dev/bus/usb:/dev/bus/usb
+    device_cgroup_rules:
+      - "c 189:* rmw"
+```
+
+`docker compose run --rm lectoscan check` says whether it sees the scanner.

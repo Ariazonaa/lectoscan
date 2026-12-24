@@ -1,8 +1,13 @@
 # Lets the user at the computer use a ScanSnap on USB.
-# Copy to /etc/udev/rules.d/, run "udevadm control --reload", then plug the scanner in again.
+# The .deb and .rpm bring this file. Otherwise copy it to /etc/udev/rules.d/, run
+# "udevadm control --reload", then plug the scanner in again.
 SUBSYSTEM!="usb", GOTO="lectoscan_end"
 ENV{DEVTYPE}!="usb_device", GOTO="lectoscan_end"
 # iX1600, iX1500, iX1400, iX1300, iX500, iX100
-ATTR{idVendor}=="04c5", ATTR{idProduct}=="1632|159f|1630|162c|132b|13f4", MODE="0660", TAG+="uaccess"
-ATTR{idVendor}=="05ca", ATTR{idProduct}=="03cb|03ca|03c9|03c8", MODE="0660", TAG+="uaccess"
+ATTR{idVendor}=="04c5", ATTR{idProduct}=="1632|159f|1630|162c|132b|13f4", MODE="0660", TAG+="uaccess", ENV{LECTOSCAN_SCANNER}="1"
+ATTR{idVendor}=="05ca", ATTR{idProduct}=="03cb|03ca|03c9|03c8", MODE="0660", TAG+="uaccess", ENV{LECTOSCAN_SCANNER}="1"
+# Without anyone logged in: the user that runs lectoscan-service. Remove one "#": the first line is
+# for lectoscan.service, the second for the Docker image.
+#ENV{LECTOSCAN_SCANNER}=="1", OWNER="lectoscan"
+#ENV{LECTOSCAN_SCANNER}=="1", OWNER="10001"
 LABEL="lectoscan_end"

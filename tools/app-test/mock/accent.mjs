@@ -63,7 +63,7 @@ async function open(browser, file, lang, theme, accent) {
     status: { state: 'connected', text: t['status.ready'], scanning: false, progress: null, scansnap_home: false, saving: false,
       device: { model: 'ScanSnap iX1600', firmware: '0T00', pages_total: 148212, roller_sheets: 200000, roller_due: false } },
     settings_get: { ...settings, language: lang, appearance: theme, accent },
-    has_identity: true, suggested_name: '2026-12-23 Dokument', update_known: { version: '9.9.9', notes: '', updated_from: null },
+    is_set_up: true, suggested_name: '2026-12-23 Dokument', update_known: { version: '9.9.9', notes: '', updated_from: null },
     main_ready: { pages: [], start_scan: false, show_recent: false }, part_sizes: [], target_choices: [], recent_list: [], page_marks: [],
     appearances: [...THEMES, 'system'].map((id) => ({ id, name: t[`settings.appearance.${id}`] })),
     accents: OFFERED.map(([colour, key]) => ({ colour, name: t[key] })),

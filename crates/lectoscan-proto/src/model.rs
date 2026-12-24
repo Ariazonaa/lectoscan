@@ -57,6 +57,8 @@ pub enum Api {
     /// Wi-Fi password, the SCSI tunnel on TCP 53218, no users or profiles (iX500, iX100, iX110;
     /// see [`crate::ix500`]).
     VensOld,
+    /// On the USB port (`lectoscan-usb`): nothing is searched, paired or shown on the panel.
+    Usb,
 }
 
 /// The order of calls that opens a session.
@@ -453,7 +455,48 @@ pub const IX110: Model = Model {
 /// Every model Lectoscan can connect to.
 pub const KNOWN: [&Model; 7] = [&IX1600, &IX1500, &IX2500, &IX1300, &IX500, &IX100, &IX110];
 
+/// `base` on the USB port. Over the network its other fields say nothing here.
+const fn on_usb(base: Model) -> Model {
+    Model {
+        api: Api::Usb,
+        tested: false,
+        panel_choice: false,
+        // the classic command set reads the Scan button from the `C2` status
+        button: ButtonSignal::Status,
+        dpis: &[150, 200, 300, 600],
+        double_feed_switch: true,
+        feeder_after_paper: false,
+        counters: false,
+        ..base
+    }
+}
+
+/// The ScanSnaps `lectoscan-usb` knows (`classic::USB_MODELS`).
+static ON_USB: [Model; 6] = [
+    Model {
+        tested: true,
+        // the page length mode brings a margin after the paper (seen on every scan)
+        feeder_after_paper: true,
+        ..on_usb(IX1600)
+    },
+    on_usb(IX1500),
+    // no Wi-Fi, otherwise an iX1500
+    Model {
+        name: "ScanSnap iX1400",
+        short: "iX1400",
+        ..on_usb(IX1500)
+    },
+    on_usb(IX1300),
+    on_usb(IX500),
+    on_usb(IX100),
+];
+
 impl Model {
+    /// The model called `name` (`ScanSnap iX1600`) when it is connected over USB.
+    pub fn over_usb(name: &str) -> Option<&'static Model> {
+        ON_USB.iter().find(|m| m.name == name)
+    }
+
     /// The known model named in `text` (a product name such as `ScanSnap iX1500`, a device name
     /// such as `iX1500-TEST000000`, an INQUIRY product field): the short name must stand as a
     /// word of its own, case ignored. `None` for every other text.
@@ -619,5 +662,21 @@ mod tests {
         assert_eq!(IX1600.button, ButtonSignal::Status);
         assert_eq!(IX1500.button, ButtonSignal::Udp);
         assert_eq!((IX1600.tested, IX1500.tested), (true, false));
+    }
+
+    #[test]
+    fn every_usb_scanner_has_its_model() {
+        for u in crate::classic::USB_MODELS {
+            let m = Model::over_usb(u.name).unwrap_or_else(|| panic!("{} missing", u.name));
+            assert_eq!(
+                (m.api, m.counters, m.panel_choice),
+                (Api::Usb, false, false)
+            );
+            assert!(m.name.ends_with(m.short));
+        }
+        assert_eq!(ON_USB.len(), crate::classic::USB_MODELS.len());
+        assert!(!Model::over_usb("ScanSnap iX100").unwrap().duplex);
+        // only the network's models are found by the names a scanner gives there
+        assert_eq!(Model::by_name("iX1600").unwrap().api, Api::Ssnr);
     }
 }

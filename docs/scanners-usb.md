@@ -16,8 +16,8 @@ it would take. Sources are listed at the end; every claim carries a certainty ma
 - `crates/lectoscan-usb` has the USB connection and a scan with the classic command set (path B below):
   colour, both sides, 150 to 600 dpi, double feed detection. An iX1600 scanned with it under Linux
   (300 dpi, both sides, 3.7 s for one sheet; 600 dpi, both sides, 11 sheets in a row, 10 s each on a
-  Raspberry Pi 5). The other models are untested, and the app does not use
-  it yet.
+  Raspberry Pi 5). The other models are untested. The app and
+  the service use it on Linux (`docs/usb.md`); Windows is next.
 - **Wi-Fi has to be off on the iX1600.** While it is on, the scanner takes every setting over USB but
   refuses to feed (sense 3/80/33), even with no computer connected over Wi-Fi.
 - The page length mode needs the overscan bits too, or a sheet that goes in askew loses 1 to 3 mm.

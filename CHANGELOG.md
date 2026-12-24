@@ -3,6 +3,11 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
+## Unreleased
+
+### New
+- Linux: scan over a USB cable, without pairing. Works in the app, the service and Docker. Tried on an iX1600, whose Wi-Fi has to be off for it. See [docs/usb.md](docs/usb.md).
+
 ## 0.3.3
 
 ### New

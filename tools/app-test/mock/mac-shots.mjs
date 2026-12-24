@@ -214,7 +214,7 @@ async function mainWindow(browser, lang) {
   const settings = settingsFor(lang);
   const { p, errors, context } = await open(browser, 'index.html', lang, {
     settings_get: settings,
-    has_identity: true,
+    is_set_up: true,
     suggested_name: `${LETTER[lang].date} ${LETTER[lang].sender}`,
     update_known: { version: null, notes: null, updated_from: null },
     main_ready: { pages: [], start_scan: false, show_recent: false },

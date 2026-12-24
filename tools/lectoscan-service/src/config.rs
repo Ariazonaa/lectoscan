@@ -76,6 +76,15 @@ pub fn check_identity(dir: &Path) -> Result<(), String> {
         .map_err(|e| format!("{} cannot be used: {e}", path.display()))
 }
 
+/// Whether the service in `dir` is paired. Not being paired is an error unless it may scan over
+/// USB (`usb`), which needs no pairing; a pairing that cannot be read always is.
+pub fn paired(dir: &Path, usb: bool) -> Result<bool, String> {
+    if usb && !dir.join(IDENTITY).exists() {
+        return Ok(false);
+    }
+    check_identity(dir).map(|()| true)
+}
+
 /// The secrets of one profile in `secrets.json`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]

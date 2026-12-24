@@ -11,6 +11,7 @@
 #   sudo -u lectoscan lectoscan-service --config /var/lib/lectoscan import backup.json --folder /srv/scans
 #   sudo -u lectoscan lectoscan-service --config /var/lib/lectoscan pair
 #   systemctl enable --now lectoscan
+# A scanner on USB needs no pairing, only access to the device: see docs/usb.md.
 # Log: journalctl -u lectoscan -f
 
 [Unit]
@@ -53,7 +54,9 @@ TimeoutStopSec=120
 
 NoNewPrivileges=yes
 PrivateTmp=yes
-PrivateDevices=yes
+# no devices except a scanner on USB (see docs/usb.md for the udev rule it needs)
+DevicePolicy=closed
+DeviceAllow=char-usb_device rw
 ProtectSystem=full
 ProtectKernelTunables=yes
 ProtectKernelModules=yes

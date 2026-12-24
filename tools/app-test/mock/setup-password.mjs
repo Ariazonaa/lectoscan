@@ -38,7 +38,7 @@ function mockInterface(init) {
     i18n: () => init.i18n,
     status: () => init.status,
     settings_get: () => init.settings,
-    has_identity: () => false,
+    is_set_up: () => false,
     update_known: () => ({ version: null, notes: null, updated_from: null }),
     main_ready: () => ({ pages: [], start_scan: false, show_recent: false }),
     suggested_name: () => '2026-12-20 Dokument 1',

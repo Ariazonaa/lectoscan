@@ -46,12 +46,14 @@ pub enum End {
 }
 
 /// A scanner connected over USB.
-pub struct UsbScanner<P = UsbPipe> {
+pub struct UsbScanner<P = Box<dyn Pipe + Send>> {
     wire: Wire<P>,
     model: &'static UsbModel,
     device: Inquiry,
     caps: Capabilities,
     warnings: Vec<String>,
+    /// It answers the 32 byte status (not known of every model).
+    long_status: bool,
     patience: Patience,
 }
 
@@ -59,7 +61,7 @@ impl UsbScanner {
     /// Connects to a scanner [`find`](crate::find) listed.
     pub fn open(found: &Found) -> Result<UsbScanner, Error> {
         let pipe = UsbPipe::open(found).map_err(Error::Unreachable)?;
-        Self::with_pipe(pipe, found.model)
+        Self::with_pipe(Box::new(pipe), found.model)
     }
 }
 
@@ -154,6 +156,7 @@ impl<P: Pipe> UsbScanner<P> {
             device,
             caps,
             warnings: Vec::new(),
+            long_status: true,
             patience: Patience::DEFAULT,
         })
     }
@@ -184,6 +187,37 @@ impl<P: Pipe> UsbScanner<P> {
     /// The raw hardware status, 12 bytes.
     pub fn status(&mut self) -> Result<Vec<u8>, Error> {
         Ok(accept(&mut self.wire, |w| w.get(&cdb::status(), 12))?.data)
+    }
+
+    /// Which model it is.
+    pub fn model(&self) -> &'static UsbModel {
+        self.model
+    }
+
+    /// The hardware status as over Wi-Fi, with the Scan button. A scanner that refuses the 32
+    /// bytes is asked for 12 from then on; what is missing counts as 0.
+    pub fn hardware_status(&mut self) -> Result<lectoscan_proto::status::Status, Error> {
+        let mut data = Vec::new();
+        if self.long_status {
+            match accept(&mut self.wire, |w| w.get(&cdb::long_status(), 32)) {
+                Ok(r) => data = r.data,
+                Err(Error::Scanner(s)) if s.key == 5 => self.long_status = false,
+                Err(e) => return Err(e),
+            }
+        }
+        if !self.long_status {
+            data = self.status()?;
+        }
+        if data.len() < 5 {
+            return Err(Error::Protocol("status too short".into()));
+        }
+        data.resize(data.len().max(32), 0);
+        Ok(lectoscan_proto::status::Status(data))
+    }
+
+    /// Whether its Wi-Fi is on. An iX1600 does not scan over USB then.
+    pub fn wifi_on(&mut self) -> Result<bool, Error> {
+        Ok(self.hardware_status()?.0[16] & 0xe0 != 0)
     }
 
     /// Whether there is paper in the feeder.

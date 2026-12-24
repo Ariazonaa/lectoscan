@@ -131,7 +131,7 @@ async function main(browser, lang) {
   s.profiles[0].name_pattern = s.name_pattern;
   const { p, t, errors, context } = await open(browser, 'index.html', lang, {
     settings_get: s,
-    has_identity: true,
+    is_set_up: true,
     suggested_name: '2026-12-08 Musterwerke GmbH Rechnung Nr. 17',
     update_known: { version: null, notes: null, updated_from: null },
     main_ready: { pages: [], start_scan: false, show_recent: false },

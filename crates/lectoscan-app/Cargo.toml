@@ -10,6 +10,7 @@ description = "Lectoscan app logic without a window: settings, scanning, saving"
 [dependencies]
 lectoscan-proto = { path = "../lectoscan-proto" }
 lectoscan-net = { path = "../lectoscan-net" }
+lectoscan-usb = { path = "../lectoscan-usb" }
 lectoscan-doc = { path = "../lectoscan-doc", features = ["faces", "paddle"] }
 serde.workspace = true
 serde_json.workspace = true
@@ -42,6 +43,7 @@ qrcode = { version = "0.15", default-features = false }
 # the end-to-end test of names from the document draws the test pages with their fonts
 ab_glyph = "0.2"
 lectoscan-net = { path = "../lectoscan-net", features = ["fake"] }
+lectoscan-usb = { path = "../lectoscan-usb", features = ["fake"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread"] }
 serde_json.workspace = true
 image = { version = "0.25", default-features = false, features = ["jpeg"] }

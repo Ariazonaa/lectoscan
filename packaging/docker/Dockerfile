@@ -11,6 +11,8 @@
 # machine's address, which inside a bridge network would be the container's own:
 #   docker run -d --name lectoscan --network host --restart unless-stopped --stop-timeout 120 \
 #     -v /srv/lectoscan:/config -v /srv/scans:/scans lectoscan-service
+# A scanner on USB instead of Wi-Fi (no pairing; see docs/usb.md for the udev rule on the host):
+#   add -v /dev/bus/usb:/dev/bus/usb --device-cgroup-rule 'c 189:* rmw'
 # The host's network also lets phones, Macs and Linux find the scanner as AirScan (eSCL): TCP 8080
 # (or a free port, see the log) and multicast DNS. -e LECTOSCAN_ESCL=off switches that off.
 # Home Assistant: -e LECTOSCAN_MQTT=mqtt://192.0.2.10:1883 (see "Scripts and Home Assistant" in the

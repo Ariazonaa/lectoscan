@@ -48,6 +48,7 @@ use crate::scansnap_profiles::{self, ImportError, Imported, Note};
 use crate::secrets::{Kind, SecretStore, SystemStore};
 use crate::settings::Settings;
 use crate::split::{self, Mark, Part, Piece, ScanPage};
+use crate::usb::{self, Link, Port, UsbLink};
 use crate::webdav;
 
 mod edit;
@@ -490,7 +491,11 @@ pub struct Core {
     /// Fixed address and ports (tests, or a scanner set by hand); `None` means search.
     fixed: Option<Endpoint>,
     settings: Arc<Mutex<Settings>>,
-    session: tokio::sync::Mutex<Option<Session>>,
+    session: tokio::sync::Mutex<Option<Link>>,
+    /// The USB ports looked at before the network; `None`: Wi-Fi only.
+    usb: Option<Arc<dyn Port>>,
+    /// The scanner is used over USB (its model there), or was last.
+    usb_model: Mutex<Option<&'static Model>>,
     /// The two identities in the last backup preview. Neither goes to the window.
     identity_preview: Mutex<Option<(Identity, Identity)>>,
     scanning: AtomicBool,
@@ -1088,6 +1093,10 @@ impl Core {
             log.protect_identity(&text);
         }
         Core {
+            // a scanner set by hand is that one, whatever is plugged in
+            usb: (usb::SUPPORTED && fixed.is_none())
+                .then(|| Arc::new(usb::System) as Arc<dyn Port>),
+            usb_model: Mutex::new(None),
             fixed,
             settings: Arc::new(Mutex::new(settings)),
             session: tokio::sync::Mutex::new(None),
@@ -1162,6 +1171,18 @@ impl Core {
     pub fn with_paperless_timeout(mut self, d: Duration) -> Core {
         self.paperless_timeout = d;
         self
+    }
+
+    /// Looks for a scanner at `port` before searching the network (tests).
+    pub fn with_usb(mut self, port: Arc<dyn Port>) -> Core {
+        self.usb = Some(port);
+        self
+    }
+
+    /// Whether a scanner is plugged in over USB that this system's app can use: it needs no
+    /// setup. Only looks, does not connect.
+    pub fn usb_present(&self) -> bool {
+        self.usb.as_ref().is_some_and(|p| p.present())
     }
 
     /// Writes profile changes to the panel `d` after the last one instead of the usual three
@@ -1915,10 +1936,64 @@ impl Core {
     }
 
     /// Opens a session into `slot` unless one is open.
-    async fn open_into(&self, slot: &mut Option<Session>) -> Connection {
+    ///
+    /// A scanner on USB comes first. One whose Wi-Fi is on does not scan over USB: then it is
+    /// used over Wi-Fi if this computer is paired. Its own message shows when neither works.
+    async fn open_into(&self, slot: &mut Option<Link>) -> Connection {
         if slot.is_some() {
             return self.open_state();
         }
+        let usb = match self.open_usb(slot).await {
+            Some(Connection::Connected) => return self.open_state(),
+            other => other,
+        };
+        *self.usb_model.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        match (self.open_net(slot).await, usb) {
+            (Connection::NotPaired | Connection::NotFound, Some(why)) => why,
+            (c, _) => c,
+        }
+    }
+
+    /// Opens the scanner on USB into `slot`; `None` without one, else how it went.
+    async fn open_usb(&self, slot: &mut Option<Link>) -> Option<Connection> {
+        let link = match UsbLink::open(self.usb.clone()?).await? {
+            Ok((link, false)) => link,
+            Ok((_, true)) => return Some(Connection::Failed(t("net.wifi_on"))),
+            Err(Error::Unreachable(e)) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                return Some(Connection::Failed(t("usb.no_access")));
+            }
+            Err(Error::Unreachable(e)) if e.kind() == std::io::ErrorKind::ResourceBusy => {
+                return Some(Connection::Busy);
+            }
+            Err(e) => return Some(Connection::Failed(net_error(&e))),
+        };
+        let link = Link::Usb(Box::new(link));
+        let model = link.model();
+        if let Some(d) = link.device() {
+            self.log.info(format!(
+                "connected over USB: {} {}, firmware {}",
+                d.vendor, d.product, d.revision
+            ));
+            *self.device.lock().unwrap_or_else(|p| p.into_inner()) = Some(d.clone());
+        }
+        if !model.tested {
+            self.log.info(format!(
+                "{} over USB is new and not tested on a real device yet",
+                model.name
+            ));
+        }
+        *self.usb_model.lock().unwrap_or_else(|p| p.into_inner()) = Some(model);
+        // no users, profiles or counters over USB
+        self.profile_missing.store(false, Ordering::SeqCst);
+        self.old_panel_name.store(false, Ordering::SeqCst);
+        self.panel_state().seen = None;
+        *self.counters.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        *slot = Some(link);
+        Some(Connection::Connected)
+    }
+
+    /// Opens a session over the network into `slot`.
+    async fn open_net(&self, slot: &mut Option<Link>) -> Connection {
         let id = match Identity::load(self.dirs.identity()) {
             Ok(id) => id,
             Err(_) if !self.has_identity() => return Connection::NotPaired,
@@ -1970,7 +2045,7 @@ impl Core {
     /// both are tried while it is not known.
     async fn reachable(&self, ip: Ipv4Addr) -> bool {
         let ep = self.endpoint(ip);
-        let api = self.model().map(|m| m.api);
+        let api = self.net_model().map(|m| m.api);
         (api != Some(Api::Https) && lectoscan_net::reachable(ip, ep.control_port, PROBE_WAIT).await)
             || (matches!(api, None | Some(Api::Https))
                 && lectoscan_net::reachable(ip, ep.https_port, PROBE_WAIT).await)
@@ -1986,16 +2061,17 @@ impl Core {
     async fn open_session(&self, ep: Endpoint, id: &Identity) -> Result<Session, Error> {
         // the password entered for an iX500 is read from the credential store only when it is
         // needed: when the model seen last is one, or when the factory password was refused
-        let vens = self.model().is_some_and(|m| m.api == Api::VensOld);
+        let vens = self.net_model().is_some_and(|m| m.api == Api::VensOld);
         let access = self.vens_access(if vens { self.scanner_password() } else { None });
         let mut opened =
-            Session::open_full(ep, id.clone(), self.model(), &self.trust(), &access).await;
+            Session::open_full(ep, id.clone(), self.net_model(), &self.trust(), &access).await;
         if !vens
             && matches!(opened, Err(Error::Password { entered: false }))
             && let Some(pw) = self.scanner_password()
         {
             let access = self.vens_access(Some(pw));
-            opened = Session::open_full(ep, id.clone(), self.model(), &self.trust(), &access).await;
+            opened =
+                Session::open_full(ep, id.clone(), self.net_model(), &self.trust(), &access).await;
         }
         if let Err(Error::Password { .. }) = &opened {
             self.password_wanted.store(true, Ordering::SeqCst);
@@ -2091,8 +2167,8 @@ impl Core {
     /// Keeps a freshly opened session and its address, checks the panel profile.
     async fn opened(
         &self,
-        slot: &mut Option<Session>,
-        mut s: Session,
+        slot: &mut Option<Link>,
+        s: Session,
         ip: Ipv4Addr,
         id: &Identity,
     ) -> Connection {
@@ -2131,6 +2207,7 @@ impl Core {
             });
         }
         self.remember_model(model);
+        let mut s = Link::Net(s);
         self.read_counters(&mut s).await;
         *slot = Some(s);
         if model.api != Api::Ssnr {
@@ -2158,7 +2235,7 @@ impl Core {
 
     /// Reads the page counters and keeps them; logs the total when it changed. A failed read is
     /// logged and changes nothing else (the values read before stay).
-    async fn read_counters(&self, s: &mut Session) {
+    async fn read_counters(&self, s: &mut Link) {
         if !s.model().counters {
             return; // not known how this model tells them
         }
@@ -2179,12 +2256,21 @@ impl Core {
 
     /// The model profile of the scanner, once a session opened (also after it closed).
     pub fn model(&self) -> Option<&'static Model> {
+        let usb = *self.usb_model.lock().unwrap_or_else(|p| p.into_inner());
+        usb.or_else(|| self.net_model())
+    }
+
+    /// The model last used over the network, whatever is on USB.
+    fn net_model(&self) -> Option<&'static Model> {
         *self.model.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     /// The connection state in the active language; "connected" names the model once known.
     pub fn connection_text(&self, c: &Connection) -> String {
         match (c, self.model()) {
+            (Connection::Connected, Some(m)) if m.api == Api::Usb => {
+                tf("status.connected_usb", &[("model", m.name)])
+            }
             (Connection::Connected, Some(m)) => tf("status.connected_model", &[("model", m.name)]),
             _ => connection_message(c),
         }
@@ -2500,6 +2586,10 @@ impl Core {
             })
             .await;
         drop(tx);
+        for w in session.take_warnings() {
+            self.log
+                .warn(format!("setting refused, scanned without it: {w}"));
+        }
         tracker.scan_over();
         let scanned = Instant::now();
         // paper seen from now on was put in afresh, unless the scan left some in the feeder
@@ -2536,7 +2626,9 @@ impl Core {
                 } else {
                     self.log.error(format!("scan failed: {e}"));
                 }
-                if matches!(e, Error::Unreachable(_) | Error::Timeout(_)) {
+                let wifi_on = matches!(&e, Error::Scanner(s) if s.is_wifi_on())
+                    && slot.as_ref().is_some_and(Link::is_usb);
+                if wifi_on || matches!(e, Error::Unreachable(_) | Error::Timeout(_)) {
                     *slot = None;
                 }
                 Some(net_error(&e))
@@ -4116,7 +4208,7 @@ impl Core {
         };
         // a new identity: the profiles get their panel IDs now
         let _ = self.store_settings(self.settings());
-        let model = lectoscan_net::model_at(self.endpoint(ip), id.host_mac, self.model())
+        let model = lectoscan_net::model_at(self.endpoint(ip), id.host_mac, self.net_model())
             .await
             .map_err(|e| net_error(&e))?;
         if model.api == Api::Https {
@@ -4268,7 +4360,7 @@ impl Core {
     /// `panel` (a user of its own on the touch panel; also when the scanner is not found). The
     /// model seen last answers at once; otherwise the scanner is searched.
     pub async fn setup_kind(&self) -> &'static str {
-        let model = match self.model() {
+        let model = match self.net_model() {
             Some(m) => Some(m),
             None => match self.resolve().await {
                 Some((ip, _)) => {
@@ -4296,7 +4388,7 @@ impl Core {
             return false;
         };
         let mac = Identity::load(self.dirs.identity()).map_or([0; 6], |id| id.host_mac);
-        match lectoscan_net::model_at(self.endpoint(ip), mac, self.model()).await {
+        match lectoscan_net::model_at(self.endpoint(ip), mac, self.net_model()).await {
             Ok(m) => {
                 if m.api == Api::Https {
                     self.remember_model(m);
@@ -4408,9 +4500,9 @@ impl Core {
         if !s.panel_profiles
             || self
                 .model()
-                .is_some_and(|m| matches!(m.api, Api::VensOld | Api::VensNew))
+                .is_some_and(|m| matches!(m.api, Api::VensOld | Api::VensNew | Api::Usb))
         {
-            // no panel at all on the iX1300, iX500, iX100 and iX110
+            // no panel at all on the iX1300, iX500, iX100 and iX110, none for us over USB
             return;
         }
         if self.model().is_some_and(|m| !m.panel_choice) {
@@ -4875,6 +4967,7 @@ impl Core {
                             Api::VensOld => {
                                 ", older layout: registration with the Wi-Fi password, no panel"
                             }
+                            Api::Usb => " over Wi-Fi, now on USB",
                         },
                         if m.tested {
                             "tested on a real device"

@@ -524,10 +524,14 @@ async fn start_api(cli: &Cli, hub: &Arc<Hub>, token: Option<String>) -> Option<a
 }
 
 async fn run(cli: &Cli, dir: &Path) -> u8 {
-    if let Err(e) = config::check_settings_file(dir).and_then(|()| config::check_identity(dir)) {
-        eprintln!("Error: {e}");
-        return CONFIG_ERROR;
-    }
+    let paired = match config::check_settings_file(dir).and_then(|()| config::paired(dir, usb(cli)))
+    {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("Error: {e}");
+            return CONFIG_ERROR;
+        }
+    };
     let file = match read_secrets(cli, dir) {
         Ok(f) => f,
         Err(e) => {
@@ -589,6 +593,10 @@ async fn run(cli: &Cli, dir: &Path) -> u8 {
         on(s.panel_profiles),
         if fixed {
             "at a fixed address"
+        } else if !paired {
+            "on USB only (not paired: to scan over Wi-Fi run `lectoscan-service pair`)"
+        } else if lectoscan_app::usb::SUPPORTED {
+            "on USB or searched on the network"
         } else {
             "searched on the network"
         },
@@ -682,6 +690,11 @@ async fn run(cli: &Cli, dir: &Path) -> u8 {
         m.stop().await;
     }
     code
+}
+
+/// Whether a scanner on USB may be used: not when one is given by its address.
+fn usb(cli: &Cli) -> bool {
+    lectoscan_app::usb::SUPPORTED && cli.ip.is_none()
 }
 
 /// Awaits `fut` to the end: a stop signal must not cut a write to the scanner's user list short,
@@ -864,7 +877,7 @@ fn check(cli: &Cli, dir: &Path) -> u8 {
         return CONFIG_ERROR;
     }
     let mut report = Report::default();
-    let paired = config::check_identity(dir);
+    let paired = config::paired(dir, usb(cli));
     if let Err(e) = &paired {
         report.errors.push(e.clone());
     }
@@ -885,9 +898,18 @@ fn check(cli: &Cli, dir: &Path) -> u8 {
         Err(e) => report.errors.push(e),
     }
     let s: Settings = core.settings();
-    println!("Paired: {}", if paired.is_ok() { "yes" } else { "no" });
+    println!(
+        "Paired: {}",
+        match paired {
+            Ok(true) => "yes",
+            Ok(false) => "no (not needed over USB)",
+            Err(_) => "no",
+        }
+    );
     match cli.ip {
         Some(ip) => println!("Scanner: {ip}"),
+        None if core.usb_present() => println!("Scanner: on USB"),
+        None if paired == Ok(false) => println!("Scanner: on USB, none plugged in now"),
         None => println!("Scanner: searched on the network"),
     }
     println!(

@@ -378,6 +378,11 @@ pub mod cdb {
         [0xc2, 0, 0, 0, 0, 0, 0, 0, 12, 0]
     }
 
+    /// The same, 32 bytes: with the Wi-Fi bits in byte 16.
+    pub fn long_status() -> [u8; 10] {
+        [0xc2, 0, 0, 0, 0, 0, 0, 0, 32, 0]
+    }
+
     /// SCANNER CONTROL: lamp on.
     pub fn lamp_on() -> [u8; 10] {
         [0xf1, 0x05, 0, 0, 0, 0, 0, 0, 0, 0]

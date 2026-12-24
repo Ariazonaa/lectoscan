@@ -1404,9 +1404,11 @@ fn status(st: State<'_, AppState>) -> StateView {
     lock(&st.view).clone()
 }
 
+/// Whether the window can go straight to scanning: this computer is paired, or a scanner is
+/// plugged in over USB, which needs no setup.
 #[tauri::command]
-fn has_identity(st: State<'_, AppState>) -> bool {
-    st.core.has_identity()
+fn is_set_up(st: State<'_, AppState>) -> bool {
+    st.core.has_identity() || st.core.usb_present()
 }
 
 /// Scans for the main window. The pages reach it like a button scan's (see [`to_main`]), not as
@@ -3426,7 +3428,7 @@ fn main() {
             }
             // after an update the window opens and says so, even when started hidden
             let updated = updater::known(app.handle()).updated_from.is_some();
-            if !from_autostart || !core.has_identity() || updated {
+            if !from_autostart || !(core.has_identity() || core.usb_present()) || updated {
                 show_main(app.handle());
             }
             tauri::async_runtime::spawn(watch(app.handle().clone()));
@@ -3503,7 +3505,7 @@ fn main() {
             hotkey_status,
             hotkey_pause,
             status,
-            has_identity,
+            is_set_up,
             scan,
             scan_wait,
             save_pdf,
