@@ -12,7 +12,7 @@ use lectoscan_net::{
     Endpoint, Error, Identity, ScanSettings, Session, Trigger, Trust, find_scanners, model_at,
     wait_for_button,
 };
-use lectoscan_proto::ix500::{REG_OK, REG_UNKNOWN_HOST, ReserveMode};
+use lectoscan_proto::ix500::{REG_NO_HOST, REG_OK, REG_UNKNOWN_HOST, ReserveMode};
 use lectoscan_proto::model::{IX100, IX500, IX1300, IX1600};
 use lectoscan_proto::scsi::Side;
 
@@ -256,6 +256,35 @@ async fn unknown_host_ids_fall_back_to_the_connect_application() {
     );
     s.close().await.unwrap();
     // a scanner that refuses that too wants the USB set-up
+    h.ix500_connect_ok(false);
+    assert!(matches!(
+        open_with(ep, &Access::none()).await,
+        Err(Error::HostNotRegistered)
+    ));
+}
+
+/// A real iX500 (firmware 0U00) after a factory reset answers unknown host IDs with -6, not -7
+/// (issue #6).
+#[tokio::test]
+async fn a_reset_scanner_refusing_host_ids_with_minus_6_takes_the_connect_application() {
+    let (ep, h) = FakeScanner::start_as(FakeModel::Ix500).await;
+    h.ix500_announce_setup(false);
+    h.ix500_unknown_status(REG_NO_HOST);
+    let s = open_with(ep, &Access::none()).await.unwrap();
+    let tried: Vec<(ReserveMode, i32)> = h
+        .ix500_attempts()
+        .iter()
+        .map(|(r, st)| (r.mode, *st))
+        .collect();
+    assert_eq!(
+        tried,
+        vec![
+            (ReserveMode::Pc, REG_NO_HOST),
+            (ReserveMode::Pc, REG_NO_HOST),
+            (ReserveMode::Connect, REG_OK),
+        ]
+    );
+    s.close().await.unwrap();
     h.ix500_connect_ok(false);
     assert!(matches!(
         open_with(ep, &Access::none()).await,

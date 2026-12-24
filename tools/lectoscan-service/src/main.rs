@@ -237,11 +237,7 @@ fn secrets_and_check(
     for v in &filled.values {
         core.log().protect(Secret::Id, v);
     }
-    if let Some(pw) = config::scanner_password(file) {
-        // an iX500, iX100 or iX110 whose Wi-Fi password is not the factory one
-        core.log().protect(Secret::Id, &pw);
-        core.set_scanner_password(&pw)?;
-    }
+    use_scanner_password(core, file)?;
     let mut report = config::check_profiles(&s, store);
     for k in filled.unknown {
         report.warnings.push(format!(
@@ -249,6 +245,16 @@ fn secrets_and_check(
         ));
     }
     Ok(report)
+}
+
+/// Gives `core` the configured Wi-Fi password of an iX500, iX100 or iX110 (needed when it is not
+/// the factory one).
+fn use_scanner_password(core: &Core, file: &config::SecretsFile) -> Result<(), String> {
+    if let Some(pw) = config::scanner_password(file) {
+        core.log().protect(Secret::Id, &pw);
+        core.set_scanner_password(&pw)?;
+    }
+    Ok(())
 }
 
 /// Least memory for PaddleOCR without being asked for it: a machine sold with 2 GB, of which the
@@ -701,7 +707,18 @@ async fn pair(cli: &Cli, dir: &Path) -> u8 {
         eprintln!("Error: {e}");
         return CONFIG_ERROR;
     }
+    let file = match read_secrets(cli, dir) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("Error: {e}");
+            return CONFIG_ERROR;
+        }
+    };
     let core = build_core(dir, scanner(cli, dir).await, config::new_store());
+    if let Err(e) = use_scanner_password(&core, &file) {
+        eprintln!("Error: {e}");
+        return CONFIG_ERROR;
+    }
     if core.pairing_needs_panel().await {
         println!(
             "Confirm on the scanner's touch panel that this computer may connect (up to 2 minutes) ..."

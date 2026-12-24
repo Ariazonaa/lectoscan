@@ -71,6 +71,8 @@ pub const REG_WRONG_PASSWORD: i32 = -3;
 pub const REG_IN_USE: i32 = -4;
 /// The host ID is not in the scanner's host table (live; open-scansnap "wrong HostID").
 pub const REG_UNKNOWN_HOST: i32 = -7;
+/// The same from an iX500 (firmware 0U00) after a factory reset (issue #6).
+pub const REG_NO_HOST: i32 = -6;
 
 /// Notice: the Scan button (scansnack `notify.py` `BUTTON`).
 pub const EVENT_BUTTON: u32 = 0x01;
@@ -859,6 +861,7 @@ mod tests {
             REG_WRONG_PASSWORD,
             REG_IN_USE,
             REG_UNKNOWN_HOST,
+            REG_NO_HOST,
         ] {
             assert_eq!(registration_status(&registration_reply(s)), Some(s));
         }

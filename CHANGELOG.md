@@ -12,6 +12,8 @@ release notes, which the app also shows in its update note.
 - Docker image: PaddleOCR now reads the text if there are at least 2 GB of memory. It is better than Tesseract with tables, receipts and faint print, but slower. `LECTOSCAN_OCR=tesseract` switches back. The service without Docker does the same once you add the models.
 
 ### Fixed
+- iX500: pairing also works after a factory reset. The scanner then refused Lectoscan with status -6.
+- `lectoscan-service pair` uses the Wi-Fi password you set for an iX500, iX100 or iX110.
 - Receipts: `{sender}` in the file name is now the shop when the receipt names no other sender.
 - Till receipts are no longer taken for invoices, and a company below the total is no longer taken for the shop.
 - iX1500, iX100 and iX110: the log no longer says double feed detection is off when it stays on.

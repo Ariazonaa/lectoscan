@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use lectoscan_app::core::{AppDirs, Core};
 use lectoscan_app::secrets::MemoryStore;
 use lectoscan_automation::Hub;
-use lectoscan_net::fake::{FakeHandle, FakeScanner};
+use lectoscan_net::fake::{FakeHandle, FakeModel, FakeScanner};
 use lectoscan_service::service::{self, Fallback, Options};
 use serde_json::json;
 use tokio::sync::watch;
@@ -495,6 +495,7 @@ fn service() -> Command {
         .env_remove("LECTOSCAN_CONFIG")
         .env_remove("LECTOSCAN_PAPERLESS_TOKEN")
         .env_remove("LECTOSCAN_PDF_PASSWORD")
+        .env_remove("LECTOSCAN_SCANNER_PASSWORD")
         .env_remove("LECTOSCAN_FAKE")
         .env_remove("LECTOSCAN_OCR")
         .env_remove("LECTOSCAN_OCR_MODELS")
@@ -1005,4 +1006,48 @@ fn airscan_and_home_assistant_see_the_same_installation() {
     assert_eq!(lectoscan_escl::installation_uuid(&dir2).unwrap(), b);
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&dir2);
+}
+
+/// `pair` registers with a changed Wi-Fi password, from the environment or the secrets file
+/// (issue #6).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pair_uses_the_configured_scanner_password() {
+    let (ep, h) = FakeScanner::start_as(FakeModel::Ix500).await;
+    h.ix500_password(Some("Secret12"));
+    let pair = |dir: &Path, env: Option<&str>| {
+        let mut c = service();
+        c.arg("--config").arg(dir);
+        c.args(["--ip", &ep.ip.to_string()]);
+        c.args(["--control-port", &ep.control_port.to_string()]);
+        c.args(["--scan-port", &ep.scan_port.to_string()]);
+        c.args(["--discovery-port", &ep.discovery_port.to_string()]);
+        if let Some(pw) = env {
+            c.env("LECTOSCAN_SCANNER_PASSWORD", pw);
+        }
+        let out = c.arg("pair").output().unwrap();
+        let text = String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned();
+        assert!(!text.contains("Secret12"), "{text}");
+        (out.status.success(), text)
+    };
+
+    let dir = config("pair-password");
+    let (ok, text) = pair(&dir, None);
+    assert!(!ok, "the factory password is refused: {text}");
+    let (ok, text) = pair(&dir, Some("Secret12"));
+    assert!(ok, "{text}");
+
+    let secrets = dir.join("secrets.json");
+    std::fs::write(
+        &secrets,
+        json!({"scanner_password": "Secret12"}).to_string(),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&secrets, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let (ok, text) = pair(&dir, None);
+    assert!(ok, "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

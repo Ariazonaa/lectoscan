@@ -307,7 +307,12 @@ host-started scans did; Lectoscan solved this (C2 byte 14).
   showed as a one-poll pulse in `C2` at 0.2 s polling, while no UDP notice to 55265 was seen there
   (**code**, live). Its USB Wi-Fi set-up writes the host table with the SCSI diagnostic commands
   `CLR HOSTID ADATA` and `REG HOSTID DATA` (USB only, not usable over Wi-Fi).
-- **Built (2026-12-20), untested on a real device:** `lectoscan_proto::model::IX500`
+- **Tested by a user (2026-12-24, issue #6):** firmware 0U00, Docker service 0.3.2, scanner reset to
+  factory settings, no ScanSnap Home set-up. Scan button, scans from Home Assistant, both sides,
+  page orientation and "paper in feeder" work. After the reset the scanner answered unknown host
+  IDs with `-6`, not `-7`, and took the Connect Application's registration without a host ID
+  (status 0). Gray, 150 and 600 dpi were not tried.
+- **Built (2026-12-20):** `lectoscan_proto::model::IX500`
   (`Api::VensOld`), the bytes in `lectoscan_proto::ix500`, sessions in `lectoscan_net::ix500`,
   every fact marked with its source.
   - Search: the session's search sends the `ssNR` and the `VENS` probe together (as for the
@@ -318,11 +323,10 @@ host-started scans did; Lectoscan solved this (C2 byte 14).
     reserve mode 0, password flag, host IP, notice port, encoded password, local time, host ID,
     bias). The password is the one the user entered (kept in the system's credential store),
     else the factory one from the serial in the search reply's device name. Host IDs tried in
-    turn while the scanner answers `-7`: the one that worked before (kept per serial number in
+    turn while the scanner answers `-7` or `-6`: the one that worked before (kept per serial number in
     `ix500.json` in the app folder), the one the search reply names (the host ScanSnap Home
     registered), the MAC with two zero bytes, Lectoscan's own; then the Connect Application's
-    registration without a host ID (**guess** that it lets a computer in without the USB set-up;
-    AirScap shows it answered 0 on an iX500). `-2`/`-3`: the setup asks for the Wi-Fi password
+    registration without a host ID (it lets a computer in without the USB set-up, issue #6). `-2`/`-3`: the setup asks for the Wi-Fi password
     with the hint "last four digits of the serial number"; `-4`: busy; nothing accepted: the
     setup says to set the scanner up once with ScanSnap Home over USB.
   - Keep-alive: three `VENS` probes (seq 1, flag `0x1000`, the sending port) 0.5 s apart every
@@ -350,7 +354,7 @@ host-started scans did; Lectoscan solved this (C2 byte 14).
   scanner names, password from the serial number", or "as the ScanSnap Connect Application
   does (no host ID)") and whether the power-on notice port was free. A refused registration
   shows as "the scanner refuses the Wi-Fi password", "scanner is busy" (-4) or "the scanner
-  does not know this computer" (every host ID refused with -7).
+  does not know this computer" (every host ID refused with -7 or -6).
 
 ### iX100 and iX110: medium
 

@@ -95,7 +95,10 @@ async fn pairing_registers_with_the_factory_password() {
         text.contains("ScanSnap iX500 (VENS, older layout: registration with the Wi-Fi password"),
         "{text}"
     );
-    assert!(text.contains("support new, not tested"), "{text}");
+    assert!(
+        text.contains("tested on a real device") && !text.contains("support new"),
+        "{text}"
+    );
     // the log says how it registered, without the password, host ID or serial number
     assert!(text.contains("registered as ScanSnap Home does"), "{text}");
     assert!(!text.contains("0a11223344550000"), "{text}");

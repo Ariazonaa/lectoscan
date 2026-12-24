@@ -47,6 +47,8 @@ pub(super) struct V1 {
     hosts: Option<Vec<[u8; 8]>>,
     /// Whether the Connect Application's registration (no host ID) is accepted.
     connect_ok: bool,
+    /// The status a registration with an unknown host ID gets.
+    unknown: i32,
     /// Another computer holds the scanner: every registration gets `-4`.
     busy: bool,
     /// Whether the search reply names the host ID of [`SETUP_HOST_ID`] while nobody is
@@ -72,6 +74,7 @@ impl V1 {
             password: Some("0005".into()),
             hosts: Some(vec![SETUP_HOST_ID]),
             connect_ok: true,
+            unknown: REG_UNKNOWN_HOST,
             busy: false,
             announce_setup: true,
             current: None,
@@ -164,7 +167,7 @@ fn judge(v1: &V1, r: &Registered) -> i32 {
         ReserveMode::Connect => v1.connect_ok,
         ReserveMode::Pc => v1.hosts.as_ref().is_none_or(|h| h.contains(&r.host_id)),
     };
-    if known { REG_OK } else { REG_UNKNOWN_HOST }
+    if known { REG_OK } else { v1.unknown }
 }
 
 pub(super) async fn control_conn(mut s: TcpStream, st: Shared) {
@@ -495,6 +498,11 @@ impl FakeHandle {
     /// iX500/iX100: whether the Connect Application's registration is taken (default: yes).
     pub fn ix500_connect_ok(&self, on: bool) {
         lock(&self.state).v1.connect_ok = on;
+    }
+
+    /// The status the fake iX500 gives a registration with a host ID it does not know.
+    pub fn ix500_unknown_status(&self, status: i32) {
+        lock(&self.state).v1.unknown = status;
     }
     /// iX500/iX100: another computer holds the scanner (`-4`).
     pub fn ix500_busy(&self, on: bool) {

@@ -357,7 +357,7 @@ pub const IX500: Model = Model {
     // protocol-ix500.md "Discovery and heartbeat": only the `VENS` probe is answered (132 B)
     dialect: Dialect::Vens,
     api: Api::VensOld,
-    tested: false,
+    tested: true,
     connect: Connect::Ix1600,
     pairing: Pairing::Ix1600,
     json_length: JsonLength::PlusHeader,
@@ -596,7 +596,7 @@ mod tests {
             assert_eq!(Model::by_name(text), Some(m), "{text}");
             assert_eq!(m.dialect, Dialect::Vens);
             assert_eq!(m.api, Api::VensOld);
-            assert!(!m.tested);
+            assert_eq!(m.tested, *m == IX500, "{text}");
         }
         assert_eq!(
             (IX500.duplex, IX100.duplex, IX110.duplex),

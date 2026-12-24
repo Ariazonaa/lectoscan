@@ -27,7 +27,7 @@ use std::time::Duration;
 use lectoscan_proto::Status;
 use lectoscan_proto::ix500::{
     self as vens, Announce, CMD_REGISTER, CMD_RELEASE, EVENT_BUTTON, EVENT_POWER_OFF,
-    EVENT_POWER_ON, READ_LEN, REG_IN_USE, REG_NO_PASSWORD, REG_OK, REG_UNKNOWN_HOST,
+    EVENT_POWER_ON, READ_LEN, REG_IN_USE, REG_NO_HOST, REG_NO_PASSWORD, REG_OK, REG_UNKNOWN_HOST,
     REG_WRONG_PASSWORD, RELEASE_EXTRA, Registration, ReserveMode, STARTUP_PORT, STATUS_LEN,
     Variant, cdb,
 };
@@ -425,7 +425,7 @@ fn facts(found: Option<&Discovery>, access: &Access) -> Facts {
 }
 
 /// Registers this computer (`0x11`), trying the host IDs in turn while the scanner answers
-/// `-7`, then the Connect Application's registration.
+/// `-7` or `-6`, then the Connect Application's registration.
 async fn register(
     ep: &Endpoint,
     id: &Identity,
@@ -506,7 +506,7 @@ async fn register(
                     password_entered: entered,
                 });
             }
-            Some(REG_UNKNOWN_HOST) => continue,
+            Some(REG_UNKNOWN_HOST | REG_NO_HOST) => continue,
             Some(REG_NO_PASSWORD | REG_WRONG_PASSWORD) => return Err(Error::Password { entered }),
             Some(REG_IN_USE) | None => return Err(Error::Busy),
             Some(other) => {

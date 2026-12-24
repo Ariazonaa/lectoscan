@@ -28,9 +28,8 @@
   {
     "model": "iX500",
     "status": "supported",
-    "tested": false,
     "dialect": "VENS",
-    "note": "The code uses the protocol documented by scansnack. Asks for the scanner's Wi-Fi password if it is not the factory one. Tests use a simulated scanner."
+    "note": "Tested by a user with the Docker service: Scan button, both sides, Paperless-ngx and Home Assistant. Gray, 150 dpi and 600 dpi are not tested yet. Asks for the scanner's Wi-Fi password if it is not the factory one."
   },
   {
     "model": "iX100",
