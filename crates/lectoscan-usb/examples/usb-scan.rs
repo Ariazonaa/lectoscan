@@ -21,14 +21,24 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+/// The first scanner; on Windows one with the scanner driver goes first.
+fn connect() -> Result<UsbScanner, Box<dyn std::error::Error>> {
+    #[cfg(windows)]
+    if let Some(f) = lectoscan_usb::find_with_driver()?.first() {
+        println!("found: {} (scanner driver)", f.model.name);
+        return Ok(UsbScanner::open_with_driver(f)?);
+    }
     let found = find()?;
     for f in &found {
         println!("found: {}", f.model.name);
     }
     let first = found.first().ok_or("no known scanner on USB")?;
-    let mut scanner = UsbScanner::open(first)?;
+    Ok(UsbScanner::open(first)?)
+}
+
+fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut scanner = connect()?;
     let device = scanner.device();
     println!(
         "{} {}, firmware {}",

@@ -4,8 +4,8 @@
 //! [`UsbScanner::scan_each`] reads sheet after sheet. Pages and errors are those of
 //! `lectoscan-net`. All calls block; run them on a thread of their own.
 //!
-//! Built from documented facts (`docs/scanners-usb.md`), tried on an iX1600 under Linux. The app
-//! uses it there only.
+//! Built from documented facts (`docs/scanners-usb.md`), tried on an iX1600 under Linux and
+//! Windows.
 
 mod device;
 #[cfg(any(test, feature = "fake"))]
@@ -13,8 +13,12 @@ pub mod fake;
 mod scanner;
 #[cfg(test)]
 mod tests;
+#[cfg(windows)]
+mod windows;
 mod wire;
 
 pub use device::{Found, UsbPipe, find};
 pub use scanner::{End, UsbScanner};
+#[cfg(windows)]
+pub use windows::{DriverFound, DriverPipe, find_with_driver};
 pub use wire::Pipe;

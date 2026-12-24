@@ -1,6 +1,6 @@
-# ScanSnap over USB (Linux)
+# ScanSnap over USB
 
-The app and `lectoscan-service` can scan over a USB cable on Linux. Plug the scanner in and scan.
+The app and `lectoscan-service` can scan over a USB cable on Windows and Linux. Plug the scanner in and scan.
 There is nothing to pair.
 
 | Model | State |
@@ -17,7 +17,13 @@ computer has it. Otherwise it uses the active profile. Changes to profiles do no
 and there is no page counter. A scanner that never had a profile keeps its button locked: scan from the
 app, or set it up over Wi-Fi once. With an address set by hand (`--ip`), USB is not used.
 
-## Access to the scanner
+## Windows
+
+Windows fetches Fujitsu's small USB driver by itself when the scanner is plugged in for the first time
+(this needs internet). ScanSnap Home is not needed. If it is installed, quit it before you scan: the driver
+lets two programs talk to the scanner at once, and their commands would mix.
+
+## Linux: access to the scanner
 
 Linux lets only root use the scanner until a udev rule allows it. The `.deb` and `.rpm` install the rule.
 Plug the scanner in again after the installation.

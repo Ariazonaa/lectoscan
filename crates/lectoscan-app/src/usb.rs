@@ -12,9 +12,8 @@ use lectoscan_proto::status::Status;
 use lectoscan_proto::users::SelectedProfile;
 use lectoscan_usb::{End, UsbScanner};
 
-/// Whether this system's app looks for scanners on USB: Linux only so far. Windows gives a
-/// ScanSnap to ScanSnap Home's driver, macOS is untested.
-pub const SUPPORTED: bool = cfg!(target_os = "linux");
+/// Whether this system's app looks for scanners on USB: macOS is untested.
+pub const SUPPORTED: bool = cfg!(any(target_os = "linux", windows));
 
 /// Pause between two looks at the status: over USB a press of the Scan button may show in one
 /// answer only.
@@ -34,6 +33,7 @@ pub trait Port: Send + Sync {
 /// This computer's USB ports.
 pub struct System;
 
+#[cfg(not(windows))]
 impl Port for System {
     fn present(&self) -> bool {
         // no USB at all (a container without the devices) is no scanner
@@ -43,6 +43,19 @@ impl Port for System {
     fn open(&self) -> Option<Result<UsbScanner, Error>> {
         let found = lectoscan_usb::find().ok()?;
         found.first().map(UsbScanner::open)
+    }
+}
+
+/// Through the scanner driver that Windows fetches when a ScanSnap is plugged in.
+#[cfg(windows)]
+impl Port for System {
+    fn present(&self) -> bool {
+        lectoscan_usb::find_with_driver().is_ok_and(|f| !f.is_empty())
+    }
+
+    fn open(&self) -> Option<Result<UsbScanner, Error>> {
+        let found = lectoscan_usb::find_with_driver().ok()?;
+        found.first().map(UsbScanner::open_with_driver)
     }
 }
 

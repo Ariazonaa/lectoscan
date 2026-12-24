@@ -68,6 +68,13 @@ impl UsbScanner {
         let pipe = UsbPipe::open(found).map_err(Error::Unreachable)?;
         Self::with_pipe(Box::new(pipe), found.model)
     }
+
+    /// Connects to a scanner that has Windows' scanner driver.
+    #[cfg(windows)]
+    pub fn open_with_driver(found: &crate::DriverFound) -> Result<UsbScanner, Error> {
+        let pipe = crate::DriverPipe::open(found).map_err(Error::Unreachable)?;
+        Self::with_pipe(Box::new(pipe), found.model)
+    }
 }
 
 /// One side while it is read.
