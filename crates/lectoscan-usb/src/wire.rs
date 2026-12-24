@@ -1,7 +1,7 @@
 //! One command over USB: envelope out, data out or in, status in.
 
 use std::io;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use lectoscan_net::{Error, Step};
 use lectoscan_proto::classic::{STATUS_LEN, cdb, command_envelope, incorrect_length, status_byte};
@@ -27,6 +27,11 @@ impl<P: Pipe + ?Sized> Pipe for Box<P> {
 
 /// Limit for each part of a command, as the SANE backend has it.
 const LIMIT: Duration = Duration::from_secs(30);
+
+/// Nothing came for this long: nothing is left to read.
+const QUIET: Duration = Duration::from_millis(300);
+/// For reading what is left, in all.
+const DRAIN_LIMIT: Duration = Duration::from_secs(5);
 
 /// How the scanner answered a command.
 #[derive(Debug, PartialEq, Eq)]
@@ -60,6 +65,20 @@ impl<P: Pipe> Wire<P> {
             pipe,
             broken: false,
         }
+    }
+
+    /// Reads and drops what the scanner still wants to send, then starts afresh.
+    pub fn drain(&mut self) -> Result<(), Error> {
+        let start = Instant::now();
+        while start.elapsed() < DRAIN_LIMIT {
+            match self.pipe.read(64 << 10, QUIET) {
+                Ok(_) => {}
+                Err(e) if e.kind() == io::ErrorKind::TimedOut => break,
+                Err(e) => return Err(failed(e, Step::ScsiReply)),
+            }
+        }
+        self.broken = false;
+        Ok(())
     }
 
     pub fn is_broken(&self) -> bool {

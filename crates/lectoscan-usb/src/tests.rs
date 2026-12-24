@@ -132,10 +132,10 @@ fn the_order_of_the_commands() {
     assert_eq!(
         fake.state().log,
         [
-            0xc2, 0x15, 0x15, 0x15, 0x24, 0x2a, 0xf1, // settings, lamp
+            0xc2, 0x15, 0x15, 0x15, 0x15, 0x15, 0x24, 0x2a, 0xf1, // panel, settings, lamp
             0x31, 0x00, 0x1b, 0x80, 0x80, 0xf1, 0x28, 0xf1, 0x28, // the sheet
             0x31, // none left
-            0x31, 0x15, // the panel is free again
+            0xf1, 0x31, 0x15, // the job is over, the panel is free again
         ]
     );
 }
@@ -203,7 +203,7 @@ fn a_double_feed_is_an_error_and_its_sheet_is_not_handed_on() {
 fn no_scan_without_the_double_feed_detection_asked_for() {
     let refused = || {
         let mut state = with(&[(10, 10)]);
-        state.faults = vec![(0x15, 2, INVALID)]; // the third MODE SELECT
+        state.faults = vec![(0x15, 4, INVALID)]; // the MODE SELECT for it
         open(state).1
     };
     let (pages, end) = scan(&mut refused(), SETTINGS);
@@ -335,6 +335,7 @@ fn signs_in_so_that_the_panel_unlocks_its_button() {
     assert_eq!(chosen.prof_id, "profile-2");
     // a scan leaves the panel free, one without paper too
     scan(&mut s, SETTINGS).1.unwrap();
+    assert!(fake.state().counts_from_zero);
     assert_eq!(fake.state().panel_mode, Some(5));
     s.sign_in().unwrap();
     assert!(scan(&mut s, SETTINGS).1.is_err());
@@ -353,4 +354,15 @@ fn a_scanner_without_profiles_or_panel_still_scans() {
     assert!(!s.sign_in().unwrap());
     assert_eq!(s.selected_profile().unwrap(), None);
     assert!(fake.state().log.is_empty(), "an iX500 is not asked");
+}
+
+#[test]
+fn drops_what_a_program_before_left_unread() {
+    let mut status = vec![0u8; 13];
+    status[0] = 0x53;
+    let mut state = with(&[(10, 10)]);
+    state.unread = [vec![7; 48], status].into();
+    let (_, mut s) = open(state);
+    assert_eq!(s.device().product, "ScanSnap iX1600");
+    assert_eq!(scan(&mut s, SETTINGS).0.len(), 2);
 }

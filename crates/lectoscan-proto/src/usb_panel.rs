@@ -125,7 +125,18 @@ pub fn panel_ready() -> [u8; 12] {
     [0, 0, 0, 0, 0x2c, 6, 6, 0, 0, 0, 0, 0]
 }
 
-/// The same: the scan is over, the panel shows the profiles again.
+/// The same: a scan begins.
+pub fn panel_scanning() -> [u8; 12] {
+    [0, 0, 0, 0, 0x2c, 6, 4, 0, 0, 0, 0, 0]
+}
+
+/// MODE SELECT parameters (12 bytes): the panel counts sheets from 0 again. It goes on from the
+/// scan before otherwise.
+pub fn count_from_zero() -> [u8; 12] {
+    [0, 0, 0, 0, 0x2f, 6, 1, 0, 0, 0, 0, 0]
+}
+
+/// The panel's mode: the scan is over, the panel shows the profiles again.
 pub fn panel_done() -> [u8; 12] {
     [0, 0, 0, 0, 0x2c, 6, 5, 0, 0, 0, 0, 0]
 }

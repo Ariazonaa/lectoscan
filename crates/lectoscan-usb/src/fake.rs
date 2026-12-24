@@ -43,8 +43,12 @@ pub struct State {
     /// Who signed in, and what the panel's mode was last set to.
     pub signed_in: Option<String>,
     pub panel_mode: Option<u8>,
+    /// Answers a program before did not read.
+    pub unread: VecDeque<Vec<u8>>,
     /// It sleeps.
     pub asleep: bool,
+    /// It was told to count sheets from 0 again.
+    pub counts_from_zero: bool,
     /// The Scan button is held.
     pub button: bool,
     /// Byte 16 of the hardware status: not 0 while its Wi-Fi is on.
@@ -179,6 +183,7 @@ impl State {
                 if out[4] == 0x38 {
                     self.double_feed = Some(out[6]);
                 }
+                self.counts_from_zero |= out[4] == 0x2f && out[6] == 1;
                 if out[4] == 0x2c {
                     self.panel_mode = Some(out[6]);
                 }
@@ -335,7 +340,7 @@ impl Pipe for Fake {
             return Err(io::ErrorKind::NotConnected.into());
         }
         assert!(
-            s.inner.replies.is_empty(),
+            s.inner.replies.is_empty() || !s.unread.is_empty(),
             "command before the last answer was read"
         );
         if s.inner.expects > 0 {
@@ -363,6 +368,9 @@ impl Pipe for Fake {
         let mut s = self.state();
         if s.gone {
             return Err(io::ErrorKind::NotConnected.into());
+        }
+        if let Some(d) = s.unread.pop_front() {
+            return Ok(d);
         }
         let d = s.inner.replies.pop_front().ok_or(io::ErrorKind::TimedOut)?;
         assert!(d.len() <= len);

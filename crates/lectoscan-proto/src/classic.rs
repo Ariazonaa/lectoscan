@@ -414,8 +414,8 @@ pub mod cdb {
         [0xf1, 0x05, 0, 0, 0, 0, 0, 0, 0, 0]
     }
 
-    /// SCANNER CONTROL: stop the scan.
-    pub fn cancel() -> [u8; 10] {
+    /// SCANNER CONTROL: ends the scan job, also one that still runs.
+    pub fn end_job() -> [u8; 10] {
         [0xf1, 0x04, 0, 0, 0, 0, 0, 0, 0, 0]
     }
 

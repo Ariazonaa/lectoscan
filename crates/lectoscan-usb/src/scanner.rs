@@ -77,6 +77,18 @@ impl UsbScanner {
     }
 }
 
+/// Asks a scanner who it is and what it can do.
+fn introduce<P: Pipe>(wire: &mut Wire<P>) -> Result<(Inquiry, Capabilities), Error> {
+    let mut ask = |cdb: &[u8], len: usize| -> Result<Vec<u8>, Error> {
+        Ok(accept(wire, |w| w.get(cdb, len))?.data)
+    };
+    let device = parse_inquiry(&ask(&cdb::inquiry(), 96)?)
+        .ok_or_else(|| Error::Protocol("the scanner does not name itself".into()))?;
+    let caps = parse_capabilities(&ask(&cdb::capabilities(), CAPABILITIES_LEN.into())?)
+        .ok_or_else(|| Error::Protocol("capabilities unreadable".into()))?;
+    Ok((device, caps))
+}
+
 /// One side while it is read.
 struct Image {
     side: Side,
@@ -154,14 +166,17 @@ fn not_yet(s: &Sense) -> bool {
 impl<P: Pipe> UsbScanner<P> {
     pub(crate) fn with_pipe(pipe: P, model: &'static UsbModel) -> Result<Self, Error> {
         let mut wire = Wire::new(pipe);
-        let mut ask = |cdb: &[u8], len: usize| -> Result<Vec<u8>, Error> {
-            let r = accept(&mut wire, |w| w.get(cdb, len))?;
-            Ok(r.data)
+        let mut again = 2;
+        let (device, caps) = loop {
+            match introduce(&mut wire) {
+                // a program that ended in the middle of a command left its answer unread
+                Err(Error::Protocol(_) | Error::Timeout(_)) if again > 0 => {
+                    again -= 1;
+                    wire.drain()?;
+                }
+                done => break done?,
+            }
         };
-        let device = parse_inquiry(&ask(&cdb::inquiry(), 96)?)
-            .ok_or_else(|| Error::Protocol("the scanner does not name itself".into()))?;
-        let caps = parse_capabilities(&ask(&cdb::capabilities(), CAPABILITIES_LEN.into())?)
-            .ok_or_else(|| Error::Protocol("capabilities unreadable".into()))?;
         Ok(UsbScanner {
             wire,
             model,
@@ -264,9 +279,9 @@ impl<P: Pipe> UsbScanner<P> {
             return Err(Error::FeederEmpty);
         }
         let result = self.run(settings, cancel, &mut on_page);
-        if !matches!(result, Ok(End::FeederEmpty)) && !self.wire.is_broken() {
-            // the first error counts, not one about stopping
-            let _ = self.wire.put(&cdb::cancel(), &[]);
+        if !self.wire.is_broken() {
+            // after a whole scan too. The first error counts, not one about stopping
+            let _ = self.wire.put(&cdb::end_job(), &[]);
         }
         self.free_panel();
         result
@@ -403,6 +418,10 @@ impl<P: Pipe> UsbScanner<P> {
             self.wish("resolution", &cdb::send_diagnostic(32), &p)?;
         }
         let mode = cdb::mode_select(12);
+        if self.model.panel {
+            self.wish("panel", &mode, &usb_panel::panel_scanning())?;
+            self.wish("sheet count", &mode, &usb_panel::count_from_zero())?;
+        }
         self.wish("page length", &mode, &classic::page_length_mode())?;
         self.wish("buffer", &mode, &classic::buffer_mode())?;
         let df = classic::double_feed_mode(double_feed);
