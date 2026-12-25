@@ -484,6 +484,7 @@ async function startPair() {
   $('pairText').textContent = '';
   $('pairPwBox').hidden = true;
   $('pairGo').textContent = T('web.pair');
+  $('pairGo').hidden = false;
   $('pairGo').disabled = true;
   try {
     pairInfo = await api('GET', 'pair');
@@ -506,6 +507,7 @@ function pairReady() {
   pairStep = 'done';
   $('pairText').textContent = T('web.pair_done');
   $('pairGo').textContent = T('web.to_scan');
+  $('pairGo').hidden = false;
 }
 
 act($('fPair'), 'pairNote', async () => {
@@ -518,8 +520,9 @@ act($('fPair'), 'pairNote', async () => {
       pairReady();
     } else {
       pairStep = 'select';
-      $('pairText').textContent = T('setup.select');
-      $('pairGo').textContent = T('web.pair');
+      // nothing to press here: the page goes on once Lectoscan is selected on the display
+      $('pairText').textContent = T('web.pair_select');
+      $('pairGo').hidden = true;
     }
     await tick();
   } catch (e) {

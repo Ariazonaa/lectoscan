@@ -74,11 +74,13 @@
     network_mode: host
     environment:
       - LECTOSCAN_ESCL=off
+      - TZ=Europe/Berlin
     restart: unless-stopped
     stop_grace_period: 2m
     volumes:
       - /srv/lectoscan:/config
       - /srv/scans:/scans</code></pre>
+        <p>Set <code>TZ</code> to your time zone. Without it the container uses UTC, and a scan around midnight can get the wrong date in its name.</p>
         <h3 id="web">Set it up in the browser</h3>
         <p>Start the container and look up the code in its log.</p>
         <pre><code>docker compose up -d
@@ -108,7 +110,7 @@ docker compose logs lectoscan</code></pre>
           <li>If the service could not save the file, check write permissions and look in <code>unsaved/</code> inside the configuration folder. With the mounts above, that is <code>/srv/lectoscan/unsaved/</code>.</li>
         </ol>
         <h2 id="airscan">Use AirScan or Home Assistant</h2>
-        <p>On a trusted network, remove the AirScan setting and its <code>environment:</code> line from the example to enable <a href="/guide.html#airscan">AirScan (eSCL)</a>. Run <code>docker compose up -d</code> again. Discovery uses UDP 5353. The service normally listens on TCP 8080. Check the log for the port in use.</p>
+        <p>On a trusted network, remove the <code>LECTOSCAN_ESCL=off</code> line from the example to enable <a href="/guide.html#airscan">AirScan (eSCL)</a>. Run <code>docker compose up -d</code> again. Discovery uses UDP 5353. The service normally listens on TCP 8080. Check the log for the port in use.</p>
         <p>On a host with several networks, use <code>--escl-bind</code> to select the local address. Use <code>--escl-port</code> to choose a port.</p>
         <p><a href="/guide.html#automation">Connect Home Assistant over MQTT</a> to check whether paper is in the feeder, start a scan with a profile button or get a notification when a scan is saved.</p>
         <p>For local scripts, set <code>LECTOSCAN_API=on</code> on the service. The <a href="https://github.com/Ariazonaa/lectoscan/blob/main/docs/advanced.md#scripts-and-home-assistant">local API</a> uses a bearer token and streams scan events at <code>/api/v1/events</code>.</p>

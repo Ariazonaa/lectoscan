@@ -1118,6 +1118,7 @@
   "web.pair_title": "Scanner koppeln",
   "web.pair": "Koppeln",
   "web.pair_text": "Lectoscan meldet sich am Scanner als eigener Benutzer an. Was dort schon eingerichtet ist, bleibt.",
+  "web.pair_select": "Gekoppelt. Jetzt fehlt noch ein Schritt am Scanner: am Display oben auf den Benutzernamen tippen und „Lectoscan“ wählen. Danach geht es hier von selbst weiter.",
   "web.pair_done": "Gekoppelt. Du kannst jetzt scannen.",
   "web.to_scan": "Zum Scannen",
   "web.later": "Später koppeln",

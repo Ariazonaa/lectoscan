@@ -10,7 +10,8 @@
 # Run with the host's network: the scanner is found by a UDP broadcast, and it is told this
 # machine's address, which inside a bridge network would be the container's own:
 #   docker run -d --name lectoscan --network host --restart unless-stopped --stop-timeout 120 \
-#     -v /srv/lectoscan:/config -v /srv/scans:/scans lectoscan-service
+#     -e TZ=Europe/Berlin -v /srv/lectoscan:/config -v /srv/scans:/scans lectoscan-service
+# (TZ: your time zone, for the dates in file names; UTC without it)
 # A scanner on USB instead of Wi-Fi (no pairing; see docs/usb.md for the udev rule on the host):
 #   add -v /dev/bus/usb:/dev/bus/usb --device-cgroup-rule 'c 189:* rmw'
 # Then open http://<this machine>:8766 in a browser: it pairs the scanner, scans and changes the

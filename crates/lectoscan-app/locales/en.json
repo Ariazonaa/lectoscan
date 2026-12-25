@@ -1118,6 +1118,7 @@
   "web.pair_title": "Pair the scanner",
   "web.pair": "Pair",
   "web.pair_text": "Lectoscan signs in to the scanner as a user of its own. What is set up there stays.",
+  "web.pair_select": "Paired. One step is left at the scanner: tap the user name at the top of its display and choose “Lectoscan”. This page then continues by itself.",
   "web.pair_done": "Paired. You can scan now.",
   "web.to_scan": "Start scanning",
   "web.later": "Pair later",
