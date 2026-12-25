@@ -143,6 +143,8 @@ struct State {
     reject_list: bool,
     /// Answers 0x0200 with an error (see [`FakeHandle::reject_selected_profile`]).
     reject_selected: bool,
+    /// Password a network folder's account needs (see [`FakeHandle::folder_password`]).
+    folder_password: Option<String>,
     list_delay: Option<Duration>,
     /// 0x0110 is accepted but the profiles are not stored (see [`FakeHandle::forget_profiles`]).
     forget_profiles: bool,
@@ -371,6 +373,7 @@ impl FakeScanner {
             pairing: false,
             reject_list: false,
             reject_selected: false,
+            folder_password: None,
             list_delay: None,
             forget_profiles: false,
             fail_read_after_write: false,
@@ -664,6 +667,11 @@ impl FakeHandle {
     pub fn reject_list(&self) {
         lock(&self.state).reject_list = true;
     }
+    /// A list whose network folders carry another (sealed) password is answered with
+    /// `01010000`, as the iX1600 does when it cannot sign in.
+    pub fn folder_password(&self, sealed: &str) {
+        lock(&self.state).folder_password = Some(sealed.to_owned());
+    }
     /// Answers 0x0200 (the profile selected on the panel) with `ffffffff`.
     pub fn reject_selected_profile(&self) {
         lock(&self.state).reject_selected = true;
@@ -843,10 +851,26 @@ async fn list_call(st: &Shared, sub: u16, f: &[u8]) -> Option<Vec<u8>> {
             let len = if exact { len } else { len.saturating_sub(16) };
             let json = f.get(52..).unwrap_or_default();
             let json = &json[..json.len().min(len as usize)];
-            let Ok(v) = serde_json::from_slice::<Value>(json) else {
+            let Ok(mut v) = serde_json::from_slice::<Value>(json) else {
                 return Some(error_frame(0xffff_ffff));
             };
             let mut g = lock(st);
+            for p in v["profiles"].as_array_mut().into_iter().flatten() {
+                let Some(info) = p.get_mut("network_folder_info") else {
+                    continue;
+                };
+                if !info["isRequestAuth"].is_i64() {
+                    return Some(error_frame(0xffff_ffff));
+                }
+                if let Some(want) = &g.folder_password
+                    && info["password"].as_str() != Some(want)
+                {
+                    return Some(error_frame(0x0101_0000));
+                }
+                // what the scanner shows afterwards
+                info["ip_address"] = json!("");
+                info["isRequestAuth"] = json!(0);
+            }
             let sel = selected(&g.list);
             g.list["conn_user"]["users"] = v["conn_user"]["users"].clone();
             if !g.forget_profiles {

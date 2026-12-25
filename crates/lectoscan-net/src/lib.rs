@@ -19,6 +19,7 @@ pub use error::{Error, Step};
 pub use find::{Found, MAX_REPLIES, discover, find_scanners, merge};
 pub use identity::{HOST_PORT, Identity};
 pub use ix2500::{Known, Paired, Trust};
+pub use lectoscan_proto::network_folder::{NetworkFolder, parse_address};
 pub use lectoscan_proto::scsi::{Counters, Inquiry};
 pub use lectoscan_proto::users::{PanelProfile, SelectedProfile, panel_prof_id};
 pub use lectoscan_proto::{Model, ScanMode, ScanSettings};

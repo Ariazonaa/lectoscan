@@ -11,6 +11,7 @@
 //! calls with the exact JSON length. The model is told by the device name in the 0x13 reply.
 
 use std::net::Ipv4Addr;
+use std::time::Duration;
 
 use lectoscan_proto::Model;
 use lectoscan_proto::control::{
@@ -19,8 +20,9 @@ use lectoscan_proto::control::{
     pairing_body, registration_body, registration_ok, reply_error,
 };
 use lectoscan_proto::model::{IX1600, JsonLength, Pairing};
+use lectoscan_proto::network_folder::folder_refused;
 use lectoscan_proto::users::{
-    ListError, OwnUser, PanelProfile, SelectedProfile, build_list, build_panel_list,
+    ListError, OwnUser, PanelProfile, SelectedProfile, backup_text, build_list, build_panel_list,
     build_renamed_list, parse_selected_profile, selected_host,
 };
 use serde_json::Value;
@@ -44,6 +46,10 @@ pub struct PairReport {
     /// list that was written.
     pub read_back: bool,
 }
+
+/// Longest wait for the answer to a list with network folders: the scanner signs in to each
+/// server before it answers.
+const FOLDER_T: Duration = Duration::from_secs(45);
 
 const HELLO_EXTRA: [u8; 4] = [0, 0, 0, 1];
 
@@ -148,7 +154,7 @@ pub async fn pair(
     on_backup: impl FnOnce(&str) -> Result<(), Error>,
 ) -> Result<PairReport, Error> {
     let build = |cur: &Value, me: &OwnUser| build_list(cur, me, None).map_err(Error::UserList);
-    write_list(ep, id, on_backup, &build).await
+    write_list(ep, id, on_backup, &build, false).await
 }
 
 /// Pairs like [`pair`], but when Lectoscan is the user selected on the panel its profiles become
@@ -167,7 +173,12 @@ pub async fn pair_with_profiles(
             build_list(cur, me, None).map_err(Error::UserList)
         }
     };
-    write_list(ep, id, on_backup, &build).await
+    write_list(ep, id, on_backup, &build, has_folder(profiles)).await
+}
+
+/// Whether the scanner has to sign in to a shared folder while it takes `profiles`.
+fn has_folder(profiles: &[PanelProfile]) -> bool {
+    profiles.iter().any(|p| p.folder.is_some())
 }
 
 /// `NotSelected` from the list builder is the same situation as the scanner's `fffffff9`.
@@ -190,7 +201,7 @@ pub async fn write_profiles(
 ) -> Result<PairReport, Error> {
     let build =
         |cur: &Value, me: &OwnUser| build_panel_list(cur, me, profiles, None).map_err(list_error);
-    write_list(ep, id, on_backup, &build).await
+    write_list(ep, id, on_backup, &build, has_folder(profiles)).await
 }
 
 /// Shows our user, paired under the app's old name Onyxscan, as Lectoscan on the scanner (see
@@ -203,7 +214,7 @@ pub async fn rename_user(
     on_backup: impl FnOnce(&str) -> Result<(), Error>,
 ) -> Result<PairReport, Error> {
     let build = |cur: &Value, me: &OwnUser| build_renamed_list(cur, me).map_err(Error::UserList);
-    write_list(ep, id, on_backup, &build).await
+    write_list(ep, id, on_backup, &build, false).await
 }
 
 /// The profile selected on the panel (0x0200), as ScanSnap Home reads it right after the panel's
@@ -240,10 +251,17 @@ async fn write_list(
     id: &Identity,
     on_backup: impl FnOnce(&str) -> Result<(), Error>,
     build: Build<'_>,
+    folders: bool,
 ) -> Result<PairReport, Error> {
     let host_ip = local_ip(&ep)?;
     let mac = id.host_mac;
     let model = named_model(&ep, mac).await?;
+    if folders && !model.network_folder {
+        return Err(Error::NotSupported {
+            model: model.name,
+            what: "saving to a network folder",
+        });
+    }
     let len = model.json_length;
     let (backup_json, backup) = read_list(&ep, mac, len).await?;
     // Dry run on the current list: refuses a foreign identity (e.g. the borrowed ScanSnap Home one)
@@ -256,6 +274,8 @@ async fn write_list(
         host_ip,
     };
     build(&backup, &me)?;
+    // a backup file must not hold the account of a shared folder
+    let backup_json = backup_text(&backup_json, &backup, &id.prof_id);
     on_backup(&backup_json)?;
 
     if model.pairing == Pairing::Ix1500 {
@@ -263,7 +283,7 @@ async fn write_list(
     }
     let _ = ctl_within(&ep, mac, CMD_HELLO, &[], HELLO_EXTRA, QUICK_T).await;
     let guard = FinishGuard(Some((ep, id.clone(), host_ip, model)));
-    let result = pair_inner(&ep, id, host_ip, model, build).await;
+    let result = pair_inner(&ep, id, host_ip, model, build, folders).await;
     guard.finish_now().await;
     let (profile_written, written) = result?;
 
@@ -290,6 +310,7 @@ async fn pair_inner(
     host_ip: Ipv4Addr,
     model: &'static Model,
     build: Build<'_>,
+    folders: bool,
 ) -> Result<(bool, String), Error> {
     let mac = id.host_mac;
     let len = model.json_length;
@@ -335,12 +356,16 @@ async fn pair_inner(
         CMD_JSON,
         &json_call_with(SUB_SET_USERS, Some(&json), len),
         [0; 4],
-        CMD_T,
+        if folders { FOLDER_T } else { CMD_T },
     )
     .await?
     .ok_or(Error::Timeout(Step::WriteListReply))?;
     if let Some(code) = reply_error(&reply) {
-        return Err(Error::ListRejected(code));
+        return Err(if folders && folder_refused(code) {
+            Error::FolderRefused(code)
+        } else {
+            Error::ListRejected(code)
+        });
     }
     match model.pairing {
         // as ScanSnap Home; the result is not needed

@@ -65,6 +65,12 @@ pub enum Error {
         "scanner refuses the user list (code {0:08x}); possible causes: too many users on the scanner, name too long"
     )]
     ListRejected(u32),
+    /// The scanner could not open the shared folder of a profile it saves with by itself; it
+    /// tries that while it takes the list, and nothing was written.
+    #[error(
+        "the scanner cannot open the network folder (code {0:08x}): check address, folder, user and password; the server has to offer SMB 3"
+    )]
+    FolderRefused(u32),
     /// The user list from the scanner is unusable (no JSON, not UTF-8).
     #[error("user list unusable: {0}")]
     List(String),

@@ -11,3 +11,8 @@ thiserror.workspace = true
 serde_json.workspace = true
 # the profile archives of the iX2500 (deflate; already in the workspace through lectoscan-doc)
 miniz_oxide = "0.9"
+# the account of a shared folder the scanner saves to by itself (all three already in the
+# workspace, through lectoscan-doc and the HTTP client)
+aes = "0.9"
+cbc = { version = "0.2", features = ["alloc"] }
+base64 = "0.23"

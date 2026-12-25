@@ -8,8 +8,9 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use lectoscan_net::Found;
 use lectoscan_net::{
-    Endpoint, Error, Identity, Page, PairReport, PanelProfile, ScanSettings, Session, Step,
-    Trigger, Trust, pair, panel_prof_id, selected_profile, write_profiles,
+    Endpoint, Error, Identity, NetworkFolder, Page, PairReport, PanelProfile, ScanSettings,
+    Session, Step, Trigger, Trust, pair, panel_prof_id, parse_address, selected_profile,
+    write_profiles,
 };
 use lectoscan_proto::probe::{Discovery, ReplyFormat};
 use lectoscan_proto::scsi::Side;
@@ -133,6 +134,22 @@ enum PanelCommand {
         /// which scans started from the PC select.
         #[arg(required = true, value_parser = parse_panel_spec)]
         profiles: Vec<PanelSpec>,
+        /// A profile the scanner saves with by itself, no computer needed (iX1600), as
+        /// PROFILE=//SERVER/SHARE[/FOLDER], e.g. "NAS:300:color:both=//192.168.1.20/scans". The
+        /// password comes from the environment variable LECTOSCAN_FOLDER_PASSWORD. The scanner
+        /// keeps it so that others on the network can read it: use an account of its own that
+        /// may only write to this folder.
+        #[arg(long = "folder", value_parser = parse_folder_spec)]
+        folders: Vec<FolderSpec>,
+        /// The user name for the network folders
+        #[arg(long, requires = "folders")]
+        folder_user: Option<String>,
+        /// Keep blank sides in the network folders' files
+        #[arg(long, requires = "folders")]
+        folder_keep_blank: bool,
+        /// Turn every page saved to a network folder by 180 degrees
+        #[arg(long, requires = "folders")]
+        folder_turn: bool,
     },
     /// Show the profile selected on the panel (read only)
     Current,
@@ -187,6 +204,59 @@ fn parse_panel_spec(s: &str) -> Result<PanelSpec, String> {
         duplex,
         icon,
     })
+}
+
+/// One profile that saves to a network folder, from the command line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FolderSpec {
+    profile: PanelSpec,
+    server: String,
+    path: String,
+}
+
+fn parse_folder_spec(s: &str) -> Result<FolderSpec, String> {
+    let (profile, address) = s
+        .split_once('=')
+        .ok_or("write PROFILE=//SERVER/SHARE[/FOLDER]")?;
+    let (server, path) = parse_address(address).map_err(|e| e.to_string())?;
+    Ok(FolderSpec {
+        profile: parse_panel_spec(profile)?,
+        server,
+        path,
+    })
+}
+
+/// Adds the network folder profiles to `profiles`.
+fn add_folders(
+    id: &Identity,
+    profiles: &mut Vec<PanelProfile>,
+    specs: &[FolderSpec],
+    account: (&str, &str),
+    (drop_blank, turn): (bool, bool),
+) -> Result<(), Failure> {
+    for f in specs {
+        let s = &f.profile;
+        if profiles.iter().any(|p| p.name == s.name) {
+            return Err(Failure::Io(format!(
+                "profile name \"{}\" given twice; names must differ",
+                s.name
+            )));
+        }
+        let prof_id = panel_prof_id(&id.prof_id, &format!("cli-folder:{}", s.name));
+        profiles.push(PanelProfile {
+            icon_id: u32::from(s.icon),
+            folder: Some(NetworkFolder {
+                server: f.server.clone(),
+                path: f.path.clone(),
+                user: account.0.to_owned(),
+                password: account.1.to_owned(),
+                drop_blank,
+                turn,
+            }),
+            ..PanelProfile::new(&prof_id, &s.name, s.dpi, s.color, s.duplex)
+        });
+    }
+    Ok(())
 }
 
 /// The panel profiles for `specs`: the first keeps the identity's profile ID, the others get one
@@ -614,9 +684,30 @@ fn print_pair(r: &PairReport) {
 }
 
 /// Writes the panel profiles after a backup of the user list.
-async fn run_panel_write(cli: &Cli, specs: &[PanelSpec]) -> Result<(), Failure> {
+async fn run_panel_write(
+    cli: &Cli,
+    specs: &[PanelSpec],
+    folders: &[FolderSpec],
+    user: Option<&str>,
+    look: (bool, bool),
+) -> Result<(), Failure> {
     let id = Identity::load(&cli.identity)?;
-    let profiles = panel_profiles(&id, specs)?;
+    let mut profiles = panel_profiles(&id, specs)?;
+    if !folders.is_empty() {
+        let password = std::env::var("LECTOSCAN_FOLDER_PASSWORD").unwrap_or_default();
+        if user.is_some() && password.is_empty() {
+            return Err(Failure::Io(
+                "put the network folder's password into LECTOSCAN_FOLDER_PASSWORD".into(),
+            ));
+        }
+        add_folders(
+            &id,
+            &mut profiles,
+            folders,
+            (user.unwrap_or_default(), &password),
+            look,
+        )?;
+    }
     let (ip, _) = resolve_ip(cli).await?;
     refuse_on_ix2500(cli, ip, &id, "profiles on the panel").await?;
     let mut backup = None;
@@ -642,6 +733,17 @@ async fn run_panel_write(cli: &Cli, specs: &[PanelSpec]) -> Result<(), Failure> 
             p.dpi,
             if p.color { "color" } else { "gray" },
             if p.duplex { "both sides" } else { "front only" }
+        );
+        if let Some(f) = &p.folder {
+            println!(
+                "    the scanner saves by itself to //{}{}",
+                f.server, f.path
+            );
+        }
+    }
+    if !folders.is_empty() {
+        println!(
+            "Note: anyone on your network can read the folder's password from the scanner. Use an account that may only write there."
         );
     }
     if !r.read_back {
@@ -1134,7 +1236,16 @@ async fn real_main(cli: &Cli) -> u8 {
     }
     if let Command::Panel(p) = &cli.command {
         let r = match p {
-            PanelCommand::Write { profiles } => run_panel_write(cli, profiles).await,
+            PanelCommand::Write {
+                profiles,
+                folders,
+                folder_user,
+                folder_keep_blank,
+                folder_turn,
+            } => {
+                let look = (!folder_keep_blank, *folder_turn);
+                run_panel_write(cli, profiles, folders, folder_user.as_deref(), look).await
+            }
             PanelCommand::Current => run_panel_current(cli).await,
         };
         return match r {
@@ -1298,7 +1409,7 @@ mod tests {
         assert!(p("A:300:color:back").is_err());
         assert!(p("A:300:color:both:7:x").is_err());
         let cli = Cli::try_parse_from(["lectoscan", "panel", "write", "A", "B:150"]).unwrap();
-        let Command::Panel(PanelCommand::Write { profiles }) = cli.command else {
+        let Command::Panel(PanelCommand::Write { profiles, .. }) = cli.command else {
             panic!("not panel write")
         };
         assert_eq!(profiles.len(), 2);
@@ -1324,6 +1435,35 @@ mod tests {
         let icons = panel_profiles(&id, &[spec("A"), spec("B:300:color:both:12")]).unwrap();
         assert_eq!((icons[0].icon_id, icons[1].icon_id), (7, 12));
         assert!(icons.iter().all(|p| p.color_id == 2));
+    }
+
+    #[test]
+    fn network_folders_from_the_command_line() {
+        let f = parse_folder_spec("NAS:200:gray=//192.0.2.10/scans/post").unwrap();
+        assert_eq!(
+            (f.server.as_str(), f.path.as_str()),
+            ("192.0.2.10", "/scans/post")
+        );
+        assert_eq!((f.profile.name.as_str(), f.profile.dpi), ("NAS", 200));
+        for bad in ["NAS", "=//nas/scans", "NAS=nas/scans", "NAS=//nas"] {
+            assert!(parse_folder_spec(bad).is_err(), "{bad}");
+        }
+        let id = Identity {
+            host_id: [1; 8],
+            host_mac: [2; 6],
+            host_port: 55265,
+            user_id: "u".into(),
+            prof_id: "0123456789abcdef0123456789abcdef".into(),
+        };
+        let mut all = panel_profiles(&id, &[parse_panel_spec("A").unwrap()]).unwrap();
+        let fs = [f];
+        add_folders(&id, &mut all, &fs, ("u", "p"), (true, false)).unwrap();
+        assert_eq!(all[0].folder, None);
+        assert!(all[1].folder.is_some() && all[1].prof_id != id.prof_id);
+        assert!(add_folders(&id, &mut all, &fs, ("u", "p"), (true, false)).is_err());
+        // a user or a switch without a folder is a mistake
+        let line = ["lectoscan", "panel", "write", "A", "--folder-user", "x"];
+        assert!(Cli::try_parse_from(line).is_err());
     }
 
     #[test]

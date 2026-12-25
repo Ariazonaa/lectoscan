@@ -7,6 +7,7 @@
 
 use std::net::Ipv4Addr;
 
+use crate::network_folder::{self, NetworkFolder};
 use serde_json::{Map, Value, json};
 
 /// Name shown on the touch panel for our user and profile.
@@ -321,6 +322,9 @@ pub struct PanelProfile {
     pub color: bool,
     /// Both sides (otherwise the front only).
     pub duplex: bool,
+    /// The shared folder the scanner saves to by itself, without a computer; `None` for a
+    /// profile Lectoscan scans with.
+    pub folder: Option<NetworkFolder>,
 }
 
 impl PanelProfile {
@@ -334,6 +338,7 @@ impl PanelProfile {
             dpi,
             color,
             duplex,
+            folder: None,
         }
     }
 }
@@ -417,6 +422,19 @@ fn check_panel_profiles(me: &OwnUser, profiles: &[PanelProfile]) -> Result<(), L
                 "resolution not 150, 200, 300 or 600 dpi",
             ));
         }
+        if let Some(f) = &p.folder {
+            // scans started from the computer select this ID: it has to stay an ordinary profile
+            if p.prof_id == me.prof_id {
+                return Err(ListError::InvalidProfile(
+                    "the main profile cannot save to a network folder",
+                ));
+            }
+            if f.server.trim().is_empty() || !f.path.starts_with('/') || f.path.len() < 2 {
+                return Err(ListError::InvalidProfile(
+                    "network folder without an address",
+                ));
+            }
+        }
     }
     Ok(())
 }
@@ -444,6 +462,17 @@ fn panel_profile_value(
         ("disp_order", json!(disp_order)),
     ] {
         o.insert(k.to_owned(), val);
+    }
+    if let Some(f) = &p.folder {
+        for (k, val) in [
+            ("prof_type", json!(network_folder::PROF_TYPE)),
+            ("prof_revision", json!(1)),
+            ("isScanSnapCloud", json!(false)),
+            ("network_folder_info", f.info(me.host_id_hex)),
+            ("scan_info", f.scan_info()),
+        ] {
+            o.insert(k.to_owned(), val);
+        }
     }
     let usable = o
         .get("scan_info")
@@ -497,14 +526,18 @@ pub fn build_panel_list(
         .or_else(|| others.iter().find(|p| copyable(p)))
         .cloned()
         .unwrap_or_else(builtin_template);
+    let builtin = builtin_template();
     let first_order = max_disp_order(&others) + 1;
     let mut out = others.clone();
     for (i, p) in profiles.iter().enumerate() {
-        let tpl = cur
+        // a network folder profile has all its fields from Lectoscan; `copyable` keeps one from
+        // becoming the start of an ordinary profile
+        let old = cur
             .profiles
             .iter()
             .find(|old| prof_id_of(old) == Some(p.prof_id.as_str()) && copyable(old))
             .unwrap_or(&fallback);
+        let tpl = if p.folder.is_some() { &builtin } else { old };
         let order = first_order + i64::try_from(i).unwrap_or(i64::MAX - first_order);
         out.push(panel_profile_value(
             me,
@@ -531,6 +564,38 @@ pub fn build_panel_list(
         return Err(ListError::Unsafe("profiles"));
     }
     Ok(compact_list(current, cur.select, users, out))
+}
+
+/// The scanner's list as text for a backup file: the accounts in Lectoscan's own network folder
+/// profiles are emptied (Lectoscan can write them again), everything else stays. The text itself
+/// when there is nothing to empty.
+pub fn backup_text(text: &str, list: &Value, identity_prof_id: &str) -> String {
+    let mut list = list.clone();
+    let mut emptied = false;
+    for p in list
+        .get_mut("profiles")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        if !prof_id_of(p).is_some_and(|id| is_own_prof_id(identity_prof_id, id)) {
+            continue;
+        }
+        if let Some(info) = p
+            .get_mut("network_folder_info")
+            .and_then(Value::as_object_mut)
+        {
+            for k in ["user", "password"] {
+                info.insert(k.to_owned(), json!(""));
+            }
+            emptied = true;
+        }
+    }
+    if emptied {
+        list.to_string()
+    } else {
+        text.to_owned()
+    }
 }
 
 /// Compact JSON for 0x0110 that shows our user, paired under the app's old name, as [`NAME`]:
@@ -1227,5 +1292,118 @@ mod tests {
             parse_selected_profile(&json!({"profiles":[{"prof_name":"x"}]})),
             Err(ListError::MissingProfiles)
         );
+    }
+
+    fn nas() -> NetworkFolder {
+        NetworkFolder {
+            server: "192.0.2.10".into(),
+            path: "/scans/post".into(),
+            user: "scanner".into(),
+            password: "secret".into(),
+            drop_blank: true,
+            turn: true,
+        }
+    }
+
+    fn with_folder(key: &str) -> PanelProfile {
+        PanelProfile {
+            folder: Some(nas()),
+            ..PanelProfile::new(&panel_prof_id(me().prof_id, key), "NAS", 200, false, true)
+        }
+    }
+
+    #[test]
+    fn a_network_folder_stands_next_to_ordinary_profiles() {
+        let main = PanelProfile::new(me().prof_id, "Dokument", 300, true, true);
+        let mut cur = list(ME);
+        cur["profiles"] = json!([]);
+        let set = [main.clone(), with_folder("a")];
+        let out = parse(&build_panel_list(&cur, &me(), &set, None).unwrap());
+        let (plain, nas_entry) = (&out["profiles"][0], &out["profiles"][1]);
+        assert_eq!(plain["prof_type"], 0);
+        assert!(plain.get("network_folder_info").is_none());
+        assert_eq!(nas_entry["prof_type"], 3);
+        let info = &nas_entry["network_folder_info"];
+        assert_eq!(info["server_host"], "192.0.2.10");
+        assert_eq!(info["ip_address"], "192.0.2.10");
+        assert_eq!(info["folder_path"], "/scans/post");
+        assert_eq!(info["host_id"], ME);
+        assert_eq!(info["isRequestAuth"], 1, "a number, not true");
+        let scan = &nas_entry["scan_info"][0];
+        assert_eq!(scan["resolution"], "fine");
+        assert_eq!(scan["color_mode"], "gray");
+        assert_eq!(
+            (&scan["file_format"], &scan["rotate"]),
+            (&json!(2), &json!(4))
+        );
+        assert!(!out.to_string().contains("secret"));
+
+        // written again as an ordinary profile, nothing of the folder stays
+        let plain_again = PanelProfile {
+            folder: None,
+            ..with_folder("a")
+        };
+        let again = parse(&build_panel_list(&out, &me(), &[main, plain_again], None).unwrap());
+        assert_eq!(again["profiles"][1]["prof_type"], 0);
+        assert!(!again.to_string().contains("network_folder_info"));
+    }
+
+    #[test]
+    fn the_main_profile_never_becomes_a_network_folder() {
+        let p = PanelProfile {
+            prof_id: me().prof_id.into(),
+            ..with_folder("a")
+        };
+        assert!(matches!(
+            build_panel_list(&list(ME), &me(), &[p], None),
+            Err(ListError::InvalidProfile(_))
+        ));
+    }
+
+    #[test]
+    fn the_scanners_own_way_to_show_a_folder_still_matches() {
+        let set = [with_folder("a")];
+        let mut out = parse(&build_panel_list(&list(ME), &me(), &set, None).unwrap());
+        let last = out["profiles"].as_array().unwrap().len() - 1;
+        let p = &mut out["profiles"][last];
+        p["network_folder_info"]["ip_address"] = json!("");
+        p["network_folder_info"]["isRequestAuth"] = json!(0);
+        assert!(nas().is_in(p));
+        for other in [
+            NetworkFolder {
+                password: "new".into(),
+                ..nas()
+            },
+            NetworkFolder {
+                path: "/scans".into(),
+                ..nas()
+            },
+            NetworkFolder {
+                turn: false,
+                ..nas()
+            },
+        ] {
+            assert!(!other.is_in(p));
+        }
+    }
+
+    #[test]
+    fn a_backup_holds_no_account_of_ours() {
+        let mut cur =
+            parse(&build_panel_list(&list(ME), &me(), &[with_folder("a")], None).unwrap());
+        let mut foreign = cur["profiles"].as_array().unwrap().last().unwrap().clone();
+        foreign["prof_id"] = json!("0000000000000000aaaaaaaaaaaaaaaa");
+        cur["profiles"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, foreign.clone());
+        let text = cur.to_string();
+        let kept = parse(&backup_text(&text, &cur, me().prof_id));
+        assert_eq!(kept["profiles"][0], foreign);
+        let ours = kept["profiles"].as_array().unwrap().last().unwrap();
+        assert_eq!(ours["network_folder_info"]["password"], "");
+        assert_eq!(ours["network_folder_info"]["folder_path"], "/scans/post");
+        let plain = list(ME);
+        assert_eq!(backup_text("as read", &plain, me().prof_id), "as read");
     }
 }

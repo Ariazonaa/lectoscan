@@ -143,6 +143,8 @@ pub struct Model {
     pub select_every_scan: bool,
     /// The scanner answers `0x0200` (the profile chosen on the panel).
     pub panel_choice: bool,
+    /// Whether the scanner saves scans to a shared folder by itself (seen on the iX1600 only).
+    pub network_folder: bool,
     /// Image info read after each side (iX1600) or once per sheet for the side that ended last.
     pub info_per_side: bool,
     /// With double feed detection on, the status (`C2`, 0x20 bytes) is read after each sheet:
@@ -195,6 +197,7 @@ pub const IX1600: Model = Model {
     sense_after_mode: false,
     select_every_scan: false,
     panel_choice: true,
+    network_folder: true,
     info_per_side: true,
     status_after_sheet: true,
     blocks: Blocks::Ix1600,
@@ -233,6 +236,7 @@ pub const IX1500: Model = Model {
     select_every_scan: true,
     // ix1600-notes.md: "The iX1500 write-up has no 0x0410 and no 0x0200"
     panel_choice: false,
+    network_folder: false,
     // scanner.py Scanner.scan: one image info per sheet, for the side read last
     info_per_side: false,
     status_after_sheet: false,
@@ -281,6 +285,7 @@ pub const IX2500: Model = Model {
     // protocol.md section 15: whether the scanner applies the profile chosen on the panel is
     // open; `profiles/scan-profile` names it, but Lectoscan does not follow it yet
     panel_choice: false,
+    network_folder: false,
     info_per_side: true,
     status_after_sheet: false,
     blocks: Blocks::Ix1600,
@@ -325,6 +330,7 @@ pub const IX1300: Model = Model {
     select_every_scan: false,
     // no touch panel, no profiles on the scanner (docs/scanners-scansnap-wifi.md)
     panel_choice: false,
+    network_folder: false,
     // PROTOCOL.md 8.4: the pixel size is read after each side
     info_per_side: true,
     status_after_sheet: false,
@@ -372,6 +378,7 @@ pub const IX500: Model = Model {
     select_every_scan: false,
     // no users or profiles on the scanner (protocol-ix500.md summary)
     panel_choice: false,
+    network_folder: false,
     // scanner.py Scanner.scan: one image info per sheet, read with the back's index
     info_per_side: false,
     status_after_sheet: false,
@@ -418,6 +425,7 @@ pub const IX100: Model = Model {
     sense_after_mode: true,
     select_every_scan: false,
     panel_choice: false,
+    network_folder: false,
     info_per_side: true,
     status_after_sheet: false,
     blocks: Blocks::Ix1500,
@@ -461,6 +469,7 @@ const fn on_usb(base: Model) -> Model {
         api: Api::Usb,
         tested: false,
         panel_choice: false,
+        network_folder: false,
         // the classic command set reads the Scan button from the `C2` status
         button: ButtonSignal::Status,
         dpis: &[150, 200, 300, 600],

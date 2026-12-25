@@ -3,7 +3,7 @@
 
 use lectoscan_net::fake::FakeScanner;
 use lectoscan_net::{
-    Error, Identity, PanelProfile, panel_prof_id, selected_profile, write_profiles,
+    Error, Identity, NetworkFolder, PanelProfile, panel_prof_id, selected_profile, write_profiles,
 };
 use lectoscan_proto::users::ListError;
 use serde_json::{Value, json};
@@ -250,4 +250,63 @@ fn futures_are_send_for_the_app() {
     send(&write_profiles(ep, &id, &profiles, |_| Ok(())));
     send(&selected_profile(ep, &id));
     send(&lectoscan_net::pair(ep, &id, |_| Ok(())));
+}
+
+fn with_folder() -> Vec<PanelProfile> {
+    let mut all = set();
+    all.push(PanelProfile {
+        folder: Some(NetworkFolder {
+            server: "192.0.2.10".into(),
+            path: "/scans".into(),
+            user: "scanner".into(),
+            password: "secret".into(),
+            drop_blank: true,
+            turn: false,
+        }),
+        ..PanelProfile::new(&panel_prof_id(PROF, "nas"), "NAS", 300, true, true)
+    });
+    all
+}
+
+#[tokio::test]
+async fn a_network_folder_is_written_and_its_account_stays_out_of_the_backup() {
+    let (ep, h) = FakeScanner::start().await;
+    h.initial_list(list(ME, json!([other_profile("o1")])));
+    write_profiles(ep, &identity(), &with_folder(), |_| Ok(()))
+        .await
+        .unwrap();
+    let shown = h.list();
+    let nas = shown["profiles"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    assert_eq!(nas["prof_type"], 3);
+    let folder = with_folder().pop().unwrap().folder.unwrap();
+    assert!(folder.is_in(&nas));
+
+    let sealed = nas["network_folder_info"]["password"].as_str().unwrap();
+    let mut backup = String::new();
+    write_profiles(ep, &identity(), &with_folder(), |text| {
+        backup = text.to_owned();
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert!(backup.contains("/scans") && !backup.contains(sealed));
+}
+
+#[tokio::test]
+async fn a_folder_the_scanner_cannot_open_is_named_and_changes_nothing() {
+    let (ep, h) = FakeScanner::start().await;
+    let before = list(ME, json!([other_profile("o1")]));
+    h.initial_list(before.clone());
+    h.folder_password("something else");
+    let e = write_profiles(ep, &identity(), &with_folder(), |_| Ok(()))
+        .await
+        .unwrap_err();
+    assert!(matches!(e, Error::FolderRefused(0x0101_0000)), "{e:?}");
+    assert_eq!(h.list(), before);
+    assert!(finish_tail(&h.control_cmds()));
 }

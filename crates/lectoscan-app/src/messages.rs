@@ -100,6 +100,7 @@ pub fn net_error_in(lang: Lang, e: &Error) -> String {
         ),
         Error::Protocol(detail) => tf("net.protocol", &[("detail", detail)]),
         Error::ListRejected(code) => tf("net.list_rejected", &[("code", &format!("{code:08x}"))]),
+        Error::FolderRefused(code) => tf("net.folder_refused", &[("code", &format!("{code:08x}"))]),
         Error::List(detail) => tf("net.list", &[("detail", detail)]),
         Error::UserList(l) => tf("net.list", &[("detail", &list_error(lang, l))]),
         Error::Backup(detail) => tf("net.backup", &[("detail", detail)]),
@@ -115,6 +116,7 @@ pub fn net_error_in(lang: Lang, e: &Error) -> String {
             let what = match *what {
                 "page counters" => t("net.unsupported.page_counters"),
                 "profiles on the panel" => t("net.unsupported.panel_profiles"),
+                "saving to a network folder" => t("net.unsupported.network_folder"),
                 "renaming on the panel" => t("net.unsupported.rename"),
                 "a scanner password" => t("net.unsupported.password"),
                 other => other.to_owned(),

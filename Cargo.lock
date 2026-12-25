@@ -2383,6 +2383,9 @@ dependencies = [
 name = "lectoscan-proto"
 version = "0.4.0"
 dependencies = [
+ "aes",
+ "base64 0.23.1",
+ "cbc",
  "miniz_oxide 0.9.1",
  "serde_json",
  "thiserror 2.0.21",

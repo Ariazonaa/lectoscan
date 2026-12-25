@@ -7,6 +7,7 @@ pub mod ix2500;
 pub mod ix500;
 pub mod mode;
 pub mod model;
+pub mod network_folder;
 pub mod probe;
 pub mod scsi;
 pub mod status;
