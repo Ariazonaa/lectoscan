@@ -8,6 +8,7 @@ use std::time::Duration;
 use lectoscan_app::core::{AppDirs, Connection, Core, PanelSync};
 use lectoscan_app::i18n::t;
 use lectoscan_app::profiles::Profile;
+use lectoscan_app::secrets::MemoryStore;
 use lectoscan_app::settings::Settings;
 use lectoscan_net::Trigger;
 use lectoscan_net::fake::{FakeHandle, FakeScanner};
@@ -51,6 +52,8 @@ fn core_in(dir: &std::path::Path, ep: lectoscan_net::Endpoint) -> Arc<Core> {
             },
             ep,
         )
+        // never the credential store of the computer the tests run on
+        .with_secret_store(Arc::new(MemoryStore::default()))
         .with_panel_delay(DELAY),
     )
 }
