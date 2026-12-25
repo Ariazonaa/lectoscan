@@ -83,7 +83,8 @@ impl Sense {
 
     /// Double feed (two sheets pulled in at once): key 3, ASC 0x80, ASCQ 0x07. The code the
     /// SANE `fujitsu` backend's sense handler names "double feed" for the Fujitsu/PFU scanners
-    /// and panelbeater lists for the iX1500; not seen on the iX1600 yet (see
+    /// and panelbeater lists for the iX1500. An iX1600 on USB answered it for a sheet with a
+    /// sticky note on it; over Wi-Fi it only sets a bit in its status for that (see
     /// `docs/protocol/ix1600-notes.md`, "Double feed").
     pub fn is_double_feed(&self) -> bool {
         self.key == 3 && self.asc == 0x80 && self.ascq == 0x07
