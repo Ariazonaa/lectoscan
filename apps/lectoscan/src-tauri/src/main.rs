@@ -3049,6 +3049,15 @@ fn open_file(path: String) {
     }
 }
 
+/// Opens the Windows settings page where languages are added; nothing on other systems.
+#[tauri::command]
+fn open_language_settings() {
+    #[cfg(windows)]
+    let _ = std::process::Command::new("explorer.exe")
+        .arg("ms-settings:regionlanguage")
+        .spawn();
+}
+
 /// Shows `file` selected in Explorer; elsewhere opens its folder. Only for files
 /// [`openable`] takes.
 fn show_in_folder(file: &std::path::Path) {
@@ -3597,6 +3606,7 @@ fn main() {
             pick_program,
             open_folder,
             open_file,
+            open_language_settings,
             dev_fake,
             dev_eval_done,
             dev_tray_texts,

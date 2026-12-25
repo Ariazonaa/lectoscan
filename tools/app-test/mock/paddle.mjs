@@ -46,7 +46,7 @@ function mockInterface(init) {
     target_choices: () => [],
     page_marks: () => [],
     recent_list: () => [],
-    ocr_languages: () => ({ system: init.system, installed: init.system === 'missing' ? [] : [{ tag: 'de-DE', name: 'Deutsch' }], missing: [] }),
+    ocr_languages: () => ({ system: init.system, installed: init.system === 'missing' ? [] : [{ tag: 'de-DE', name: 'Deutsch' }, ...(window.__mock.added || [])], missing: [] }),
     text_models_info: info,
     text_models_fetch: () => new Promise((done, fail) => {
       window.__mock.finish = (error) => {
@@ -99,6 +99,22 @@ async function run(browser, lang, system) {
   check(await p.locator('#ocrSystem').isChecked() && await p.locator('#ocrPaddle').isDisabled(), `${at}: not to be chosen before it is loaded`);
   check(!(await p.locator('#ocrRemove').isVisible()), `${at}: nothing to delete yet`);
   await shot('before');
+
+  // why only one language is listed, and the way to more
+  check(await p.locator('#ocrOpen').isVisible() === (system === 'windows'), `${at}: the button only on Windows`);
+  if (system === 'windows') {
+    await p.locator('#ocrPick').click();
+    await p.waitForSelector('#ocrOnly:not([hidden])');
+    check(await p.locator('#ocrOnly').textContent() === t['settings.ocr.only_windows'], `${at}: only installed languages`);
+    await shot('languages');
+    await p.locator('#ocrOpen').click();
+    check(await p.evaluate(() => window.__mock.calls.some(([n]) => n === 'open_language_settings')), `${at}: opens the settings`);
+    await p.evaluate(() => { window.__mock.added = [{ tag: 'en-US', name: 'English' }]; window.dispatchEvent(new Event('focus')); });
+    await p.waitForFunction(() => document.querySelectorAll('#ocrList input').length === 2);
+    check(true, `${at}: an added language shows up on return`);
+    await p.locator('#ocrAuto').click();
+    await p.waitForFunction(() => document.getElementById('ocrOnly').hidden);
+  }
 
   // a download that breaks
   await p.locator('#ocrLoad').click();

@@ -394,6 +394,7 @@
         <label class="check"><input type="radio" name="ocrMode" id="ocrAuto"><span data-i18n="settings.ocr.auto"></span></label>
         <div class="hint" id="ocrAutoHint"></div>
         <label class="check"><input type="radio" name="ocrMode" id="ocrPick"><span data-i18n="settings.ocr.chosen"></span></label>
+        <div class="hint" id="ocrOnly" hidden></div>
         <div class="ocrlist" id="ocrList"></div>
         <div class="hint" id="ocrPickHint" data-i18n="settings.ocr.chosen_hint"></div>
         <div class="ocrlang" id="ocrLang" hidden>
@@ -403,6 +404,9 @@
         <div class="ocrlang" id="ocrAdd" hidden>
           <div class="hint" id="ocrAddText"></div>
           <code class="cmd" id="ocrAddCmd" hidden></code>
+          <div class="line" style="margin-top:10px" id="ocrOpenBox" hidden>
+            <button type="button" class="outline" id="ocrOpen" data-i18n="settings.ocr.open_windows"></button>
+          </div>
         </div>
       </section>
 

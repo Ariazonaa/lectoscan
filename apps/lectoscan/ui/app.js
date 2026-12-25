@@ -3063,6 +3063,10 @@ function renderOcr() {
   box.replaceChildren();
   box.hidden = !pick;
   $('ocrPickHint').hidden = !pick;
+  // a list with one language looks broken without this
+  const only = { windows: T('settings.ocr.only_windows'), tesseract: T('settings.ocr.only_tesseract') }[o.system];
+  $('ocrOnly').textContent = only || '';
+  $('ocrOnly').hidden = !pick || !only;
   for (const r of rows) {
     const l = document.createElement('label');
     l.className = 'check';
@@ -3110,6 +3114,7 @@ function renderOcr() {
     missing: [paddle ? T('settings.ocr.no_tesseract_paddle') : T('settings.ocr.no_tesseract'), 'sudo apt install tesseract-ocr tesseract-ocr-deu tesseract-ocr-eng'],
   }[o.system];
   $('ocrAdd').hidden = !add;
+  $('ocrOpenBox').hidden = o.system !== 'windows';
   if (add) {
     $('ocrAddText').textContent = add[0];
     $('ocrAddCmd').textContent = add[1];
@@ -3765,6 +3770,11 @@ function wire() {
   $('ocrMain').onchange = () => saveSettings({ ocr: $('ocrMain').checked });
   $('ocrAuto').onchange = () => setOcr([]);
   $('ocrPick').onchange = pickOcr;
+  $('ocrOpen').onclick = () => invoke('open_language_settings');
+  // back from the system's settings: a language added there shows up
+  window.addEventListener('focus', () => {
+    if (ui.view === 'settings' && ui.tab === 'documents' && !ui.modelsProgress) loadOcr();
+  });
   $('language').onchange = () => {
     // the window reloads in the new language: come back to the settings
     sessionStorage.setItem('lectoscan.view', 'settings');
