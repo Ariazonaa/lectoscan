@@ -16,6 +16,8 @@ lectoscan-proto = { path = "../lectoscan-proto" }
 # the pages and errors are the same as over Wi-Fi
 lectoscan-net = { path = "../lectoscan-net" }
 serde_json.workspace = true
+# the blocking calls run on threads of their own
+tokio = { workspace = true, features = ["sync"] }
 # USB without a C library (MIT OR Apache-2.0)
 nusb = "0.2.10"
 # the raw image becomes a JPEG page (already in the tree through lectoscan-doc)

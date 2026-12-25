@@ -2284,6 +2284,7 @@ dependencies = [
  "lectoscan-doc",
  "lectoscan-net",
  "lectoscan-proto",
+ "lectoscan-usb",
  "qrcode",
  "serde_json",
  "time",
@@ -2412,6 +2413,7 @@ dependencies = [
  "lectoscan-proto",
  "nusb",
  "serde_json",
+ "tokio",
  "windows-sys 0.61.2",
 ]
 

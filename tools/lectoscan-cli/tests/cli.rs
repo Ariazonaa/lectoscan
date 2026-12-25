@@ -233,6 +233,7 @@ fn pair_creates_identity_and_backup_then_writes_profile_once_selected() {
 
 fn run_without_ip(ep: &Endpoint, identity: &Path, out: &Path, cmd: &str) -> Output {
     Command::new(env!("CARGO_BIN_EXE_lectoscan"))
+        .arg("--no-usb")
         .args(["--control-port", &ep.control_port.to_string()])
         .args(["--scan-port", &ep.scan_port.to_string()])
         .args(["--discovery-port", &ep.discovery_port.to_string()])

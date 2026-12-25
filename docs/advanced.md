@@ -46,7 +46,7 @@ lectoscan scan                 # once, started from the PC (color, 300 dpi, both
 lectoscan listen               # wait for the Scan button on the panel, scan, repeat (Ctrl+C ends)
 lectoscan status               # paper loaded? button pressed?
 lectoscan info                 # model, firmware and page counters (never the serial number)
-lectoscan find                 # search the network for scanners
+lectoscan find                 # search the network and USB for scanners
 lectoscan find --all           # every reply of any ScanSnap model, redacted, to report a new model
 lectoscan users                # users and profiles on the scanner (read only)
 lectoscan capture analyse <file.pcapng>          # summary of a packet capture (needs no scanner)
@@ -54,7 +54,10 @@ lectoscan capture redact <in.pcapng> <out.pcapng> # copy without private data, t
 ```
 
 Options for `scan` and `listen`: `--dpi 150|200|300|600`, `--front-only`, `--gray` (the scanner
-sends color, the PC converts). Common options go **before** the command, e.g.
+sends color, the PC converts). With a scanner on a USB cable (Windows and Linux) there is
+nothing to pair: `scan`, `listen`, `status` and `info` use it by themselves when its Wi-Fi is off.
+`--usb` insists on it, `--no-usb` leaves it alone; [usb.md](usb.md) has the rest. Common options go
+**before** the command, e.g.
 `lectoscan --ip 192.0.2.41 scan`: `--out <dir>`, `--identity <file>`, `--ip <address>`. Exit codes:
 0 ok, 2 no paper, 3 scanner not found, not reachable, busy or Lectoscan not selected, 4 other errors,
 130 cancelled with Ctrl+C.

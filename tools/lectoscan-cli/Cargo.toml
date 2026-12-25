@@ -15,6 +15,7 @@ clap = { version = "4", features = ["derive"] }
 lectoscan-net = { path = "../../crates/lectoscan-net" }
 lectoscan-doc = { path = "../../crates/lectoscan-doc" }
 lectoscan-proto = { path = "../../crates/lectoscan-proto" }
+lectoscan-usb = { path = "../../crates/lectoscan-usb" }
 time = { version = "0.3", features = ["local-offset"] }
 tokio = { workspace = true, features = ["signal"] }
 serde_json.workspace = true
@@ -22,6 +23,7 @@ serde_json.workspace = true
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 lectoscan-net = { path = "../../crates/lectoscan-net", features = ["fake"] }
+lectoscan-usb = { path = "../../crates/lectoscan-usb", features = ["fake"] }
 tokio.workspace = true
 serde_json.workspace = true
 # the test page generator for the test scanner (tools/app-test/README.md); as a dev-dependency

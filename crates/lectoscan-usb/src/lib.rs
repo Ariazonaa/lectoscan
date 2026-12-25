@@ -10,6 +10,7 @@
 mod device;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
+pub mod link;
 mod scanner;
 #[cfg(test)]
 mod tests;

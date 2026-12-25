@@ -1,6 +1,6 @@
 # ScanSnap over USB
 
-The app and `lectoscan-service` can scan over a USB cable on Windows and Linux. Plug the scanner in and scan.
+The app, `lectoscan-service` and the `lectoscan` command can scan over a USB cable on Windows and Linux. Plug the scanner in and scan.
 There is nothing to pair.
 
 | Model | State |

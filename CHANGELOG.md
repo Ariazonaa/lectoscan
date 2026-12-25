@@ -3,6 +3,11 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
+## Unreleased
+
+### New
+- Command line: `lectoscan scan`, `listen`, `status` and `info` also work over USB on Windows and Linux.
+
 ## 0.4.0
 
 ### New

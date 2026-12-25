@@ -7,12 +7,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use lectoscan_net::{Counters, Error, Inquiry, Model, Page, ScanSettings, Session, Trigger};
+use lectoscan_net::{
+    Counters, DEFAULT_POLL, Error, Inquiry, Model, Page, ScanSettings, Session, Trigger,
+};
 use lectoscan_proto::status::Status;
 use lectoscan_proto::users::SelectedProfile;
-use lectoscan_usb::{End, UsbScanner};
 
-/// Whether this system's app looks for scanners on USB: macOS is untested.
+use crate::{End, UsbScanner};
+
+/// Whether Lectoscan looks for scanners on USB on this system: macOS is untested.
 pub const SUPPORTED: bool = cfg!(any(target_os = "linux", windows));
 
 /// Pause between two looks at the status: over USB a press of the Scan button may show in one
@@ -33,15 +36,24 @@ pub trait Port: Send + Sync {
 /// This computer's USB ports.
 pub struct System;
 
+/// The scanners on this computer's USB ports, without talking to them.
+pub fn plugged_in() -> Vec<&'static lectoscan_proto::classic::UsbModel> {
+    #[cfg(windows)]
+    let found = crate::find_with_driver();
+    #[cfg(not(windows))]
+    let found = crate::find();
+    // no USB at all (a container without the devices) is no scanner
+    found.map_or_else(|_| Vec::new(), |f| f.iter().map(|f| f.model).collect())
+}
+
 #[cfg(not(windows))]
 impl Port for System {
     fn present(&self) -> bool {
-        // no USB at all (a container without the devices) is no scanner
-        lectoscan_usb::find().is_ok_and(|f| !f.is_empty())
+        !plugged_in().is_empty()
     }
 
     fn open(&self) -> Option<Result<UsbScanner, Error>> {
-        let found = lectoscan_usb::find().ok()?;
+        let found = crate::find().ok()?;
         found.first().map(UsbScanner::open)
     }
 }
@@ -50,11 +62,11 @@ impl Port for System {
 #[cfg(windows)]
 impl Port for System {
     fn present(&self) -> bool {
-        lectoscan_usb::find_with_driver().is_ok_and(|f| !f.is_empty())
+        !plugged_in().is_empty()
     }
 
     fn open(&self) -> Option<Result<UsbScanner, Error>> {
-        let found = lectoscan_usb::find_with_driver().ok()?;
+        let found = crate::find_with_driver().ok()?;
         found.first().map(UsbScanner::open_with_driver)
     }
 }
@@ -73,7 +85,7 @@ impl Drop for StopOnDrop {
 }
 
 /// A connection over USB.
-pub(crate) struct UsbLink {
+pub struct UsbLink {
     /// Away while a call runs; not back if the caller stopped waiting for it.
     scanner: Option<UsbScanner>,
     model: &'static Model,
@@ -199,12 +211,15 @@ impl UsbLink {
 }
 
 /// An open connection to the scanner.
-pub(crate) enum Link {
+pub enum Link {
+    /// Over the network.
     Net(Session),
+    /// Over a USB cable.
     Usb(Box<UsbLink>),
 }
 
 impl Link {
+    /// Whether it is on USB.
     pub fn is_usb(&self) -> bool {
         matches!(self, Link::Usb(_))
     }
@@ -225,6 +240,7 @@ impl Link {
         }
     }
 
+    /// Paper, button and errors.
     pub async fn status(&mut self) -> Result<Status, Error> {
         match self {
             Link::Net(s) => s.status().await,
@@ -240,6 +256,16 @@ impl Link {
         }
     }
 
+    /// Waits until the Scan button is pressed.
+    pub async fn wait_for_button(&mut self) -> Result<(), Error> {
+        let pause = if self.is_usb() { POLL } else { DEFAULT_POLL };
+        while !(self.status().await?.button_requested() || self.take_button_press()) {
+            tokio::time::sleep(pause).await;
+        }
+        Ok(())
+    }
+
+    /// The page counters; not known over USB.
     pub async fn read_counters(&mut self) -> Result<Counters, Error> {
         match self {
             Link::Net(s) => s.read_counters().await,
@@ -250,6 +276,24 @@ impl Link {
         }
     }
 
+    /// Scans every sheet in the feeder, see [`Session::scan`].
+    pub async fn scan(
+        &mut self,
+        settings: ScanSettings,
+        trigger: Trigger,
+    ) -> Result<Vec<Page>, Error> {
+        let mut pages = Vec::new();
+        match self.scan_each(settings, trigger, |p| pages.push(p)).await {
+            Ok(()) => Ok(pages),
+            Err(cause) if pages.is_empty() => Err(cause),
+            Err(cause) => Err(Error::Partial {
+                pages,
+                cause: Box::new(cause),
+            }),
+        }
+    }
+
+    /// Like [`Link::scan`], but hands on each page as soon as its sheet is read.
     pub async fn scan_each(
         &mut self,
         settings: ScanSettings,
@@ -270,6 +314,7 @@ impl Link {
         }
     }
 
+    /// Ends the connection.
     pub async fn close(self) -> Result<(), Error> {
         match self {
             Link::Net(s) => s.close().await,

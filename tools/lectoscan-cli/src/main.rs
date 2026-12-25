@@ -1,4 +1,4 @@
-//! `lectoscan`: scan with the ScanSnap iX1600 over Wi-Fi.
+//! `lectoscan`: scan with a ScanSnap over Wi-Fi or USB.
 
 use std::fmt;
 use std::net::Ipv4Addr;
@@ -8,24 +8,33 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use lectoscan_net::Found;
 use lectoscan_net::{
-    DEFAULT_POLL, Endpoint, Error, Identity, Page, PairReport, PanelProfile, ScanSettings, Session,
-    Step, Trigger, Trust, pair, panel_prof_id, selected_profile, wait_for_button, write_profiles,
+    Endpoint, Error, Identity, Page, PairReport, PanelProfile, ScanSettings, Session, Step,
+    Trigger, Trust, pair, panel_prof_id, selected_profile, write_profiles,
 };
 use lectoscan_proto::probe::{Discovery, ReplyFormat};
 use lectoscan_proto::scsi::Side;
+use lectoscan_usb::link::Link;
 
 mod capture;
+mod usb;
 
 #[derive(Parser)]
 #[command(
     name = "lectoscan",
     version,
-    about = "Use the ScanSnap iX1600 over Wi-Fi"
+    about = "Scan with a ScanSnap over Wi-Fi or USB"
 )]
 struct Cli {
     /// The scanner's IPv4 address (otherwise the remembered address or a search on the network)
     #[arg(long)]
     ip: Option<Ipv4Addr>,
+    /// Use the scanner on the USB cable or fail (without it: USB if a scanner is plugged in and its
+    /// Wi-Fi is off, else Wi-Fi). Windows and Linux; nothing to pair
+    #[arg(long, conflicts_with_all = ["ip", "no_usb"])]
+    usb: bool,
+    /// Do not look for a scanner on USB
+    #[arg(long)]
+    no_usb: bool,
     /// File with Lectoscan's own identity (`pair` creates it if it is missing)
     #[arg(long, default_value = "captures/lectoscan-identity.json")]
     identity: PathBuf,
@@ -93,7 +102,7 @@ enum Command {
     Info,
     /// Add Lectoscan as a user of its own on the scanner (creates the identity if it is missing)
     Pair,
-    /// Search for scanners on the network and list them
+    /// Search for scanners on the network and USB and list them
     Find {
         /// Print every reply of any ScanSnap model with dialect, ports and a redacted hex dump
         /// (for reporting a model Lectoscan does not support yet)
@@ -256,6 +265,7 @@ enum Failure {
     Net(Error),
     Io(String),
     NotFound,
+    Usb(usb::Problem),
 }
 
 impl From<Error> for Failure {
@@ -269,6 +279,7 @@ impl fmt::Display for Failure {
         match self {
             Failure::Net(e) => e.fmt(f),
             Failure::Io(s) => f.write_str(s),
+            Failure::Usb(p) => p.fmt(f),
             Failure::NotFound => f.write_str(
                 "scanner not found: switched on and on the same network? Otherwise give it with --ip",
             ),
@@ -283,7 +294,7 @@ impl Failure {
             Failure::Net(
                 Error::Busy | Error::NotSelected | Error::Unreachable(_) | Error::Timeout(_),
             ) => 3,
-            Failure::NotFound => 3,
+            Failure::NotFound | Failure::Usb(_) => 3,
             Failure::Net(_) | Failure::Io(_) => 4,
         }
     }
@@ -365,12 +376,14 @@ fn to_gray(settings: ScanSettings, mut pages: Vec<Page>) -> Vec<Page> {
     pages
 }
 
-async fn run(s: &mut Session, cli: &Cli) -> Result<(), Failure> {
+async fn run(s: &mut Link, cli: &Cli) -> Result<(), Failure> {
     match cli.command {
         Command::Scan(args) => {
             let settings = args.settings();
             warn_untested(settings);
-            match s.scan(settings, Trigger::Pc).await {
+            let done = s.scan(settings, Trigger::Pc).await;
+            print_warnings(s);
+            match done {
                 Ok(pages) => summary(save(&cli.out, &to_gray(settings, pages))?),
                 Err(Error::Partial { pages, cause }) => {
                     let n = save(&cli.out, &to_gray(settings, pages))?;
@@ -390,8 +403,10 @@ async fn run(s: &mut Session, cli: &Cli) -> Result<(), Failure> {
             println!("Waiting for the Scan button (Ctrl+C ends) ...");
             let mut total = 0;
             loop {
-                wait_for_button(s, DEFAULT_POLL).await?;
-                match s.scan(settings, Trigger::Button).await {
+                s.wait_for_button().await?;
+                let done = s.scan(settings, Trigger::Button).await;
+                print_warnings(s);
+                match done {
                     Ok(pages) => total += save(&cli.out, &to_gray(settings, pages))?,
                     Err(Error::FeederEmpty) => println!("No paper in the feeder."),
                     Err(Error::Partial { pages, cause }) => {
@@ -428,6 +443,10 @@ async fn run(s: &mut Session, cli: &Cli) -> Result<(), Failure> {
             );
             println!("Model: {model}");
             println!("Firmware: {firmware}");
+            if s.is_usb() {
+                println!("Page counters: not available over USB");
+                return Ok(());
+            }
             let c = s.read_counters().await?;
             println!("Sheets in total: {}", c.total);
             // which of the two is the roller set and which the cleaning counter is not known yet
@@ -449,7 +468,7 @@ async fn run(s: &mut Session, cli: &Cli) -> Result<(), Failure> {
 /// After the scanner refused a scan: what its status says about a double feed, for the report
 /// (the status bits are read as the SANE backend does for the older Fujitsu scanners and were
 /// not seen on the iX1600 yet).
-async fn status_after_error(s: &mut Session, e: &Error) {
+async fn status_after_error(s: &mut Link, e: &Error) {
     if !matches!(e, Error::Scanner(_)) {
         return;
     }
@@ -460,6 +479,13 @@ async fn status_after_error(s: &mut Session, e: &Error) {
             st.error_code()
         ),
         Err(e) => eprintln!("Status after the error not read: {e}"),
+    }
+}
+
+/// What the scanner refused of the settings (USB only).
+fn print_warnings(s: &mut Link) {
+    for w in s.take_warnings() {
+        eprintln!("Note: {w}");
     }
 }
 
@@ -855,6 +881,26 @@ async fn open_session(cli: &Cli, id: Identity) -> Result<Session, Failure> {
     }
 }
 
+/// The scanner on USB if there is one that scans, else the one on the network. A problem with the
+/// one on USB shows if the network has none either.
+async fn connect(cli: &Cli) -> Result<Link, Failure> {
+    let port = usb::port(cli.ip.is_none() && !cli.no_usb);
+    let problem = match usb::open(port).await {
+        Ok(link) => return Ok(link),
+        Err(p) if cli.usb => return Err(Failure::Usb(p)),
+        Err(p) => p,
+    };
+    if !problem.is_none() && !cli.identity.exists() {
+        return Err(Failure::Usb(problem));
+    }
+    let id = Identity::load(&cli.identity)?;
+    match open_session(cli, id).await {
+        Ok(s) => Ok(Link::Net(s)),
+        Err(Failure::NotFound) if !problem.is_none() => Err(Failure::Usb(problem)),
+        Err(f) => Err(f),
+    }
+}
+
 /// A name from the scanner fit for the terminal: control and direction characters (escape
 /// sequences, line breaks, right-to-left overrides) become `?`; letters such as umlauts stay.
 fn printable(s: &str) -> String {
@@ -1014,6 +1060,21 @@ async fn run_find(cli: &Cli, all: bool) -> Result<(), Failure> {
     if all {
         return run_find_all(cli).await;
     }
+    let plugged = if cli.no_usb || cli.ip.is_some() {
+        Vec::new()
+    } else {
+        usb::plugged_in()
+    };
+    for m in &plugged {
+        println!("USB  {}", m.name);
+    }
+    if cli.usb {
+        return if plugged.is_empty() {
+            Err(Failure::Usb(usb::Problem::None))
+        } else {
+            Ok(())
+        };
+    }
     let found = discover(cli).await;
     for f in &found {
         if f.supported() {
@@ -1031,6 +1092,9 @@ async fn run_find(cli: &Cli, all: bool) -> Result<(), Failure> {
         if !found.is_empty() {
             println!("Details for a report: lectoscan find --all");
         }
+        if !plugged.is_empty() {
+            return Ok(());
+        }
         return Err(Failure::NotFound);
     };
     remember_ip(cli, first.ip);
@@ -1041,7 +1105,7 @@ async fn real_main(cli: &Cli) -> u8 {
     let fail = |f: Failure| {
         eprintln!("Error: {f}");
         let code = f.exit_code();
-        if code == 3 && !matches!(f, Failure::Net(Error::NotSelected)) {
+        if code == 3 && !matches!(f, Failure::Net(Error::NotSelected) | Failure::Usb(_)) {
             eprintln!("Note: is ScanSnap Home running? Then quit it and try again.");
         }
         code
@@ -1051,6 +1115,16 @@ async fn real_main(cli: &Cli) -> u8 {
             Ok(()) => 0,
             Err(f) => fail(f),
         };
+    }
+    if cli.usb
+        && matches!(
+            cli.command,
+            Command::Pair | Command::Users | Command::Panel(_)
+        )
+    {
+        return fail(Failure::Io(
+            "this works over Wi-Fi only; over USB there is nothing to pair, just scan".into(),
+        ));
     }
     if let Command::Find { all } = cli.command {
         return match run_find(cli, all).await {
@@ -1129,12 +1203,8 @@ async fn real_main(cli: &Cli) -> u8 {
             Err(f) => fail(f),
         };
     }
-    let id = match Identity::load(&cli.identity) {
-        Ok(id) => id,
-        Err(e) => return fail(e.into()),
-    };
     let mut session = tokio::select! {
-        r = open_session(cli, id) => match r {
+        r = connect(cli) => match r {
             Ok(s) => s,
             Err(f) => return fail(f),
         },
