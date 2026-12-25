@@ -659,7 +659,7 @@ function showTab(tab) {
     b.tabIndex = on ? 0 : -1;
     if (on) $('settingsGrid').setAttribute('aria-labelledby', b.id);
   }
-  for (const c of $('settingsGrid').children) c.hidden = c.dataset.tab !== tab;
+  for (const c of $('settingsGrid').children) c.hidden = c.dataset.tab !== tab || c.dataset.off === 'yes';
   $('settingsGrid').parentElement.scrollTop = 0;
 }
 
@@ -1838,6 +1838,128 @@ function renderSettings() {
   renderRaw(s);
 }
 
+// ---------- shared folders the scanner saves to by itself (iX1600) ----------
+
+async function refreshScanFolders() {
+  try {
+    renderScanFolders(await invoke('scanner_folders'));
+  } catch (e) {
+    renderScanFolders(null);
+  }
+}
+
+function renderScanFolders(v) {
+  const list = (v && v.folders) || [];
+  // only for a scanner that can do it (showTab hides the cards of the other tabs)
+  const off = !v || (!v.supported && !list.length);
+  $('sfCard').dataset.off = off ? 'yes' : '';
+  $('sfCard').hidden = off || ui.tab !== 'scanner';
+  const box = $('sfList');
+  box.hidden = !list.length;
+  box.replaceChildren();
+  for (const f of list) {
+    const row = document.createElement('div');
+    row.className = 'prow';
+    row.setAttribute('role', 'listitem');
+    row.innerHTML = '<span class="pname"><strong></strong><small></small></span>';
+    row.querySelector('strong').textContent = f.name;
+    const state = !f.has_password ? T('scanfolder.password_missing')
+      : f.on_panel ? T('scanfolder.on_panel') : T('scanfolder.waiting');
+    row.querySelector('small').textContent = f.address + (v.error && f.has_password ? '' : '  \u2014  ' + state);
+    row.querySelector('small').title = f.address;
+    const button = (text, onclick) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'pill ghost';
+      b.textContent = text;
+      b.setAttribute('aria-label', text + ': ' + f.name);
+      b.onclick = onclick;
+      row.append(b);
+    };
+    button(T('profiles.edit'), () => openScanFolder(f));
+    button(T('profiles.delete'), async () => {
+      try {
+        renderScanFolders(await invoke('scanner_folder_delete', { id: f.id }));
+        ui.settings = await invoke('settings_get');
+        $('sfAdd').focus();
+      } catch (e) {
+        note(errText(e), true);
+      }
+    });
+    box.append(row);
+  }
+  $('sfError').textContent = (v && v.error) || '';
+  $('sfError').hidden = !(v && v.error);
+}
+
+function openScanFolder(f) {
+  ui.scanFolder = f || null;
+  const v = f || { name: 'NAS', address: '', user: '', dpi: 300, color: true, duplex: true, drop_blank: true, turn: false };
+  $('sfEditTitle').textContent = f ? T('scanfolder.edit') : T('scanfolder.new');
+  $('sfName').value = v.name;
+  $('sfAddress').value = v.address;
+  $('sfUser').value = v.user;
+  $('sfPass').value = '';
+  $('sfPass').placeholder = f && f.has_password ? T('settings.auto.unchanged') : '';
+  $('sfDpi').replaceChildren(...[150, 200, 300, 600].map((d) => new Option(T('profiles.dpi', { dpi: d }), d, false, d === v.dpi)));
+  $('sfColor').checked = v.color;
+  $('sfDuplex').checked = v.duplex;
+  $('sfBlank').checked = v.drop_blank;
+  $('sfTurn').checked = v.turn;
+  $('sfEditError').hidden = true;
+  $('sfEdit').hidden = false;
+  $('sfName').focus();
+}
+
+function closeScanFolder() {
+  $('sfEdit').hidden = true;
+  $('sfPass').value = '';
+  $('sfAdd').focus();
+}
+
+async function saveScanFolder() {
+  const folder = {
+    id: ui.scanFolder ? ui.scanFolder.id : '',
+    name: $('sfName').value,
+    address: $('sfAddress').value,
+    user: $('sfUser').value,
+    dpi: Number($('sfDpi').value),
+    color: $('sfColor').checked,
+    duplex: $('sfDuplex').checked,
+    drop_blank: $('sfBlank').checked,
+    turn: $('sfTurn').checked,
+  };
+  $('sfSave').disabled = true;
+  $('sfEditError').hidden = true;
+  try {
+    const v = await invoke('scanner_folder_save', { folder, password: $('sfPass').value || null });
+    ui.settings = await invoke('settings_get');
+    renderScanFolders(v);
+    closeScanFolder();
+    // the panel gets it a moment later, or the scanner refuses it
+    for (const ms of [4000, 12000, 30000, 60000]) setTimeout(() => { if (ui.view === 'settings') refreshScanFolders(); }, ms);
+  } catch (e) {
+    $('sfEditError').textContent = errText(e);
+    $('sfEditError').hidden = false;
+  } finally {
+    $('sfSave').disabled = false;
+  }
+}
+
+function wireScanFolders() {
+  $('sfAdd').onclick = () => openScanFolder(null);
+  $('sfSave').onclick = saveScanFolder;
+  $('sfCancel').onclick = closeScanFolder;
+  $('sfEdit').onkeydown = (e) => {
+    if (e.key === 'Escape') { e.stopPropagation(); closeScanFolder(); }
+    else if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') {
+      // the key must not press the button that gets the focus afterwards
+      e.preventDefault();
+      saveScanFolder();
+    }
+  };
+}
+
 // ---------- original scans kept after saving ----------
 
 function renderRaw(s) {
@@ -1851,7 +1973,10 @@ function renderRaw(s) {
     (v) => saveSettings({ raw_limit_mb: v }));
   $('rawDays').disabled = $('rawLimit').disabled = !s.raw_keep;
   $('rawDelete').onclick = () => rawInfo('raw_scans_delete');
-  if (ui.view === 'settings') rawInfo('raw_scans_info');
+  if (ui.view === 'settings') {
+    rawInfo('raw_scans_info');
+    refreshScanFolders();
+  }
 }
 
 // what is kept now and where; the button deletes all of it first
@@ -3524,6 +3649,7 @@ function wire() {
   $('autoApi').onchange = renderAuto;
   $('autoMqtt').onchange = renderAuto;
   $('autoSave').onclick = saveAuto;
+  wireScanFolders();
   $('autoToken').onclick = newToken;
   $('airOn').onchange = saveAir;
   $('airPort').onchange = saveAir;

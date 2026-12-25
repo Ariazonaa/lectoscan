@@ -275,7 +275,7 @@ fn needs(p: &Profile, kind: Kind) -> bool {
         Kind::WebdavPassword => p.sends_to_webdav(),
         Kind::PdfPassword => p.format == Format::Pdf && p.pdf_protection == PdfProtection::Password,
         // the automation's and the scanner's, not a profile's
-        Kind::ApiToken | Kind::MqttPassword | Kind::ScannerPassword => false,
+        Kind::ApiToken | Kind::MqttPassword | Kind::ScannerPassword | Kind::ScannerFolder => false,
     }
 }
 
@@ -327,7 +327,10 @@ pub fn fill_store(
                     env.webdav_password.as_ref(),
                     file.webdav_password.as_ref(),
                 ),
-                Kind::ApiToken | Kind::MqttPassword | Kind::ScannerPassword => None,
+                Kind::ApiToken
+                | Kind::MqttPassword
+                | Kind::ScannerPassword
+                | Kind::ScannerFolder => None,
             };
             if let Some(v) = value {
                 store.set(kind, &p.id, v)?;

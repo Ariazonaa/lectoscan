@@ -6,6 +6,7 @@ release notes, which the app also shows in its update note.
 ## Unreleased
 
 ### New
+- iX1600: the scanner can save to a shared folder by itself, for example on a NAS, while the computer is off. Add folders under Settings > Scanner; they show up on the touch panel after your profiles. Such PDFs have no text recognition, and the scanner does not protect the folder's password, so use an account of its own. See [docs/advanced.md](https://github.com/Ariazonaa/lectoscan/blob/main/docs/advanced.md#saving-without-a-computer-ix1600).
 - Command line: `lectoscan scan`, `listen`, `status` and `info` also work over USB on Windows and Linux.
 
 ## 0.4.0

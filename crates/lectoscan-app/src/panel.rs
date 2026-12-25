@@ -116,7 +116,12 @@ fn same(have: &Value, want: &PanelProfile, values: bool) -> bool {
     if text(have, "prof_id").as_deref() != Some(want.prof_id.as_str()) {
         return false;
     }
-    if !values {
+    if have["prof_type"].as_i64().unwrap_or(0) != if want.folder.is_some() { 3 } else { 0 }
+        || want.folder.as_ref().is_some_and(|f| !f.is_in(have))
+    {
+        return false;
+    }
+    if !values && want.folder.is_none() {
         return true;
     }
     let info = have.get("scan_info").and_then(|s| s.get(0));

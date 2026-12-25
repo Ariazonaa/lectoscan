@@ -135,7 +135,7 @@ present in a smaller form, **no** = missing, **n/a** = does not apply (other mod
 | Save to PC folder | "PC (Scan to file)" or "PC (Manage in ScanSnap Home)" | L-Sub `SaveToFile`, `SaveToHome` | yes (folder, recent five folders) |
 | Folder per document type | Different folders for documents/cards/receipts/photos | L-Sub `CheckSaveSettingDocumentType` | no |
 | Network folder via PC | Save to a share through the PC | L-Main `TreeViewFolderNetwork` | yes (any path, NAS share works) |
-| **Scan to network folder (no PC)** | Scanner writes straight to an SMB share (SMB up to 3.1.1, SMB 1.0 only if switched on and discouraged, NTLMv2, UTF-8 share; needs NTP on the scanner and iX1600 firmware ≥ 0P00 per local file, FAQ says 0H00). Limits: documents only, no OCR, no file name rules, no blank-page or carrier sheet options, multifeed always on | L-Sub `SaveToNAS`, `MsgScanToNW*`, L-XML `NetWorkDirectoriesCommon`, L-FW `ScanToNW_V2100`; W-NWReq, W-NWFaq, W-NAS | no |
+| **Scan to network folder (no PC)** | Scanner writes straight to an SMB share (SMB up to 3.1.1, SMB 1.0 only if switched on and discouraged, NTLMv2, UTF-8 share; needs NTP on the scanner and iX1600 firmware ≥ 0P00 per local file, FAQ says 0H00). Limits: documents only, no OCR, no file name rules, no blank-page or carrier sheet options, multifeed always on | L-Sub `SaveToNAS`, `MsgScanToNW*`, L-XML `NetWorkDirectoriesCommon`, L-FW `ScanToNW_V2100`; W-NWReq, W-NWFaq, W-NAS | yes (iX1600, PDF) |
 | NTP setting for the scanner | DHCP/gateway, public server or manual host | L-Common `NTP*`, L-Sub `EnvironmentSettingNTPSetting*` | no |
 | Show after scan | Open in ScanSnap Home or File Explorer | L-Sub `TextApplicationShow*` | partly ("Öffnen" opens the file/folder) |
 | Quick Menu | Choose an app after each scan (favourites, categories) | L-QM | no |
@@ -287,8 +287,5 @@ Lectoscan only knows the scan path and the user/profile list. These need capture
   D4/E9 blocks of scans with each option changed.
 - **B&W and gray from the scanner:** clearing D4 byte 14 was not enough; capture a gray and a B&W
   scan.
-- **Scan to network folder:** profile with `NetWorkDirectoriesCommon` is written to the scanner
-  (profile write `0x0810`/`0x0110` with extra keys) plus NTP settings; credentials go to the
-  scanner. Capture the creation of a test network-folder profile against a throwaway share.
 - **Panel notifications** (dirt, consumables, firmware) are shown by the scanner itself; whether
   they are readable over the network is unknown.

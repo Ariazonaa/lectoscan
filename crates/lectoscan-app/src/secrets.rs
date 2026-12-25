@@ -27,6 +27,9 @@ pub enum Kind {
     /// The Wi-Fi password the user entered for an iX500, iX100 or iX110 (one, under
     /// [`SCANNER`]); without one the factory password is used.
     ScannerPassword,
+    /// The password of a shared folder the scanner saves to by itself (one per folder, see
+    /// [`crate::scanner_folders`]).
+    ScannerFolder,
 }
 
 /// The id the automation's secrets ([`Kind::ApiToken`], [`Kind::MqttPassword`]) are kept under.
@@ -60,6 +63,7 @@ fn account(kind: Kind, id: &str) -> String {
         Kind::ApiToken => format!("api-token:{id}"),
         Kind::MqttPassword => format!("mqtt-password:{id}"),
         Kind::ScannerPassword => format!("scanner-password:{id}"),
+        Kind::ScannerFolder => format!("scanner-folder:{id}"),
     }
 }
 

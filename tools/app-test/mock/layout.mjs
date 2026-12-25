@@ -167,6 +167,7 @@ async function navigation(browser, lang) {
     settings_get: { ...settings, language: lang },
     is_set_up: true,
     scanner_ip: '',
+    scanner_folders: { supported: true, folders: [], error: null },
     recent_list: [],
     suggested_name: 'x',
     update_known: { version: null, notes: null, updated_from: null },

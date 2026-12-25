@@ -8,6 +8,7 @@ use serde_json::{Map, Value};
 
 use crate::i18n::{self, Lang};
 use crate::profiles::{ColorMode, Format, Profile, defaults_from, derive_uses};
+use crate::scanner_folders::ScannerFolder;
 
 /// What happens when the Scan button on the panel is pressed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -208,6 +209,8 @@ pub struct Settings {
     /// panel's Scan button scans with the one chosen on the panel. Off: only the single profile
     /// "Lectoscan", and the Scan button uses the active profile.
     pub panel_profiles: bool,
+    /// Shared folders the scanner saves to by itself, on the panel after the profiles (iX1600).
+    pub scanner_folders: Vec<ScannerFolder>,
     /// The languages the text recognition reads in, the main one first: Windows language tags
     /// (`de-DE`) or Tesseract codes (`deu`). Empty: automatic (see
     /// [`lectoscan_doc::ocr::set_languages`]).
@@ -326,6 +329,7 @@ impl Default for Settings {
             profiles: Vec::new(),
             profile: String::new(),
             panel_profiles: true,
+            scanner_folders: Vec::new(),
             ocr_languages: Vec::new(),
             ocr_engine: OcrEngine::default(),
             automation: Automation::default(),

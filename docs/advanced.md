@@ -62,6 +62,29 @@ nothing to pair: `scan`, `listen`, `status` and `info` use it by themselves when
 0 ok, 2 no paper, 3 scanner not found, not reachable, busy or Lectoscan not selected, 4 other errors,
 130 cancelled with Ctrl+C.
 
+## Saving without a computer (iX1600)
+
+The iX1600 can put scans into a shared folder by itself. Lectoscan writes the folder to the touch
+panel once; after that the computer can be off. In the app: Settings > Scanner > Save without a
+computer. On the command line:
+
+```
+export LECTOSCAN_FOLDER_PASSWORD=...
+lectoscan panel write "Document" --folder "NAS=//192.168.1.20/scans" --folder-user scanner
+```
+
+What to know:
+
+- **The password is not safe on the scanner.** Anyone on your network can read it from there.
+  Create an account on the NAS that can only write to this one folder.
+- The NAS has to offer SMB 3. An IP address works best; a name has to be one the scanner can look up.
+- The scanner signs in while the folder is written to it. If it cannot, Lectoscan says so and nothing
+  on the panel changes.
+- The files are PDFs with the date in their name. Text recognition, names from the content and
+  automatic turning need Lectoscan. Paper put in the usual way may arrive upside down; there is a
+  switch that turns every page by 180 degrees.
+- Pairing with the scanner is needed as for scanning over Wi-Fi. It does not work over USB.
+
 ## Headless (Raspberry Pi, NAS, Docker)
 
 `lectoscan-service` (built from `tools/lectoscan-service`) runs Lectoscan without a window on Linux

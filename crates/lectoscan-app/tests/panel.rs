@@ -519,3 +519,104 @@ async fn profiles_the_scanner_does_not_keep_are_not_written_again_and_again() {
     assert_eq!(writes(&h), 2);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn nas_folder() -> lectoscan_app::scanner_folders::ScannerFolder {
+    lectoscan_app::scanner_folders::ScannerFolder {
+        name: " NAS ".into(),
+        address: r"\\192.0.2.10\scans".into(),
+        user: "scanner".into(),
+        ..Default::default()
+    }
+}
+
+async fn settle(core: &Core) -> PanelSync {
+    tokio::time::sleep(DELAY + Duration::from_millis(50)).await;
+    core.sync_panel().await
+}
+
+#[tokio::test]
+async fn a_network_folder_reaches_the_panel_and_leaves_it_again() {
+    let (core, h, dir) = setup("folder", OWN_HOST).await;
+    assert_eq!(core.connect().await, Connection::Connected);
+    core.sync_panel().await;
+    let profiles = panel(&h).len();
+
+    // what is missing is said, nothing stored
+    assert!(core.save_scanner_folder(nas_folder(), None).is_err());
+    let mut no_address = nas_folder();
+    no_address.address = "NAS".into();
+    assert!(core.save_scanner_folder(no_address, Some("x")).is_err());
+    assert!(core.settings().scanner_folders.is_empty());
+
+    let v = core
+        .save_scanner_folder(nas_folder(), Some("top-secret-1"))
+        .unwrap();
+    assert!(v.supported && v.folders[0].has_password && !v.folders[0].on_panel);
+    assert_eq!(settle(&core).await, PanelSync::Written);
+    let shown = panel(&h);
+    assert_eq!(shown.len(), profiles + 1);
+    assert_eq!(shown.last().unwrap().1, "NAS");
+    assert!(core.scanner_folders().folders[0].on_panel);
+    // the password is in no file of the app
+    let settings = std::fs::read_to_string(dir.join("settings.json")).unwrap();
+    assert!(settings.contains("192.0.2.10") && !settings.contains("top-secret-1"));
+
+    // what the scanner shows afterwards counts as the same: no second write
+    let before = writes(&h);
+    assert_eq!(core.connect().await, Connection::Connected);
+    assert_eq!(core.sync_panel().await, PanelSync::InSync);
+    assert_eq!(writes(&h), before);
+
+    // a new password alone is written too
+    let stored = core.settings().scanner_folders[0].clone();
+    core.save_scanner_folder(stored.clone(), Some("top-secret-2"))
+        .unwrap();
+    assert_eq!(settle(&core).await, PanelSync::Written);
+
+    core.delete_scanner_folder(&stored.id).unwrap();
+    assert_eq!(settle(&core).await, PanelSync::Written);
+    assert_eq!(panel(&h).len(), profiles);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_refused_network_folder_is_named_and_tried_again_when_saved() {
+    let (core, h, dir) = setup("folder-refused", OWN_HOST).await;
+    assert_eq!(core.connect().await, Connection::Connected);
+    core.sync_panel().await;
+    let before = panel(&h);
+    h.folder_password("something else");
+    core.save_scanner_folder(nas_folder(), Some("wrong"))
+        .unwrap();
+    assert!(matches!(settle(&core).await, PanelSync::Failed(_)));
+    let v = core.scanner_folders();
+    assert!(v.error.unwrap().contains("01010000"));
+    assert!(!v.folders[0].on_panel);
+    assert_eq!(panel(&h), before, "the profiles stay");
+    let tries = writes(&h);
+    assert_eq!(core.connect().await, Connection::Connected);
+    core.sync_panel().await;
+    assert_eq!(writes(&h), tries, "not again and again");
+    core.save_scanner_folder(core.settings().scanner_folders[0].clone(), None)
+        .unwrap();
+    assert!(core.scanner_folders().error.is_none());
+    settle(&core).await;
+    assert_eq!(writes(&h), tries + 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_button_press_on_a_network_folder_scans_nothing_here() {
+    let (core, h, dir) = setup("folder-button", OWN_HOST).await;
+    assert_eq!(core.connect().await, Connection::Connected);
+    core.save_scanner_folder(nas_folder(), Some("x")).unwrap();
+    assert_eq!(settle(&core).await, PanelSync::Written);
+    assert_eq!(core.connect().await, Connection::Connected);
+    let id = core.settings().scanner_folders[0].panel_id(OWN_PROF);
+    h.select_profile(&id);
+    let active = core.settings().profile;
+    let r = core.scan(Trigger::Button).await;
+    assert!(r.pages.is_empty() && r.error.is_some());
+    assert_eq!(core.settings().profile, active);
+    let _ = std::fs::remove_dir_all(&dir);
+}

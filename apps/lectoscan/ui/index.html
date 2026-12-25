@@ -304,6 +304,18 @@
         </div>
       </section>
 
+      <!-- iX1600: shared folders the scanner saves to by itself -->
+      <section class="card" data-tab="scanner" id="sfCard" data-off="yes" hidden>
+        <h2 id="sfTitle" data-i18n="scanfolder.title"></h2>
+        <div class="hint" data-i18n="scanfolder.hint"></div>
+        <div class="hint" style="margin-top:8px" data-i18n="scanfolder.limits"></div>
+        <div class="plist" id="sfList" role="list" aria-labelledby="sfTitle"></div>
+        <div class="err" id="sfError" role="status" hidden></div>
+        <div class="line" style="margin-top:14px">
+          <button type="button" class="outline" id="sfAdd" data-i18n="scanfolder.add"></button>
+        </div>
+      </section>
+
       <!-- a hint when the glass seems dirty; off by default -->
       <section class="card" data-tab="scanner">
         <h2 data-i18n="settings.glass.title"></h2>
@@ -695,6 +707,39 @@
       <div class="line">
         <button type="button" class="white" id="peSave" data-i18n="profiles.save"></button>
         <button type="button" class="outline" id="peCancel" data-i18n="common.cancel"></button>
+      </div>
+    </div>
+  </div>
+</div>
+<!-- a shared folder the scanner saves to by itself -->
+<div class="overlay" id="sfEdit" hidden>
+  <div class="card dialog wide" role="dialog" aria-modal="true" aria-labelledby="sfEditTitle">
+    <h2 id="sfEditTitle"></h2>
+    <div class="pe">
+      <div class="pecol">
+        <label class="field"><span data-i18n="file.name"></span><input class="input" type="text" id="sfName" maxlength="30" spellcheck="false"></label>
+        <label class="field">
+          <span data-i18n="scanfolder.address"></span>
+          <input class="input" type="text" id="sfAddress" spellcheck="false" placeholder="//192.168.1.20/Scans/Post">
+          <span class="hint" data-i18n="scanfolder.address_hint"></span>
+        </label>
+        <label class="field"><span data-i18n="scanfolder.user"></span><input class="input" type="text" id="sfUser" spellcheck="false" autocomplete="off"></label>
+        <label class="field"><span data-i18n="scanfolder.password"></span><input class="input" type="password" id="sfPass" autocomplete="new-password"></label>
+      </div>
+      <div class="pecol">
+        <label class="field"><span data-i18n="profiles.resolution"></span><select class="input" id="sfDpi"></select></label>
+        <label class="check" style="margin-top:14px"><input type="checkbox" id="sfColor"><span data-i18n="common.color"></span></label>
+        <label class="check"><input type="checkbox" id="sfDuplex"><span data-i18n="profiles.duplex"></span></label>
+        <label class="check"><input type="checkbox" id="sfBlank"><span data-i18n="scanfolder.blank"></span></label>
+        <label class="check"><input type="checkbox" id="sfTurn"><span data-i18n="scanfolder.turn"></span></label>
+      </div>
+    </div>
+    <div class="hint" style="margin-top:14px" id="sfWarning" data-i18n="scanfolder.warning"></div>
+    <div class="pefoot">
+      <div class="err" id="sfEditError" role="alert" hidden></div>
+      <div class="line">
+        <button type="button" class="white" id="sfSave" data-i18n="profiles.save"></button>
+        <button type="button" class="outline" id="sfCancel" data-i18n="common.cancel"></button>
       </div>
     </div>
   </div>

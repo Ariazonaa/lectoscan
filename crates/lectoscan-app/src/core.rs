@@ -55,6 +55,8 @@ mod edit;
 mod follow;
 mod raw_scans;
 mod review;
+mod scanner_folders;
+pub use scanner_folders::{FolderView, ScannerFolders};
 mod text_models;
 pub use edit::{Frame, FrameView, MAX_FILE_MB, can_add_pdf};
 pub use review::{
@@ -374,6 +376,8 @@ struct PanelState {
     /// Profiles written, but not found in a list read since. Still missing in the next one, the
     /// scanner did not keep them: writing them again at every connect would never end.
     unconfirmed: Option<Vec<PanelProfile>>,
+    /// The scanner could not open a shared folder it should save to by itself (for the settings).
+    folder_error: Option<String>,
 }
 
 /// Result of pairing.
@@ -1311,7 +1315,8 @@ impl Core {
         *self.settings.lock().unwrap_or_else(|p| p.into_inner()) = s.clone();
         self.forget_secrets(&old, &s);
         if let Some(ident) = &ident
-            && panel::wanted(&old, ident) != panel::wanted(&s, ident)
+            && (panel::wanted(&old, ident) != panel::wanted(&s, ident)
+                || old.scanner_folders != s.scanner_folders)
         {
             self.panel_state().changed = Some(Instant::now());
         }
@@ -1599,7 +1604,9 @@ impl Core {
             Kind::PaperlessToken => p.destination != Destination::Folder,
             Kind::WebdavPassword => p.sends_to_webdav(),
             // not a profile's
-            Kind::ApiToken | Kind::MqttPassword | Kind::ScannerPassword => false,
+            Kind::ApiToken | Kind::MqttPassword | Kind::ScannerPassword | Kind::ScannerFolder => {
+                false
+            }
         };
         for kind in [
             Kind::PdfPassword,
@@ -1618,6 +1625,7 @@ impl Core {
                             Kind::ApiToken => "API token",
                             Kind::MqttPassword => "MQTT password",
                             Kind::ScannerPassword => "scanner password",
+                            Kind::ScannerFolder => "network folder password",
                         }
                     ));
                 }
@@ -2520,8 +2528,12 @@ impl Core {
                 profile: self.settings().profile,
             };
         };
-        if trigger == Trigger::Button {
-            self.follow_panel(session).await;
+        if trigger == Trigger::Button && !self.follow_panel(session).await {
+            return ScanResult {
+                pages: Vec::new(),
+                error: Some(t("scanfolder.scans_itself")),
+                profile: self.settings().profile,
+            };
         }
         let s = values.unwrap_or_else(|| self.settings());
         // the scanner's double feed detection: the profile's choice, on without a profile
@@ -4505,16 +4517,17 @@ impl Core {
 
     /// The panel's Scan button was pressed: makes the profile chosen on the panel the active one
     /// when it is one of ours (0x0200 names it only now, after the press). Otherwise, or when the
-    /// scanner cannot tell, the active profile stays and the log says why.
-    async fn follow_panel(&self, session: &mut Link) {
+    /// scanner cannot tell, the active profile stays and the log says why. `false`: a shared
+    /// folder is chosen there, which the scanner saves to by itself, so nothing is to scan here.
+    async fn follow_panel(&self, session: &mut Link) -> bool {
         let s = self.settings();
-        if !s.panel_profiles
+        if !s.panel_profiles && s.scanner_folders.is_empty()
             || self
                 .model()
                 .is_some_and(|m| matches!(m.api, Api::VensOld | Api::VensNew))
         {
             // no panel at all on the iX1300, iX500, iX100 and iX110
-            return;
+            return true;
         }
         if self.model().is_some_and(|m| !m.panel_choice) {
             // the scanner cannot tell the profile chosen there (iX1500)
@@ -4522,7 +4535,7 @@ impl Core {
                 "panel: the scanner does not name the profile chosen there; scanning with the active profile ({})",
                 profile_place(&s)
             ));
-            return;
+            return true;
         }
         let asked = if let Link::Usb(u) = session {
             // not cut short: the exchange has to be read to its end
@@ -4530,7 +4543,7 @@ impl Core {
         } else {
             let (Ok(id), Some(ip)) = (Identity::load(self.dirs.identity()), self.scanner_ip())
             else {
-                return;
+                return true;
             };
             tokio::time::timeout(
                 PANEL_WAIT,
@@ -4543,6 +4556,7 @@ impl Core {
                 "panel: {why}; scanning with the active profile ({})",
                 profile_place(&s)
             ));
+            true
         };
         let chosen = match asked {
             Ok(Ok(Some(p))) => p,
@@ -4550,6 +4564,18 @@ impl Core {
             Ok(Err(e)) => return fallback(format!("asking for the chosen profile failed: {e}")),
             Err(_) => return fallback("the scanner did not name the chosen profile".to_owned()),
         };
+        if let Some(ident) = self.identity_prof_id()
+            && s.scanner_folders
+                .iter()
+                .any(|f| f.panel_id(&ident).eq_ignore_ascii_case(&chosen.prof_id))
+        {
+            self.log
+                .info("panel: a network folder is chosen, the scanner saves by itself");
+            return false;
+        }
+        if !s.panel_profiles {
+            return true;
+        }
         let ours = s
             .profiles
             .iter()
@@ -4568,6 +4594,7 @@ impl Core {
             "panel: scanning with the profile chosen on the panel ({})",
             profile_place(&self.settings())
         ));
+        true
     }
 
     /// Brings the scanner's panel in line with the profiles: once after a session opened (the
@@ -4608,7 +4635,7 @@ impl Core {
             return PanelSync::Idle;
         }
         let s = self.settings();
-        let wanted = panel::wanted(&s, &id.prof_id);
+        let wanted = self.wanted_on_panel(&s, &id.prof_id);
         {
             let mut p = self.panel_state();
             p.changed = None;
@@ -4642,6 +4669,7 @@ impl Core {
         if panel::shows(&list, &wanted, &id.prof_id, s.panel_profiles) {
             let mut p = self.panel_state();
             p.unconfirmed = None;
+            p.folder_error = None;
             p.shown = Some(wanted);
             return PanelSync::InSync;
         }
@@ -4672,6 +4700,7 @@ impl Core {
                     wanted.len()
                 ));
                 p.failed = None;
+                p.folder_error = None;
                 p.unconfirmed = Some(wanted.clone());
                 p.shown = Some(wanted);
                 PanelSync::Written
@@ -4686,6 +4715,9 @@ impl Core {
                 self.log
                     .error(format!("panel: writing the profiles failed: {e}"));
                 p.failed = Some(wanted);
+                if let Error::FolderRefused(_) = e {
+                    p.folder_error = Some(net_error(&e));
+                }
                 PanelSync::Failed(e.to_string())
             }
         }

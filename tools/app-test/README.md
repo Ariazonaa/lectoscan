@@ -102,6 +102,8 @@ listens on 127.0.0.1 only and announces nothing while the test scanner is on.
 deleting) and *Work on it again* in the recently saved list; nothing is scanned or deleted.
 `mock/webdav.mjs` checks a WebDAV server among a profile's targets (adding, what is missing, testing
 the connection, saving, the password never shown again); nothing is sent anywhere.
+`mock/scanner-folders.mjs` checks the card *Save without a computer* (hidden for other scanners, what is
+missing, the password never shown again, a refusal by the scanner, deleting); nothing is sent anywhere.
 `mock/paddle.mjs` checks PaddleOCR in the settings (loading, a failed download, switching, deleting);
 nothing is downloaded.
 `mock/accent.mjs` checks that every theme keeps its contrast with any accent colour, and the choice in the

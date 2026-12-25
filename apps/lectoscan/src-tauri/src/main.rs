@@ -38,7 +38,7 @@ use lectoscan_app::after_save::{self, AfterSave, Launch, Os, Runner as _};
 use lectoscan_app::backup::{BackupInfo, ImportOutcome};
 use lectoscan_app::core::{
     AppDirs, AutoDoc, Connection, Core, ImportView, NewSecrets, OcrLanguages, PairOutcome, Poll,
-    ROLLER_SET_SHEETS, SavedParts, ScanProgress, ScanResult, TargetChoice,
+    ROLLER_SET_SHEETS, SavedParts, ScanProgress, ScanResult, ScannerFolders, TargetChoice,
     ocr_languages as core_ocr_languages, progress_message, roller_due_soon, save_order,
     targets_text,
 };
@@ -48,6 +48,7 @@ use lectoscan_app::history;
 use lectoscan_app::i18n::{self as texts, t, tf};
 use lectoscan_app::legacy::{self, FolderMove, OldInstall};
 use lectoscan_app::profiles::{Format, Profile, SaveTarget};
+use lectoscan_app::scanner_folders::ScannerFolder;
 use lectoscan_app::scansnap_home;
 use lectoscan_app::settings::{AccentView, AfterButton, Appearance, Language, Settings};
 use lectoscan_automation::{Event as AutoEvent, Source};
@@ -2167,6 +2168,27 @@ async fn setup_kind(st: State<'_, AppState>) -> Result<&'static str, String> {
 
 /// Whether the scanner (an iX500, iX100 or iX110) refused its Wi-Fi password at the last try:
 /// the setup then asks for it.
+/// The shared folders the scanner saves to by itself.
+#[tauri::command]
+fn scanner_folders(st: State<'_, AppState>) -> ScannerFolders {
+    st.core.scanner_folders()
+}
+
+/// Adds or changes one; an empty password keeps the stored one.
+#[tauri::command]
+fn scanner_folder_save(
+    st: State<'_, AppState>,
+    folder: ScannerFolder,
+    password: Option<String>,
+) -> Result<ScannerFolders, String> {
+    st.core.save_scanner_folder(folder, password.as_deref())
+}
+
+#[tauri::command]
+fn scanner_folder_delete(st: State<'_, AppState>, id: String) -> Result<ScannerFolders, String> {
+    st.core.delete_scanner_folder(&id)
+}
+
 #[tauri::command]
 fn scanner_password_wanted(st: State<'_, AppState>) -> bool {
     st.core.scanner_password_wanted()
@@ -3501,6 +3523,9 @@ fn main() {
             old_uninstall,
             panel_rename,
             pair_needs_panel,
+            scanner_folders,
+            scanner_folder_save,
+            scanner_folder_delete,
             scanner_password_wanted,
             setup_kind,
             scanner_password_set,
