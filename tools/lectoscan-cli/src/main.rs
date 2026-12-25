@@ -439,7 +439,11 @@ fn to_gray(settings: ScanSettings, mut pages: Vec<Page>) -> Vec<Page> {
     }
     for p in &mut pages {
         match lectoscan_doc::page::gray_jpeg(&p.jpeg) {
-            Ok(jpeg) => p.jpeg = jpeg,
+            Ok(mut jpeg) => {
+                // the new file does not know its resolution yet
+                lectoscan_doc::page::mark_dpi(&mut jpeg, settings.dpi);
+                p.jpeg = jpeg;
+            }
             Err(e) => eprintln!("Sheet {}: stays in color ({e})", p.sheet),
         }
     }
@@ -1435,6 +1439,34 @@ mod tests {
         let icons = panel_profiles(&id, &[spec("A"), spec("B:300:color:both:12")]).unwrap();
         assert_eq!((icons[0].icon_id, icons[1].icon_id), (7, 12));
         assert!(icons.iter().all(|p| p.color_id == 2));
+    }
+
+    #[test]
+    fn gray_pages_name_their_resolution() {
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+            .encode_image(&image::RgbImage::from_pixel(
+                16,
+                16,
+                image::Rgb([200, 40, 40]),
+            ))
+            .unwrap();
+        let page = Page {
+            side: lectoscan_proto::Side::Front,
+            sheet: 1,
+            jpeg,
+            width: 16,
+            height: 16,
+        };
+        let gray = ScanSettings {
+            color: false,
+            dpi: 200,
+            duplex: true,
+            double_feed: true,
+        };
+        let out = to_gray(gray, vec![page]);
+        // JFIF: dots per inch, across and down
+        assert_eq!(out[0].jpeg[13..18], [1, 0, 200, 0, 200]);
     }
 
     #[test]

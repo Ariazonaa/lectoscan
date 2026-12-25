@@ -10,6 +10,9 @@ release notes, which the app also shows in its update note.
 - Command line: `lectoscan scan`, `listen`, `status` and `info` also work over USB on Windows and Linux.
 - Settings > Documents says that only installed languages are listed for text recognition, and a button opens the Windows page to add more.
 
+### Fixed
+- Command line: pages saved with `--gray` name their resolution, so programs print them at their real size.
+
 ## 0.4.0
 
 ### New
