@@ -262,6 +262,7 @@ fn options(straighten_text: bool) -> Options {
         holes: false,
         sharpen: false,
         enhance_photo: false,
+        photo_cut: false,
     }
 }
 

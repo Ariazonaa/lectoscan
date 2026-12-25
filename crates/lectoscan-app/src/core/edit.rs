@@ -138,7 +138,9 @@ impl Core {
             });
         }
         let img = lectoscan_doc::page::decode(&raw.jpeg).map_err(|e| page_error(&e))?;
-        let f = if raw.made_with.crop {
+        let f = if raw.made_with.crop && raw.made_with.photo_cut {
+            lectoscan_doc::edit::auto_photo_frame(&img)
+        } else if raw.made_with.crop {
             lectoscan_doc::edit::auto_frame(&img)
         } else {
             Frame::whole(img.width(), img.height())
@@ -262,6 +264,7 @@ impl Core {
                 holes: false,
                 sharpen: false,
                 enhance_photo: false,
+                photo_cut: false,
                 quality: Default::default(),
             },
             |r| r.made_with,
@@ -273,6 +276,7 @@ impl Core {
             holes: false,
             sharpen: false,
             enhance_photo: false,
+            photo_cut: false,
             ..base
         };
         let made = made_from(joined, opt, None)?;
@@ -334,6 +338,7 @@ impl Core {
             holes: s.active().is_none_or(Profile::removes_holes),
             sharpen: s.active().is_some_and(|p| p.sharpen_text),
             enhance_photo: s.active().is_some_and(Profile::enhances_photos),
+            photo_cut: false,
             quality: s
                 .active()
                 .map_or_else(Default::default, |p| p.file_size.quality()),

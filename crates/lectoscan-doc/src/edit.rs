@@ -115,8 +115,17 @@ fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
 /// The frame the automatic cut takes (see [`crate::crop::paper_cut`]): the paper with its margin,
 /// turned straight; the whole scan when no paper is found.
 pub fn auto_frame(rgb: &RgbImage) -> Frame {
+    frame_of(rgb, crate::crop::paper_cut(rgb))
+}
+
+/// [`auto_frame`] for a photo (see [`crate::crop::photo_cut`]): without the margin.
+pub fn auto_photo_frame(rgb: &RgbImage) -> Frame {
+    frame_of(rgb, crate::crop::photo_cut(rgb))
+}
+
+fn frame_of(rgb: &RgbImage, cut: Option<crate::crop::Paper>) -> Frame {
     let (w, h) = (rgb.width() as f32, rgb.height() as f32);
-    let Some(p) = crate::crop::paper_cut(rgb) else {
+    let Some(p) = cut else {
         return Frame::whole(rgb.width(), rgb.height());
     };
     // the paper lies turned by its angle: turning the scan back makes it straight

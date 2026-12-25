@@ -5724,6 +5724,8 @@ struct Prep {
     sharpen: bool,
     /// Gentle white balance and contrast for scanned photos.
     enhance_photo: bool,
+    /// With `crop`: cut photos at their edges, without a margin.
+    photo_cut: bool,
     /// JPEG quality of pages encoded again.
     quality: lectoscan_doc::mrc::Quality,
     /// Find the turn that makes the page readable.
@@ -5775,6 +5777,7 @@ impl Prep {
             holes: s.active().is_none_or(Profile::removes_holes),
             sharpen: s.active().is_some_and(|p| p.sharpen_text),
             enhance_photo: s.active().is_some_and(Profile::enhances_photos),
+            photo_cut: s.active().is_some_and(Profile::is_photo),
             quality: s
                 .active()
                 .map_or_else(Default::default, |p| p.file_size.quality()),
@@ -5803,6 +5806,7 @@ impl Prep {
             holes: self.holes,
             sharpen: self.sharpen,
             enhance_photo: self.enhance_photo,
+            photo_cut: self.photo_cut,
             quality: self.quality,
         }
     }
@@ -5828,6 +5832,7 @@ fn prep_of(p: &Profile, dpi: u16) -> lectoscan_doc::page::Options {
         holes: p.removes_holes(),
         sharpen: p.sharpen_text,
         enhance_photo: p.enhances_photos(),
+        photo_cut: p.is_photo(),
         quality: p.file_size.quality(),
     }
 }
@@ -6479,6 +6484,19 @@ mod tests {
     }
 
     #[test]
+    fn only_photo_profiles_cut_without_a_margin() {
+        let mut p = Profile::default();
+        assert!(p.is_document() && !prep_of(&p, 300).photo_cut);
+        let mut s = Settings::default();
+        assert!(!Prep::of(&s, 300).page_options().photo_cut);
+        p.format = crate::profiles::Format::Jpeg;
+        assert!(prep_of(&p, 300).photo_cut);
+        s.profile = p.id.clone();
+        s.profiles = vec![p];
+        assert!(Prep::of(&s, 300).page_options().photo_cut);
+    }
+
+    #[test]
     fn pages_get_hints_about_their_look_text_and_length() {
         let prep = Prep {
             dpi: 100,
@@ -6489,6 +6507,7 @@ mod tests {
             holes: true,
             sharpen: false,
             enhance_photo: false,
+            photo_cut: false,
             quality: Default::default(),
             orient: true,
             doc_text: false,

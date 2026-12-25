@@ -106,6 +106,7 @@ fn measure(
         holes: false,
         sharpen: false,
         enhance_photo: false,
+        photo_cut: false,
         quality: Quality::Normal,
     };
     let prepared = lectoscan_doc::page::prepare(raw, opt).expect("prepare");

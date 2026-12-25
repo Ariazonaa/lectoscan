@@ -55,6 +55,9 @@ pub struct Options {
     /// Gentle white balance and contrast for scanned photos (see [`crate::photo::enhance`]). For
     /// photos, not for documents.
     pub enhance_photo: bool,
+    /// With `crop`: cut a photo at its edges, without the feeder a cut keeps around documents
+    /// (see [`crate::crop::crop_photo`]).
+    pub photo_cut: bool,
     /// The JPEG quality of a page that is encoded again (see [`Quality::colour_quality`] and
     /// [`Quality::gray_quality`]).
     pub quality: Quality,
@@ -177,7 +180,12 @@ pub fn prepare(jpeg: &[u8], opt: Options) -> Result<Prepared, PageError> {
     let mut changed = false;
     let mut cut_by_edges = false;
     if opt.crop {
-        match crate::crop::crop_or_clear(&img) {
+        let cropped = if opt.photo_cut {
+            crate::crop::crop_photo(&img)
+        } else {
+            crate::crop::crop_or_clear(&img)
+        };
+        match cropped {
             crate::crop::Cropped::Cut(cut) => {
                 img = cut;
                 changed = true;
@@ -460,6 +468,7 @@ mod tests {
             holes: false,
             sharpen: false,
             enhance_photo: false,
+            photo_cut: false,
         };
         let p = prepare(&c, opt).unwrap();
         assert_eq!(
@@ -498,6 +507,7 @@ mod tests {
             holes: false,
             sharpen: false,
             enhance_photo: false,
+            photo_cut: false,
         };
         let p = prepare(&jpeg(&img), opt).unwrap();
         let out = p.jpeg.expect("a new JPEG");
@@ -523,6 +533,7 @@ mod tests {
                 holes: false,
                 sharpen: false,
                 enhance_photo: false,
+                photo_cut: false,
             },
         )
         .unwrap();
@@ -559,6 +570,7 @@ mod tests {
                 holes: false,
                 sharpen: false,
                 enhance_photo: false,
+                photo_cut: false,
             },
         )
         .unwrap();
@@ -599,6 +611,7 @@ mod tests {
             holes: false,
             sharpen: false,
             enhance_photo: false,
+            photo_cut: false,
         };
         let kept = prepare(&jpeg(&img), opt).unwrap();
         assert_eq!(kept.jpeg, None);
@@ -659,12 +672,14 @@ mod tests {
             holes: false,
             sharpen: false,
             enhance_photo: false,
+            photo_cut: false,
         };
         assert_eq!(prepare(&scan, opt).unwrap().jpeg, None);
         let enhanced = prepare(
             &scan,
             Options {
                 enhance_photo: true,
+                photo_cut: false,
                 ..opt
             },
         )
@@ -682,6 +697,7 @@ mod tests {
             &white,
             Options {
                 enhance_photo: true,
+                photo_cut: false,
                 ..opt
             },
         )

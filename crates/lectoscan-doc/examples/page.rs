@@ -37,6 +37,7 @@ fn main() {
                 holes: false,
                 sharpen: false,
                 enhance_photo: false,
+                photo_cut: false,
             },
         );
         let ms = t.elapsed().as_millis();
@@ -67,6 +68,7 @@ fn main() {
                 holes: false,
                 sharpen: false,
                 enhance_photo: false,
+                photo_cut: false,
             },
         )
         .expect("grey");

@@ -482,7 +482,12 @@ pub fn crop_image(rgb: &RgbImage) -> Option<RgbImage> {
 
 /// [`crop_image`] and [`paper_cut`] in one: the cut-out and where it lay.
 fn crop_planned(rgb: &RgbImage) -> Option<(RgbImage, Paper)> {
-    let (p, clear) = plan(rgb)?;
+    crop_found(rgb, locate_rgb(rgb)?)
+}
+
+/// [`crop_planned`] for the paper `found` (see [`locate_rgb`]).
+fn crop_found(rgb: &RgbImage, found: (Paper, Clear)) -> Option<(RgbImage, Paper)> {
+    let (p, clear) = plan_found(rgb, found)?;
     // a letter with nothing proven past its ends: it was cut only by its sides, or the end
     // found lies past the shadow line (the line is then still in the cut)
     let mm = rgb.width() as f32 / 221.0;
@@ -530,6 +535,53 @@ fn crop_or_clear_planned(rgb: &RgbImage) -> (Cropped, Option<Paper>) {
         Some(out) => (Cropped::Cleared(out), None),
         None => (Cropped::Whole, None),
     }
+}
+
+/// [`crop_or_clear`] for a photo: cut at its edges, without the margin of feeder around it (see
+/// [`crate::photo_edges`]).
+pub fn crop_photo(rgb: &RgbImage) -> Cropped {
+    match photo_planned(rgb) {
+        Some((out, _)) => Cropped::Cut(out),
+        None => crop_or_clear(rgb),
+    }
+}
+
+/// Where [`crop_photo`] cuts.
+pub fn photo_cut(rgb: &RgbImage) -> Option<Paper> {
+    Some(photo_planned(rgb)?.1)
+}
+
+fn photo_planned(rgb: &RgbImage) -> Option<(RgbImage, Paper)> {
+    let found = locate_rgb(rgb)?;
+    let paper = found.0;
+    let (out, p) = crop_found(rgb, found)?;
+    // from the paper's edges to the cut's, in the paper's own directions
+    let (s, c) = p.angle.to_radians().sin_cos();
+    let (dx, dy) = (p.cx - paper.cx, p.cy - paper.cy);
+    let (du, dv) = (dx * c + dy * s, -dx * s + dy * c);
+    let (mu, mv) = (
+        (p.width - paper.width) / 2.0,
+        (p.height - paper.height) / 2.0,
+    );
+    let Some(feeder) = around(rgb, &p) else {
+        return Some((out, p));
+    };
+    let feeder = f32::from(image::Pixel::to_luma(&feeder)[0]);
+    let margin = [mu - du, mu + du, mv - dv, mv + dv];
+    let mm = rgb.width() as f32 / 221.0;
+    let [l, r, t, b] = crate::photo_edges::trims(&out, margin, feeder, mm);
+    let (w, h) = (out.width() - l - r, out.height() - t - b);
+    let out = image::imageops::crop_imm(&out, l, t, w, h).to_image();
+    let [l, r, t, b] = [l, r, t, b].map(|n| n as f32);
+    let (u, v) = ((l - r) / 2.0, (t - b) / 2.0);
+    let p = Paper {
+        width: p.width - l - r,
+        height: p.height - t - b,
+        cx: p.cx + u * c - v * s,
+        cy: p.cy + u * s + v * c,
+        ..p
+    };
+    Some((out, p))
 }
 
 /// The scan with the shadow line under the sheet's trailing edge cleared (see [`end_line`]);
@@ -742,7 +794,11 @@ pub fn paper_cut(rgb: &RgbImage) -> Option<Paper> {
 /// near it is put [`TRIM`] inside the paper instead (see [`trims`]), and its margin is not
 /// painted.
 fn plan(rgb: &RgbImage) -> Option<(Paper, Clear)> {
-    let (paper, mut clear) = locate_rgb(rgb)?;
+    plan_found(rgb, locate_rgb(rgb)?)
+}
+
+/// [`plan`] for the paper found.
+fn plan_found(rgb: &RgbImage, (paper, mut clear): (Paper, Clear)) -> Option<(Paper, Clear)> {
     let Some(sheet) = clear.sheet.take() else {
         return Some((with_margin(paper, rgb), clear));
     };
@@ -807,13 +863,9 @@ fn with_margin(mut p: Paper, rgb: &RgbImage) -> Paper {
     p
 }
 
-/// Paints in the cut-out `out` (the cut `p` of `rgb`) what `clear` proves to lie beyond the
-/// paper (see [`clear_margins`]) in the feeder's colour, where it is darker than that: the dark
-/// backing under a trailing edge, its shadow, dust. Nothing on the paper's side of a proven
-/// shadow line is touched; the margin keeps its size. The feeder's colour is that of the scan
-/// around the cut (the median of each channel); without enough of it the cut stays as it is.
-fn paint_margins(out: &mut RgbImage, rgb: &RgbImage, p: &Paper, clear: &Clear) {
-    use image::Pixel;
+/// The feeder's colour: that of the scan around the cut `p` (the median of each channel); `None`
+/// without enough of it.
+fn around(rgb: &RgbImage, p: &Paper) -> Option<Rgb<u8>> {
     let (s, c) = p.angle.to_radians().sin_cos();
     let mut around: [Vec<u8>; 3] = Default::default();
     for y in (0..rgb.height()).step_by(4) {
@@ -829,12 +881,24 @@ fn paint_margins(out: &mut RgbImage, rgb: &RgbImage, p: &Paper, clear: &Clear) {
         }
     }
     if around[0].len() < 64 {
-        return;
+        return None;
     }
-    let feeder = Rgb(around.map(|mut a| {
+    Some(Rgb(around.map(|mut a| {
         a.sort_unstable();
         a[a.len() / 2]
-    }));
+    })))
+}
+
+/// Paints in the cut-out `out` (the cut `p` of `rgb`) what `clear` proves to lie beyond the
+/// paper (see [`clear_margins`]) in the feeder's colour, where it is darker than that: the dark
+/// backing under a trailing edge, its shadow, dust. Nothing on the paper's side of a proven
+/// shadow line is touched; the margin keeps its size. The feeder's colour is that of the scan
+/// around the cut (the median of each channel); without enough of it the cut stays as it is.
+fn paint_margins(out: &mut RgbImage, rgb: &RgbImage, p: &Paper, clear: &Clear) {
+    use image::Pixel;
+    let Some(feeder) = around(rgb, p) else {
+        return;
+    };
     let level = feeder.to_luma()[0];
     let (ow, oh) = (out.width() as f32, out.height() as f32);
     let (um, vm) = clear.centre;
@@ -7000,6 +7064,7 @@ mod tests {
                     straighten_text: false,
                     quality: Default::default(),
                     enhance_photo: false,
+                    photo_cut: false,
                 };
                 let plain = crate::page::prepare(&sticky_note(0.8, rgb, false).1, opt).unwrap();
                 assert!(plain.blank, "{rgb:?} crop {crop}: {plain:?}");
@@ -7070,6 +7135,7 @@ mod tests {
                 straighten_text: false,
                 quality: Default::default(),
                 enhance_photo: false,
+                photo_cut: false,
             };
             let page = crate::page::prepare(&j, opt).unwrap();
             assert_eq!(page.blank, !print, "{print}: {page:?}");
