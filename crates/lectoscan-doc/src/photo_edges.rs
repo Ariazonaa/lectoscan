@@ -72,10 +72,8 @@ pub(crate) fn trims(img: &RgbImage, margin: [f32; 4], feeder: f32, mm: f32) -> [
             return 0;
         }
         let near = edge.saturating_sub((NEAR_MM * mm).round() as u32);
-        let sure = (0..near).filter(|&i| {
-            let l = line(img, k, i);
-            l.plain && l.median <= feeder + LIGHTER
-        });
+        // however light: before the leading edge lies the scanner's white glow
+        let sure = (0..near).filter(|&i| line(img, k, i).plain);
         if (sure.count() as f32) < PLAIN_SHARE * near as f32 {
             return 0;
         }
@@ -185,6 +183,23 @@ mod tests {
                 let with_margin = crate::crop::crop_image(&img).unwrap();
                 assert!(with_margin.width() > out.width(), "documents keep theirs");
             }
+        }
+    }
+
+    #[test]
+    fn the_scanners_glow_before_the_photo_goes_too() {
+        // as on an iX1600: white, not the feeder's grey, up to a photo that is dark there
+        let img = RgbImage::from_fn(600, 800, |x, y| {
+            Rgb(match ((12..588).contains(&x), y) {
+                (true, 18..788) => night(0.0, 0.0),
+                (true, 0..18) => [254; 3],
+                _ => [242; 3],
+            })
+        });
+        let [l, r, t, b] = trims(&img, [12.0; 4], 242.0, MM);
+        assert!((18..=24).contains(&t), "{t}");
+        for side in [l, r, b] {
+            assert!((12..=18).contains(&side), "{l} {r} {t} {b}");
         }
     }
 
