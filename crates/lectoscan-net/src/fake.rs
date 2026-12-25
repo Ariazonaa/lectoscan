@@ -865,7 +865,10 @@ async fn list_call(st: &Shared, sub: u16, f: &[u8]) -> Option<Vec<u8>> {
                 if let Some(want) = &g.folder_password
                     && info["password"].as_str() != Some(want)
                 {
-                    return Some(error_frame(0x0101_0000));
+                    // the code of an iX1600 stands behind the call's number, not in the head
+                    let mut f = json_frame(sub, &[]);
+                    f[24..28].copy_from_slice(&0x0101_0000u32.to_be_bytes());
+                    return Some(f);
                 }
                 // what the scanner shows afterwards
                 info["ip_address"] = json!("");

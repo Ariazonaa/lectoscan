@@ -16,8 +16,8 @@ use std::time::Duration;
 use lectoscan_proto::Model;
 use lectoscan_proto::control::{
     CMD_HELLO, CMD_JSON, CMD_NAME, CMD_REGISTER, CMD_STATE, Registration, SUB_ANNOUNCE,
-    SUB_PROFILES, SUB_SET_USERS, SUB_USERS, announce_json, device_name, json_call_with, json_reply,
-    pairing_body, registration_body, registration_ok, reply_error,
+    SUB_PROFILES, SUB_SET_USERS, SUB_USERS, announce_json, call_error, device_name, json_call_with,
+    json_reply, pairing_body, registration_body, registration_ok, reply_error,
 };
 use lectoscan_proto::model::{IX1600, JsonLength, Pairing};
 use lectoscan_proto::network_folder::folder_refused;
@@ -360,12 +360,16 @@ async fn pair_inner(
     )
     .await?
     .ok_or(Error::Timeout(Step::WriteListReply))?;
+    if folders
+        && let Some(code) = [reply_error(&reply), call_error(&reply)]
+            .into_iter()
+            .flatten()
+            .find(|&c| folder_refused(c))
+    {
+        return Err(Error::FolderRefused(code));
+    }
     if let Some(code) = reply_error(&reply) {
-        return Err(if folders && folder_refused(code) {
-            Error::FolderRefused(code)
-        } else {
-            Error::ListRejected(code)
-        });
+        return Err(Error::ListRejected(code));
     }
     match model.pairing {
         // as ScanSnap Home; the result is not needed

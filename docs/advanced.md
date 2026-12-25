@@ -80,8 +80,6 @@ What to know:
 - The NAS has to offer SMB 3. An IP address works best; a name has to be one the scanner can look up.
 - The scanner signs in while the folder is written to it. If it cannot, Lectoscan says so and nothing
   on the panel changes.
-- To use another password on the command line, write the panel once without the folder and then again
-  with it: the scanner may keep the old password of a folder it has. The app takes care of that.
 - The files are PDFs with date and time in their name, in UTC. The scanner decides itself which back
   sides are empty; one with print shining through usually stays. Text recognition, names from the content and
   automatic turning need Lectoscan. Paper put in the usual way may arrive upside down; there is a

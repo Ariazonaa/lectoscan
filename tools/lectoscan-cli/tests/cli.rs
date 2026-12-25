@@ -282,12 +282,8 @@ fn successful_connect_remembers_the_address() {
 }
 
 fn run_with(ep: &Endpoint, identity: &Path, out: &Path, args: &[&str]) -> Output {
-    command_with(ep, identity, out, args).output().unwrap()
-}
-
-fn command_with(ep: &Endpoint, identity: &Path, out: &Path, args: &[&str]) -> Command {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_lectoscan"));
-    c.args(["--ip", "127.0.0.1"])
+    Command::new(env!("CARGO_BIN_EXE_lectoscan"))
+        .args(["--ip", "127.0.0.1"])
         .args(["--control-port", &ep.control_port.to_string()])
         .args(["--scan-port", &ep.scan_port.to_string()])
         .args(["--discovery-port", &ep.discovery_port.to_string()])
@@ -295,8 +291,9 @@ fn command_with(ep: &Endpoint, identity: &Path, out: &Path, args: &[&str]) -> Co
         .arg(identity)
         .arg("--out")
         .arg(out)
-        .args(args);
-    c
+        .args(args)
+        .output()
+        .unwrap()
 }
 
 #[test]
@@ -604,38 +601,6 @@ fn panel_write_then_current_end_to_end() {
         assert!(stdout.contains("Selected on the panel: Grau ("), "{stdout}");
         assert!(stdout.contains("Owner: Lectoscan on this PC"), "{stdout}");
         assert_eq!(backups(&out).len(), 1, "current writes nothing");
-        let _ = std::fs::remove_dir_all(&dir);
-    });
-}
-
-#[test]
-fn panel_write_says_when_a_folder_was_not_taken_over() {
-    with_fake(0, |ep, h| {
-        h.initial_list(panel_list("1122334455667788"));
-        // no error, but the list stays as it was: seen with a wrong password on an iX1600
-        h.forget_profiles();
-        let dir = temp_dir("panel-folder");
-        let id = dir.join("identity.json");
-        std::fs::write(&id, IDENTITY).unwrap();
-        let args = [
-            "panel",
-            "write",
-            "Dokument",
-            "--folder",
-            "NAS=//192.0.2.10/scans",
-            "--folder-user",
-            "scanner",
-        ];
-        let o = command_with(&ep, &id, &dir.join("out"), &args)
-            .env("LECTOSCAN_FOLDER_PASSWORD", "wrong")
-            .output()
-            .unwrap();
-        assert_eq!(o.status.code(), Some(4), "{}", text(&o));
-        assert!(
-            text(&o).contains("did not take the folder NAS over"),
-            "{}",
-            text(&o)
-        );
         let _ = std::fs::remove_dir_all(&dir);
     });
 }

@@ -4679,8 +4679,6 @@ impl Core {
                 self.log.warn(format!("panel: {why}"));
                 p.unconfirmed = None;
                 p.shown = None;
-                // an iX1600 did this with a new password for a folder it had: no error, and it
-                // went on with the old one
                 for w in &wanted {
                     let Some(f) = &w.folder else { continue };
                     let entry = list["profiles"]

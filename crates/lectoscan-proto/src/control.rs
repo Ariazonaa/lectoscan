@@ -95,6 +95,14 @@ pub fn reply_error(reply: &[u8]) -> Option<u32> {
     (code != 0).then_some(code)
 }
 
+/// What a 0x41 reply says about the call itself (bytes 24..28, behind its number): an iX1600 puts
+/// there why it did not take a list with a network folder, and leaves the code in the head (see
+/// [`reply_error`]) at 0. `None` when it is 0 or the reply is too short.
+pub fn call_error(reply: &[u8]) -> Option<u32> {
+    let code = u32::from_be_bytes(reply.get(24..28)?.try_into().ok()?);
+    (code != 0).then_some(code)
+}
+
 /// JSON of a 0x41 reply: after the 36-byte head, bounded by the LE length field at 32..36, which in
 /// replies is the exact JSON length (requests count 16 more). `None` for short or error replies.
 pub fn json_reply(reply: &[u8]) -> Option<&[u8]> {
@@ -235,6 +243,22 @@ mod tests {
         assert_eq!(b[0..4], [0, 0, 0, 2 + 16]);
         assert_eq!(b[4..6], [0x01, 0x10]);
         assert_eq!(b[16..20], [2 + 16, 0, 0, 0]);
+    }
+
+    #[test]
+    fn call_error_stands_behind_the_calls_number() {
+        // an iX1600's answer to a list whose folder has a wrong password
+        let mut r = [0u8; 36];
+        r[3] = 0x24;
+        r[4..8].copy_from_slice(b"ssNR");
+        r[19] = 0x10;
+        r[20..22].copy_from_slice(&[0x01, 0x10]);
+        r[24..26].copy_from_slice(&[0x01, 0x01]);
+        assert_eq!(reply_error(&r), None);
+        assert_eq!(call_error(&r), Some(0x0101_0000));
+        r[24..26].fill(0);
+        assert_eq!(call_error(&r), None);
+        assert_eq!(call_error(&r[..27]), None);
     }
 
     #[test]
