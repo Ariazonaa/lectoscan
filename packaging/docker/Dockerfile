@@ -13,6 +13,8 @@
 #     -v /srv/lectoscan:/config -v /srv/scans:/scans lectoscan-service
 # A scanner on USB instead of Wi-Fi (no pairing; see docs/usb.md for the udev rule on the host):
 #   add -v /dev/bus/usb:/dev/bus/usb --device-cgroup-rule 'c 189:* rmw'
+# Then open http://<this machine>:8766 in a browser: it pairs the scanner, scans and changes the
+# profiles. The code it asks for first is in `docker logs lectoscan`.
 # The host's network also lets phones, Macs and Linux find the scanner as AirScan (eSCL): TCP 8080
 # (or a free port, see the log) and multicast DNS. -e LECTOSCAN_ESCL=off switches that off.
 # Home Assistant: -e LECTOSCAN_MQTT=mqtt://192.0.2.10:1883 (see "Scripts and Home Assistant" in the
@@ -58,7 +60,9 @@ ADD --chmod=644 --checksum=sha256:b20bd37c168a570f583afbc8cd7925603890efbcdc000a
 COPY --from=build /out/lectoscan-service /usr/local/bin/lectoscan-service
 # settings.json, identity.json, secrets.json (mode 600) and the log; the scans
 VOLUME ["/config", "/scans"]
-ENV LECTOSCAN_CONFIG=/config
+# the web interface on port 8766 (its password is chosen with a code from the log); profiles made
+# there save below /scans. -e LECTOSCAN_WEB=off switches it off
+ENV LECTOSCAN_CONFIG=/config LECTOSCAN_WEB=on LECTOSCAN_SCANS=/scans
 USER lectoscan
 ENTRYPOINT ["lectoscan-service"]
 CMD ["run"]

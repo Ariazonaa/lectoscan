@@ -194,6 +194,26 @@ Without `--ip` the service searches the network and remembers the address it fou
 means the configuration is wrong (the message says what); systemd does not restart it then. More
 in the [guide](https://lectoscan.com/guide.html#headless).
 
+### Web interface
+
+On in the Docker image, elsewhere `--web on` (`LECTOSCAN_WEB=on`). Open `http://<address>:8766` in a
+browser on the same network. The first time it asks for a code, which the service prints at its start
+(`docker logs lectoscan` or `journalctl -u lectoscan`), and for a password of your choice. Then it
+pairs the scanner. A new service needs no `settings.json`: it starts with the standard profiles.
+
+- You can scan with a profile, view and download the last 50 documents, change profiles, the
+  scanner's address, the language, the text recognition and AirScan, and read the log. Paperless-ngx
+  and WebDAV still come from the desktop app's backup or the settings file; the page leaves them as
+  they are.
+- Profiles save below one folder: `--scans` (`LECTOSCAN_SCANS`, `/scans` in the image). The page
+  cannot choose a folder outside it.
+- Only addresses of the local network are answered (`--web-any-source` lifts that). The page speaks
+  plain HTTP, so don't open the port to the internet; use a VPN or a proxy with HTTPS.
+- Password forgotten: delete `web.json` in the configuration folder and restart the service. It then
+  prints a new code.
+- `--web-port` (`LECTOSCAN_WEB_PORT`) and `--web-bind` (`LECTOSCAN_WEB_BIND`) choose port and address.
+- What was set with an option or in the environment wins over the page and is greyed out there.
+
 ### Scan from phone, Mac and Linux (AirScan/eSCL)
 
 The service also offers the scanner on the local network as an **AirScan (eSCL) scanner**, so

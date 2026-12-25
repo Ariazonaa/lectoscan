@@ -100,14 +100,21 @@ fn used_keys() -> BTreeSet<String> {
     let rust = files_in("crates/lectoscan-app/src", &["rs"])
         .into_iter()
         .chain(files_in("apps/lectoscan/src-tauri/src", &["rs"]))
-        .chain(files_in("crates/lectoscan-automation/src", &["rs"]));
+        .chain(files_in("crates/lectoscan-automation/src", &["rs"]))
+        .chain(files_in("tools/lectoscan-service/src", &["rs"]));
     for f in rust {
         let src = std::fs::read_to_string(&f).unwrap();
         for call in ["t(", "tf(", "text(", "text_f("] {
             used.extend(literal_args(&src, call, &['"']));
         }
     }
-    for f in files_in("apps/lectoscan/ui", &["js", "html"]) {
+    let pages = files_in("apps/lectoscan/ui", &["js", "html"])
+        .into_iter()
+        .chain(files_in(
+            "tools/lectoscan-service/src/web/ui",
+            &["js", "html"],
+        ));
+    for f in pages {
         let src = std::fs::read_to_string(&f).unwrap();
         used.extend(literal_args(&src, "T(", &['\'', '"']));
         for attr in [

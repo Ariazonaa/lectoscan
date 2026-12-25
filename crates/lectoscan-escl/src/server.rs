@@ -94,6 +94,11 @@ pub fn local_source(ip: IpAddr, nets: &[(IpAddr, u8)]) -> bool {
     private || in_networks(ip, nets)
 }
 
+/// Whether `ip` is on the local network now (see [`local_source`]).
+pub fn is_local(ip: IpAddr) -> bool {
+    local_source(ip, &own_networks())
+}
+
 /// The networks of this machine's interfaces (address, prefix length).
 fn own_networks() -> Vec<(IpAddr, u8)> {
     if_addrs::get_if_addrs()

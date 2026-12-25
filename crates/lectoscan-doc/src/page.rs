@@ -109,6 +109,15 @@ pub fn encode_gray(img: &RgbImage) -> Result<Vec<u8>, PageError> {
     encode_luma(&to_gray(img), GRAY_QUALITY)
 }
 
+/// A colour JPEG of `img`.
+pub fn encode_rgb(img: &RgbImage, quality: u8) -> Result<Vec<u8>, PageError> {
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality)
+        .encode_image(img)
+        .map_err(|e| PageError::Encode(e.to_string()))?;
+    Ok(out)
+}
+
 /// An 8-bit greyscale JPEG of a grey image.
 fn encode_luma(img: &GrayImage, quality: u8) -> Result<Vec<u8>, PageError> {
     let mut out = Vec::new();

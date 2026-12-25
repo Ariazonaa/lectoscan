@@ -127,7 +127,7 @@ Windows VM. Without Tesseract the pages aren't turned upright and the PDFs have 
 
 `lectoscan-service` is Lectoscan without the window. Put it on a Raspberry Pi or a NAS and the Scan
 button works even when your PC is off. There is a ready-made Docker image for both:
-`ghcr.io/ariazonaa/lectoscan-service`. Setup, the command line and the API are in
+`ghcr.io/ariazonaa/lectoscan-service`. You pair, scan and change profiles in the browser. Setup, the command line and the API are in
 [docs/advanced.md](docs/advanced.md) and the [guide](https://lectoscan.com/guide.html#headless).
 
 ## Building from source

@@ -23,6 +23,7 @@ pub mod page;
 pub mod pdf;
 mod pdf_crypt;
 pub mod pdf_pages;
+pub mod pdf_view;
 pub mod photo;
 mod photo_edges;
 pub mod qr;

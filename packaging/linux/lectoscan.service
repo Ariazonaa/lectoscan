@@ -48,6 +48,9 @@ TimeoutStopSec=120
 # Scripts (`lectoscan-service scan`, curl) on this machine: the local API on 127.0.0.1:8765 with a
 # token, written into secrets.json at the first start (see "Scripts and Home Assistant" in the guide)
 #Environment=LECTOSCAN_API=on
+# The web interface on port 8766, for browsers on the local network; the code for choosing its
+# password is in the journal. Its profiles save below LECTOSCAN_SCANS:
+#Environment=LECTOSCAN_WEB=on LECTOSCAN_SCANS=/srv/scans
 # Home Assistant over MQTT (the password as LECTOSCAN_MQTT_PASSWORD in the EnvironmentFile above, or
 # "mqtt_password" in secrets.json)
 #Environment=LECTOSCAN_MQTT=mqtt://192.0.2.10:1883 LECTOSCAN_MQTT_USER=lectoscan

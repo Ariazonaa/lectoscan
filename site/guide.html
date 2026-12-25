@@ -123,7 +123,7 @@
         <h2 id="headless">Scan with the computer off</h2>
         <p>Run <code>lectoscan-service</code> on a <a href="/scansnap-raspberry-pi.html">Raspberry Pi or NAS</a>. The service saves each scan immediately. If it can’t write to the destination, look in <code>unsaved/</code> inside the configuration folder.</p>
         <h3 id="headless-docker">Run the Docker image</h3>
-        <p>Use host networking and give the container user write access to <code>/config</code> and <code>/scans</code>. Read the <a href="#airscan">AirScan access note</a> before starting. Follow the <a href="/scansnap-raspberry-pi.html#docker">Docker Compose example</a> to import profiles, add secrets, pair the scanner and test the Scan button.</p>
+        <p>Use host networking and give the container user write access to <code>/config</code> and <code>/scans</code>. Read the <a href="#airscan">AirScan access note</a> before starting. Then open port 8766 of that machine in a browser and <a href="/scansnap-raspberry-pi.html#web">set it up there</a>. Follow the <a href="/scansnap-raspberry-pi.html#docker">Docker Compose example</a> to import profiles, add secrets, pair the scanner and test the Scan button.</p>
         <h3 id="headless-systemd">Run directly on Linux</h3>
         <p>Download the <a href="https://github.com/Ariazonaa/lectoscan/releases">service for your processor</a>. Follow the install steps in the <a href="https://github.com/Ariazonaa/lectoscan/blob/main/packaging/linux/lectoscan.service">systemd unit</a>. Give the service user access to the scan folder. Install Tesseract and the languages you need.</p>
 

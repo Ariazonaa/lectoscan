@@ -960,6 +960,32 @@ async fn scan_and_status_on_the_command_line_ask_the_running_service() {
 }
 
 #[test]
+fn check_knows_that_the_web_interface_sets_up_a_new_service() {
+    let dir = config("check-web");
+    let check = || {
+        let mut c = service();
+        c.arg("--config")
+            .arg(&dir)
+            .args(["--ip", "192.0.2.9", "check"]);
+        c.env("LECTOSCAN_WEB", "on");
+        output(&mut c)
+    };
+    // not paired yet: that is done in the browser
+    std::fs::remove_file(dir.join("identity.json")).unwrap();
+    let (code, out, err) = check();
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert!(out.contains("Web interface: on, port 8766"), "{out}");
+    let all = format!("{out}{err}");
+    assert!(all.contains("not paired yet"), "{all}");
+    // a new, empty folder
+    std::fs::remove_file(dir.join("settings.json")).unwrap();
+    let (code, out, err) = check();
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert!(out.contains("made at the first start"), "{out}");
+    assert!(!dir.join("settings.json").exists(), "check writes nothing");
+}
+
+#[test]
 fn check_tells_the_api_and_mqtt_and_refuses_a_bad_broker_address() {
     let dir = config("check-auto");
     let (code, out, err) = output(

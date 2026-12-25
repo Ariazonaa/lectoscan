@@ -1,0 +1,376 @@
+//! The web interface against the test scanner, over HTTP as a browser talks to it: the first
+//! opening, pairing, a scan with its preview and download, profiles, settings, and everything
+//! that is refused. Every value below is made up.
+
+use std::net::{IpAddr, Ipv4Addr};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use lectoscan_app::core::{AppDirs, Core};
+use lectoscan_app::i18n::Lang;
+use lectoscan_automation::Hub;
+use lectoscan_net::fake::{FakeHandle, FakeScanner};
+use lectoscan_service::config;
+use lectoscan_service::service::{self, Fallback, Options};
+use lectoscan_service::web::{self, Config, Host, Running, SwitchFuture, Switches};
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+
+const PASSWORD: &str = "made-up-word";
+
+struct Parts(Mutex<(String, bool)>);
+
+impl Host for Parts {
+    fn switches(&self) -> Switches {
+        let s = self.0.lock().unwrap();
+        Switches {
+            ocr: s.0.clone(),
+            ocr_fixed: false,
+            airscan: s.1,
+            airscan_fixed: false,
+        }
+    }
+
+    fn switch<'a>(&'a self, ocr: &'a str, airscan: bool) -> SwitchFuture<'a> {
+        *self.0.lock().unwrap() = (ocr.to_owned(), airscan);
+        Box::pin(async { Ok(()) })
+    }
+}
+
+struct Rig {
+    dir: PathBuf,
+    core: Arc<Core>,
+    h: FakeHandle,
+    web: Running,
+    stop: watch::Sender<bool>,
+    service: JoinHandle<()>,
+    cookie: String,
+}
+
+struct Reply {
+    status: u16,
+    head: String,
+    body: Vec<u8>,
+}
+
+impl Reply {
+    fn json(&self) -> Value {
+        serde_json::from_slice(&self.body)
+            .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&self.body)))
+    }
+
+    fn header(&self, name: &str) -> Option<&str> {
+        self.head.lines().find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            k.eq_ignore_ascii_case(name).then(|| v.trim())
+        })
+    }
+}
+
+/// A new service nobody has set up: no pairing, no settings but the first ones.
+async fn start(name: &str) -> Rig {
+    let dir = std::env::temp_dir().join(format!("lectoscan-web-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let scans = dir.join("scans");
+    let mut s = config::first_settings(&scans, Lang::En);
+    for p in &mut s.profiles {
+        p.ocr = false;
+        p.auto_rotate = false;
+        p.drop_blank = false;
+        p.name_pattern = "Scan {nr}".into();
+    }
+    s.save(&dir).unwrap();
+    let (ep, h) = FakeScanner::start().await;
+    let core = Arc::new(
+        Core::with_endpoint(AppDirs { base: dir.clone() }, ep)
+            .with_secret_store(config::new_store()),
+    );
+    let fallback = Fallback {
+        folder: config::fallback_folder(&dir),
+    };
+    let hub = Hub::new(core.clone(), Arc::new(fallback));
+    hub.follow_history();
+    let cfg = Config {
+        bind: Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+        port: 0,
+        any_source: false,
+        scans,
+        secrets: dir.join(config::SECRETS),
+        ip_fixed: true,
+    };
+    let parts = Arc::new(Parts(Mutex::new(("auto".into(), true))));
+    let web = web::start(hub.clone(), parts, &dir, cfg).await.unwrap();
+    let (stop, rx) = watch::channel(false);
+    let opts = Options {
+        retry: Duration::from_millis(100),
+        poll: Duration::from_millis(50),
+    };
+    let service = tokio::spawn(async move { service::run(&hub, rx, &opts).await });
+    Rig {
+        dir,
+        core,
+        h,
+        web,
+        stop,
+        service,
+        cookie: String::new(),
+    }
+}
+
+impl Rig {
+    async fn send(&self, method: &str, path: &str, extra: &str, body: &str) -> Reply {
+        let port = self.web.port;
+        let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let req = format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\
+             Cookie: {}\r\n{extra}Content-Length: {}\r\n\r\n{body}",
+            self.cookie,
+            body.len()
+        );
+        s.write_all(req.as_bytes()).await.unwrap();
+        let mut all = Vec::new();
+        s.read_to_end(&mut all).await.unwrap();
+        let end = all.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let head = String::from_utf8(all[..end].to_vec()).unwrap();
+        Reply {
+            status: head[9..12].parse().unwrap(),
+            head,
+            body: all[end + 4..].to_vec(),
+        }
+    }
+
+    async fn get(&self, path: &str) -> Reply {
+        self.send("GET", path, "", "").await
+    }
+
+    /// As the page does it, with its origin.
+    async fn post(&self, path: &str, body: &Value) -> Reply {
+        let origin = format!("Origin: http://127.0.0.1:{}\r\n", self.web.port);
+        self.send("POST", path, &origin, &body.to_string()).await
+    }
+
+    async fn sign_in(&mut self) {
+        let body = json!({"code": self.web.code().unwrap(), "password": PASSWORD});
+        let r = self.post("/api/setup", &body).await;
+        assert_eq!(r.status, 200, "{}", r.head);
+        let c = r.header("set-cookie").unwrap();
+        assert!(c.contains("HttpOnly") && c.contains("SameSite=Strict"));
+        self.cookie = c.split(';').next().unwrap().to_owned();
+    }
+
+    /// Waits until the state is as `ok` says.
+    async fn until(&self, what: &str, ok: impl Fn(&Value) -> bool) -> Value {
+        let mut last = Value::Null;
+        for _ in 0..300 {
+            last = self.get("/api/state").await.json();
+            if ok(&last) {
+                return last;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("{what}: {last}");
+    }
+
+    async fn pair(&self) {
+        let r = self.post("/api/pair", &json!({})).await;
+        assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
+        let id = lectoscan_net::Identity::load(self.dir.join("identity.json")).unwrap();
+        // the user taps Lectoscan on the scanner
+        self.h.set_selected(&id.host_id_hex());
+        self.until("connected", |s| s["connected"] == true).await;
+    }
+
+    async fn stop(self) {
+        self.web.stop().await;
+        let _ = self.stop.send(true);
+        self.service.await.unwrap();
+        drop(self.core);
+        drop(self.h);
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_service_is_set_up_and_scans_from_the_browser() {
+    let mut rig = start("scan").await;
+    let s = rig.get("/api/start").await.json();
+    assert_eq!(s["state"], "setup");
+    rig.sign_in().await;
+    assert_eq!(rig.get("/api/start").await.json()["state"], "in");
+    let p = rig.get("/api/pair").await.json();
+    assert_eq!((&p["paired"], &p["kind"]), (&json!(false), &json!("panel")));
+    rig.pair().await;
+
+    let all = rig.get("/api/profiles").await.json();
+    let first = &all["profiles"][0];
+    assert_eq!(first["folder"], first["name"]);
+    // a sheet with a dark block, so there is something to see
+    let sheet = image::RgbImage::from_fn(1240, 1754, |x, y| {
+        let ink = (200..900).contains(&x) && (300..1200).contains(&y) && y % 40 < 18;
+        image::Rgb(if ink { [20; 3] } else { [250; 3] })
+    });
+    let jpeg = lectoscan_doc::page::encode_rgb(&sheet, 90).unwrap();
+    rig.h.images(vec![jpeg], 1240, 1754);
+    rig.h.pages(2);
+    let r = rig
+        .post("/api/scan", &json!({"profile": first["id"]}))
+        .await;
+    assert_eq!(r.status, 200);
+    let s = rig
+        .until("scanned", |s| {
+            s["live"]["ended"] == 1 && s["live"]["running"] == false
+        })
+        .await;
+    assert_eq!(s["live"]["error"], Value::Null, "{s}");
+    let docs = rig.get("/api/documents").await.json();
+    let d = &docs[0];
+    assert_eq!((&d["id"], &d["files"]), (&s["last"], &json!(1)), "{docs}");
+    let pages = d["pages"].as_u64().unwrap();
+    assert!(pages >= 2);
+
+    // every page has a preview, there is none after the last
+    let base = format!("/api/documents/{}", d["id"]);
+    for n in 1..=pages {
+        let r = rig.get(&format!("{base}/page/{n}")).await;
+        assert_eq!(
+            (r.status, r.header("content-type")),
+            (200, Some("image/jpeg"))
+        );
+        assert!(r.body.starts_with(&[0xff, 0xd8]));
+    }
+    assert_eq!(
+        rig.get(&format!("{base}/page/{}", pages + 1)).await.status,
+        404
+    );
+    let r = rig.get(&format!("{base}/file/1")).await;
+    assert_eq!(r.header("content-type"), Some("application/pdf"));
+    assert!(
+        r.header("content-disposition")
+            .unwrap()
+            .starts_with("attachment")
+    );
+    assert!(r.body.starts_with(b"%PDF"));
+    for bad in [
+        "/file/0",
+        "/file/2",
+        "/file/x",
+        "/file/../../settings.json",
+        "",
+    ] {
+        assert_eq!(rig.get(&format!("{base}{bad}")).await.status, 404, "{bad}");
+    }
+    let r = rig.post("/api/scan", &json!({"profile": "none"})).await;
+    assert_eq!(r.status, 404);
+    rig.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_told_or_changed_without_signing_in() {
+    let mut rig = start("refused").await;
+    let page = rig.get("/").await;
+    assert_eq!(page.status, 200);
+    let csp = page.header("content-security-policy").unwrap();
+    assert!(csp.contains("default-src 'none'") && csp.contains("frame-ancestors 'none'"));
+    let paths = [
+        ("GET", "/api/state"),
+        ("GET", "/api/documents"),
+        ("GET", "/api/documents/1/file/1"),
+        ("GET", "/api/profiles"),
+        ("GET", "/api/settings"),
+        ("GET", "/api/log"),
+        ("GET", "/api/pair"),
+        ("POST", "/api/pair"),
+        ("POST", "/api/scan"),
+        ("POST", "/api/profiles"),
+        ("DELETE", "/api/profiles/x"),
+        ("POST", "/api/settings"),
+        ("POST", "/api/password"),
+        ("POST", "/api/connect"),
+    ];
+    for (m, p) in paths {
+        assert_eq!(rig.send(m, p, "", "{}").await.status, 401, "{m} {p}");
+    }
+    let code = rig.web.code().unwrap();
+    let body = json!({"code": code, "password": PASSWORD}).to_string();
+    let other = "Origin: http://site.example\r\n";
+    assert_eq!(
+        rig.send("POST", "/api/setup", other, &body).await.status,
+        403
+    );
+    rig.sign_in().await;
+    assert!(rig.web.code().is_none());
+    // signed in, but the request comes from another page
+    let r = rig.send("POST", "/api/scan", other, "{}").await;
+    assert_eq!(r.status, 403);
+    let r = rig.send("DELETE", "/api/profiles/x", other, "").await;
+    assert_eq!(r.status, 403);
+    // the code is used up, the password works, a wrong one does not
+    let r = rig.send("POST", "/api/setup", "", &body).await;
+    assert_eq!(r.status, 403);
+    let r = rig.post("/api/login", &json!({"password": "wrong"})).await;
+    assert_eq!(r.status, 403);
+    let r = rig.post("/api/login", &json!({"password": PASSWORD})).await;
+    assert_eq!(r.status, 200);
+    let log = rig.get("/api/log").await.json().to_string();
+    assert!(!log.contains(PASSWORD) && !log.contains(&code));
+    assert_eq!(rig.post("/api/logout", &json!({})).await.status, 200);
+    assert_eq!(rig.get("/api/state").await.status, 401);
+    rig.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn profiles_and_settings_are_changed_in_the_browser() {
+    let mut rig = start("change").await;
+    rig.sign_in().await;
+    let all = rig.get("/api/profiles").await.json();
+    let count = all["profiles"].as_array().unwrap().len();
+    let mut form = json!({
+        "id": "", "name": "Post", "dpi": 200, "color": "gray", "duplex": false, "format": "pdf",
+        "folder": "Post/2026", "pattern": "{date} {nr}", "ocr": true, "drop_blank": true,
+        "auto_rotate": true, "clean": false,
+    });
+    let r = rig.post("/api/profiles", &form).await;
+    assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
+    let list = r.json()["profiles"].as_array().unwrap().clone();
+    assert_eq!(list.len(), count + 1);
+    let new = list.last().unwrap();
+    assert_eq!(
+        (&new["name"], &new["folder"]),
+        (&json!("Post"), &json!("Post/2026"))
+    );
+    let id = new["id"].as_str().unwrap().to_owned();
+    let saved = rig.core.settings();
+    let p = saved.profiles.iter().find(|p| p.id == id).unwrap();
+    assert_eq!(p.folder, rig.dir.join("scans").join("Post").join("2026"));
+    assert_eq!(p.target_folders(), [p.folder.as_path()]);
+
+    form["id"] = json!(id);
+    for (key, bad) in [
+        ("folder", json!("../../etc")),
+        ("name", json!(" ")),
+        ("dpi", json!(1200)),
+    ] {
+        let mut f = form.clone();
+        f[key] = bad;
+        assert_eq!(rig.post("/api/profiles", &f).await.status, 422, "{key}");
+    }
+    form["name"] = json!("Briefe");
+    assert_eq!(rig.post("/api/profiles", &form).await.status, 200);
+    let origin = format!("Origin: http://127.0.0.1:{}\r\n", rig.web.port);
+    let path = format!("/api/profiles/{id}");
+    assert_eq!(rig.send("DELETE", &path, &origin, "").await.status, 200);
+    assert_eq!(rig.core.settings().profiles.len(), count);
+
+    let mut set = json!({"ip": "", "language": "en", "ocr": "tesseract", "airscan": false});
+    let r = rig.post("/api/settings", &set).await.json();
+    assert_eq!(r["switches"]["ocr"], "tesseract");
+    assert_eq!(r["switches"]["airscan"], false);
+    set["ip"] = json!("no address");
+    assert_eq!(rig.post("/api/settings", &set).await.status, 422);
+    rig.stop().await;
+}

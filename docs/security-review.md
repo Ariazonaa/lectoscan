@@ -382,6 +382,28 @@ announces contains the computer's name; the log does not. A restored backup brin
 - The multicast DNS responder answers on every network adapter (or the one of `--escl-bind`); its
   announcement names the port, the UUID of the installation (`escl.json`) and the name set.
 
+## Web interface of the service
+
+`tools/lectoscan-service/src/web`: an HTTP server of its own (hyper 1, no TLS) on port 8766, on in the
+Docker image, otherwise off. December 2026.
+
+- **Who gets in**: only local network addresses, and only with the password. It is chosen once with
+  a random code the service prints to its output (not into the log file). `web.json` (mode 600) keeps
+  a salted PBKDF2-SHA256 hash with 600,000 rounds. An unreadable `web.json` stops the page instead of
+  offering the first opening again.
+- **Guessing**: five wrong tries and the address waits a minute (IPv6: the whole /64); one password
+  is checked at a time.
+- **Sessions**: a random 256-bit token in a cookie (`HttpOnly`, `SameSite=Strict`), kept in memory
+  only, so a restart signs everybody out, as does a new password.
+- **Other web sites**: a request that changes something must have this page's `Origin` (or
+  `Sec-Fetch-Site: same-origin`). The page allows only its own scripts and styles (CSP), cannot be
+  framed, and puts names from outside only into `textContent`.
+- **Files**: documents are addressed by their number in the list of recent scans, never by a path.
+  Profile folders are checked part by part and stay below the scans folder.
+- **Left**: the password and the scans cross the local network unencrypted; cookies are shared by
+  all ports of a machine, so another web service on the same address could read the session.
+- No `unsafe`. Tests: `tools/lectoscan-service/tests/web.rs` and in the modules.
+
 ## Local API and MQTT (scripts and Home Assistant)
 
 `crates/lectoscan-automation`: a local HTTP API (hyper 1, HTTP/1.1, no TLS) and an MQTT 3.1.1 client

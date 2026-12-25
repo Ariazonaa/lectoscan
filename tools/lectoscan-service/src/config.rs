@@ -8,6 +8,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use lectoscan_app::core::default_names;
+use lectoscan_app::i18n::{self, Lang};
 use lectoscan_app::paperless;
 use lectoscan_app::profiles::{Format, PdfProtection, Profile};
 use lectoscan_app::secrets::{Kind, MemoryStore, SecretStore};
@@ -192,6 +194,51 @@ pub fn scanner_password(file: &SecretsFile) -> Option<String> {
 /// Puts `token` as `api_token` into the secrets file at `path` (made when missing, readable by
 /// its owner only); everything else in it stays.
 pub fn store_api_token(path: &Path, token: &str) -> Result<(), String> {
+    change_secrets(path, |v| {
+        v.insert("api_token".into(), token.into());
+        true
+    })
+    .map_err(|e| {
+        format!(
+            "the API token cannot be stored: {e}; set {ENV_API_TOKEN} or put \"api_token\" into \
+             the file yourself"
+        )
+    })
+}
+
+/// Puts the scanner's Wi-Fi password into the secrets file, as [`store_api_token`] does.
+pub fn store_scanner_password(path: &Path, password: &str) -> Result<(), String> {
+    change_secrets(path, |v| {
+        v.insert("scanner_password".into(), password.into());
+        true
+    })
+}
+
+/// A profile is about to be renamed: secrets kept under its `name` are kept under its `id` from
+/// now on, so the next start still finds them.
+pub fn keep_profile_secrets(path: &Path, name: &str, id: &str) -> Result<(), String> {
+    if !path.exists() {
+        return Ok(());
+    }
+    change_secrets(path, |v| {
+        let Some(profiles) = v.get_mut("profiles").and_then(|p| p.as_object_mut()) else {
+            return false;
+        };
+        if profiles.contains_key(id) {
+            return false;
+        }
+        match profiles.remove(name) {
+            Some(s) => profiles.insert(id.to_owned(), s).is_none(),
+            None => false,
+        }
+    })
+}
+
+/// Changes the secrets file at `path` (made when missing) when `f` says it changed something.
+fn change_secrets(
+    path: &Path,
+    f: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>) -> bool,
+) -> Result<(), String> {
     let mut v = match std::fs::read_to_string(path) {
         Ok(text) => match serde_json::from_str::<serde_json::Value>(&text) {
             Ok(serde_json::Value::Object(m)) => m,
@@ -200,19 +247,57 @@ pub fn store_api_token(path: &Path, token: &str) -> Result<(), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
         Err(e) => return Err(format!("secrets file {}: {e}", path.display())),
     };
-    v.insert("api_token".into(), serde_json::Value::String(token.into()));
+    if !f(&mut v) {
+        return Ok(());
+    }
     let text = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?;
-    write_private(path, &text).map_err(|e| {
-        format!(
-            "the API token cannot be stored in {}: {e}; set {ENV_API_TOKEN} or put \
-             \"api_token\" into the file yourself",
-            path.display()
-        )
-    })
+    write_private(path, &text).map_err(|e| format!("secrets file {}: {e}", path.display()))
+}
+
+/// The settings of a service nobody has set up yet: the first profiles, each with its own folder
+/// below `scans`.
+pub fn first_settings(scans: &Path, lang: Lang) -> Settings {
+    let mut s = Settings {
+        folder: scans.to_path_buf(),
+        ..Settings::default()
+    };
+    s.ensure_profiles(default_names(lang).each_ref().map(String::as_str));
+    s.ensure_automatic(&i18n::text(lang, "profile.automatic"));
+    for p in &mut s.profiles {
+        p.folder = if p.automatic {
+            scans.to_path_buf()
+        } else {
+            scans.join(&p.name)
+        };
+        p.fix_targets();
+    }
+    let active = s.profile.clone();
+    s.select(&active);
+    s
+}
+
+/// Gives the profiles of [`first_settings`] nobody has changed the names of another language,
+/// with their folders.
+pub fn translate_first(s: &mut Settings, scans: &Path, from: Lang, to: Lang) {
+    let (old, new) = (default_names(from), default_names(to));
+    let automatic = |l| i18n::text(l, "profile.automatic");
+    for p in &mut s.profiles {
+        if p.automatic && p.name == automatic(from) {
+            p.name = automatic(to);
+        } else if let Some(i) = old.iter().position(|n| *n == p.name)
+            && p.folder == scans.join(&old[i])
+        {
+            p.name = new[i].clone();
+            p.folder = scans.join(&new[i]);
+            p.fix_targets();
+        }
+    }
+    let active = s.profile.clone();
+    s.select(&active);
 }
 
 /// Writes `text` to `path` through a temporary file that only its owner may read.
-fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
     let tmp = path.with_extension("json.tmp");
     let mut o = std::fs::OpenOptions::new();
@@ -473,6 +558,51 @@ pub fn new_store() -> std::sync::Arc<MemoryStore> {
 mod tests {
     use super::*;
     use lectoscan_app::profiles::{Destination, SaveTarget};
+
+    #[test]
+    fn a_new_service_saves_below_the_scans_folder_in_the_chosen_language() {
+        let scans = std::env::temp_dir().join("scans");
+        let mut s = first_settings(&scans, Lang::En);
+        let names = |s: &Settings| {
+            s.profiles
+                .iter()
+                .map(|p| (p.name.clone(), p.folder.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(s.profiles.len(), 5);
+        assert!(s.profiles.iter().all(|p| p.folder.starts_with(&scans)));
+        assert!(
+            check_profiles(&s, &MemoryStore::default())
+                .errors
+                .is_empty()
+        );
+        let id = s.profile.clone();
+        s.profiles[1].name = "My own".into();
+        let own = names(&s)[1].clone();
+        translate_first(&mut s, &scans, Lang::En, Lang::De);
+        let now = names(&s);
+        assert_eq!(now[0], ("Dokument".into(), scans.join("Dokument")));
+        assert_eq!(now[1], own);
+        assert_eq!(now[4].0, "Automatisch");
+        assert_eq!((s.profile, s.folder), (id, scans.join("Dokument")));
+    }
+
+    #[test]
+    fn a_renamed_profile_keeps_its_secrets() {
+        let dir = std::env::temp_dir().join(format!("lectoscan-keep-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(SECRETS);
+        keep_profile_secrets(&path, "Post", "p1").unwrap();
+        assert!(!path.exists());
+        let text = r#"{"api_token":"0123456789abcdef","profiles":{"Post":{"pdf_password":"x"}}}"#;
+        write_private(&path, text).unwrap();
+        keep_profile_secrets(&path, "Post", "p1").unwrap();
+        let f = read_secrets(&path, true).unwrap();
+        assert_eq!(f.profiles["p1"].pdf_password.as_deref(), Some("x"));
+        assert!(!f.profiles.contains_key("Post"));
+        assert_eq!(f.api_token.as_deref(), Some("0123456789abcdef"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn profile(name: &str, id: &str) -> Profile {
         Profile {

@@ -6,3 +6,4 @@
 pub mod client;
 pub mod config;
 pub mod service;
+pub mod web;

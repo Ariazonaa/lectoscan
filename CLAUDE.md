@@ -16,7 +16,7 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo clippy --locked -p lectoscan-desktop --all-targets --features fake -- -D warnings
 cargo clippy --locked -p lectoscan-service --all-targets --features fake -- -D warnings
 cargo test --locked --workspace --no-fail-fast
-for f in apps/lectoscan/ui/*.js site/*.js; do node --check "$f"; done
+for f in apps/lectoscan/ui/*.js site/*.js tools/lectoscan-service/src/web/ui/*.js; do node --check "$f"; done
 ```
 
 - One test file: `cargo test -p lectoscan-app --test review`; one test: add its name,

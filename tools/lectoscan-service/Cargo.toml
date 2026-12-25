@@ -16,6 +16,12 @@ path = "src/main.rs"
 fake = ["lectoscan-net/fake"]
 
 [dependencies]
+# the web interface: the hyper the eSCL server and the API already bring
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+# the hash of its password (PBKDF2); in the tree already through rustls
+ring = "0.17"
 clap = { version = "4", features = ["derive", "env"] }
 lectoscan-app = { path = "../../crates/lectoscan-app" }
 lectoscan-automation = { path = "../../crates/lectoscan-automation" }
@@ -25,7 +31,9 @@ lectoscan-net = { path = "../../crates/lectoscan-net" }
 lectoscan-proto = { path = "../../crates/lectoscan-proto" }
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["signal", "sync"] }
+tokio = { workspace = true, features = ["signal", "sync", "fs", "net", "time"] }
 
 [dev-dependencies]
+# the made-up sheets of the web interface test (in the tree through lectoscan-doc)
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 lectoscan-net = { path = "../../crates/lectoscan-net", features = ["fake"] }

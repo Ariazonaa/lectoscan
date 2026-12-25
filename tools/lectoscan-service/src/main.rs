@@ -20,6 +20,7 @@ use lectoscan_net::Endpoint;
 use lectoscan_service::client;
 use lectoscan_service::config::{self, EnvSecrets, Report};
 use lectoscan_service::service::{self, Fallback, Options};
+use lectoscan_service::web;
 use tokio::sync::watch;
 
 #[cfg(feature = "fake")]
@@ -45,9 +46,10 @@ struct Cli {
     #[arg(long, env = "LECTOSCAN_SECRETS", global = true)]
     secrets: Option<PathBuf>,
     /// What reads the text on the pages. PaddleOCR is better with tables, receipts and faint
-    /// print, Tesseract is quicker and needs less memory
-    #[arg(long, env = "LECTOSCAN_OCR", value_enum, default_value_t = Ocr::Auto, global = true)]
-    ocr: Ocr,
+    /// print, Tesseract is quicker and needs less memory (default: as chosen in the web
+    /// interface, else auto)
+    #[arg(long, env = "LECTOSCAN_OCR", value_enum, global = true)]
+    ocr: Option<Ocr>,
     /// Folder with the PaddleOCR models: det.onnx and rec.onnx
     #[arg(
         long,
@@ -58,8 +60,9 @@ struct Cli {
     ocr_models: PathBuf,
     /// Offer the scanner on the local network as an AirScan (eSCL) scanner, for iPhone, iPad,
     /// Mac, Linux (SANE airscan) and Windows. No password: anyone on the local network can scan
-    #[arg(long, env = "LECTOSCAN_ESCL", value_enum, default_value_t = Switch::On, global = true)]
-    escl: Switch,
+    /// (default: as chosen in the web interface, else on)
+    #[arg(long, env = "LECTOSCAN_ESCL", value_enum, global = true)]
+    escl: Option<Switch>,
     /// AirScan port (default: 8080, or a free one when it is taken)
     #[arg(long, env = "LECTOSCAN_ESCL_PORT", global = true)]
     escl_port: Option<u16>,
@@ -73,6 +76,24 @@ struct Cli {
     /// Let AirScan clients from outside the local network in (refused by default)
     #[arg(long, env = "LECTOSCAN_ESCL_ANY_SOURCE", global = true)]
     escl_any_source: bool,
+    /// The web interface: pair, scan, look at recent scans, change profiles and settings in a
+    /// browser on the local network. Its password is chosen at the first opening with a code from
+    /// the log
+    #[arg(long, env = "LECTOSCAN_WEB", value_enum, default_value_t = Switch::Off, global = true)]
+    web: Switch,
+    /// The web interface's port
+    #[arg(long, env = "LECTOSCAN_WEB_PORT", default_value_t = web::DEFAULT_PORT, global = true)]
+    web_port: u16,
+    /// The web interface only on this address of this machine (default: every address)
+    #[arg(long, env = "LECTOSCAN_WEB_BIND", global = true)]
+    web_bind: Option<IpAddr>,
+    /// Let browsers from outside the local network in (refused by default; plain HTTP)
+    #[arg(long, env = "LECTOSCAN_WEB_ANY_SOURCE", global = true)]
+    web_any_source: bool,
+    /// The folder the web interface's profiles save into, each in a folder below it (default:
+    /// the user's documents folder)
+    #[arg(long, env = "LECTOSCAN_SCANS", global = true)]
+    scans: Option<PathBuf>,
     /// The local API for scripts and `lectoscan-service scan` / `status` (bearer token; the token
     /// is made at the first start and kept in the secrets file)
     #[arg(long, env = "LECTOSCAN_API", value_enum, default_value_t = Switch::Off, global = true)]
@@ -121,7 +142,8 @@ enum Switch {
     Off,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 enum Ocr {
     /// Linux: PaddleOCR if its models are there and the machine has 2 GB of memory, otherwise
     /// Tesseract. Elsewhere the system's own text recognition
@@ -263,9 +285,8 @@ const PADDLE_MEMORY: u64 = 1_700_000_000;
 
 /// Switches PaddleOCR on if it is chosen, or by itself where it fits (see [`Ocr`]); returns
 /// whether it reads now. An error only if it was chosen and cannot be used.
-fn start_paddle(cli: &Cli, log: &diag::Log) -> Result<bool, String> {
-    let models = &cli.ocr_models;
-    match cli.ocr {
+fn start_paddle(ocr: Ocr, models: &Path, log: &diag::Log) -> Result<bool, String> {
+    match ocr {
         Ocr::Tesseract => return Ok(false),
         Ocr::Paddle => lectoscan_doc::paddle::use_models(models)?,
         Ocr::Auto => {
@@ -390,8 +411,8 @@ fn escl_config(cli: &Cli, core: &Core) -> lectoscan_escl::Config {
 }
 
 /// One line about the AirScan (eSCL) server for `check`.
-fn describe_escl(cli: &Cli, core: &Core) -> String {
-    if cli.escl == Switch::Off {
+fn describe_escl(cli: &Cli, dir: &Path, core: &Core) -> String {
+    if !Chosen::load(dir).airscan(cli) {
         return "off".to_owned();
     }
     let port = match cli.escl_port {
@@ -411,13 +432,165 @@ fn describe_escl(cli: &Cli, core: &Core) -> String {
     format!("on as \"{name}\", port {port}, {on}, {from}")
 }
 
-/// Starts the AirScan (eSCL) server unless it is switched off. A failure is only logged: the
-/// Scan button works without it.
-async fn start_escl(cli: &Cli, dir: &Path, core: &Arc<Core>) -> Option<lectoscan_escl::Running> {
-    if cli.escl == Switch::Off {
-        core.log().info("AirScan (eSCL): off");
+/// What was switched in the web interface (`service.json`); options and the environment win.
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct Chosen {
+    ocr: Option<Ocr>,
+    airscan: Option<bool>,
+}
+
+impl Chosen {
+    fn load(dir: &Path) -> Chosen {
+        std::fs::read_to_string(dir.join(CHOSEN))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+
+    fn save(&self, dir: &Path) -> Result<(), String> {
+        let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join(CHOSEN), text).map_err(|e| e.to_string())
+    }
+
+    fn ocr(&self, cli: &Cli) -> Ocr {
+        cli.ocr.or(self.ocr).unwrap_or(Ocr::Auto)
+    }
+
+    fn airscan(&self, cli: &Cli) -> bool {
+        cli.escl
+            .map(|s| s == Switch::On)
+            .or(self.airscan)
+            .unwrap_or(true)
+    }
+}
+
+/// The file of [`Chosen`] in the configuration folder.
+const CHOSEN: &str = "service.json";
+
+/// The parts the web interface switches while the service runs.
+struct Parts {
+    cli: Arc<Cli>,
+    dir: PathBuf,
+    core: Arc<Core>,
+    chosen: std::sync::Mutex<Chosen>,
+    escl: tokio::sync::Mutex<Option<lectoscan_escl::Running>>,
+}
+
+impl Parts {
+    fn chosen(&self) -> std::sync::MutexGuard<'_, Chosen> {
+        self.chosen.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    async fn stop(&self) {
+        if let Some(e) = self.escl.lock().await.take() {
+            e.stop().await;
+        }
+    }
+
+    async fn switch_to(&self, ocr: Ocr, airscan: bool) -> Result<(), String> {
+        // held to the end: two browsers never start the server twice
+        let mut escl = self.escl.lock().await;
+        let now = *self.chosen();
+        let mut new = now;
+        if self.cli.ocr.is_none() && ocr != now.ocr(&self.cli) {
+            let (models, core) = (self.cli.ocr_models.clone(), self.core.clone());
+            let paddle =
+                tokio::task::spawn_blocking(move || start_paddle(ocr, &models, core.log()))
+                    .await
+                    .map_err(|e| e.to_string())??;
+            if !paddle {
+                lectoscan_doc::paddle::stop();
+            }
+            new.ocr = Some(ocr);
+        }
+        if self.cli.escl.is_none() && airscan != now.airscan(&self.cli) {
+            if airscan {
+                *escl = start_escl(&self.cli, &self.dir, &self.core).await;
+            } else if let Some(e) = escl.take() {
+                e.stop().await;
+                self.core.log().info("AirScan (eSCL): off");
+            }
+            new.airscan = Some(airscan);
+        }
+        *self.chosen() = new;
+        new.save(&self.dir)
+    }
+}
+
+impl web::Host for Parts {
+    fn switches(&self) -> web::Switches {
+        let c = *self.chosen();
+        web::Switches {
+            ocr: c
+                .ocr(&self.cli)
+                .to_possible_value()
+                .map(|v| v.get_name().to_owned())
+                .unwrap_or_default(),
+            ocr_fixed: self.cli.ocr.is_some(),
+            airscan: c.airscan(&self.cli),
+            airscan_fixed: self.cli.escl.is_some(),
+        }
+    }
+
+    fn switch<'a>(&'a self, ocr: &'a str, airscan: bool) -> web::SwitchFuture<'a> {
+        Box::pin(async move { self.switch_to(Ocr::from_str(ocr, true)?, airscan).await })
+    }
+}
+
+/// The folder the web interface's profiles save into.
+fn scans_folder(cli: &Cli) -> PathBuf {
+    cli.scans
+        .clone()
+        .unwrap_or_else(|| Settings::default().folder)
+}
+
+/// Starts the web interface when it is on. A failure is only logged: the Scan button works
+/// without it.
+async fn start_web(
+    cli: &Cli,
+    dir: &Path,
+    hub: &Arc<Hub>,
+    parts: &Arc<Parts>,
+) -> Option<web::Running> {
+    if cli.web == Switch::Off {
         return None;
     }
+    let cfg = web::Config {
+        bind: cli.web_bind,
+        port: cli.web_port,
+        any_source: cli.web_any_source,
+        scans: scans_folder(cli),
+        secrets: secrets_path(cli, dir),
+        ip_fixed: cli.ip.is_some(),
+    };
+    let log = hub.core().log();
+    match web::start(hub.clone(), parts.clone(), dir, cfg).await {
+        Ok(r) => {
+            log.info(format!(
+                "web interface: open http://<address of this machine>:{} in a browser{}",
+                r.port,
+                if cli.web_any_source {
+                    "; browsers from outside the local network allowed"
+                } else {
+                    ""
+                }
+            ));
+            // only for the terminal, the journal or `docker logs`, not for the log file
+            if let Some(code) = r.code() {
+                println!("The code for choosing the web interface's password: {code}");
+            }
+            Some(r)
+        }
+        Err(e) => {
+            log.error(format!("web interface: not started: {e}"));
+            None
+        }
+    }
+}
+
+/// Starts the AirScan (eSCL) server. A failure is only logged: the Scan button works without it.
+async fn start_escl(cli: &Cli, dir: &Path, core: &Arc<Core>) -> Option<lectoscan_escl::Running> {
     match lectoscan_escl::start(core.clone(), dir, &escl_config(cli, core)).await {
         Ok(r) => {
             core.log().info(format!(
@@ -523,8 +696,16 @@ async fn start_api(cli: &Cli, hub: &Arc<Hub>, token: Option<String>) -> Option<a
     }
 }
 
-async fn run(cli: &Cli, dir: &Path) -> u8 {
-    let paired = match config::check_settings_file(dir).and_then(|()| config::paired(dir, usb(cli)))
+async fn run(cli: &Arc<Cli>, dir: &Path) -> u8 {
+    let web = cli.web == Switch::On;
+    // with the web interface a new service starts empty: everything else happens in the browser
+    let first = web && !dir.join(config::SETTINGS).exists();
+    if first && let Err(e) = first_start(cli, dir) {
+        eprintln!("Error: {e}");
+        return CONFIG_ERROR;
+    }
+    let paired = match config::check_settings_file(dir)
+        .and_then(|()| config::paired(dir, usb(cli) || web))
     {
         Ok(p) => p,
         Err(e) => {
@@ -547,13 +728,17 @@ async fn run(cli: &Cli, dir: &Path) -> u8 {
     let journal = std::env::var_os("JOURNAL_STREAM").is_some();
     core.log().mirror(Box::new(std::io::stdout()), journal);
     diag::install_panic_hook(core.log().clone());
-    let report = match secrets_and_check(&core, &file, &store) {
+    let mut report = match secrets_and_check(&core, &file, &store) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("Error: {e}");
             return CONFIG_ERROR;
         }
     };
+    if first {
+        // of course the folders are not there yet
+        report.warnings.clear();
+    }
     print_report(&report);
     if !report.errors.is_empty() {
         eprintln!("The service does not start until the errors above are fixed.");
@@ -570,7 +755,8 @@ async fn run(cli: &Cli, dir: &Path) -> u8 {
     } else {
         None
     };
-    let paddle = match start_paddle(cli, core.log()) {
+    let chosen = Chosen::load(dir);
+    let paddle = match start_paddle(chosen.ocr(cli), &cli.ocr_models, core.log()) {
         Ok(on) => on,
         Err(e) => {
             eprintln!("Error: text recognition with PaddleOCR: {e}");
@@ -593,6 +779,8 @@ async fn run(cli: &Cli, dir: &Path) -> u8 {
         on(s.panel_profiles),
         if fixed {
             "at a fixed address"
+        } else if !paired && web {
+            "not paired yet (open the web interface)"
         } else if !paired {
             "on USB only (not paired: to scan over Wi-Fi run `lectoscan-service pair`)"
         } else if lectoscan_app::usb::SUPPORTED {
@@ -631,7 +819,20 @@ async fn run(cli: &Cli, dir: &Path) -> u8 {
         }),
     );
     hub.follow_history();
-    let escl = start_escl(cli, dir, &core).await;
+    let escl = if chosen.airscan(cli) {
+        start_escl(cli, dir, &core).await
+    } else {
+        core.log().info("AirScan (eSCL): off");
+        None
+    };
+    let parts = Arc::new(Parts {
+        cli: cli.clone(),
+        dir: dir.to_path_buf(),
+        core: core.clone(),
+        chosen: std::sync::Mutex::new(chosen),
+        escl: tokio::sync::Mutex::new(escl),
+    });
+    let web = start_web(cli, dir, &hub, &parts).await;
     let api = start_api(cli, &hub, token).await;
     let mqtt = match mqtt_cfg.map(|c| mqtt::start(hub.clone(), &c)).transpose() {
         Ok(m) => m,
@@ -646,10 +847,11 @@ async fn run(cli: &Cli, dir: &Path) -> u8 {
         let hub = hub.clone();
         tokio::spawn(async move { service::run(&hub, rx, &opts).await })
     };
-    let stop_servers = async |escl: Option<lectoscan_escl::Running>, api: Option<api::Running>| {
-        if let Some(e) = escl {
-            e.stop().await;
+    let stop_servers = async |web: Option<web::Running>, api: Option<api::Running>| {
+        if let Some(w) = web {
+            w.stop().await;
         }
+        parts.stop().await;
         if let Some(a) = api {
             a.stop().await;
         }
@@ -657,7 +859,7 @@ async fn run(cli: &Cli, dir: &Path) -> u8 {
     tokio::select! {
         r = &mut svc => {
             core.log().error(format!("service: the loop ended by itself: {r:?}"));
-            stop_servers(escl, api).await;
+            stop_servers(web, api).await;
             if let Some(m) = mqtt {
                 m.stop().await;
             }
@@ -667,7 +869,7 @@ async fn run(cli: &Cli, dir: &Path) -> u8 {
     }
     core.log()
         .info("service: stop signal; a running scan is finished and saved first");
-    stop_servers(escl, api).await;
+    stop_servers(web, api).await;
     let _ = tx.send(true);
     let code = tokio::select! {
         r = &mut svc => match r {
@@ -690,6 +892,24 @@ async fn run(cli: &Cli, dir: &Path) -> u8 {
         m.stop().await;
     }
     code
+}
+
+/// Writes the settings of a new service (see [`config::first_settings`]).
+fn first_start(cli: &Cli, dir: &Path) -> Result<(), String> {
+    let scans = scans_folder(cli);
+    if !scans.is_absolute() {
+        return Err("--scans needs a full path, such as /srv/scans".to_owned());
+    }
+    std::fs::create_dir_all(dir)
+        .map_err(|e| format!("the folder {} cannot be made: {e}", dir.display()))?;
+    config::first_settings(&scans, i18n::detect())
+        .save(dir)
+        .map_err(|e| {
+            format!(
+                "{SETTINGS} cannot be written: {e}",
+                SETTINGS = config::SETTINGS
+            )
+        })
 }
 
 /// Whether a scanner on USB may be used: not when one is given by its address.
@@ -872,14 +1092,27 @@ fn import(dir: &Path, file: &Path, with_identity: bool, folder: Option<&Path>) -
 
 fn check(cli: &Cli, dir: &Path) -> u8 {
     println!("Configuration folder: {}", dir.display());
+    let web = cli.web == Switch::On;
+    if web && !dir.join(config::SETTINGS).exists() {
+        println!(
+            "New: settings are made at the first start. Then open port {} of this machine in a \
+             browser and set it up there.",
+            cli.web_port
+        );
+        return 0;
+    }
     if let Err(e) = config::check_settings_file(dir) {
         eprintln!("Error: {e}");
         return CONFIG_ERROR;
     }
     let mut report = Report::default();
     let paired = config::paired(dir, usb(cli));
-    if let Err(e) = &paired {
-        report.errors.push(e.clone());
+    match &paired {
+        Err(_) if web && !dir.join(config::IDENTITY).exists() => report
+            .warnings
+            .push("not paired yet: do it in the web interface".to_owned()),
+        Err(e) => report.errors.push(e.clone()),
+        Ok(_) => {}
     }
     let file = match read_secrets(cli, dir) {
         Ok(f) => f,
@@ -929,7 +1162,7 @@ fn check(cli: &Cli, dir: &Path) -> u8 {
         "Scans that cannot be saved go into: {}",
         config::fallback_folder(dir).display()
     );
-    println!("AirScan (eSCL): {}", describe_escl(cli, &core));
+    println!("AirScan (eSCL): {}", describe_escl(cli, dir, &core));
     if cli.api == Switch::On {
         let token = match config::api_token(&file) {
             Ok(Some(_)) => "token set",
@@ -945,6 +1178,11 @@ fn check(cli: &Cli, dir: &Path) -> u8 {
         );
     } else {
         println!("API: off");
+    }
+    if web {
+        println!("Web interface: on, port {}", cli.web_port);
+    } else {
+        println!("Web interface: off");
     }
     match mqtt_config(cli, dir, &file) {
         Ok(Some(c)) => println!(
@@ -1099,7 +1337,7 @@ fn main() -> ExitCode {
 }
 
 async fn serve() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = Arc::new(Cli::parse());
     let dir = config_dir(&cli);
     if !matches!(cli.command, Some(Command::Import { .. })) {
         adopt_old_config(&dir);
@@ -1152,13 +1390,29 @@ mod tests {
     }
 
     #[test]
+    fn options_win_over_what_was_switched_in_the_browser() {
+        let cli =
+            |args: &[&str]| Cli::try_parse_from([&["lectoscan-service"], args].concat()).unwrap();
+        let none = Chosen::default();
+        let chosen = Chosen {
+            ocr: Some(Ocr::Tesseract),
+            airscan: Some(false),
+        };
+        let (plain, given) = (cli(&[]), cli(&["--escl", "on", "--ocr", "auto"]));
+        assert!(none.airscan(&plain) && none.ocr(&plain) == Ocr::Auto);
+        assert!(!chosen.airscan(&plain) && chosen.ocr(&plain) == Ocr::Tesseract);
+        assert!(chosen.airscan(&given) && chosen.ocr(&given) == Ocr::Auto);
+    }
+
+    #[test]
     fn what_reads_the_text_can_be_chosen() {
         let ocr = |args: &[&str]| {
             Cli::try_parse_from([&["lectoscan-service"], args].concat()).map(|c| c.ocr)
         };
-        assert!(ocr(&["--ocr", "auto"]).is_ok_and(|o| o == Ocr::Auto));
-        assert!(ocr(&["--ocr", "paddle"]).is_ok_and(|o| o == Ocr::Paddle));
-        assert!(ocr(&["--ocr", "tesseract"]).is_ok_and(|o| o == Ocr::Tesseract));
+        assert!(ocr(&[]).is_ok_and(|o| o.is_none()));
+        assert!(ocr(&["--ocr", "auto"]).is_ok_and(|o| o == Some(Ocr::Auto)));
+        assert!(ocr(&["--ocr", "paddle"]).is_ok_and(|o| o == Some(Ocr::Paddle)));
+        assert!(ocr(&["--ocr", "tesseract"]).is_ok_and(|o| o == Some(Ocr::Tesseract)));
         assert!(ocr(&["--ocr", "other"]).is_err());
     }
 }

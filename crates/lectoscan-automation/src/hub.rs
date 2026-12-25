@@ -28,6 +28,8 @@ pub enum Source {
     Mqtt,
     /// The desktop app's window.
     App,
+    /// The service's web interface.
+    Web,
 }
 
 /// A saved document as the API and MQTT tell it: never its text, never the file's content.
