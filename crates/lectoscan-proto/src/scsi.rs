@@ -101,6 +101,13 @@ impl Sense {
         self.key == 3 && self.asc == 0x80 && self.ascq == 0x33
     }
 
+    /// Not ready to scan: key 3, ASC 0x80, ASCQ 0x31, "scanning disabled" in the SANE `fujitsu`
+    /// backend. An iX1600 on USB answered it to the feed right after its cover was opened; a few
+    /// seconds later the same scan went through.
+    pub fn is_not_ready(&self) -> bool {
+        self.key == 3 && self.asc == 0x80 && self.ascq == 0x31
+    }
+
     /// A fault in the scanner itself: key 4, "hardware error" in the SCSI standard (motor, lamp,
     /// optics). Not seen on a ScanSnap yet; the code next to the text says more.
     pub fn is_fault(&self) -> bool {
@@ -124,6 +131,8 @@ impl Sense {
             Some(
                 "the scanner does not scan over USB while its Wi-Fi is on: switch it off on the scanner",
             )
+        } else if self.is_not_ready() {
+            Some("the scanner is not ready yet: wait a moment, then scan again")
         } else if self.is_fault() {
             Some("fault in the scanner: switch it off and on, then scan again")
         } else {

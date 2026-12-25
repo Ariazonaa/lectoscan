@@ -12,6 +12,7 @@ use crate::{End, UsbScanner};
 const JAM: Sense = (3, 0x80, 0x01);
 const DOUBLE: Sense = (3, 0x80, 0x07);
 const NOT_YET: Sense = (3, 0x80, 0x13);
+const NOT_READY: Sense = (3, 0x80, 0x31);
 const INVALID: Sense = (5, 0x26, 0x00);
 const ATTENTION: Sense = (6, 0x00, 0x00);
 
@@ -340,6 +341,35 @@ fn signs_in_so_that_the_panel_unlocks_its_button() {
     s.sign_in().unwrap();
     assert!(scan(&mut s, SETTINGS).1.is_err());
     assert_eq!(fake.state().panel_mode, Some(5));
+}
+
+#[test]
+fn waits_for_a_scanner_that_just_woke_up() {
+    // an iX1600 that was opened a moment ago refuses the first feeds; no paper moved then
+    let mut state = with(&[(10, 10), (10, 10)]);
+    state.user_id = "0123456789abcdef0123456789abcdef".into();
+    // the feed, the end of that job and the next feed
+    state.faults = vec![(0x31, 0, NOT_READY); 3];
+    let (fake, mut s) = open(state);
+    let (pages, end) = scan(&mut s, SETTINGS);
+    end.unwrap();
+    assert_eq!(pages.len(), 4);
+    assert!(fake.state().signed_in.is_some(), "it signs in again");
+
+    // not for ever, and not after a sheet: that one would be missing
+    let (_, mut s) = open(State {
+        faults: vec![(0x31, 0, NOT_READY); 1000],
+        ..with(&[(10, 10)])
+    });
+    let e = scan(&mut s, SETTINGS).1.unwrap_err();
+    assert!(matches!(e, Error::Scanner(s) if s.is_not_ready()), "{e}");
+    let (_, mut s) = open(State {
+        faults: vec![(0x31, 1, NOT_READY)],
+        ..with(&[(10, 10), (10, 10)])
+    });
+    let (pages, end) = scan(&mut s, SETTINGS);
+    assert_eq!(pages.len(), 2);
+    assert!(end.is_err());
 }
 
 #[test]

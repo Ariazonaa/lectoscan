@@ -969,6 +969,7 @@
   "net.feeder_empty": "No paper in the feeder",
   "net.partial": "Scan stopped after {count} pages: {cause}",
   "net.stopped": "Stopped on the scanner",
+  "net.not_ready": "The scanner is not ready yet: wait a moment, then scan again",
   "net.cover_open": "The scanner's cover is open: close it, then scan again",
   "net.paper_jam": "Paper jam: take the sheet out, then scan again",
   "net.double_feed": "Two sheets were pulled in at once: put the sheets back and scan again",

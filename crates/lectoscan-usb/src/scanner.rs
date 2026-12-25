@@ -37,6 +37,11 @@ impl Patience {
         poll: Duration::from_millis(200),
         limit: Duration::from_secs(30),
     };
+    /// For a scanner that does not feed yet, just opened or woken up.
+    const WAKING: Patience = Patience {
+        poll: Duration::from_millis(500),
+        limit: Duration::from_secs(10),
+    };
 }
 
 /// Why a scan ended without an error.
@@ -60,6 +65,7 @@ pub struct UsbScanner<P = Box<dyn Pipe + Send>> {
     /// Whom to sign in as, once the scanner told.
     user_id: Option<String>,
     patience: Patience,
+    waking: Patience,
 }
 
 impl UsbScanner {
@@ -186,6 +192,7 @@ impl<P: Pipe> UsbScanner<P> {
             long_status: true,
             user_id: None,
             patience: Patience::DEFAULT,
+            waking: Patience::WAKING,
         })
     }
 
@@ -195,6 +202,7 @@ impl<P: Pipe> UsbScanner<P> {
             poll: Duration::from_millis(1),
             limit: Duration::from_millis(50),
         };
+        self.waking = self.patience;
     }
 
     /// Model and firmware as the scanner names them.
@@ -278,13 +286,33 @@ impl<P: Pipe> UsbScanner<P> {
             self.free_panel();
             return Err(Error::FeederEmpty);
         }
-        let result = self.run(settings, cancel, &mut on_page);
-        if !self.wire.is_broken() {
-            // after a whole scan too. The first error counts, not one about stopping
-            let _ = self.wire.put(&cdb::end_job(), &[]);
+        let start = Instant::now();
+        loop {
+            let mut read = 0;
+            let result = self.run(settings, cancel, &mut |p| {
+                read += 1;
+                on_page(p);
+            });
+            if !self.wire.is_broken() {
+                // after a whole scan too. The first error counts, not one about stopping
+                let _ = self.wire.put(&cdb::end_job(), &[]);
+            }
+            // just opened it is not ready to feed; no paper moved then, so it is asked again
+            let waking = matches!(&result, Err(Error::Scanner(s)) if s.is_not_ready());
+            if !waking || read > 0 || start.elapsed() > self.waking.limit {
+                self.free_panel();
+                return result;
+            }
+            std::thread::sleep(self.waking.poll);
+            if cancel.load(Ordering::SeqCst) {
+                self.free_panel();
+                return Ok(End::Cancelled);
+            }
+            // what it was told before it was ready may be lost; refused, the feed shows it
+            if let Err(e @ (Error::Unreachable(_) | Error::Timeout(_))) = self.sign_in() {
+                return Err(e);
+            }
         }
-        self.free_panel();
-        result
     }
 
     /// Ends "Scanning" on the touch panel, also after a press that brought no scan.

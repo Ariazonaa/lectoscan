@@ -12,6 +12,7 @@ release notes, which the app also shows in its update note.
 
 ### Fixed
 - Command line: pages saved with `--gray` name their resolution, so programs print them at their real size.
+- USB: the first press of the Scan button right after opening the scanner no longer ends in an error (seen on an iX1600).
 
 ## 0.4.0
 

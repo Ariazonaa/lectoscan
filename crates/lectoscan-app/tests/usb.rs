@@ -132,6 +132,22 @@ async fn one_press_of_the_button_is_one_scan() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn signs_in_again_soon_when_the_scanner_was_not_ready() {
+    let mut state = sheets(1);
+    state.faults = vec![(0x1d, 0, (5, 0x26, 0x00))];
+    let (core, plug, dir) = plugged("not-ready", state);
+    assert_eq!(core.connect().await, Connection::Connected);
+    assert_eq!(plug.scanner.state().signed_in, None);
+    let start = std::time::Instant::now();
+    while plug.scanner.state().signed_in.is_none() {
+        assert!(start.elapsed().as_secs() < 20, "its button stays locked");
+        assert_eq!(core.poll().await, Ok(Poll::Idle));
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn pulled_out_and_plugged_in_again() {
     let (core, plug, dir) = plugged("unplug", sheets(1));
     assert_eq!(core.connect().await, Connection::Connected);

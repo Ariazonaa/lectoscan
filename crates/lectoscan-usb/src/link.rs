@@ -25,6 +25,10 @@ pub const POLL: Duration = Duration::from_millis(50);
 /// How often this computer signs in again, so that the panel's Scan button stays unlocked.
 const SIGN_IN_AGAIN: Duration = Duration::from_secs(300);
 
+/// How soon it tries again when the scanner refused, as one does that was just opened. Each
+/// further refusal doubles it, up to [`SIGN_IN_AGAIN`].
+const SIGN_IN_REFUSED: Duration = Duration::from_secs(1);
+
 /// Where scanners are plugged in.
 pub trait Port: Send + Sync {
     /// Whether a known scanner is there, without talking to it.
@@ -94,7 +98,9 @@ pub struct UsbLink {
     button: bool,
     /// The scanner slept at the last look.
     asleep: bool,
+    /// When it last signed in or tried to, and how long until the next time.
     signed_in: Instant,
+    next_sign_in: Duration,
     warnings: Vec<String>,
 }
 
@@ -139,6 +145,11 @@ impl UsbLink {
             button: false,
             asleep: false,
             signed_in: Instant::now(),
+            next_sign_in: if warning.is_some() {
+                SIGN_IN_REFUSED
+            } else {
+                SIGN_IN_AGAIN
+            },
             warnings: warning.into_iter().collect(),
         };
         Some(Ok((link, wifi)))
@@ -167,10 +178,15 @@ impl UsbLink {
     async fn status(&mut self) -> Result<Status, Error> {
         let mut status = self.call(UsbScanner::hardware_status).await??;
         let asleep = status.0[4] & 0x80 != 0;
-        if (self.asleep && !asleep) || self.signed_in.elapsed() > SIGN_IN_AGAIN {
-            self.signed_in = Instant::now();
+        if (self.asleep && !asleep) || self.signed_in.elapsed() > self.next_sign_in {
             // refused once, it was said when the connection opened
-            self.call(sign_in).await??;
+            let refused = self.call(sign_in).await??.is_some();
+            self.next_sign_in = match refused {
+                false => SIGN_IN_AGAIN,
+                true if self.next_sign_in >= SIGN_IN_AGAIN => SIGN_IN_REFUSED,
+                true => (self.next_sign_in * 2).min(SIGN_IN_AGAIN),
+            };
+            self.signed_in = Instant::now();
         }
         self.asleep = asleep;
         let down = status.button_requested();
