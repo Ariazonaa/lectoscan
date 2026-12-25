@@ -996,6 +996,7 @@
   "scanfolder.password": "Password",
   "scanfolder.blank": "Leave out blank pages",
   "scanfolder.turn": "Turn pages by 180°",
+  "scanfolder.not_taken": "The scanner did not take the folder over: check user and password. If the folder was on the display already, the old entry still counts there.",
   "scanfolder.on_panel": "on the display",
   "scanfolder.waiting": "sent as soon as the scanner is connected",
   "scanfolder.password_missing": "password missing",

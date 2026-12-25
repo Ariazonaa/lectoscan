@@ -130,7 +130,12 @@ impl Core {
             }
         }
         match place {
-            Some(i) => s.scanner_folders[i] = f,
+            Some(i) => {
+                let old = &s.scanner_folders[i];
+                let same = password.is_none() && (&old.address, &old.user) == (&f.address, &f.user);
+                f.account = old.account.wrapping_add(u32::from(!same));
+                s.scanner_folders[i] = f;
+            }
             None => s.scanner_folders.push(f),
         }
         self.set_settings(s)?;

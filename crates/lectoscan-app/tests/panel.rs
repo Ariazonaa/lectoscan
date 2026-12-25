@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use lectoscan_app::core::{AppDirs, Connection, Core, PanelSync};
+use lectoscan_app::i18n::t;
 use lectoscan_app::profiles::Profile;
 use lectoscan_app::settings::Settings;
 use lectoscan_net::Trigger;
@@ -602,6 +603,61 @@ async fn a_refused_network_folder_is_named_and_tried_again_when_saved() {
     assert!(core.scanner_folders().error.is_none());
     settle(&core).await;
     assert_eq!(writes(&h), tries + 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_folder_the_scanner_silently_keeps_as_it_was_is_named() {
+    // an iX1600 whose folder got another password took the list without an error and went on
+    // with the old one
+    let (core, h, dir) = setup("folder-kept", OWN_HOST).await;
+    assert_eq!(core.connect().await, Connection::Connected);
+    let v = core
+        .save_scanner_folder(nas_folder(), Some("right"))
+        .unwrap();
+    assert_eq!(settle(&core).await, PanelSync::Written);
+    assert_eq!(core.connect().await, Connection::Connected);
+    assert_eq!(core.sync_panel().await, PanelSync::InSync);
+    h.forget_profiles();
+    core.save_scanner_folder(v.folders[0].folder.clone(), Some("wrong"))
+        .unwrap();
+    assert_eq!(settle(&core).await, PanelSync::Written);
+    assert_eq!(core.connect().await, Connection::Connected);
+    assert!(matches!(core.sync_panel().await, PanelSync::Failed(_)));
+    let v = core.scanner_folders();
+    assert_eq!(v.error, Some(t("scanfolder.not_taken")));
+    assert!(!v.folders[0].on_panel);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_new_account_makes_a_new_entry_on_the_panel() {
+    // the scanner checks the account of an entry it does not know
+    let (core, h, dir) = setup("folder-entry", OWN_HOST).await;
+    assert_eq!(core.connect().await, Connection::Connected);
+    core.save_scanner_folder(nas_folder(), Some("one")).unwrap();
+    settle(&core).await;
+    let entry = |h: &FakeHandle| panel(h).last().unwrap().clone();
+    let (first, count) = (entry(&h), panel(&h).len());
+    let stored = || core.settings().scanner_folders[0].clone();
+
+    // other settings keep it, so that a folder chosen on the panel stays chosen
+    let mut f = stored();
+    f.turn = !f.turn;
+    core.save_scanner_folder(f, None).unwrap();
+    settle(&core).await;
+    assert_eq!(entry(&h).0, first.0);
+
+    core.save_scanner_folder(stored(), Some("two")).unwrap();
+    settle(&core).await;
+    let second = entry(&h);
+    assert_ne!(second.0, first.0);
+    let mut f = stored();
+    f.user = "someone".into();
+    core.save_scanner_folder(f, None).unwrap();
+    settle(&core).await;
+    assert_ne!(entry(&h).0, second.0);
+    assert_eq!(panel(&h).len(), count, "in place of the old one");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

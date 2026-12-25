@@ -31,6 +31,10 @@ pub struct ScannerFolder {
     pub drop_blank: bool,
     /// Turn every page by 180°.
     pub turn: bool,
+    /// Counts the accounts and addresses this folder has had. Each gets an entry of its own on
+    /// the panel: the scanner signs in for an entry it does not know, but takes a new password
+    /// for one it knows without a word and goes on with the old one.
+    pub account: u32,
 }
 
 impl Default for ScannerFolder {
@@ -45,6 +49,7 @@ impl Default for ScannerFolder {
             duplex: true,
             drop_blank: true,
             turn: false,
+            account: 0,
         }
     }
 }
@@ -52,7 +57,11 @@ impl Default for ScannerFolder {
 impl ScannerFolder {
     /// The folder's profile ID on the panel.
     pub fn panel_id(&self, identity_prof_id: &str) -> String {
-        panel_prof_id(identity_prof_id, &format!("folder:{}", self.id))
+        let name = match self.account {
+            0 => format!("folder:{}", self.id),
+            n => format!("folder:{}:{n}", self.id),
+        };
+        panel_prof_id(identity_prof_id, &name)
     }
 
     /// Trims the entries and checks them; the message is for the user.

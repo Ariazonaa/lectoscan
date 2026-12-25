@@ -9,8 +9,8 @@ use clap::{Parser, Subcommand};
 use lectoscan_net::Found;
 use lectoscan_net::{
     Endpoint, Error, Identity, NetworkFolder, Page, PairReport, PanelProfile, ScanSettings,
-    Session, Step, Trigger, Trust, pair, panel_prof_id, parse_address, selected_profile,
-    write_profiles,
+    Session, Step, Trigger, Trust, pair, panel_prof_id, parse_address, read_users,
+    selected_profile, write_profiles,
 };
 use lectoscan_proto::probe::{Discovery, ReplyFormat};
 use lectoscan_proto::scsi::Side;
@@ -370,6 +370,30 @@ impl Failure {
     }
 }
 
+/// Whether every network folder of `profiles` is in the scanner's user list: with an account that
+/// does not work it may keep the entry it had, without an error.
+fn folders_taken(list: &str, profiles: &[PanelProfile]) -> Result<(), Failure> {
+    let list: serde_json::Value =
+        serde_json::from_str(list).map_err(|e| Failure::Io(format!("user list: {e}")))?;
+    let has = |p: &PanelProfile, f: &NetworkFolder| {
+        list["profiles"].as_array().is_some_and(|all| {
+            all.iter()
+                .any(|h| h["prof_id"] == p.prof_id.as_str() && f.is_in(h))
+        })
+    };
+    for p in profiles {
+        if let Some(f) = &p.folder
+            && !has(p, f)
+        {
+            return Err(Failure::Io(format!(
+                "the scanner did not take the folder {} over: check user and password. If it was on the panel before, the old entry still counts; write the panel once without it, then again with it",
+                p.name
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// `YYYYMMDD-HHMMSS` in local time, UTC if the local offset is unknown.
 fn timestamp() -> String {
     let t = time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
@@ -725,6 +749,9 @@ async fn run_panel_write(
     }
     let r = report?;
     remember_ip(cli, ip);
+    if !folders.is_empty() {
+        folders_taken(&read_users(endpoint(cli, ip), &id).await?, &profiles)?;
+    }
     println!(
         "Written: {} Lectoscan profiles for the panel ({} profiles for the selected user in all).",
         profiles.len(),

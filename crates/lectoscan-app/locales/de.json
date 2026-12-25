@@ -996,6 +996,7 @@
   "scanfolder.password": "Passwort",
   "scanfolder.blank": "Leere Seiten weglassen",
   "scanfolder.turn": "Seiten um 180° drehen",
+  "scanfolder.not_taken": "Der Scanner hat den Ordner nicht übernommen: Benutzer und Passwort prüfen. Stand der Ordner schon am Display, gilt dort noch der alte Eintrag.",
   "scanfolder.on_panel": "am Display",
   "scanfolder.waiting": "wird übertragen, sobald der Scanner verbunden ist",
   "scanfolder.password_missing": "Passwort fehlt",
