@@ -866,7 +866,7 @@
   "s3.error.no_key": "Bitte den Zugriffsschlüssel eintragen.",
   "s3.error.no_secret": "Für S3 fehlt noch der geheime Schlüssel.",
   "s3.error.key_refused": "Der Dienst hat den Zugriffsschlüssel oder den geheimen Schlüssel abgelehnt.",
-  "s3.error.forbidden": "Der Schlüssel darf das nicht. Er muss im Bucket auflisten, lesen und schreiben dürfen.",
+  "s3.error.forbidden": "Der Dienst hat abgelehnt. Entweder stimmt der geheime Schlüssel nicht, oder der Schlüssel darf im Bucket nicht auflisten, lesen und schreiben.",
   "s3.error.bucket_missing": "Diesen Bucket gibt es dort nicht.",
   "s3.error.region": "Die Region passt nicht zum Bucket. Bitte die Region eintragen.",
   "s3.error.clock": "Die Uhr dieses Computers geht falsch, deshalb lehnt der Dienst ab.",

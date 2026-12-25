@@ -223,7 +223,7 @@ Reviewed 2026-12-23 on branch `webdav` (tested against Nextcloud 35.0.4 in a thr
 
 ## S3 upload
 
-Own check while building it, 2026-12-25.
+Own check while building it, 2026-12-25 (tested against Garage 2.1.0 in a throwaway container).
 
 - **Connection**: the same client and rules as for WebDAV and Paperless-ngx (HTTPS unless `http://`
   is typed, no proxy, no redirects, timeouts).
@@ -234,8 +234,8 @@ Own check while building it, 2026-12-25.
   folder and host are registered with the log's redactor.
 - **Nothing is replaced**: the name is looked up first (`HEAD`), and the upload says
   `If-None-Match: *`. When the key may not look files up, nothing is uploaded. A service that
-  refuses the condition (501) gets the file without it; a file made there in the moment between the
-  two could be replaced.
+  refuses the condition (501) gets the file without it. There, and where the condition is ignored, a
+  file made in the moment between the two could be replaced.
 - **The content is signed** (SHA-256), also over plain HTTP, where the scan itself can be read by
   others on the network; the window says so.
 - **Never losing a scan**: as with WebDAV, the main folder takes the file when uploading fails.

@@ -866,7 +866,7 @@
   "s3.error.no_key": "Please enter the access key ID.",
   "s3.error.no_secret": "The secret access key for S3 is still missing.",
   "s3.error.key_refused": "The service refused the access key ID or the secret access key.",
-  "s3.error.forbidden": "The key may not do this. It must be allowed to list, read and write in the bucket.",
+  "s3.error.forbidden": "The service refused. Either the secret access key is wrong, or the key may not list, read and write in the bucket.",
   "s3.error.bucket_missing": "There is no such bucket.",
   "s3.error.region": "The region doesn’t match the bucket. Please enter the region.",
   "s3.error.clock": "This computer’s clock is wrong, so the service refuses.",
