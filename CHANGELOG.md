@@ -14,6 +14,7 @@ release notes, which the app also shows in its update note.
 - Photo profiles cut a photo right at its edges. Before, up to 3 mm of the grey feeder stayed around it. Documents keep their margin.
 
 ### Fixed
+- The file name of a worn receipt takes the date from the till's time stamp, also when text recognition reads its T as a digit.
 - Command line: pages saved with `--gray` name their resolution, so programs print them at their real size.
 - USB: the first press of the Scan button right after opening the scanner no longer ends in an error (seen on an iX1600).
 

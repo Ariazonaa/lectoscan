@@ -630,6 +630,27 @@ fn torn_date(words: &[String], today: Date) -> Option<(Date, usize)> {
     None
 }
 
+/// The date of a time stamp (`2026-09-24T19:21:38`) whose T was read as a digit or not at all:
+/// `run` is the digits up to the first colon of `word`, the hour the last two of them.
+fn stamp_date(run: &str, word: &str) -> Option<Date> {
+    let (date, rest) = run.split_at_checked(10)?;
+    let hour = match rest.len() {
+        2 => rest,
+        3 => rest.get(1..)?,
+        _ => return None,
+    };
+    let minutes = word.split_once(run)?.1.strip_prefix(':')?;
+    let two = |s: &str, below: u8| {
+        s.bytes().all(|b| b.is_ascii_digit()) && s.parse::<u8>().is_ok_and(|n| n < below)
+    };
+    if !two(hour, 24) || !two(minutes.get(..2)?, 60) {
+        return None;
+    }
+    let mut parts = date.split('-');
+    let (y, m, d) = (parts.next()?, parts.next()?, parts.next()?);
+    valid(y.parse().ok()?, m.parse().ok()?, d.parse().ok()?)
+}
+
 /// The dates in `words`, in order.
 fn dates_in(words: &[String], today: Date) -> Vec<Found> {
     let mut out = Vec::new();
@@ -713,9 +734,14 @@ fn dates_in(words: &[String], today: Date) -> Vec<Found> {
                         glued: Some(n == 0),
                     });
                 }
-            } else if let Some(date) = found.first().filter(|_| pair.len() == 1) {
+            } else if let Some(date) = found
+                .first()
+                .copied()
+                .or_else(|| stamp_date(run, w))
+                .filter(|_| pair.len() == 1)
+            {
                 out.push(Found {
-                    date: *date,
+                    date,
                     start: i,
                     end: i + 1,
                     glued: None,
@@ -2153,6 +2179,28 @@ mod tests {
         // a name of its own stays, however close it is
         let f = letter("Mustermana, Postf. 180, 12345 Musterstadt");
         assert_eq!(f.sender.as_deref(), Some("Mustermana"));
+    }
+
+    /// The till's time stamp, its T read as a 1; the printed date is worn off.
+    #[test]
+    fn a_time_stamp_whose_t_was_read_as_a_digit() {
+        let date = |stamp: &str| {
+            let v = vec![
+                line(14.0, 8.0, 5.5, "Musterkorn"),
+                row(60.0, 3.2, &[(5.0, "SUMME EUR"), (60.0, "18,50")]),
+                row(90.0, 2.0, &[(5.0, "TSE-Stop:"), (30.0, stamp)]),
+                row(99.0, 2.6, &[(5.0, "2 . 1 ). 20"), (30.0, "08:42")]),
+            ];
+            suggest(&v, TODAY).date
+        };
+        assert_eq!(date("2026-12-12T08:42:01.000"), Some((2026, 12, 12)));
+        for t in ["1", "7", "I", ""] {
+            let stamp = format!("2026-12-12{t}08:42:01.000");
+            assert_eq!(date(&stamp), Some((2026, 12, 12)), "{stamp}");
+        }
+        // a number that only begins like a date
+        assert_eq!(date("2026-12-12108"), None);
+        assert_eq!(date("2026-12-12199:42:01"), None);
     }
 
     #[test]
