@@ -139,14 +139,21 @@ impl NetworkFolder {
     /// Whether the scanner's `profile` saves to this folder with this account and these settings.
     /// The scanner leaves `ip_address` and `isRequestAuth` out when it shows its list.
     pub fn is_in(&self, profile: &Value) -> bool {
+        self.differs(profile).is_empty()
+    }
+
+    /// The names of the settings the scanner's `profile` has otherwise (see
+    /// [`is_in`](Self::is_in)), for the log: never what they hold.
+    pub fn differs(&self, profile: &Value) -> Vec<&'static str> {
         let (have, want) = (&profile["network_folder_info"], self.info(""));
         let (have_scan, want_scan) = (&profile["scan_info"][0], &self.scan_info()[0]);
-        ["server_host", "folder_path", "user", "password"]
-            .iter()
-            .all(|k| have[k] == want[k])
-            && ["blank_page", "rotate"]
-                .iter()
-                .all(|k| have_scan[k] == want_scan[k])
+        let account = ["server_host", "folder_path", "user", "password"]
+            .into_iter()
+            .filter(|k| have[k] != want[k]);
+        let scan = ["blank_page", "rotate"]
+            .into_iter()
+            .filter(|k| have_scan[k] != want_scan[k]);
+        account.chain(scan).collect()
     }
 }
 

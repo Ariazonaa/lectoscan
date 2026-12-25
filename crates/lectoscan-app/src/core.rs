@@ -4681,16 +4681,18 @@ impl Core {
                 p.shown = None;
                 // an iX1600 did this with a new password for a folder it had: no error, and it
                 // went on with the old one
-                let taken = |w: &PanelProfile| {
-                    let all = list["profiles"].as_array();
-                    w.folder.as_ref().is_none_or(|f| {
-                        all.is_some_and(|l| {
-                            l.iter()
-                                .any(|h| h["prof_id"] == w.prof_id.as_str() && f.is_in(h))
-                        })
-                    })
-                };
-                if !wanted.iter().all(taken) {
+                for w in &wanted {
+                    let Some(f) = &w.folder else { continue };
+                    let entry = list["profiles"]
+                        .as_array()
+                        .and_then(|l| l.iter().find(|h| h["prof_id"] == w.prof_id.as_str()));
+                    let what = match entry.map(|h| f.differs(h)) {
+                        None => "is not there".to_owned(),
+                        Some(d) if d.is_empty() => continue,
+                        Some(d) => format!("has another {}", d.join(", ")),
+                    };
+                    self.log
+                        .warn(format!("panel: the entry of a network folder {what}"));
                     p.folder_error = Some(t("scanfolder.not_taken"));
                 }
                 p.failed = Some(wanted);
