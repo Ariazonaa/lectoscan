@@ -348,13 +348,18 @@ fn waits_for_a_scanner_that_just_woke_up() {
     // an iX1600 that was opened a moment ago refuses the first feeds; no paper moved then
     let mut state = with(&[(10, 10), (10, 10)]);
     state.user_id = "0123456789abcdef0123456789abcdef".into();
-    // the feed, the end of that job and the next feed
+    // three feeds in a row
     state.faults = vec![(0x31, 0, NOT_READY); 3];
     let (fake, mut s) = open(state);
     let (pages, end) = scan(&mut s, SETTINGS);
     end.unwrap();
     assert_eq!(pages.len(), 4);
     assert!(fake.state().signed_in.is_some(), "it signs in again");
+    assert!(
+        s.warnings()[0].contains("asked 3 times"),
+        "{:?}",
+        s.warnings()
+    );
 
     // not for ever, and not after a sheet: that one would be missing
     let (_, mut s) = open(State {

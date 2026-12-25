@@ -2610,8 +2610,7 @@ impl Core {
             .await;
         drop(tx);
         for w in session.take_warnings() {
-            self.log
-                .warn(format!("refused by the scanner, went on without it: {w}"));
+            self.log.warn(format!("USB scan: {w}"));
         }
         tracker.scan_over();
         let scanned = Instant::now();

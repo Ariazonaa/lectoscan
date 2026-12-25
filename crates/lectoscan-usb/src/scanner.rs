@@ -287,7 +287,16 @@ impl<P: Pipe> UsbScanner<P> {
             return Err(Error::FeederEmpty);
         }
         let start = Instant::now();
+        let mut waited = 0;
         loop {
+            // each try says the same
+            self.warnings.clear();
+            if waited > 0 {
+                let ms = start.elapsed().as_millis();
+                self.warnings.push(format!(
+                    "not ready to feed, asked {waited} times more, {ms} ms"
+                ));
+            }
             let mut read = 0;
             let result = self.run(settings, cancel, &mut |p| {
                 read += 1;
@@ -303,6 +312,7 @@ impl<P: Pipe> UsbScanner<P> {
                 self.free_panel();
                 return result;
             }
+            waited += 1;
             std::thread::sleep(self.waking.poll);
             if cancel.load(Ordering::SeqCst) {
                 self.free_panel();
@@ -504,7 +514,10 @@ impl<P: Pipe> UsbScanner<P> {
     fn wish(&mut self, what: &str, cdb: &[u8], out: &[u8]) -> Result<(), Error> {
         match self.must(cdb, out) {
             Err(Error::Scanner(s)) if s.key == 5 => {
-                self.warnings.push(format!("{what}: {}", Error::Scanner(s)));
+                self.warnings.push(format!(
+                    "{what} refused, went on without it: {}",
+                    Error::Scanner(s)
+                ));
                 Ok(())
             }
             other => other,
