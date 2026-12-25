@@ -53,6 +53,8 @@ pub struct Document {
     /// Where it lies on the WebDAV server, below the profile's address (the first of several
     /// JPEGs).
     pub webdav: Option<String>,
+    /// Where it lies in the S3 bucket (the first of several JPEGs).
+    pub s3: Option<String>,
 }
 
 impl From<&Entry> for Document {
@@ -76,6 +78,7 @@ impl From<&Entry> for Document {
                 .collect(),
             paperless_task: e.paperless_task.clone(),
             webdav: e.webdav.clone(),
+            s3: e.s3.clone(),
         }
     }
 }
@@ -159,6 +162,8 @@ pub struct SavedDoc {
     /// Where it lies on the WebDAV server, below the profile's address (the first of several
     /// JPEGs).
     pub webdav: Option<String>,
+    /// Where it lies in the S3 bucket (the first of several JPEGs).
+    pub s3: Option<String>,
     /// Sent to Paperless-ngx or why not, a receipt read and so on (user's language).
     pub note: Option<String>,
 }
@@ -169,6 +174,7 @@ impl From<&Saved> for SavedDoc {
             file: s.path.as_ref().map(|p| p.display().to_string()),
             paperless_task: s.paperless_task.clone(),
             webdav: s.webdav.first().cloned(),
+            s3: s.s3.first().cloned(),
             note: s.note(),
         }
     }

@@ -175,9 +175,9 @@ struct SavedView {
     documents: usize,
     /// Paperless-ngx took the PDF (of a split scan: at least one).
     sent: bool,
-    /// The WebDAV server took the files (of a split scan: at least one document's).
+    /// The WebDAV server or the S3 storage took the files (of a split scan: at least one document's).
     uploaded: bool,
-    /// Sending to Paperless-ngx or the WebDAV server failed; the PDF is at `path` instead (of a split scan: for at
+    /// Sending to Paperless-ngx, the WebDAV server or the S3 storage failed; the PDF is at `path` instead (of a split scan: for at
     /// least one document).
     failed: bool,
     /// A folder among the targets could not be written; the others took the document (the
@@ -226,11 +226,13 @@ impl From<&SavedParts> for SavedView {
                 .collect(),
             documents: s.parts.len(),
             sent: s.parts.iter().any(|p| p.paperless_task.is_some()),
-            uploaded: s.parts.iter().any(|p| !p.webdav.is_empty()),
-            failed: s
+            uploaded: s
                 .parts
                 .iter()
-                .any(|p| p.paperless_error.is_some() || p.webdav_error.is_some()),
+                .any(|p| !p.webdav.is_empty() || !p.s3.is_empty()),
+            failed: s.parts.iter().any(|p| {
+                p.paperless_error.is_some() || p.webdav_error.is_some() || p.s3_error.is_some()
+            }),
             missed: s.parts.iter().any(|p| !p.target_errors.is_empty()),
             note: (!notes.is_empty()).then(|| notes.join("\n")),
             files: s
@@ -1664,7 +1666,7 @@ fn profile_select(st: State<'_, AppState>, id: String) -> Result<Settings, Strin
 }
 
 /// Stores a profile (a new one when its id is empty or unknown) and, if given, its new PDF
-/// password, Paperless-ngx token and WebDAV password (into the system's credential store, never the settings);
+/// password, Paperless-ngx token, WebDAV password and S3 secret key (into the system's credential store, never the settings);
 /// returns the settings. Off the main thread: the credential store may take a moment (or ask to
 /// be unlocked).
 #[tauri::command]
@@ -1674,6 +1676,7 @@ async fn profile_save(
     password: Option<String>,
     token: Option<String>,
     webdav_password: Option<String>,
+    s3_secret: Option<String>,
 ) -> Result<Settings, String> {
     let core = st.core.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -1683,6 +1686,7 @@ async fn profile_save(
                 password: password.as_deref(),
                 token: token.as_deref(),
                 webdav_password: webdav_password.as_deref(),
+                s3_secret: s3_secret.as_deref(),
             },
         )
     })
@@ -1722,6 +1726,27 @@ async fn webdav_check(
     st.core
         .check_webdav(&url, &user, &folder, password.as_deref(), &id)
         .await
+}
+
+/// Whether an S3 secret key is stored for the profile `id` (the editor shows "unchanged").
+#[tauri::command]
+async fn profile_has_s3_secret(st: State<'_, AppState>, id: String) -> Result<bool, String> {
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.has_s3_secret(&id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Checks the S3 storage `place` with `secret`, or without one the secret key stored for the
+/// profile `id`; returns what to show.
+#[tauri::command]
+async fn s3_check(
+    st: State<'_, AppState>,
+    place: lectoscan_app::s3::Place,
+    secret: Option<String>,
+    id: String,
+) -> Result<String, String> {
+    st.core.check_s3(&place, secret.as_deref(), &id).await
 }
 
 /// Checks a Paperless-ngx address with `token`, or without one the token stored for the
@@ -3560,6 +3585,8 @@ fn main() {
             profile_has_token,
             profile_has_webdav_password,
             webdav_check,
+            profile_has_s3_secret,
+            s3_check,
             paperless_check,
             profile_delete,
             profile_move,

@@ -579,7 +579,7 @@
       </div>
     </div>
     <!-- where the files go: folders (the first is the main one) Paperless-ngx (PDF only)
-         and a WebDAV server; token and password go to the system's credential store -->
+         a WebDAV server and S3 storage; token and password go to the system's credential store -->
     <div class="field" id="peTargetsBox">
       <span id="peTargetsLabel" data-i18n="profiles.targets"></span>
       <div class="plist tlist" id="peTargets" role="list" aria-labelledby="peTargetsLabel"></div>
@@ -587,6 +587,7 @@
         <button type="button" class="outline" id="peAddFolder" data-i18n="profiles.target_add_folder"></button>
         <button type="button" class="outline" id="peAddPaperless" data-i18n="profiles.target_add_paperless"></button>
         <button type="button" class="outline" id="peAddWebdav" data-i18n="profiles.target_add_webdav"></button>
+        <button type="button" class="outline" id="peAddS3" data-i18n="profiles.target_add_s3"></button>
       </div>
       <span class="hint" data-i18n="profiles.targets_hint"></span>
       <span class="hint" id="peConsumeHint" data-i18n="profiles.consume_hint"></span>
@@ -665,6 +666,45 @@
         <div class="line">
           <button type="button" class="outline" id="peDavCheck" data-i18n="profiles.paperless_check"></button>
           <span class="muted" id="peDavCheckText" role="status"></span>
+        </div>
+        <span class="hint" data-i18n="profiles.webdav_hint"></span>
+      </div>
+    </div>
+    <div class="pe" id="peS3" hidden>
+      <div class="pecol">
+        <label class="field">
+          <span data-i18n="profiles.s3_url"></span>
+          <input class="input" type="url" id="peS3Url" spellcheck="false" autocomplete="off" data-i18n-placeholder="profiles.s3_url_placeholder">
+          <span class="hint" data-i18n="profiles.s3_url_hint"></span>
+          <span class="err" id="peS3Http" data-i18n="profiles.s3_http" hidden></span>
+        </label>
+        <label class="field">
+          <span data-i18n="profiles.s3_bucket"></span>
+          <input class="input" type="text" id="peS3Bucket" spellcheck="false" autocomplete="off">
+        </label>
+        <label class="field">
+          <span data-i18n="profiles.s3_folder"></span>
+          <input class="input" type="text" id="peS3Folder" spellcheck="false" autocomplete="off" data-i18n-placeholder="profiles.webdav_folder_placeholder">
+        </label>
+        <label class="field">
+          <span data-i18n="profiles.s3_region"></span>
+          <input class="input" type="text" id="peS3Region" spellcheck="false" autocomplete="off" data-i18n-placeholder="profiles.s3_region_placeholder">
+          <span class="hint" data-i18n="profiles.s3_region_hint"></span>
+        </label>
+      </div>
+      <div class="pecol">
+        <label class="field">
+          <span data-i18n="profiles.s3_key_id"></span>
+          <input class="input" type="text" id="peS3Key" spellcheck="false" autocomplete="off">
+        </label>
+        <label class="field">
+          <span data-i18n="profiles.s3_secret"></span>
+          <input class="input" type="password" id="peS3Secret" spellcheck="false" autocomplete="off">
+          <span class="hint" data-i18n="profiles.s3_secret_hint"></span>
+        </label>
+        <div class="line">
+          <button type="button" class="outline" id="peS3Check" data-i18n="profiles.paperless_check"></button>
+          <span class="muted" id="peS3CheckText" role="status"></span>
         </div>
         <span class="hint" data-i18n="profiles.webdav_hint"></span>
       </div>

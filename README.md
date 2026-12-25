@@ -29,8 +29,8 @@ Website and guide: [lectoscan.com](https://lectoscan.com/)
 - Text recognition runs on your PC, so the PDFs are searchable. PDF/A and password-protected PDFs
   work too. For receipts, tables and faint print you can load PaddleOCR in the settings.
 - The file name comes from the letter: date, sender, subject, amount.
-- One scan can go to a folder, the NAS, Nextcloud (WebDAV) and Paperless-ngx at the same time. Or
-  you pick where it goes after scanning.
+- One scan can go to a folder, the NAS, Nextcloud (WebDAV), S3 storage and Paperless-ngx at the
+  same time. Or you pick where it goes after scanning.
 - Receipts end up in a CSV list and business cards as vCards.
 - Before saving you can crop, turn, reorder and join pages, and fix anything that was read wrong.
 - It warns about double feeds and can keep scanning into the same document.

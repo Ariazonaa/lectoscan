@@ -71,6 +71,8 @@ pub struct Entry {
     /// Where it lies on the WebDAV server, below the profile's address (the first of several
     /// JPEGs), when it was uploaded.
     pub webdav: Option<String>,
+    /// Where it lies in the S3 bucket (the first of several JPEGs), when it was uploaded.
+    pub s3: Option<String>,
     /// What else was written for it; `None` for a document saved before this was kept.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extras: Option<Extras>,
@@ -101,7 +103,11 @@ impl History {
             let Ok(mut e) = serde_json::from_value::<Entry>(v) else {
                 continue;
             };
-            if e.files.is_empty() && e.paperless_task.is_none() && e.webdav.is_none() {
+            if e.files.is_empty()
+                && e.paperless_task.is_none()
+                && e.webdav.is_none()
+                && e.s3.is_none()
+            {
                 // nothing to show or open
                 continue;
             }

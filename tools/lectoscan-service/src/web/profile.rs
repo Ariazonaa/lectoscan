@@ -1,5 +1,5 @@
 //! A profile as the web interface shows and changes it: the values most people set. Everything
-//! else a profile has (Paperless-ngx, WebDAV, splitting and so on) stays as it is.
+//! else a profile has (Paperless-ngx, WebDAV, S3, splitting and so on) stays as it is.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -43,6 +43,7 @@ pub struct View {
     pub path: String,
     pub paperless: bool,
     pub webdav: bool,
+    pub s3: bool,
 }
 
 /// `folder` as written below `root`, with `/`; `None` outside of it.
@@ -99,6 +100,7 @@ pub fn view(p: &Profile, root: &Path, active: bool) -> View {
         path: p.folder.display().to_string(),
         paperless: p.sends_to_paperless(),
         webdav: p.sends_to_webdav(),
+        s3: p.sends_to_s3(),
     }
 }
 

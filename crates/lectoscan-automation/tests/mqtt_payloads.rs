@@ -61,6 +61,7 @@ fn document() -> Document {
         files: vec!["/srv/scans/2026-12-18 Scan 001.pdf".into()],
         paperless_task: None,
         webdav: None,
+        s3: None,
     }
 }
 

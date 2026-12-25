@@ -14,7 +14,7 @@ use lectoscan_app::paperless;
 use lectoscan_app::profiles::{Format, PdfProtection, Profile};
 use lectoscan_app::secrets::{Kind, MemoryStore, SecretStore};
 use lectoscan_app::settings::Settings;
-use lectoscan_app::webdav;
+use lectoscan_app::{s3, webdav};
 use serde::Deserialize;
 
 /// The settings file in the configuration folder (the desktop app's own format).
@@ -29,6 +29,8 @@ pub const ENV_TOKEN: &str = "LECTOSCAN_PAPERLESS_TOKEN";
 pub const ENV_PASSWORD: &str = "LECTOSCAN_PDF_PASSWORD";
 /// Environment variable with the WebDAV password for every profile that uploads there.
 pub const ENV_WEBDAV_PASSWORD: &str = "LECTOSCAN_WEBDAV_PASSWORD";
+/// Environment variable with the S3 secret key for every profile that uploads there.
+pub const ENV_S3_SECRET: &str = "LECTOSCAN_S3_SECRET";
 /// Environment variable with the local API's token (wins over `api_token` in the secrets file).
 pub const ENV_API_TOKEN: &str = "LECTOSCAN_API_TOKEN";
 /// Environment variable with the MQTT broker's password (wins over `mqtt_password`).
@@ -94,6 +96,7 @@ pub struct ProfileSecrets {
     pub paperless_token: Option<String>,
     pub pdf_password: Option<String>,
     pub webdav_password: Option<String>,
+    pub s3_secret: Option<String>,
 }
 
 /// `secrets.json`: values for every profile, and per profile (by name or id) values that win
@@ -104,6 +107,7 @@ pub struct ProfileSecrets {
 ///   "paperless_token": "...",
 ///   "pdf_password": "...",
 ///   "webdav_password": "...",
+///   "s3_secret": "...",
 ///   "profiles": { "Invoices": { "paperless_token": "..." } }
 /// }
 /// ```
@@ -113,6 +117,7 @@ pub struct SecretsFile {
     pub paperless_token: Option<String>,
     pub pdf_password: Option<String>,
     pub webdav_password: Option<String>,
+    pub s3_secret: Option<String>,
     #[serde(default)]
     pub profiles: BTreeMap<String, ProfileSecrets>,
     /// The token for the local API (written at the first start with the API on).
@@ -129,6 +134,7 @@ pub struct EnvSecrets {
     pub paperless_token: Option<String>,
     pub pdf_password: Option<String>,
     pub webdav_password: Option<String>,
+    pub s3_secret: Option<String>,
 }
 
 impl EnvSecrets {
@@ -139,6 +145,7 @@ impl EnvSecrets {
             paperless_token: var(ENV_TOKEN),
             pdf_password: var(ENV_PASSWORD),
             webdav_password: var(ENV_WEBDAV_PASSWORD),
+            s3_secret: var(ENV_S3_SECRET),
         }
     }
 }
@@ -358,6 +365,7 @@ fn needs(p: &Profile, kind: Kind) -> bool {
     match kind {
         Kind::PaperlessToken => p.sends_to_paperless(),
         Kind::WebdavPassword => p.sends_to_webdav(),
+        Kind::S3Secret => p.sends_to_s3(),
         Kind::PdfPassword => p.format == Format::Pdf && p.pdf_protection == PdfProtection::Password,
         // the automation's and the scanner's, not a profile's
         Kind::ApiToken | Kind::MqttPassword | Kind::ScannerPassword | Kind::ScannerFolder => false,
@@ -392,6 +400,7 @@ pub fn fill_store(
             Kind::PaperlessToken,
             Kind::PdfPassword,
             Kind::WebdavPassword,
+            Kind::S3Secret,
         ] {
             if !needs(p, kind) {
                 continue;
@@ -411,6 +420,11 @@ pub fn fill_store(
                     own.and_then(|o| o.webdav_password.as_ref()),
                     env.webdav_password.as_ref(),
                     file.webdav_password.as_ref(),
+                ),
+                Kind::S3Secret => pick(
+                    own.and_then(|o| o.s3_secret.as_ref()),
+                    env.s3_secret.as_ref(),
+                    file.s3_secret.as_ref(),
                 ),
                 Kind::ApiToken
                 | Kind::MqttPassword
@@ -529,6 +543,23 @@ pub fn check_profiles(s: &Settings, store: &dyn SecretStore) -> Report {
                 r.errors.push(format!(
                     "{name} uploads to WebDAV but has no password: put \"webdav_password\" into \
                      {SECRETS} or set {ENV_WEBDAV_PASSWORD}"
+                ));
+            }
+        }
+        if p.sends_to_s3() {
+            if let Err(e) = p.s3.checked() {
+                r.errors.push(format!("{name}: \"s3\": {e}"));
+            }
+            if s3::is_plain_http(&p.s3) {
+                r.warnings.push(format!(
+                    "{name}: S3 is reached over plain http; the scans cross the network \
+                     unencrypted"
+                ));
+            }
+            if !has(Kind::S3Secret, &p.id) {
+                r.errors.push(format!(
+                    "{name} uploads to S3 but has no secret key: put \"s3_secret\" into {SECRETS} \
+                     or set {ENV_S3_SECRET}"
                 ));
             }
         }
@@ -753,6 +784,34 @@ mod tests {
         p.webdav_folder = "../x".into();
         let report = check_profiles(&settings(vec![p]), &store);
         assert_eq!((report.errors.len(), report.warnings.len()), (2, 1));
+    }
+
+    #[test]
+    fn an_s3_profile_needs_a_bucket_and_keys() {
+        let mut p = profile("Cloud", "p1");
+        p.folder = std::env::temp_dir().join("lectoscan-not-there");
+        p.s3 = s3::Place {
+            url: "http://nas:9000".into(),
+            bucket: "scans".into(),
+            key_id: "lecto".into(),
+            ..s3::Place::default()
+        };
+        p.set_targets(vec![SaveTarget::S3]);
+        let s = settings(vec![p.clone()]);
+        let store = MemoryStore::default();
+        let report = check_profiles(&s, &store);
+        assert_eq!((report.errors.len(), report.warnings.len()), (1, 1));
+        assert!(report.errors[0].contains(ENV_S3_SECRET));
+        let file: SecretsFile =
+            serde_json::from_str(r#"{"profiles": {"Cloud": {"s3_secret": "own"}}}"#).unwrap();
+        fill_store(&s, &file, &EnvSecrets::default(), &store).unwrap();
+        assert_eq!(
+            store.get(Kind::S3Secret, "p1").unwrap().as_deref(),
+            Some("own")
+        );
+        assert!(check_profiles(&s, &store).errors.is_empty());
+        p.s3.bucket.clear();
+        assert_eq!(check_profiles(&settings(vec![p]), &store).errors.len(), 1);
     }
 
     #[test]

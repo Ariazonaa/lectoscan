@@ -52,6 +52,7 @@ const ui = {
   edit: null,         // profile in the editor (a copy; id '' for a new one)
   editIconOther: false, // the editor's panel icon is a number of its own, not a named one
   editHasPw: false,   // a PDF password is stored for the profile in the editor
+  editHasS3: false, // an S3 secret key is stored for the profile in the editor
   editHasDavPw: false, // a WebDAV password is stored for the profile in the editor
   editHasToken: false, // a Paperless token is stored for the profile in the editor
   imported: null,     // profiles found in ScanSnap Home, waiting for a choice
@@ -145,6 +146,7 @@ function profileInfo(p) {
     parts.push(p.destination === 'both' ? T('profiles.info_both') : T('profiles.info_paperless'));
   }
   if (sendsToWebdav(p)) parts.push(T('profiles.info_webdav'));
+  if (sendsToS3(p)) parts.push(T('profiles.info_s3'));
   if (p.ask_targets) parts.push(T('profiles.info_ask'));
   return parts.join(' \u00b7 ');
 }
@@ -156,6 +158,7 @@ function sendsToPaperless(p) {
 }
 
 function sendsToWebdav(p) { return !!p && Array.isArray(p.targets) && p.targets.some((t) => t.kind === 'webdav'); }
+function sendsToS3(p) { return !!p && Array.isArray(p.targets) && p.targets.some((t) => t.kind === 's3'); }
 
 // ---------- targets: where a profile saves ----------
 
@@ -563,6 +566,7 @@ function render() {
   const hints = [];
   if (sendsToPaperless(dest)) hints.push(dest.destination === 'both' ? T('file.to_both') : T('file.to_paperless'));
   if (sendsToWebdav(dest)) hints.push(targetFolders(dest).length ? T('file.to_webdav_too') : T('file.to_webdav'));
+  if (sendsToS3(dest)) hints.push(targetFolders(dest).length ? T('file.to_s3_too') : T('file.to_s3'));
   // the profile's other folders get a copy
   const copies = dest ? targetFolders(dest).slice(1) : [];
   if (copies.length) hints.push(T('file.copies', { folders: copies.map(shortFolder).join(', ') }));
@@ -726,7 +730,7 @@ function refreshOffer() {
   const p = activeProfile();
   const s = ui.settings;
   const key = JSON.stringify([p && p.id, p && p.ask_targets, p && p.targets, p && p.last_targets, p && p.format,
-    p && p.paperless_url, p && p.webdav_url, s && s.favorite_folders, I18N.lang]);
+    p && p.paperless_url, p && p.webdav_url, p && p.s3 && p.s3.bucket, s && s.favorite_folders, I18N.lang]);
   if (key === ui.offer.key) return;
   const id = (p && p.id) || '';
   if (id !== ui.offer.id) { ui.picked = new Map(); ui.extraTargets = []; }
@@ -2295,6 +2299,16 @@ function openEditor(p) {
   $('peDavUser').value = p.webdav_user || '';
   $('peDavFolder').value = p.webdav_folder || '';
   $('peDavPw').value = '';
+  const s3 = p.s3 || {};
+  $('peS3Url').value = s3.url || '';
+  $('peS3Bucket').value = s3.bucket || '';
+  $('peS3Folder').value = s3.folder || '';
+  $('peS3Region').value = s3.region || '';
+  $('peS3Key').value = s3.key_id || '';
+  $('peS3Secret').value = '';
+  $('peS3CheckText').textContent = '';
+  $('peS3CheckText').classList.remove('err');
+  ui.editHasS3 = false;
   $('peDavCheckText').textContent = '';
   $('peDavCheckText').classList.remove('err');
   ui.editHasDavPw = false;
@@ -2310,6 +2324,11 @@ function openEditor(p) {
     invoke('profile_has_webdav_password', { id: p.id }).then((has) => {
       if (ui.edit !== p) return;
       ui.editHasDavPw = !!has;
+      renderEditor();
+    }).catch(() => {});
+    invoke('profile_has_s3_secret', { id: p.id }).then((has) => {
+      if (ui.edit !== p) return;
+      ui.editHasS3 = !!has;
       renderEditor();
     }).catch(() => {});
     invoke('profile_has_token', { id: p.id }).then((has) => {
@@ -2384,6 +2403,9 @@ function renderEditor() {
   $('peWebdav').hidden = !sendsToWebdav(p);
   $('peDavPw').placeholder = ui.editHasDavPw ? T('profiles.password_unchanged') : '';
   $('peDavHttp').hidden = !/^\s*http:\/\//i.test($('peDavUrl').value);
+  $('peS3').hidden = !sendsToS3(p);
+  $('peS3Secret').placeholder = ui.editHasS3 ? T('profiles.password_unchanged') : '';
+  $('peS3Http').hidden = !/^\s*http:\/\//i.test($('peS3Url').value);
   $('peIcon').value = ui.editIconOther ? 'other' : String(p.panel_icon);
   $('peIconNr').hidden = !ui.editIconOther;
   $('peIconHint').hidden = !ui.editIconOther;
@@ -2427,7 +2449,7 @@ function renderEditor() {
     $('peOcrRow'), $('peReceipt').closest('.pechecks')];
   for (const el of own) el.hidden = auto;
   if (auto) {
-    for (const id of ['peProtectBox', 'pePwBox', 'pePaperless', 'peWebdav', 'peOcrHint', 'peExtractHint']) $(id).hidden = true;
+    for (const id of ['peProtectBox', 'pePwBox', 'pePaperless', 'peWebdav', 'peS3', 'peOcrHint', 'peExtractHint']) $(id).hidden = true;
   }
 }
 
@@ -2493,6 +2515,7 @@ function renderEditorTargets(p, jpeg) {
   });
   if (focused && $(focused)) $(focused).focus();
   $('peAddWebdav').hidden = list.some((t) => t.kind === 'webdav');
+  $('peAddS3').hidden = list.some((t) => t.kind === 's3');
   // Paperless-ngx takes PDFs only
   $('peAddPaperless').hidden = jpeg || list.some((t) => t.kind === 'paperless');
 }
@@ -2518,6 +2541,35 @@ async function checkWebdav() {
     out.classList.add('err');
   } finally {
     $('peDavCheck').disabled = false;
+  }
+}
+
+// the S3 storage as typed in the editor
+function editedS3() {
+  return {
+    url: $('peS3Url').value.trim(),
+    region: $('peS3Region').value.trim(),
+    bucket: $('peS3Bucket').value.trim(),
+    folder: $('peS3Folder').value.trim(),
+    key_id: $('peS3Key').value.trim(),
+  };
+}
+
+// "Test connection" for S3, with the secret key typed now or the stored one
+async function checkS3() {
+  const p = ui.edit;
+  if (!p) return;
+  const out = $('peS3CheckText');
+  out.classList.remove('err');
+  out.textContent = T('profiles.paperless_checking');
+  $('peS3Check').disabled = true;
+  try {
+    out.textContent = await invoke('s3_check', { place: editedS3(), secret: $('peS3Secret').value.trim() || null, id: p.id || '' });
+  } catch (e) {
+    out.textContent = errText(e);
+    out.classList.add('err');
+  } finally {
+    $('peS3Check').disabled = false;
   }
 }
 
@@ -2549,6 +2601,7 @@ function closeEditor() {
   $('pePw2').value = '';
   $('pePlToken').value = '';
   $('peDavPw').value = '';
+  $('peS3Secret').value = '';
   $('profEdit').hidden = true;
 }
 
@@ -2626,6 +2679,21 @@ async function saveEditor() {
       return;
     }
   }
+  let s3Secret = null;
+  if (sendsToS3(p)) {
+    s3Secret = $('peS3Secret').value.trim() || null;
+    const s3 = editedS3();
+    const [problem, field] = !s3.url ? [T('s3.error.no_url'), 'peS3Url']
+      : !s3.bucket ? [T('s3.error.no_bucket'), 'peS3Bucket']
+      : !s3.key_id ? [T('s3.error.no_key'), 'peS3Key']
+      : !s3Secret && !ui.editHasS3 ? [T('s3.error.no_secret'), 'peS3Secret'] : ['', ''];
+    if (problem) {
+      $('peError').textContent = problem;
+      $('peError').hidden = false;
+      $(field).focus();
+      return;
+    }
+  }
   // the targets with the mirror an older version reads (folder, destination)
   const profile = {
     ...withMirror(p.targets.length ? p : { ...p, targets: targetsOf(p) }),
@@ -2660,11 +2728,12 @@ async function saveEditor() {
     webdav_url: $('peDavUrl').value.trim(),
     webdav_user: $('peDavUser').value.trim(),
     webdav_folder: $('peDavFolder').value.trim(),
+    s3: editedS3(),
     after_save: p.after_save,
     open_with: p.open_with,
   };
   try {
-    ui.settings = await invoke('profile_save', { profile, password, token, webdavPassword });
+    ui.settings = await invoke('profile_save', { profile, password, token, webdavPassword, s3Secret });
   } catch (e) {
     $('peError').textContent = errText(e);
     $('peError').hidden = false;
@@ -3525,6 +3594,7 @@ function recentRow(e) {
   if (e.paperless_task) line(T('recent.sent', { task: e.paperless_task }));
   else if (e.destination !== 'folder') line(T('recent.not_sent'));
   if (e.webdav) line(T('recent.webdav', { file: e.webdav }));
+  if (e.s3) line(T('recent.s3', { file: e.s3 }));
   row.append(info);
 
   const edit = ui.recentEdit && ui.recentEdit.id === e.id ? ui.recentEdit : null;
@@ -3899,6 +3969,13 @@ function wire() {
     renderEditor();
     $('peDavUrl').focus();
   };
+  $('peAddS3').onclick = () => {
+    const p = ui.edit;
+    if (!p || sendsToS3(p)) return;
+    p.targets.push({ kind: 's3' });
+    renderEditor();
+    $('peS3Url').focus();
+  };
   $('peAsk').onchange = () => { if (ui.edit) ui.edit.ask_targets = $('peAsk').checked; };
   // further folders to tick after the scan
   $('favAdd').onclick = async () => {
@@ -3921,6 +3998,8 @@ function wire() {
   $('pePlCheck').onclick = checkPaperless;
   $('peDavUrl').oninput = () => { $('peDavHttp').hidden = !/^\s*http:\/\//i.test($('peDavUrl').value); };
   $('peDavCheck').onclick = checkWebdav;
+  $('peS3Url').oninput = () => { $('peS3Http').hidden = !/^\s*http:\/\//i.test($('peS3Url').value); };
+  $('peS3Check').onclick = checkS3;
   // "Open with": the program comes from a file dialog only, checked by the app
   $('peProgramPick').onclick = async () => {
     const p = ui.edit;

@@ -999,6 +999,9 @@ fn describe(p: &Profile) -> String {
     if p.sends_to_webdav() {
         to.push("WebDAV".to_owned());
     }
+    if p.sends_to_s3() {
+        to.push("S3".to_owned());
+    }
     let asks = if p.ask_targets && !p.automatic {
         " (asks where to save in the desktop app; here without asking)"
     } else {
@@ -1061,7 +1064,7 @@ fn import(dir: &Path, file: &Path, with_identity: bool, folder: Option<&Path>) -
     if let Some(f) = folder {
         s.folder = f.to_path_buf();
         for p in &mut s.profiles {
-            // one folder instead of the desktop's folders; Paperless-ngx and WebDAV stay
+            // one folder instead of the desktop's folders; Paperless-ngx, WebDAV and S3 stay
             let folders = !p.target_folders().is_empty();
             p.targets.retain(|t| t.path().is_none());
             if folders {

@@ -116,6 +116,9 @@ pub enum SaveTarget {
     /// A WebDAV server with the profile's address, user, password and folder there (PDFs and
     /// JPEGs, see [`crate::webdav`]). An older Lectoscan skips it and keeps the rest.
     Webdav,
+    /// S3 storage at the profile's [`Profile::s3`] (PDFs and JPEGs, see [`crate::s3`]). An older
+    /// Lectoscan skips it and keeps the rest.
+    S3,
 }
 
 impl SaveTarget {
@@ -128,7 +131,7 @@ impl SaveTarget {
     pub fn path(&self) -> Option<&Path> {
         match self {
             SaveTarget::Folder { path } => Some(path),
-            SaveTarget::Paperless | SaveTarget::Webdav => None,
+            SaveTarget::Paperless | SaveTarget::Webdav | SaveTarget::S3 => None,
         }
     }
 }
@@ -144,8 +147,8 @@ pub fn same_folder(a: &Path, b: &Path) -> bool {
     norm(a) == norm(b)
 }
 
-/// `list` without empty folders, without a folder written twice and with Paperless-ngx and
-/// WebDAV at most once; the order stays.
+/// `list` without empty folders, without a folder written twice and with Paperless-ngx,
+/// WebDAV and S3 at most once; the order stays.
 pub fn clean_targets(list: Vec<SaveTarget>) -> Vec<SaveTarget> {
     let mut out: Vec<SaveTarget> = Vec::new();
     for t in list {
@@ -156,7 +159,7 @@ pub fn clean_targets(list: Vec<SaveTarget>) -> Vec<SaveTarget> {
                         .iter()
                         .any(|o| o.path().is_some_and(|q| same_folder(q, path)))
             }
-            SaveTarget::Paperless | SaveTarget::Webdav => out.contains(&t),
+            SaveTarget::Paperless | SaveTarget::Webdav | SaveTarget::S3 => out.contains(&t),
         };
         if !twice {
             out.push(t);
@@ -342,6 +345,9 @@ pub struct Profile {
     pub webdav_url: String,
     pub webdav_user: String,
     pub webdav_folder: String,
+    /// The S3 storage with bucket, folder and access key; the secret key is in the system's
+    /// credential store.
+    pub s3: crate::s3::Place,
     /// Split a scan into several PDFs (PDF only, see [`Profile::splits`]).
     pub split: Split,
     /// Pages per PDF with [`Split::Pages`] (1 to [`MAX_SPLIT_PAGES`]).
@@ -447,6 +453,7 @@ impl Default for Profile {
             webdav_url: String::new(),
             webdav_user: String::new(),
             webdav_folder: String::new(),
+            s3: crate::s3::Place::default(),
             split: Split::Off,
             split_pages: DEFAULT_SPLIT_PAGES,
             receipt_csv: false,
@@ -573,6 +580,11 @@ impl Profile {
         self.targets.contains(&SaveTarget::Webdav)
     }
 
+    /// Whether the profile uploads its files to S3 storage.
+    pub fn sends_to_s3(&self) -> bool {
+        self.targets.contains(&SaveTarget::S3)
+    }
+
     /// The folders among the targets, the main one first.
     pub fn target_folders(&self) -> Vec<&Path> {
         self.targets.iter().filter_map(SaveTarget::path).collect()
@@ -583,7 +595,7 @@ impl Profile {
     /// mirror says something else than the targets, it was changed by an older version or by a
     /// caller that knows only the mirror, and it wins: `folder` becomes the main folder (the
     /// other folders stay), `destination` adds or removes Paperless-ngx (and "Paperless only"
-    /// the folders). The mirror knows nothing of WebDAV: with it no folder is needed. Folders
+    /// the folders). The mirror knows nothing of WebDAV and S3: with them no folder is needed. Folders
     /// written twice and empty ones go. Changes nothing when they agree.
     pub fn fix_targets(&mut self) {
         let folder = || SaveTarget::folder(self.folder.clone());
@@ -596,7 +608,7 @@ impl Profile {
         } else {
             clean_targets(self.targets.clone())
         };
-        let webdav = list.contains(&SaveTarget::Webdav);
+        let uploads = list.contains(&SaveTarget::Webdav) || list.contains(&SaveTarget::S3);
         if self.destination == Destination::Paperless {
             list.retain(|t| t.path().is_none());
         } else {
@@ -606,7 +618,7 @@ impl Profile {
                         path.clone_from(&self.folder);
                     }
                 }
-                _ if webdav && self.destination == Destination::Folder => {}
+                _ if uploads && self.destination == Destination::Folder => {}
                 _ => list.insert(0, folder()),
             }
         }

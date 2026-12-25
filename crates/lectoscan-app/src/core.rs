@@ -49,7 +49,7 @@ use crate::secrets::{Kind, SecretStore, SystemStore};
 use crate::settings::Settings;
 use crate::split::{self, Mark, Part, Piece, ScanPage};
 use crate::usb::{self, Link, Port, UsbLink};
-use crate::webdav;
+use crate::{s3, webdav};
 
 mod edit;
 mod follow;
@@ -663,6 +663,7 @@ pub fn targets_text(p: &Profile) -> String {
             SaveTarget::Folder { path } => short_folder(path),
             SaveTarget::Paperless => t("targets.paperless"),
             SaveTarget::Webdav => t("targets.webdav"),
+            SaveTarget::S3 => t("targets.s3"),
         })
         .collect::<Vec<_>>()
         .join(", ")
@@ -693,6 +694,8 @@ pub struct NewSecrets<'a> {
     pub token: Option<&'a str>,
     /// The WebDAV server's password.
     pub webdav_password: Option<&'a str>,
+    /// The secret key of the S3 storage.
+    pub s3_secret: Option<&'a str>,
 }
 
 /// What saving did.
@@ -714,6 +717,10 @@ pub struct Saved {
     pub webdav: Vec<String>,
     /// Why uploading it failed, in the user's language; the document is kept at `path`.
     pub webdav_error: Option<String>,
+    /// Where the document lies in the S3 bucket (each JPEG page), when it was uploaded.
+    pub s3: Vec<String>,
+    /// Why uploading it failed, in the user's language; the document is kept at `path`.
+    pub s3_error: Option<String>,
     /// What reading the document as a receipt or business card gave (the line added to the
     /// receipts list, the contact saved, or why not), in the user's language.
     pub extract_notes: Vec<String>,
@@ -791,6 +798,15 @@ impl Saved {
             });
         } else if !self.webdav.is_empty() {
             parts.push(tf("webdav.sent", &[("file", &self.webdav.join(", "))]));
+        }
+        if let Some(e) = &self.s3_error {
+            parts.push(if self.path.is_some() {
+                tf("s3.kept_local", &[("error", e)])
+            } else {
+                tf("s3.not_sent", &[("error", e)])
+            });
+        } else if !self.s3.is_empty() {
+            parts.push(tf("s3.sent", &[("file", &self.s3.join(", "))]));
         }
         parts.extend(self.extract_notes.iter().cloned());
         (!parts.is_empty()).then(|| parts.join(" "))
@@ -888,6 +904,8 @@ struct Target {
     webdav_url: String,
     webdav_user: String,
     webdav_folder: String,
+    /// The S3 storage, when it is a target.
+    s3: Option<s3::Place>,
     /// How the pages split into documents (never for JPEG), and pages per document.
     split: Split,
     split_pages: u16,
@@ -959,6 +977,7 @@ impl Target {
             webdav_url: p.webdav_url.clone(),
             webdav_user: p.webdav_user.clone(),
             webdav_folder: p.webdav_folder.clone(),
+            s3: fixed.sends_to_s3().then(|| p.s3.clone()),
             split: p.splits(),
             split_pages: p.pages_per_part(),
             receipt_csv: p.receipt_csv,
@@ -1001,7 +1020,7 @@ impl Target {
     /// a target or nothing else takes the files, then the other folders, each once.
     fn folders(&self, main: &Path) -> Vec<PathBuf> {
         let mut out: Vec<PathBuf> = Vec::new();
-        if self.into_folder || !(self.sends() || self.webdav) {
+        if self.into_folder || !(self.sends() || self.webdav || self.s3.is_some()) {
             out.push(main.to_path_buf());
         }
         for c in &self.copies {
@@ -1419,14 +1438,15 @@ impl Core {
             &NewSecrets {
                 password,
                 token,
-                webdav_password: None,
+                ..NewSecrets::default()
             },
         )
     }
 
     /// Like [`save_profile_secrets`](Self::save_profile_secrets), with a new WebDAV password as
     /// well: a profile that uploads to a WebDAV server needs a readable address, a user name, a
-    /// usable folder and a password, given now or stored before.
+    /// usable folder and a password, given now or stored before; one that uploads to S3 storage
+    /// the same with a bucket and its keys.
     pub fn save_profile_all(
         &self,
         mut p: Profile,
@@ -1436,6 +1456,7 @@ impl Core {
             password,
             token,
             webdav_password,
+            s3_secret,
         } = *secrets;
         p.name = p.name.trim().to_owned();
         if p.name.is_empty() {
@@ -1504,6 +1525,13 @@ impl Core {
                 return Err(wrong(webdav::Error::NoPassword));
             }
         }
+        let s3_secret = s3_secret.map(str::trim).filter(|s| !s.is_empty());
+        if p.sends_to_s3() {
+            p.s3 = p.s3.checked().map_err(|e| s3::error_message(&e))?;
+            if s3_secret.is_none() && !self.has_s3_secret(&p.id)? {
+                return Err(s3::error_message(&s3::Error::NoSecret));
+            }
+        }
         let password = password.filter(|pw| !pw.is_empty());
         if p.pdf_protection == PdfProtection::Password {
             match password {
@@ -1529,6 +1557,13 @@ impl Core {
         {
             self.secrets
                 .set(Kind::WebdavPassword, &p.id, pw)
+                .map_err(|e| tf("error.password_store", &[("error", &e)]))?;
+        }
+        if p.sends_to_s3()
+            && let Some(secret) = s3_secret
+        {
+            self.secrets
+                .set(Kind::S3Secret, &p.id, secret)
                 .map_err(|e| tf("error.password_store", &[("error", &e)]))?;
         }
         self.change(|s| {
@@ -1588,6 +1623,11 @@ impl Core {
         self.has_secret(Kind::WebdavPassword, id)
     }
 
+    /// Whether an S3 secret key is stored for the profile `id`.
+    pub fn has_s3_secret(&self, id: &str) -> Result<bool, String> {
+        self.has_secret(Kind::S3Secret, id)
+    }
+
     fn has_secret(&self, kind: Kind, id: &str) -> Result<bool, String> {
         self.secrets
             .get(kind, id)
@@ -1603,6 +1643,7 @@ impl Core {
             Kind::PdfPassword => p.pdf_protection == PdfProtection::Password,
             Kind::PaperlessToken => p.destination != Destination::Folder,
             Kind::WebdavPassword => p.sends_to_webdav(),
+            Kind::S3Secret => p.sends_to_s3(),
             // not a profile's
             Kind::ApiToken | Kind::MqttPassword | Kind::ScannerPassword | Kind::ScannerFolder => {
                 false
@@ -1612,6 +1653,7 @@ impl Core {
             Kind::PdfPassword,
             Kind::PaperlessToken,
             Kind::WebdavPassword,
+            Kind::S3Secret,
         ] {
             for p in old.profiles.iter().filter(|p| uses(p, kind)) {
                 let kept = new.profiles.iter().any(|q| q.id == p.id && uses(q, kind));
@@ -1622,6 +1664,7 @@ impl Core {
                             Kind::PdfPassword => "PDF password",
                             Kind::PaperlessToken => "Paperless-ngx token",
                             Kind::WebdavPassword => "WebDAV password",
+                            Kind::S3Secret => "S3 secret key",
                             Kind::ApiToken => "API token",
                             Kind::MqttPassword => "MQTT password",
                             Kind::ScannerPassword => "scanner password",
@@ -1771,6 +1814,74 @@ impl Core {
         let mut done = Vec::with_capacity(files.len());
         for (name, data) in files {
             done.push(server.upload(&folder, name, ext, data).await?);
+        }
+        Ok(done)
+    }
+
+    /// Checks the S3 storage `place` with `secret`, or when it is `None` or empty the secret key
+    /// stored for the profile `id`. Returns what to show, in the active language.
+    pub async fn check_s3(
+        &self,
+        place: &s3::Place,
+        secret: Option<&str>,
+        id: &str,
+    ) -> Result<String, String> {
+        let secret = match secret.filter(|s| !s.is_empty()) {
+            Some(s) => s.to_owned(),
+            None => self
+                .stored_secret(Kind::S3Secret, id)
+                .await?
+                .unwrap_or_default(),
+        };
+        self.protect_s3(place, &secret);
+        let result = async {
+            s3::Bucket::new(place, &secret, paperless::CHECK_TIMEOUT)?
+                .check()
+                .await
+        }
+        .await;
+        match result {
+            Ok(()) => {
+                self.log.info("S3 connection check: ok");
+                Ok(t("webdav.check_ok"))
+            }
+            Err(e) => {
+                self.log.warn(format!("S3 connection check failed: {e}"));
+                Err(s3::error_message(&e))
+            }
+        }
+    }
+
+    /// Keeps the keys, the bucket, the folder and the storage's host out of the log, should one
+    /// ever reach it.
+    fn protect_s3(&self, place: &s3::Place, secret: &str) {
+        for s in [secret, &place.key_id, &place.bucket, &place.folder] {
+            self.log.protect(diag::Secret::Id, s.trim());
+        }
+        if let Some(host) = webdav::host(&place.url) {
+            self.log.protect(diag::Secret::Pc, &host);
+        }
+    }
+
+    /// Uploads `files` (name without extension, and data) to the S3 storage `place` of
+    /// `target`; returns where they lie in the bucket.
+    async fn send_to_s3(
+        &self,
+        target: &Target,
+        place: &s3::Place,
+        ext: &str,
+        files: &[(&str, &[u8])],
+    ) -> Result<Vec<String>, s3::Error> {
+        let secret = self
+            .stored_secret(Kind::S3Secret, &target.profile)
+            .await
+            .map_err(webdav::Error::Other)?
+            .ok_or(s3::Error::NoSecret)?;
+        self.protect_s3(place, &secret);
+        let bucket = s3::Bucket::new(place, &secret, self.paperless_timeout)?;
+        let mut done = Vec::with_capacity(files.len());
+        for (name, data) in files {
+            done.push(bucket.upload(name, ext, data).await?);
         }
         Ok(done)
     }
@@ -3260,6 +3371,10 @@ impl Core {
         if webdav_ok {
             list.push(SaveTarget::Webdav);
         }
+        let s3_ok = !p.s3.bucket.trim().is_empty();
+        if s3_ok {
+            list.push(SaveTarget::S3);
+        }
         let list = clean_targets(list);
         let same = |a: &SaveTarget, b: &SaveTarget| match (a.path(), b.path()) {
             (Some(x), Some(y)) => same_folder(x, y),
@@ -3271,12 +3386,14 @@ impl Core {
                 SaveTarget::Folder { .. } => true,
                 SaveTarget::Paperless => paperless_ok,
                 SaveTarget::Webdav => webdav_ok,
+                SaveTarget::S3 => s3_ok,
             })
             .map(|target| TargetChoice {
                 name: match &target {
                     SaveTarget::Folder { path } => short_folder(path),
                     SaveTarget::Paperless => t("targets.paperless"),
                     SaveTarget::Webdav => t("targets.webdav"),
+                    SaveTarget::S3 => t("targets.s3"),
                 },
                 path: target
                     .path()
@@ -3572,6 +3689,9 @@ impl Core {
                     self.log
                         .info(format!("uploaded {what} to the WebDAV server"));
                 }
+                if !saved.s3.is_empty() {
+                    self.log.info(format!("uploaded {what} to the S3 storage"));
+                }
                 if let Some(path) = &saved.path {
                     // the main folder, or the first other one when it failed
                     let dir = match path.parent() {
@@ -3750,7 +3870,9 @@ impl Core {
                 }
                 let mut uploaded = Vec::new();
                 let mut webdav_error = None;
-                if target.webdav {
+                let mut in_s3 = Vec::new();
+                let mut s3_error = None;
+                if target.webdav || target.s3.is_some() {
                     // under the names the files have in the folder
                     let names = stems
                         .clone()
@@ -3760,34 +3882,56 @@ impl Core {
                         .map(String::as_str)
                         .zip(files.iter().map(|f| f.as_slice()))
                         .collect();
-                    match self.send_to_webdav(target, "jpg", &list).await {
-                        Ok(files) => uploaded = files,
-                        Err(e) => {
-                            self.log
-                                .warn(format!("uploading to the WebDAV server failed: {e}"));
-                            webdav_error = Some(webdav::error_message(&e));
-                            // never lose the scan: into the folder instead
-                            if by_folder.is_empty() && failed.is_empty() {
-                                match write_jpegs_numbered(folder, &pattern, &name, &files) {
-                                    Ok(paths) => by_folder.push(paths),
-                                    Err(e) => failed.push(e),
-                                }
+                    if target.webdav {
+                        match self.send_to_webdav(target, "jpg", &list).await {
+                            Ok(files) => uploaded = files,
+                            Err(e) => {
+                                self.log
+                                    .warn(format!("uploading to the WebDAV server failed: {e}"));
+                                webdav_error = Some(webdav::error_message(&e));
                             }
                         }
                     }
+                    if let Some(place) = &target.s3 {
+                        match self.send_to_s3(target, place, "jpg", &list).await {
+                            Ok(files) => in_s3 = files,
+                            Err(e) => {
+                                self.log
+                                    .warn(format!("uploading to the S3 storage failed: {e}"));
+                                s3_error = Some(s3::error_message(&e));
+                            }
+                        }
+                    }
+                    // never lose the scan: into the folder instead
+                    if (webdav_error.is_some() || s3_error.is_some())
+                        && by_folder.is_empty()
+                        && failed.is_empty()
+                    {
+                        match write_jpegs_numbered(folder, &pattern, &name, &files) {
+                            Ok(paths) => by_folder.push(paths),
+                            Err(e) => failed.push(e),
+                        }
+                    }
                 }
-                if by_folder.is_empty() && uploaded.is_empty() {
+                if by_folder.is_empty() && uploaded.is_empty() && in_s3.is_empty() {
                     let folder_error = failed.join("; ");
-                    return Err(match webdav_error {
-                        None => folder_error,
-                        Some(e) => tf(
-                            "save.not_sent_not_saved",
-                            &[
-                                ("error", &tf("webdav.not_sent", &[("error", &e)])),
-                                ("folder_error", &folder_error),
-                            ],
-                        ),
-                    });
+                    let refused: Vec<String> = [
+                        ("webdav.not_sent", &webdav_error),
+                        ("s3.not_sent", &s3_error),
+                    ]
+                    .into_iter()
+                    .filter_map(|(key, e)| e.as_ref().map(|e| tf(key, &[("error", e)])))
+                    .collect();
+                    if refused.is_empty() {
+                        return Err(folder_error);
+                    }
+                    return Err(tf(
+                        "save.not_sent_not_saved",
+                        &[
+                            ("error", &refused.join(" ")),
+                            ("folder_error", &folder_error),
+                        ],
+                    ));
                 }
                 let mut by_folder = by_folder.into_iter();
                 let files = by_folder.next().unwrap_or_default();
@@ -3797,6 +3941,8 @@ impl Core {
                     target_errors: failed,
                     webdav: uploaded,
                     webdav_error,
+                    s3: in_s3,
+                    s3_error,
                     ..Saved::default()
                 };
                 self.extract(&mut saved, target, &texts, &shown);
@@ -3929,7 +4075,7 @@ impl Core {
 
     /// Puts the built PDF where `target` says: into `folder` (the main folder) and the other
     /// folders, each under the same name, and to Paperless-ngx (created on `date`, the document's
-    /// own date when it was read) and the WebDAV server. A target that fails does not stop the others: the document
+    /// own date when it was read), the WebDAV server and the S3 storage. A target that fails does not stop the others: the document
     /// counts as saved when one took it, and [`Saved::target_errors`]
     /// names the folders that failed. When an upload fails and no folder is a target, the PDF
     /// goes into `folder` and the reason is kept; only when nothing took it is it an error (the pages stay for another try).
@@ -3948,7 +4094,7 @@ impl Core {
             match write_unique(dir, name, "pdf", bytes) {
                 Ok(path) => written.push(path),
                 Err(e) => {
-                    if folders.len() > 1 || target.sends() || target.webdav {
+                    if folders.len() > 1 || target.sends() || target.webdav || target.s3.is_some() {
                         self.log.warn(format!(
                             "writing the PDF into folder \"{}\" failed: {e}",
                             folder_name(dir)
@@ -3988,6 +4134,21 @@ impl Core {
                 }
             }
         }
+        if let Some(place) = &target.s3 {
+            match self
+                .send_to_s3(target, place, "pdf", &[(name, bytes)])
+                .await
+            {
+                Ok(files) => saved.s3 = files,
+                Err(e) => {
+                    self.log
+                        .warn(format!("uploading to the S3 storage failed: {e}"));
+                    let reason = s3::error_message(&e);
+                    refused.push(tf("s3.not_sent", &[("error", &reason)]));
+                    saved.s3_error = Some(reason);
+                }
+            }
+        }
         // never lose the scan: what a server did not take goes into the folder instead
         if !refused.is_empty() && folders.is_empty() {
             match write_unique(folder, name, "pdf", bytes) {
@@ -3998,7 +4159,11 @@ impl Core {
                 Err(io) => saved.target_errors.push(save_error(folder, &io)),
             }
         }
-        if written.is_empty() && saved.paperless_task.is_none() && saved.webdav.is_empty() {
+        if written.is_empty()
+            && saved.paperless_task.is_none()
+            && saved.webdav.is_empty()
+            && saved.s3.is_empty()
+        {
             let folder_error = saved.target_errors.join("; ");
             if refused.is_empty() {
                 return Err(folder_error);
@@ -4039,7 +4204,11 @@ impl Core {
         pages: usize,
         target: &Target,
     ) -> Option<u64> {
-        if files.is_empty() && saved.paperless_task.is_none() && saved.webdav.is_empty() {
+        if files.is_empty()
+            && saved.paperless_task.is_none()
+            && saved.webdav.is_empty()
+            && saved.s3.is_empty()
+        {
             return None;
         }
         let entry = Entry {
@@ -4054,6 +4223,7 @@ impl Core {
             destination: target.destination(),
             paperless_task: saved.paperless_task.clone(),
             webdav: saved.webdav.first().cloned(),
+            s3: saved.s3.first().cloned(),
             extras: Some(saved.extras.clone()),
         };
         Some(self.change_history(|h| h.add(entry)))
@@ -5138,6 +5308,16 @@ impl Core {
                     " and WebDAV"
                 });
                 if webdav::is_plain_http(&p.webdav_url) {
+                    line.push_str(" (plain http)");
+                }
+            }
+            if p.sends_to_s3() {
+                line.push_str(if p.target_folders().is_empty() {
+                    " (kept there only when uploading fails) and S3"
+                } else {
+                    " and S3"
+                });
+                if s3::is_plain_http(&p.s3) {
                     line.push_str(" (plain http)");
                 }
             }

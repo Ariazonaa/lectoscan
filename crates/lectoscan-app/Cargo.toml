@@ -31,6 +31,8 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # the PaddleOCR models a user loads: only the known files
 sha2 = "0.11"
+# signing requests to S3 storage (the crypto rustls brings)
+ring = "0.17"
 
 [target.'cfg(windows)'.dependencies]
 # finding and ending ScanSnap Home's programs; reading its home folder from the registry;

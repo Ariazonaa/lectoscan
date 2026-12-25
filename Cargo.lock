@@ -2242,6 +2242,7 @@ dependencies = [
  "lectoscan-usb",
  "qrcode",
  "reqwest",
+ "ring",
  "roxmltree",
  "rustls",
  "serde",

@@ -1,6 +1,6 @@
 'use strict';
 
-// Where a profile saves (its targets: folders, Paperless-ngx and WebDAV), shared by the main and the
+// Where a profile saves (its targets: folders, Paperless-ngx, WebDAV and S3), shared by the main and the
 // small window: the checkboxes before saving when a profile asks where to save after the scan.
 
 // a folder by its last part (the whole path for a drive)
@@ -13,10 +13,11 @@ function shortFolder(f) {
 function targetName(t) {
   if (t.kind === 'paperless') return T('targets.paperless');
   if (t.kind === 'webdav') return T('targets.webdav');
+  if (t.kind === 's3') return T('targets.s3');
   return shortFolder(t.path);
 }
 
-// one target compared with another: Paperless-ngx, WebDAV, or a folder written alike (without a
+// one target compared with another: Paperless-ngx, WebDAV, S3, or a folder written alike (without a
 // separator at the end, in any case)
 function sameTarget(a, b) {
   const norm = (f) => (f || '').replace(/[\\/]+$/, '').toLowerCase();

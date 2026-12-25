@@ -328,7 +328,7 @@ function editProfile(p) {
   $('pClean').checked = p.clean;
   for (const e of $('pForm').querySelectorAll('.auto')) e.hidden = p.automatic;
   $('pAuto').hidden = !p.automatic;
-  const also = [p.paperless && 'Paperless-ngx', p.webdav && 'WebDAV'].filter(Boolean);
+  const also = [p.paperless && 'Paperless-ngx', p.webdav && 'WebDAV', p.s3 && 'S3'].filter(Boolean);
   $('pAlso').hidden = !also.length;
   $('pAlso').textContent = T('web.also_to', { where: also.join(', ') });
   resetDelete();

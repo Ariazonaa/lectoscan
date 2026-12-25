@@ -221,6 +221,26 @@ Reviewed 2026-12-23 on branch `webdav` (tested against Nextcloud 35.0.4 in a thr
   hold an incomplete file next to the complete one here.
 - Residual: the password has the rights of its user; an app password can be withdrawn on its own.
 
+## S3 upload
+
+Own check while building it, 2026-12-25.
+
+- **Connection**: the same client and rules as for WebDAV and Paperless-ngx (HTTPS unless `http://`
+  is typed, no proxy, no redirects, timeouts).
+- **Secret key**: in the system's credential store (`s3-secret:<profile id>`), never in
+  `settings.json`, a backup, the log or the diagnostics; no command returns it. It is never sent:
+  requests carry a signature made with it (AWS Signature Version 4, checked against the examples in
+  Amazon's documentation). The access key id is no secret and is in the settings. Keys, bucket,
+  folder and host are registered with the log's redactor.
+- **Nothing is replaced**: the name is looked up first (`HEAD`), and the upload says
+  `If-None-Match: *`. When the key may not look files up, nothing is uploaded. A service that
+  refuses the condition (501) gets the file without it; a file made there in the moment between the
+  two could be replaced.
+- **The content is signed** (SHA-256), also over plain HTTP, where the scan itself can be read by
+  others on the network; the window says so.
+- **Never losing a scan**: as with WebDAV, the main folder takes the file when uploading fails.
+- Residual: the key has the rights it was given; one that is limited to a single bucket is best.
+
 ## PaddleOCR models
 
 Own check while building it, 2026-12-23.

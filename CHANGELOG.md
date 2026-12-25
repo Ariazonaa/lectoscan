@@ -7,6 +7,7 @@ release notes, which the app also shows in its update note.
 
 ### New
 - Service and Docker: a web interface on port 8766. Pair the scanner, scan, look at and download recent scans, and change profiles and settings in the browser, also on a phone. A new container needs no imported settings any more. The page works on the local network only and has a password, which you choose with a code from the log. The Docker image has it on (`LECTOSCAN_WEB=off` switches it off); without Docker set `LECTOSCAN_WEB=on`.
+- Profiles can save to S3 storage: Amazon S3, MinIO, Garage, Cloudflare R2 and other services with the same interface. Add it under the profile's destinations. An existing file is never replaced, and when uploading fails the file goes to your folder. The service can do it too.
 
 ## 0.5.0
 

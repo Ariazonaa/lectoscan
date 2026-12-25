@@ -216,6 +216,8 @@ async fn a_pdf_goes_to_paperless_with_title_token_and_the_known_names() {
             paperless_error: None,
             webdav: Vec::new(),
             webdav_error: None,
+            s3: Vec::new(),
+            s3_error: None,
             extract_notes: Vec::new(),
             copies: Vec::new(),
             target_errors: Vec::new(),

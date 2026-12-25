@@ -148,6 +148,9 @@ pub fn describe_scan(v: &Value) -> String {
         if let Some(file) = d["webdav"].as_str() {
             out.push(format!("Uploaded to WebDAV: {file}"));
         }
+        if let Some(file) = d["s3"].as_str() {
+            out.push(format!("Uploaded to S3: {file}"));
+        }
         if let Some(note) = d["note"].as_str() {
             out.push(format!("  {note}"));
         }
