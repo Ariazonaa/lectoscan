@@ -111,7 +111,7 @@ fn sign_in(s: &mut UsbScanner) -> Result<Option<String>, Error> {
         Ok(_) => Ok(None),
         Err(e @ (Error::Unreachable(_) | Error::Timeout(_))) => Err(e),
         Err(e) => Ok(Some(format!(
-            "the Scan button on the scanner stays locked: {e}"
+            "signing in on the scanner refused, trying again shortly (its Scan button may be locked until then): {e}"
         ))),
     }
 }
