@@ -266,7 +266,7 @@ pub enum PdfError {
 }
 
 /// A number with at most two decimals, no trailing zeros.
-fn num(v: f64) -> String {
+pub(crate) fn num(v: f64) -> String {
     let s = format!("{v:.2}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s == "-0" { "0".into() } else { s.to_owned() }
@@ -279,13 +279,27 @@ fn points(px: u32, dpi: u16) -> String {
 
 /// Collects objects and remembers where each one starts; encrypts streams and strings when the
 /// file has a password.
-struct Writer {
-    out: Vec<u8>,
-    offsets: Vec<usize>,
+pub(crate) struct Writer {
+    pub out: Vec<u8>,
+    pub offsets: Vec<usize>,
     crypt: Option<Crypt>,
 }
 
 impl Writer {
+    /// Goes on behind `out`, a file whose objects have the numbers up to `used`.
+    pub fn behind(out: Vec<u8>, used: usize) -> Writer {
+        Writer {
+            out,
+            offsets: vec![0; used],
+            crypt: None,
+        }
+    }
+
+    /// The number the next object gets.
+    pub fn next(&self) -> usize {
+        self.offsets.len() + 1
+    }
+
     fn object(&mut self, body: &[u8]) {
         self.offsets.push(self.out.len());
         self.out
@@ -295,7 +309,7 @@ impl Writer {
     }
 
     /// A stream object `<< {keys}/Length n >>` with `data` (encrypted with a password).
-    fn stream(&mut self, keys: &str, data: &[u8]) {
+    pub fn stream(&mut self, keys: &str, data: &[u8]) {
         let data = match &mut self.crypt {
             Some(c) => c.encrypt(data),
             None => data.to_vec(),
@@ -380,7 +394,10 @@ pub fn write_pdf_with(
         crypt,
     };
     let mut codes = Codes::default();
-    let layers: Vec<String> = pages.iter().map(|p| text_layer(p, &mut codes)).collect();
+    let layers: Vec<String> = pages
+        .iter()
+        .map(|p| text_layer(p, "F1", &mut codes))
+        .collect();
     let font = layers.iter().any(|l| !l.is_empty());
     let first = if font { 4 } else { 3 };
     // the first object of each page, and the first after the pages
@@ -428,15 +445,7 @@ pub fn write_pdf_with(
         .as_bytes(),
     );
     if font {
-        w.object(
-            format!(
-                "<< /Type /Font /Subtype /Type0 /BaseFont /{name} /Encoding /Identity-H \
-                 /DescendantFonts [{after_pages} 0 R] /ToUnicode {} 0 R >>",
-                after_pages + 4,
-                name = glyphless::NAME
-            )
-            .as_bytes(),
-        );
+        write_font_head(&mut w, after_pages);
     }
     for ((p, layer), &page_no) in pages.iter().zip(&layers).zip(&starts) {
         let (content_no, image_no) = (page_no + 1, page_no + 2);
@@ -597,7 +606,7 @@ fn write_layers(w: &mut Writer, p: &PdfPage, m: &Mrc, first: usize) {
 }
 
 /// 16 bytes that identify the file: a hash of its content and the time it was written.
-fn file_id(content: &[u8]) -> [u8; 16] {
+pub(crate) fn file_id(content: &[u8]) -> [u8; 16] {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
@@ -731,7 +740,7 @@ const FONT_PARTS: usize = 5;
 /// code (CID), 1, 2, 3, … in the order of first use. The font draws every code with the same
 /// invisible glyph; the ToUnicode map gives each code its character back.
 #[derive(Debug, Default)]
-struct Codes {
+pub(crate) struct Codes {
     /// The character of code `i + 1`.
     chars: Vec<char>,
     index: HashMap<char, u16>,
@@ -814,6 +823,25 @@ fn unicode_of(c: char) -> String {
     }
 }
 
+/// The whole font of the text layer as object `first` and the [`FONT_PARTS`] after it.
+pub(crate) fn write_text_font(w: &mut Writer, first: usize, codes: &Codes) {
+    write_font_head(w, first + 1);
+    write_font(w, first + 1, codes);
+}
+
+/// The Type0 font dictionary; the font's other objects start at `rest`.
+fn write_font_head(w: &mut Writer, rest: usize) {
+    w.object(
+        format!(
+            "<< /Type /Font /Subtype /Type0 /BaseFont /{name} /Encoding /Identity-H \
+             /DescendantFonts [{rest} 0 R] /ToUnicode {} 0 R >>",
+            rest + 4,
+            name = glyphless::NAME
+        )
+        .as_bytes(),
+    );
+}
+
 /// The font's objects after the Type0 font dictionary, from object `first` on (see
 /// [`FONT_PARTS`]).
 fn write_font(w: &mut Writer, first: usize, codes: &Codes) {
@@ -851,8 +879,8 @@ fn write_font(w: &mut Writer, first: usize, codes: &Codes) {
 }
 
 /// The content stream part with the invisible text of `p`; empty without text. The characters
-/// get their codes from `codes`.
-fn text_layer(p: &PdfPage, codes: &mut Codes) -> String {
+/// get their codes from `codes`; `font` is the font's name on the page.
+pub(crate) fn text_layer(p: &PdfPage, font: &str, codes: &mut Codes) -> String {
     let s = 72.0 / f64::from(p.dpi);
     let (pw, ph) = (f64::from(p.width) * s, f64::from(p.height) * s);
     // Maps the page as shown (points, origin bottom left) onto the unturned page, the inverse
@@ -903,7 +931,7 @@ fn text_layer(p: &PdfPage, codes: &mut Codes) -> String {
         if !(size > 0.0 && size.is_finite()) {
             continue;
         }
-        out.push_str(&format!("/F1 {} Tf\n", num(size)));
+        out.push_str(&format!("/{font} {} Tf\n", num(size)));
         let last = words.len() - 1;
         for (k, (w, word)) in words.iter().enumerate() {
             let natural = width_of(word.len()) * size / 1000.0;

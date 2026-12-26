@@ -8,6 +8,7 @@ rust-version.workspace = true
 description = "Scripts and Home Assistant: a local HTTP API and MQTT with Home Assistant discovery"
 
 [dependencies]
+lectoscan-doc = { path = "../lectoscan-doc" }
 lectoscan-app = { path = "../lectoscan-app" }
 lectoscan-net = { path = "../lectoscan-net" }
 tokio = { workspace = true, features = ["sync", "time", "net", "rt", "macros", "io-util"] }

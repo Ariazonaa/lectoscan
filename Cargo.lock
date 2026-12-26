@@ -2264,6 +2264,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "lectoscan-app",
+ "lectoscan-doc",
  "lectoscan-net",
  "rustls",
  "rustls-platform-verifier",

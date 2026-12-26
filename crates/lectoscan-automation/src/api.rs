@@ -30,10 +30,15 @@ use tokio::net::TcpListener;
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::{JoinHandle, JoinSet};
 
+use lectoscan_doc::pdf_ocr::PdfOcrError;
+
 use crate::hub::{Event, Hub, Job, Refused, Source};
 
 /// Largest request body read (a scan request is a few bytes).
 const MAX_BODY: usize = 4 * 1024;
+/// Largest PDF read for its text, and how long a client may take to send it.
+const MAX_PDF: usize = 200 << 20;
+const PDF_WAIT: Duration = Duration::from_secs(300);
 /// Longest wait for a client's request header or body.
 const CLIENT_WAIT: Duration = Duration::from_secs(10);
 /// Connections served at once (event streams included); more wait until one ends.
@@ -100,6 +105,7 @@ pub async fn start(hub: Arc<Hub>, cfg: &Config) -> Result<Running, String> {
     let site = Arc::new(Site {
         hub,
         token: token.clone(),
+        reading: Arc::default(),
         refused: Mutex::new(None),
     });
     let (stop, rx) = watch::channel(false);
@@ -211,9 +217,44 @@ async fn pump(mut events: broadcast::Receiver<Event>, tx: mpsc::Sender<Bytes>) {
     }
 }
 
+/// The body of a request, at most `most` bytes within `wait`; else the answer to give.
+async fn body(
+    req: Request<Incoming>,
+    most: usize,
+    wait: Duration,
+) -> Result<Bytes, Response<Body>> {
+    let read = Limited::new(req.into_body(), most).collect();
+    match tokio::time::timeout(wait, read).await {
+        Ok(Ok(b)) => Ok(b.to_bytes()),
+        Ok(Err(_)) => Err(error(StatusCode::PAYLOAD_TOO_LARGE, "request too large")),
+        Err(_) => Err(error(StatusCode::REQUEST_TIMEOUT, "request too slow")),
+    }
+}
+
+/// The languages in `?language=deu,eng`; `None` without. Anything else in the query is an error.
+fn ocr_languages(query: &str) -> Result<Option<Vec<String>>, String> {
+    if query.is_empty() {
+        return Ok(None);
+    }
+    let list = query
+        .strip_prefix("language=")
+        .ok_or("only ?language=... is known")?;
+    let list: Vec<String> = list.split(',').map(str::to_owned).collect();
+    if list
+        .iter()
+        .all(|l| lectoscan_doc::ocr::valid_language_tag(l))
+    {
+        Ok(Some(list))
+    } else {
+        Err("no such language".into())
+    }
+}
+
 struct Site {
     hub: Arc<Hub>,
     token: Arc<Mutex<String>>,
+    /// Held while a PDF is read: one at a time, more wait.
+    reading: Arc<tokio::sync::Mutex<()>>,
     /// When a refused request was logged last.
     refused: Mutex<Option<Instant>>,
 }
@@ -271,21 +312,70 @@ impl Site {
                 reply(StatusCode::OK, Stream(rx).boxed(), "text/event-stream")
             }
             (Method::POST, "/api/v1/scan") => self.scan(req).await,
+            (Method::POST, "/api/v1/ocr") => self.ocr(req).await,
             (_, "/api/v1/status" | "/api/v1/profiles" | "/api/v1/recent" | "/api/v1/events")
-            | (_, "/api/v1/scan") => error(StatusCode::METHOD_NOT_ALLOWED, "method not allowed"),
+            | (_, "/api/v1/scan" | "/api/v1/ocr") => {
+                error(StatusCode::METHOD_NOT_ALLOWED, "method not allowed")
+            }
             _ => error(StatusCode::NOT_FOUND, "not found"),
         }
     }
 
+    /// Gives a PDF back searchable: the body is the file, `?language=fra` (more than one: with
+    /// commas) reads in that language instead of the ones in the settings.
+    async fn ocr(&self, req: Request<Incoming>) -> Response<Body> {
+        let languages = match ocr_languages(req.uri().query().unwrap_or("")) {
+            Ok(l) => l,
+            Err(e) => return error(StatusCode::BAD_REQUEST, &e),
+        };
+        // waits before the file is taken, so that only one is in memory
+        let turn = self.reading.clone().lock_owned().await;
+        let pdf = match body(req, MAX_PDF, PDF_WAIT).await {
+            Ok(b) => b,
+            Err(r) => return r,
+        };
+        let started = Instant::now();
+        let job = tokio::task::spawn_blocking(move || {
+            let _turn = turn;
+            lectoscan_doc::pdf_ocr::make_searchable(&pdf, languages.as_deref())
+        });
+        let log = self.hub.core().log();
+        match job.await {
+            Ok(Ok(d)) => {
+                let left = d.pages - d.read - d.had_text;
+                log.info(format!(
+                    "API: PDF with {} pages: {} read in {:.1} s, {} had text, {left} left alone",
+                    d.pages,
+                    d.read,
+                    started.elapsed().as_secs_f32(),
+                    d.had_text,
+                ));
+                let mut r = reply(StatusCode::OK, full(d.pdf), "application/pdf");
+                for (name, n) in [
+                    ("lectoscan-pages", d.pages),
+                    ("lectoscan-pages-read", d.read),
+                    ("lectoscan-pages-with-text", d.had_text),
+                ] {
+                    r.headers_mut().insert(name, HeaderValue::from(n));
+                }
+                r
+            }
+            Ok(Err(e)) => {
+                log.warn(format!("API: PDF not read: {e}"));
+                let status = match e {
+                    PdfOcrError::NoTextRecognition => StatusCode::SERVICE_UNAVAILABLE,
+                    _ => StatusCode::UNPROCESSABLE_ENTITY,
+                };
+                error(status, &e.to_string())
+            }
+            Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+        }
+    }
+
     async fn scan(&self, req: Request<Incoming>) -> Response<Body> {
-        let read = tokio::time::timeout(
-            CLIENT_WAIT,
-            Limited::new(req.into_body(), MAX_BODY).collect(),
-        );
-        let body = match read.await {
-            Ok(Ok(b)) => b.to_bytes(),
-            Ok(Err(_)) => return error(StatusCode::PAYLOAD_TOO_LARGE, "request too large"),
-            Err(_) => return error(StatusCode::REQUEST_TIMEOUT, "request too slow"),
+        let body = match body(req, MAX_BODY, CLIENT_WAIT).await {
+            Ok(b) => b,
+            Err(r) => return r,
         };
         let asked = match scan_request(&body) {
             Ok(p) => p,

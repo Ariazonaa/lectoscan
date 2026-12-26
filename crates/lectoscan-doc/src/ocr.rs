@@ -189,7 +189,6 @@ pub fn valid_language_tag(tag: &str) -> bool {
 /// How a reading came out: the characters in words that look like words (two or more letters
 /// or digits, punctuation only at their ends), and all characters. A recogniser for the wrong
 /// language or script reads fewer such words.
-#[cfg_attr(not(windows), allow(dead_code))]
 fn score(lines: &[TextLine]) -> (usize, usize) {
     let mut good = 0;
     let mut all = 0;
@@ -288,9 +287,61 @@ fn lines_of(img: &GrayImage, dpi: u16) -> Result<Option<Vec<TextLine>>, OcrError
     if THREAD_LANGUAGES.with(|l| l.borrow().is_none())
         && let Some(read) = crate::paddle::lines(img)
     {
-        return or_else_system(read.map(plausible_lines), || backend::lines(img, dpi));
+        return or_else_system(read.map(plausible_lines), || system_lines(img, dpi));
     }
-    backend::lines(img, dpi)
+    system_lines(img, dpi)
+}
+
+/// The lines as the system's text recognition reads them, in the page's own language (unless one
+/// was picked by hand for this document).
+fn system_lines(img: &GrayImage, dpi: u16) -> Result<Option<Vec<TextLine>>, OcrError> {
+    let read = backend::lines(img, dpi)?;
+    if THREAD_LANGUAGES.with(|l| l.borrow().is_some()) {
+        return Ok(read);
+    }
+    let Some(read) = read else {
+        return Ok(None);
+    };
+    let to_read_in = || {
+        let installed = backend::installed_tags();
+        let chosen = chosen_installed(&languages(), &installed);
+        let choice = if chosen.is_empty() { installed } else { chosen };
+        (backend::main_languages(), choice)
+    };
+    Ok(Some(in_its_language(read, to_read_in, |tag| {
+        with_languages(Some(&[tag.to_owned()]), || backend::lines(img, dpi))
+    })))
+}
+
+/// `read`, or the page read again in the language it turns out to be written in: when `read` was
+/// not read in it, but it is one to choose from (`languages` gives both lists and is asked only
+/// when needed). The second reading counts only if it lost no text.
+fn in_its_language(
+    read: Vec<TextLine>,
+    languages: impl FnOnce() -> (Vec<String>, Vec<String>),
+    again: impl FnOnce(&str) -> Result<Option<Vec<TextLine>>, OcrError>,
+) -> Vec<TextLine> {
+    let told = |lines: &[TextLine]| {
+        let words = lines.iter().flat_map(|l| &l.words);
+        crate::language::of(words.map(|w| w.text.as_str()))
+    };
+    let Some(lang) = told(&read) else {
+        return read;
+    };
+    let (used, choice) = languages();
+    if used.iter().any(|l| crate::language::same(l, lang)) {
+        return read;
+    }
+    let Some(tag) = choice.iter().find(|l| crate::language::same(l, lang)) else {
+        return read;
+    };
+    match again(tag) {
+        // two of a hundred characters fewer are accents that were marks of their own before
+        Ok(Some(own)) if told(&own) == Some(lang) && score(&own).0 * 50 >= score(&read).0 * 49 => {
+            own
+        }
+        _ => read,
+    }
 }
 
 /// Why the system's text recognition had to stand in last (see [`stood_in`]).
@@ -527,7 +578,14 @@ pub(crate) mod backend {
     }
 
     /// The tags of the installed OCR languages.
-    fn installed_tags() -> Vec<String> {
+    /// The language every page is read in first.
+    pub fn main_languages() -> Vec<String> {
+        let first = engines().into_iter().next();
+        let tag = first.and_then(|e| e.RecognizerLanguage().ok()?.LanguageTag().ok());
+        tag.map(|t| t.to_string()).into_iter().collect()
+    }
+
+    pub fn installed_tags() -> Vec<String> {
         init_com();
         OcrEngine::AvailableRecognizerLanguages()
             .map(|list| {
@@ -989,6 +1047,15 @@ pub(crate) mod backend {
         }
     }
 
+    /// The languages every page is read in.
+    pub fn main_languages() -> Vec<String> {
+        langs()
+    }
+
+    pub fn installed_tags() -> Vec<String> {
+        supported().to_vec()
+    }
+
     /// Vision and its languages, named in the system's language.
     pub fn installed() -> (OcrSystem, Vec<OcrLanguage>) {
         let list = supported()
@@ -1358,6 +1425,16 @@ pub(crate) mod backend {
     /// The languages to read in now; `None` if Tesseract or a language for it is missing.
     fn langs() -> Option<String> {
         tesseract().and_then(|t| t.langs(&super::languages()))
+    }
+
+    /// The languages every page is read in.
+    pub fn main_languages() -> Vec<String> {
+        let langs = langs().unwrap_or_default();
+        langs.split('+').map(str::to_owned).collect()
+    }
+
+    pub fn installed_tags() -> Vec<String> {
+        tesseract().map_or_else(Vec::new, |t| t.installed.clone())
     }
 
     /// The `tesseract` command. One thread per run: with OpenMP's default Tesseract is several
@@ -1799,6 +1876,52 @@ mod tests {
         );
         assert_eq!(not_covered(&wanted, &[]), ["de-DE", "en-US", "fr-CH"]);
         assert!(not_covered(&[], &tags(&["de-DE"])).is_empty());
+    }
+
+    fn page(text: &str) -> Vec<TextLine> {
+        let word = |t: &str| TextWord {
+            text: t.into(),
+            left: 0.0,
+            top: 0.0,
+            width: 1.0,
+            height: 1.0,
+        };
+        vec![TextLine {
+            words: text.split_whitespace().map(word).collect(),
+        }]
+    }
+
+    #[test]
+    fn a_page_in_another_language_is_read_again_in_it() {
+        let tags = |t: &[&str]| t.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>();
+        let plain = "Nous vous remercions pour votre commande et le montant de la facture est a \
+                     payer dans les trente jours avec votre numero de client";
+        let own = plain.replace("numero", "numéro").replace(" a ", " à ");
+        let run = |used: &[&str], choice: &[&str], second: &str| {
+            let mut asked = None;
+            let read = in_its_language(
+                page(plain),
+                || (tags(used), tags(choice)),
+                |tag| {
+                    asked = Some(tag.to_owned());
+                    Ok(Some(page(second)))
+                },
+            );
+            (asked, read == page(&own))
+        };
+        let french = (Some("fr-FR".to_owned()), true);
+        assert_eq!(run(&["de-DE"], &["de-DE", "fr-FR"], &own), french);
+        assert_eq!(
+            run(&["deu", "eng"], &["fra"], &own),
+            (Some("fra".into()), true)
+        );
+        // read in it already, or not installed or chosen
+        assert_eq!(run(&["fr-FR"], &["fr-FR"], &own), (None, false));
+        assert_eq!(run(&["deu", "fra"], &["deu", "fra"], &own), (None, false));
+        assert_eq!(run(&["de-DE"], &["de-DE", "en-US"], &own), (None, false));
+        // the second reading lost a part of the page
+        let half = own.split_at(own.len() / 2).0;
+        assert_eq!(run(&["deu"], &["fra"], half), (Some("fra".into()), false));
     }
 
     #[test]

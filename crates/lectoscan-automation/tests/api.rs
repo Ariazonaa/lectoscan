@@ -420,3 +420,35 @@ async fn unknown_profiles_an_empty_feeder_and_a_second_scan_are_refused() {
     assert_eq!(rig.pdfs().len(), 1);
     rig.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finished_pdf_comes_back_searchable() {
+    let rig = start("api-ocr").await;
+    let auth = format!("Bearer {}", rig.token);
+    let ask = |path: &'static str, body: &'static str| {
+        let auth = auth.clone();
+        let port = rig.port();
+        async move { http(port, "POST", path, &[("Authorization", &auth)], body).await }
+    };
+    let r = ask("/api/v1/ocr", "no pdf").await;
+    assert_eq!(
+        (r.status, &r.json()["error"]),
+        (422, &json!("not a PDF file"))
+    );
+    assert_eq!(ask("/api/v1/ocr?lang=deu", "x").await.status, 400);
+    assert_eq!(ask("/api/v1/ocr?language=-x%20", "x").await.status, 400);
+    assert_eq!(rig.get("/api/v1/ocr").await.status, 405);
+    let r = http(rig.port(), "POST", "/api/v1/ocr", &[], "%PDF-").await;
+    assert_eq!(r.status, 401);
+
+    // a page without a picture: nothing to read, the file comes back as it was
+    let page = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type \
+                /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R \
+                /MediaBox [0 0 100 100] >>\nendobj\nxref\n0 4\n0000000000 65535 f \n0000000009 \
+                00000 n \n0000000058 00000 n \n0000000115 00000 n \ntrailer\n<< /Size 4 /Root 1 0 \
+                R >>\nstartxref\n186\n%%EOF\n";
+    let r = ask("/api/v1/ocr", page).await;
+    assert_eq!((r.status, r.body.as_slice()), (200, page.as_bytes()));
+    assert_eq!(r.headers["lectoscan-pages-read"], "0");
+    rig.stop().await;
+}
