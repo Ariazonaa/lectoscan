@@ -31,7 +31,7 @@ jobs:
           sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
       - name: Build the Flatpak from the .deb
         run: |
-          sudo env FLATPAK_WORK=/var/tmp/lectoscan-flatpak \
+          sudo env -u XDG_RUNTIME_DIR HOME=/root FLATPAK_WORK=/var/tmp/lectoscan-flatpak \
             sh packaging/flatpak/build.sh "$(find linux -name '*.deb')" flatpak-out
       - name: Add it to the release
         run: gh release upload "$TAG" flatpak-out/*.flatpak
