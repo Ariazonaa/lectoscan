@@ -37,6 +37,7 @@ Website and guide: [lectoscan.com](https://lectoscan.com/)
 - On a Raspberry Pi, a NAS or in Docker it runs without a window.
 - Phones and Macs can scan through it with AirScan, switch it on in the settings.
 - Home Assistant and your own scripts can talk to it over MQTT or a local API.
+- On Linux it also works with scanners of other makers that SANE knows.
 - It sits in the notification area, reconnects on its own and updates when you click.
 - English, German, French, Spanish and Italian, with dark and light themes and a glass one.
 

@@ -2529,6 +2529,9 @@ struct Beyond {
     keep: Vec<bool>,
     /// The line fitted through them: `inner ~ fit.0 + fit.1 * t`.
     fit: (f32, f32),
+    /// Where the paper's edge waves in from the fitted line and the shadow line with it (see
+    /// [`gentle_dips`]): there the line is cleared up to its own innermost pixel.
+    dips: Vec<bool>,
     /// Beside a side, the points where something darker than the soft shadow (see
     /// [`SOFT_SHADOW`]) touches the line from the paper: print that runs on past it where the
     /// paper bulges. What is that dark stays there; dust lies apart from the paper.
@@ -2547,15 +2550,25 @@ impl Beyond {
         let k = (t - self.t0).round();
         let (inner, past) = if k >= 0.0 && (k as usize) < self.inner.len() {
             let b = self.inner[k as usize];
-            if self.keep[k as usize] {
-                (fit, KEEP_BY_LINE)
+            if self.dips[k as usize] {
+                (b, 0.0)
+            } else if self.keep[k as usize] {
+                (
+                    if (b - fit) * self.out > 0.0 { b } else { fit },
+                    KEEP_BY_LINE,
+                )
             } else if !b.is_nan() && (b - fit) * self.out > 0.0 {
                 (b, 0.0)
             } else {
                 (fit, 0.0)
             }
         } else {
-            (fit, KEEP_BY_LINE)
+            // the paper reaches as far out here as at the nearest point, if that is further
+            let last = self.inner.len().saturating_sub(1);
+            let i = if k < 0.0 { 0 } else { last };
+            let there = self.fit.0 + self.fit.1 * (self.t0 + i as f32);
+            let further = self.inner.get(i).map_or(0.0, |b| (b - there) * self.out);
+            (fit + further.max(0.0) * self.out, KEEP_BY_LINE)
         };
         (n - inner) * self.out >= past - 0.25
     }
@@ -2724,6 +2737,46 @@ fn edge_marks(cores: &[Option<f32>], ok: impl Fn(usize) -> bool, long: usize) ->
         }
     }
     marked
+}
+
+/// How far around a point its neighbours are looked at in [`gentle_dips`].
+const DIP_NEAR: usize = 8;
+
+/// Whether nearly every point of a shadow line within [`DIP_NEAR`] of point `i` is found and at
+/// most 2 px further in or out than it.
+fn gentle(inner: &[f32], i: usize) -> bool {
+    let near = &inner[i.saturating_sub(DIP_NEAR)..(i + DIP_NEAR + 1).min(inner.len())];
+    let missing = near.iter().filter(|b| b.is_nan()).count();
+    !inner[i].is_nan()
+        && missing <= 2
+        && near
+            .iter()
+            .all(|b| b.is_nan() || (b - inner[i]).abs() <= 2.0)
+}
+
+/// Which points of a shadow line (`inner`, 1 px apart, NaN where not found) follow a paper edge
+/// that waves in from the straight line `line` (outwards is `out`). A wave is [`gentle`] from
+/// where the edge leaves the straight line to where it is back on it. Print that touches the shadow
+/// begins or ends with a step; then the whole piece does not count.
+fn gentle_dips(inner: &[f32], line: (f32, f32), t0: f32, out: f32) -> Vec<bool> {
+    let n = inner.len();
+    let further_in = |i: usize| (line.0 + line.1 * (t0 + i as f32) - inner[i]) * out > 0.0;
+    let mut dips = vec![false; n];
+    let mut i = 0;
+    while i < n {
+        // a missing point belongs to the piece around it
+        let start = i;
+        while i < n && (inner[i].is_nan() || further_in(i)) {
+            i += 1;
+        }
+        if (start..i).all(|j| inner[j].is_nan() || gentle(inner, j)) {
+            for j in start..i {
+                dips[j] = !inner[j].is_nan();
+            }
+        }
+        i += 1;
+    }
+    dips
 }
 
 /// How far in from the edge `pos` (along the paper's length at `u = pos` with `side`, else
@@ -3267,6 +3320,7 @@ fn prove_line(
     if total < 32.0 || proven(&inner) < MIN_PROVEN * total {
         return None;
     }
+    let found = inner.clone();
     // twice: the points far off the first line out, then the line through the rest
     let mut line = fit(&inner);
     for _ in 0..2 {
@@ -3279,6 +3333,14 @@ fn prove_line(
             return None;
         }
         line = fit(&inner);
+    }
+    let dips = gentle_dips(&found, line, t0, out);
+    for (i, b) in inner.iter_mut().enumerate() {
+        // where the paper waves further out than the line, nothing up to there may go
+        let further_out = (found[i] - line.0 - line.1 * (t0 + i as f32)) * out > 0.0;
+        if dips[i] || (further_out && gentle(&found, i)) {
+            *b = found[i];
+        }
     }
     // a bar printed along the end is no part of the line
     let run = inner.iter().enumerate();
@@ -3293,6 +3355,29 @@ fn prove_line(
     {
         return None;
     }
+    // turned, a pixel may belong to the point beside it, and where the line was not found the
+    // paper may reach as far out as at the nearest points where it was: the outermost counts
+    // (measured from the line, which may be slanted)
+    let off: Vec<f32> = (0..inner.len())
+        .map(|i| (inner[i] - line.0 - line.1 * (t0 + i as f32)) * out)
+        .collect();
+    let found_at = |b: &&f32| !b.is_nan();
+    let inner: Vec<f32> = (0..off.len())
+        .map(|i| {
+            let (before, after) = if off[i].is_nan() {
+                (
+                    off[..i].iter().rev().find(found_at),
+                    off[i + 1..].iter().find(found_at),
+                )
+            } else {
+                (off[..i].last(), off.get(i + 1))
+            };
+            // f32::max passes over NaN
+            let far = [before, after].into_iter().flatten();
+            let far = far.fold(off[i], |a, b| a.max(*b));
+            line.0 + line.1 * (t0 + i as f32) + far * out
+        })
+        .collect();
     // next to a mark printed at the paper's edge (and 2 mm on either side of it) the line
     // keeps its margin
     let mut keep = edge_marks(&cores, |_| true, (0.0045 * w).ceil() as usize);
@@ -3325,6 +3410,7 @@ fn prove_line(
         t0,
         inner,
         keep,
+        dips,
         fit: line,
         marks,
     })
@@ -5755,6 +5841,19 @@ mod tests {
         near: bool,
         cx: f32,
     ) -> ((f32, f32, f32, f32, f32, f32), RgbImage) {
+        waved_letter(paper, deg, slant, near, cx, (2.0, 180.0))
+    }
+
+    /// [`handled_letter_at`] with waves of `wave` (their height in px, and the length of one
+    /// divided by 2 pi).
+    fn waved_letter(
+        paper: f32,
+        deg: f32,
+        slant: f32,
+        near: bool,
+        cx: f32,
+        wave: (f32, f32),
+    ) -> ((f32, f32, f32, f32, f32, f32), RgbImage) {
         let (sheet, mut img) = slanted_letter_at(paper, deg, slant, 177.0, near, cx);
         let (cx, cy, w, h, ..) = sheet;
         let (s, c) = deg.to_radians().sin_cos();
@@ -5769,7 +5868,9 @@ mod tests {
             if !(0.0..w).contains(&u) || v < 0.0 {
                 continue;
             }
-            let beyond = v - (h + (u - w / 2.0) * tilt) - 2.0 - 2.0 * (u / 180.0).sin();
+            // (past the straight end the letter's own line lies, under the paper of a wave)
+            let straight = v - (h + (u - w / 2.0) * tilt);
+            let beyond = straight - wave.0 - wave.0 * (u / wave.1).sin();
             let old = f32::from(px[0]);
             let g = if (0.0..8.0).contains(&beyond) {
                 100.0
@@ -5779,7 +5880,7 @@ mod tests {
                 old
             } else if speck(u, v) || speck(u, -beyond) || speck(v, u) || speck(v, w - u) {
                 old.min(paper - 45.0)
-            } else if beyond > -30.0 && (old >= paper - 7.0 || beyond > -5.0) {
+            } else if beyond > -30.0 && (old >= paper - 7.0 || beyond > -5.0 || straight > -1.0) {
                 paper - 16.0 * (1.0 + beyond / 30.0)
             } else {
                 old
@@ -5808,6 +5909,73 @@ mod tests {
             // of the line stay (11 px of it are dark in every column)
             assert!(left < 2480 * 3 / 2, "{what}: {left} left");
         }
+    }
+
+    #[test]
+    fn a_letter_with_a_wavy_end_keeps_no_piece_of_the_line() {
+        // the end's edge waves by up to 8 px: where it lies further in than the straight line
+        // through it, the shadow line goes as well. Nothing of the paper does, also not a mark
+        // printed right at that edge, which runs into the shadow
+        let mut cases = Vec::new();
+        for wave in [(2.0f32, 180.0f32), (3.0, 120.0), (4.0, 180.0), (4.0, 80.0)] {
+            for (deg, slant) in [(0.0f32, 0.0f32), (-0.6, 0.0), (0.4, 0.3)] {
+                for mark in [None, Some(700.0f32), Some(1130.0), Some(1500.0)] {
+                    cases.push((wave, deg, slant, mark));
+                }
+            }
+        }
+        let bad = std::sync::Mutex::new(Vec::new());
+        std::thread::scope(|scope| {
+            for part in cases.chunks(cases.len().div_ceil(6)) {
+                let bad = &bad;
+                scope.spawn(move || {
+                    for &(wave, deg, slant, mark) in part {
+                        let (sheet, mut img) = waved_letter(245.0, deg, slant, false, 1304.0, wave);
+                        let (cx, cy, w, h, ..) = sheet;
+                        let (s, c) = deg.to_radians().sin_cos();
+                        // where a point lies along the end, and how far past the paper's edge
+                        let place = |x: f32, y: f32| {
+                            let (dx, dy) = (x - cx, y - cy);
+                            let (u, v) = (dx * c + dy * s + w / 2.0, -dx * s + dy * c + h / 2.0);
+                            let end = h + (u - w / 2.0) * slant.to_radians().tan();
+                            (u, v - end - wave.0 - wave.0 * (u / wave.1).sin())
+                        };
+                        for (x, y, px) in img.enumerate_pixels_mut() {
+                            let (u, past) = place(x as f32 + 0.5, y as f32 + 0.5);
+                            if mark.is_some_and(|m| (u - m).abs() < 40.0)
+                                && (-8.0..0.0).contains(&past)
+                            {
+                                *px = Rgb([40, 40, 40]);
+                            }
+                        }
+                        let rgb = decode(&encode(&img)).unwrap();
+                        let (cropped, p) = crop_or_clear_planned(&rgb);
+                        let (Cropped::Cut(out), Some(p)) = (&cropped, &p) else {
+                            panic!("{wave:?} {deg} {slant} {mark:?}: not cut");
+                        };
+                        let plain = cut_filled(&rgb, p, Rgb([255, 255, 255]));
+                        let (ps, pc) = p.angle.to_radians().sin_cos();
+                        let mut painted = 0;
+                        for (i, j, px) in out.enumerate_pixels() {
+                            let a = i as f32 + 0.5 - p.width / 2.0;
+                            let b = j as f32 + 0.5 - p.height / 2.0;
+                            let (u, past) = place(p.cx + a * pc - b * ps, p.cy + a * ps + b * pc);
+                            let on =
+                                (1.5..w - 1.5).contains(&u) && (-h / 2.0..-1.5).contains(&past);
+                            painted += usize::from(on && px != plain.get_pixel(i, j));
+                        }
+                        let (_, cut_off, left) = slanted_result(&rgb, sheet);
+                        // beside a mark the line keeps its margin
+                        if painted > 0 || cut_off > 0 || (mark.is_none() && left > 2000) {
+                            let case = (wave, deg, slant, mark);
+                            bad.lock().unwrap().push((case, painted, cut_off, left));
+                        }
+                    }
+                });
+            }
+        });
+        let bad = bad.into_inner().unwrap();
+        assert!(bad.is_empty(), "{} of {}: {bad:#?}", bad.len(), cases.len());
     }
 
     #[test]

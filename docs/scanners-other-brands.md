@@ -17,7 +17,8 @@ Certainty marks after a claim:
 2. **WIA 2.0 on Windows**: one API reaches every scanner with a vendor WIA driver, plus WSD and
    (Mopria-certified) eSCL devices through Windows' inbox drivers. It has button events. Do this second.
 3. **SANE on Linux** (libsane loaded at runtime): about 1,800 supported models plus eSCL/WSD through
-   sane-airscan. Buttons only as polled "sensor" options. Do this third.
+   sane-airscan. Buttons only as polled "sensor" options. Done first after all (crate
+   `lectoscan-sane`), without buttons.
 4. **Native WSD-Scan**: only worth it for WSD-only devices on Linux and for the device-initiated
    "Scan to computer" event (`ScanAvailableEvent`). On Windows, WIA already covers WSD.
 5. **Vendor button protocols** (Brother brscan-skey, HP WalkupScanToComp): add-ons on top of 1 or 3

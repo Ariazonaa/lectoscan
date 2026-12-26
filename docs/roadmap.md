@@ -6,7 +6,7 @@
 source. Scan with the button on the scanner and get a finished, searchable, straight, well-named
 PDF exactly where you want it, without an account, a cloud or a background library.
 
-Other scanners (eSCL network devices, USB, WIA, SANE) come later as a bonus; the ScanSnap
+Other scanners are a bonus (SANE on Linux works, eSCL and WIA may come later); the ScanSnap
 experience comes first.
 
 What wins users (from our research into user feedback and competing tools): not "more
@@ -122,7 +122,7 @@ The clever parts of ScanSnap Home, without its weight.
 ### Other scanners (bonus)
 
 - eSCL/AirScan client (most network multifunction devices), iX1600 and other ScanSnaps over USB,
-  WIA on Windows, SANE on Linux, later fi-series and vendor button protocols.
+  WIA on Windows, SANE on Linux (done, crate `lectoscan-sane`), later fi-series and vendor button protocols.
 
 ### Stable (1.0)
 

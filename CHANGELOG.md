@@ -11,6 +11,7 @@ release notes, which the app also shows in its update note.
 - Text recognition: a page in another language is read again in its own, if that language is installed (and among the chosen ones, if you chose some). Good for stacks with letters in several languages.
 - macOS and Linux: the pages of a PDF file can be added to a scan, as on Windows. Linux needs Poppler for it (`poppler-utils`), which the `.deb` and `.rpm` install.
 - The app and the web interface in French, Spanish and Italian. No native speaker has checked the translations yet, corrections are welcome. File names from the document (sender, type, amount) still work best with German and English papers.
+- Linux: scanners of other makers work through SANE, over USB and in the network. Choose one under Settings > Scanner > Other scanners. Start the scan in the app, their own Scan button does not work, and pages are not cut to the paper automatically. The service has `--sane` for it. Tested with SANE's test scanner and an AirScan scanner in the network, not with many real ones yet, so please report how yours does.
 - macOS: a notification after saving when no Lectoscan window is open. A click opens the file.
 - Web interface: light colours when the system is set to light, and the arrow keys turn the pages of an open document.
 - `lectoscan completions` prints a script that completes its commands with the Tab key.
@@ -18,6 +19,8 @@ release notes, which the app also shows in its update note.
 
 ### Fixed
 - Cropping: next to white paper no strip of the background stays any more where it gets lighter towards the side, and next to blue or grey paper only a narrow one.
+- Cropping: at a wavy paper edge less of the shadow line stays, and a narrow strip of the paper's edge no longer gets painted over where it sticks out.
+- Linux: the tray icon can be seen on light panels too.
 - With a profile open over scanned pages, the Delete key no longer removes a page behind it. Tab stays in the open dialog, and Escape closes it from anywhere.
 
 ## 0.6.0

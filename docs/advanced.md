@@ -295,6 +295,28 @@ connection to the scanner it is "ScanSnap (Lectoscan)"; the model's name comes w
   8080 and UDP 5353 in a firewall on the machine. Avahi on the same machine does not get in the
   way.
 
+## Scanners of other makers (Linux)
+
+Lectoscan can use the scanners that SANE knows, over USB and in the network. SANE itself is not part
+of Lectoscan: install `libsane1` (Debian, Ubuntu) or `sane-backends` (Fedora, Arch), and
+`sane-airscan` for network scanners. If `scanimage -L` lists your scanner, Lectoscan finds it too.
+
+In the app: *Settings > Scanner > Other scanners > Search*, then choose it. Choose *ScanSnap* there to
+go back. For the service:
+
+```
+lectoscan-service scanners                         # name and model of each scanner
+lectoscan-service --sane "airscan:e0:My Scanner"   # remembered; "off" goes back
+```
+
+- Start the scan in the app, in the web interface or over the API. The scanner's own button does
+  nothing here.
+- The feeder is used first, the glass when there is no paper in it.
+- The scanner does not say where the paper ends: choose the paper size next to it (the service takes
+  it from `sane_paper` in settings.json: `a4`, `letter`, `legal`, `full`). Pages are not cut to the
+  paper automatically.
+- The Docker image has no SANE.
+
 ## Scripts and Home Assistant
 
 Both the desktop app (*Settings > Automation*, off by default) and the service can tell scripts and
