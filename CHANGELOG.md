@@ -13,6 +13,7 @@ release notes, which the app also shows in its update note.
 
 ### Fixed
 - Cropping: next to white paper no strip of the background stays any more where it gets lighter towards the side, and next to blue or grey paper only a narrow one.
+- With a profile open over scanned pages, the Delete key no longer removes a page behind it. Tab stays in the open dialog, and Escape closes it from anywhere.
 
 ## 0.6.0
 

@@ -1448,18 +1448,34 @@ async function cropApply() {
   }
 }
 
-// The Tab key stays inside the large view.
-function trapFocus(e) {
-  const items = [...$('viewer').querySelectorAll('button, input, [tabindex]')]
-    .filter((el) => !el.disabled && el.offsetParent !== null);
+// The Tab key stays inside `box` (the large view, a dialog), and comes back when nothing in it has
+// the focus.
+function trapFocus(e, box) {
+  const items = [...box.querySelectorAll('button, input, select, textarea, a[href], [tabindex]')]
+    .filter((el) => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length);
   if (!items.length) return;
   const first = items[0], last = items[items.length - 1];
-  if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  if (!box.contains(document.activeElement)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
+  else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
   else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
 }
 
+// The dialogs with their buttons that close them.
+const DIALOGS = [['restore', 'rsCancel'], ['sfEdit', 'sfCancel'], ['importDlg', 'imCancel'], ['profEdit', 'peCancel']];
+
+// A key while a dialog is open: it works in the dialog only. True when one is open.
+function dialogKey(e) {
+  const open = DIALOGS.find(([id]) => !$(id).hidden);
+  if (!open) return false;
+  const box = $(open[0]);
+  if (e.key === 'Tab') trapFocus(e, box);
+  // with the focus in it the dialog sees the key itself
+  else if (e.key === 'Escape' && !box.contains(e.target)) $(open[1]).click();
+  return true;
+}
+
 function viewerKey(e) {
-  if (e.key === 'Tab') { trapFocus(e); return; }
+  if (e.key === 'Tab') { trapFocus(e, $('viewer')); return; }
   if (e.key === 'Escape') { e.preventDefault(); if (viewer.crop) closeCrop(); else closeViewer(); return; }
   if (viewer.crop || e.target.tagName === 'INPUT') return;
   if (e.key === 'ArrowLeft') viewerStep(-1);
@@ -3806,6 +3822,7 @@ function wire() {
   document.addEventListener('keydown', (e) => {
     // the large view has its own keys
     if (viewer.open) { viewerKey(e); return; }
+    if (dialogKey(e)) return;
     if (ui.view !== 'main' || e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || !ui.pages.length) return;
     if (e.key === 'ArrowLeft' && ui.sel > 0) { ui.sel--; render(); }
     else if (e.key === 'ArrowRight' && ui.sel < ui.pages.length - 1) { ui.sel++; render(); }
