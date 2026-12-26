@@ -2,9 +2,9 @@
 //! or "Business card → vCard" writes next to the saved files (the reading itself is in
 //! `lectoscan_doc::receipt` and `lectoscan_doc::card`).
 //!
-//! The receipts list is one CSV file per folder, `belege.csv` (German), `receipts.csv`
-//! (English) or `tickets.csv` (French, its columns are in `locales/fr.json`): UTF-8 with a byte order mark so Excel reads the umlauts, semicolons by default,
-//! amounts with a decimal comma in German and French and a point in English, no thousands separators,
+//! The receipts list is one CSV file per folder, named in the app's language (`belege.csv`,
+//! `receipts.csv`, `receipts.file` in `locales/`): UTF-8 with a byte order mark so Excel reads the
+//! umlauts, semicolons by default, amounts with a decimal comma (a point in English), no thousands separators,
 //! dates as `YYYY-MM-DD`. One line per saved file; saving a file of the same name again replaces
 //! its line instead of adding a second one. Renaming a file under "Recently saved" changes its
 //! name in the list (see [`rename_rows`]); a file moved into another folder there keeps its line,

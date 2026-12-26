@@ -376,7 +376,7 @@ async function keyboard(browser, lang) {
 
 const browser = await chromium.launch();
 try {
-  for (const lang of ['de', 'en', 'fr']) {
+  for (const lang of ['de', 'en', 'fr', 'es', 'it']) {
     for (const theme of THEMES) {
       await mainWindow(browser, lang, theme);
       if (full(theme)) await quickWindow(browser, lang, theme);

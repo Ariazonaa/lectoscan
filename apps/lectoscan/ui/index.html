@@ -197,6 +197,8 @@
             <option value="de" data-i18n="settings.language.de"></option>
             <option value="en" data-i18n="settings.language.en"></option>
             <option value="fr" data-i18n="settings.language.fr"></option>
+            <option value="es" data-i18n="settings.language.es"></option>
+            <option value="it" data-i18n="settings.language.it"></option>
           </select>
         </label>
       </section>
@@ -302,6 +304,29 @@
             <button type="button" class="outline" id="devForget" data-i18n="settings.device.forget"></button>
             <span class="muted" id="devForgetText"></span>
           </div>
+        </div>
+      </section>
+
+      <!-- Linux: scanners of other makers through SANE -->
+      <section class="card" data-tab="scanner" id="saneCard" data-off="yes" hidden>
+        <h2 data-i18n="sane.title"></h2>
+        <div class="hint" data-i18n="sane.hint"></div>
+        <label class="field" style="margin-top:14px">
+          <span data-i18n="sane.use"></span>
+          <select class="input" id="saneUse"></select>
+        </label>
+        <label class="field" style="margin-top:14px">
+          <span data-i18n="sane.paper"></span>
+          <select class="input" id="sanePaper">
+            <option value="a4">A4</option>
+            <option value="letter">Letter</option>
+            <option value="legal">Legal</option>
+            <option value="full" data-i18n="sane.paper.full"></option>
+          </select>
+        </label>
+        <div class="line" style="margin-top:14px">
+          <button type="button" class="outline" id="saneSearch" data-i18n="sane.search"></button>
+          <span class="muted" id="saneText" role="status"></span>
         </div>
       </section>
 
@@ -474,6 +499,7 @@
       <div class="row" style="justify-content:flex-start">
         <button type="button" class="primary" id="setupPair" data-i18n="setup.pair"></button>
         <button type="button" class="outline" id="setupImport" data-i18n="restore.title"></button>
+        <button type="button" class="outline" id="setupSane" data-i18n="sane.setup" hidden></button>
         <button type="button" class="primary" id="setupDone" hidden data-i18n="setup.go"></button>
       </div>
       <div class="err" id="setupError" hidden></div>

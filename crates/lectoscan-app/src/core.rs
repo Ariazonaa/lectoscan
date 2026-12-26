@@ -46,9 +46,9 @@ use crate::profiles::{
 };
 use crate::scansnap_profiles::{self, ImportError, Imported, Note};
 use crate::secrets::{Kind, SecretStore, SystemStore};
-use crate::settings::Settings;
+use crate::settings::{SanePaper, SaneScanner, Settings};
 use crate::split::{self, Mark, Part, Piece, ScanPage};
-use crate::usb::{self, Link, Port, UsbLink};
+use crate::usb::{self, Link, Port, SaneLink, UsbLink};
 use crate::{s3, webdav};
 
 mod edit;
@@ -1208,6 +1208,49 @@ impl Core {
         self.usb.as_ref().is_some_and(|p| p.present())
     }
 
+    /// Whether this computer can go straight to scanning: it is paired, or its scanner needs no
+    /// pairing (on USB, or another maker's).
+    pub fn is_set_up(&self) -> bool {
+        self.has_identity() || self.sane().is_some() || self.usb_present()
+    }
+
+    /// The scanner used through SANE, if one is chosen and this system has SANE.
+    pub fn sane(&self) -> Option<SaneScanner> {
+        self.settings().sane.filter(|_| lectoscan_sane::SUPPORTED)
+    }
+
+    /// Uses this scanner of another maker from now on, or a ScanSnap again (`None`).
+    pub async fn choose_sane(&self, choice: Option<SaneScanner>) -> Result<(), String> {
+        if self.is_scanning() {
+            return Err(t("error.scan_running"));
+        }
+        let mut s = self.settings();
+        s.sane = choice;
+        self.set_settings(s)?;
+        self.forget_scanner().await;
+        Ok(())
+    }
+
+    /// Reads sheets of this size from a scanner used through SANE.
+    pub async fn set_sane_paper(&self, paper: SanePaper) -> Result<(), String> {
+        let mut s = self.settings();
+        s.sane_paper = paper;
+        self.set_settings(s)?;
+        if self.sane().is_some() && !self.is_scanning() {
+            self.forget_scanner().await;
+        }
+        Ok(())
+    }
+
+    /// Lets go of the connection and of what the last scanner told about itself.
+    async fn forget_scanner(&self) {
+        self.shutdown().await;
+        *self.usb_model.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        *self.device.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        *self.counters.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        self.paper.store(0, Ordering::SeqCst);
+    }
+
     /// Writes profile changes to the panel `d` after the last one instead of the usual three
     /// seconds (tests).
     pub fn with_panel_delay(mut self, d: Duration) -> Core {
@@ -2062,6 +2105,9 @@ impl Core {
         if slot.is_some() {
             return self.open_state();
         }
+        if let Some(chosen) = self.sane() {
+            return self.open_sane(slot, &chosen).await;
+        }
         let usb = match self.open_usb(slot).await {
             Some(Connection::Connected) => return self.open_state(),
             other => other,
@@ -2071,6 +2117,31 @@ impl Core {
             (Connection::NotPaired | Connection::NotFound, Some(why)) => why,
             (c, _) => c,
         }
+    }
+
+    /// Opens the chosen scanner of another maker into `slot`.
+    async fn open_sane(&self, slot: &mut Option<Link>, chosen: &SaneScanner) -> Connection {
+        let paper = match self.settings().sane_paper {
+            SanePaper::A4 => lectoscan_sane::Paper::A4,
+            SanePaper::Letter => lectoscan_sane::Paper::Letter,
+            SanePaper::Legal => lectoscan_sane::Paper::Legal,
+            SanePaper::Full => lectoscan_sane::Paper::Full,
+        };
+        let link = match SaneLink::open(&chosen.name, &chosen.label, paper).await {
+            Ok(l) => Link::Sane(Box::new(l)),
+            Err(e) => return Connection::Failed(sane_error(&e, &chosen.label)),
+        };
+        self.log
+            .info(format!("connected through SANE: {}", chosen.label));
+        *self.device.lock().unwrap_or_else(|p| p.into_inner()) = link.device().cloned();
+        *self.usb_model.lock().unwrap_or_else(|p| p.into_inner()) = Some(link.model());
+        self.profile_missing.store(false, Ordering::SeqCst);
+        self.old_panel_name.store(false, Ordering::SeqCst);
+        self.panel_state().seen = None;
+        *self.counters.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        self.paper.store(0, Ordering::SeqCst);
+        *slot = Some(link);
+        Connection::Connected
     }
 
     /// Opens the scanner on USB into `slot`; `None` without one, else how it went.
@@ -2486,6 +2557,10 @@ impl Core {
         let Some(s) = slot.as_mut() else {
             return Err(t("error.not_connected"));
         };
+        if matches!(s, Link::Sane(_)) {
+            // it has no button and does not tell about paper; asking would take it from others
+            return Ok(Poll::Idle);
+        }
         match s.status().await {
             Ok(st) => {
                 let loaded = st.paper_loaded();
@@ -2695,6 +2770,11 @@ impl Core {
             streaks: s.glass_check && s.active().is_none_or(Profile::is_document),
             ..Prep::of(&s, settings.dpi)
         };
+        // the cut knows a ScanSnap's background only; elsewhere it could take part of the page
+        let prep = Prep {
+            crop: prep.crop && session.model().api != Api::Sane,
+            ..prep
+        };
         let (tx, rx) = std::sync::mpsc::channel::<(usize, ToPrepare)>();
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
         let threads = prep_threads(cores, prep.dpi);
@@ -2728,9 +2808,11 @@ impl Core {
         // paper seen from now on was put in afresh, unless the scan left some in the feeder
         self.paper_watch()
             .scan_ended(matches!(outcome, Ok(()) | Err(Error::FeederEmpty)));
+        let sane = matches!(slot.as_ref(), Some(Link::Sane(_)));
         // what the scanner's status says after it refused (the double feed bit is read as for the
         // older Fujitsu scanners; it is logged to learn whether the iX1600 sets it)
         if let Err(Error::Scanner(sense)) = &outcome
+            && !sane
             && let Some(session) = slot.as_mut()
         {
             match session.status().await {
@@ -2764,11 +2846,16 @@ impl Core {
                 if wifi_on || matches!(e, Error::Unreachable(_) | Error::Timeout(_)) {
                     *slot = None;
                 }
-                Some(net_error(&e))
+                Some(if sane && matches!(e, Error::Unreachable(_)) {
+                    sane_error(&e, self.model().map_or("SANE", |m| m.name))
+                } else {
+                    net_error(&e)
+                })
             }
         };
         // the counters moved with the sheets fed; the job is released by now
         if arrived > 0
+            && !sane
             && let Some(session) = slot.as_mut()
         {
             self.read_counters(session).await;
@@ -5174,6 +5261,8 @@ impl Core {
                         crate::settings::Language::De => "de",
                         crate::settings::Language::En => "en",
                         crate::settings::Language::Fr => "fr",
+                        crate::settings::Language::Es => "es",
+                        crate::settings::Language::It => "it",
                     }
                 ),
             ),
@@ -5201,6 +5290,7 @@ impl Core {
                                 ", older layout: registration with the Wi-Fi password, no panel"
                             }
                             Api::Usb => " over Wi-Fi, now on USB",
+                            Api::Sane => " not used, through SANE",
                         },
                         if m.tested {
                             "tested on a real device"
@@ -6335,6 +6425,35 @@ pub fn doc_type_name(kind: DocType) -> String {
         DocType::Payslip => t("doctype.payslip"),
         DocType::MedicalLetter => t("doctype.medical_letter"),
     }
+}
+
+/// Why a scanner of another maker cannot be used, in the active language.
+fn sane_error(e: &Error, label: &str) -> String {
+    let Error::Unreachable(io) = e else {
+        return net_error(e);
+    };
+    match io.kind() {
+        std::io::ErrorKind::Unsupported => t("sane.missing"),
+        std::io::ErrorKind::ResourceBusy => tf("sane.busy", &[("name", label)]),
+        std::io::ErrorKind::PermissionDenied => tf("sane.no_access", &[("name", label)]),
+        _ => tf("sane.not_found", &[("name", label)]),
+    }
+}
+
+/// The scanners of other makers that SANE finds, for the choice in the settings. Looks in the
+/// network too: takes seconds.
+pub async fn sane_scanners() -> Result<Vec<SaneScanner>, String> {
+    let found = tokio::task::spawn_blocking(lectoscan_sane::devices)
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| sane_error(&e, "SANE"))?;
+    Ok(found
+        .into_iter()
+        .map(|f| SaneScanner {
+            name: f.name,
+            label: f.label,
+        })
+        .collect())
 }
 
 /// What the log says about the double feed detection when a scan starts: `wanted` is the profile's

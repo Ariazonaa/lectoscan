@@ -1,6 +1,6 @@
-//! The app's texts in German, English and French.
+//! The app's texts in German, English, French, Spanish and Italian.
 //!
-//! One JSON file per language in `locales/` (`de.json`, `en.json`, `fr.json`) holds every text the user
+//! One JSON file per language in `locales/` (`de.json`, `en.json`, ...) holds every text the user
 //! sees, Rust messages and window texts alike: a flat object of dotted keys grouped by area
 //! (`status.not_found`, `settings.updates.title`). Placeholders are written `{name}` and filled
 //! by [`tf`]. A key missing in a language falls back to English, then German, then the key
@@ -28,18 +28,24 @@ pub enum Lang {
     En,
     /// French.
     Fr,
+    /// Spanish.
+    Es,
+    /// Italian.
+    It,
 }
 
 impl Lang {
     /// Every language, German first.
-    pub const ALL: [Lang; 3] = [Lang::De, Lang::En, Lang::Fr];
+    pub const ALL: [Lang; 5] = [Lang::De, Lang::En, Lang::Fr, Lang::Es, Lang::It];
 
-    /// The language code (`de`, `en`, `fr`), also used for `<html lang>`.
+    /// The language code (`de`, `en`, ...), also used for `<html lang>`.
     pub fn code(self) -> &'static str {
         match self {
             Lang::De => "de",
             Lang::En => "en",
             Lang::Fr => "fr",
+            Lang::Es => "es",
+            Lang::It => "it",
         }
     }
 
@@ -48,6 +54,8 @@ impl Lang {
             Lang::De => include_str!("../locales/de.json"),
             Lang::En => include_str!("../locales/en.json"),
             Lang::Fr => include_str!("../locales/fr.json"),
+            Lang::Es => include_str!("../locales/es.json"),
+            Lang::It => include_str!("../locales/it.json"),
         }
     }
 
@@ -67,11 +75,8 @@ pub fn set_language(lang: Lang) {
 
 /// The active language.
 pub fn language() -> Lang {
-    match CURRENT.load(Ordering::SeqCst) {
-        1 => Lang::En,
-        2 => Lang::Fr,
-        _ => Lang::De,
-    }
+    let nr = usize::from(CURRENT.load(Ordering::SeqCst));
+    Lang::ALL.get(nr).copied().unwrap_or(Lang::De)
 }
 
 /// The texts of one language file as written (empty if the file is broken; a test checks them).
@@ -204,7 +209,7 @@ pub fn strings_on(lang: Lang, platform: Option<&str>) -> Map<String, Value> {
 }
 
 /// The language a system locale such as `de-DE`, `de_AT.UTF-8` or `en-US` asks for: German for
-/// any German locale, French for any French one, English for everything else (and when the locale
+/// any German locale, the same for the other languages of the app, English for everything else (and when the locale
 /// is unknown).
 pub fn from_locale(locale: Option<&str>) -> Lang {
     let Some(l) = locale else { return Lang::En };
@@ -213,6 +218,8 @@ pub fn from_locale(locale: Option<&str>) -> Lang {
     match primary {
         "de" => Lang::De,
         "fr" => Lang::Fr,
+        "es" => Lang::Es,
+        "it" => Lang::It,
         _ => Lang::En,
     }
 }

@@ -14,7 +14,7 @@ use lectoscan_app::i18n;
 use lectoscan_app::legacy::{self, FolderMove};
 use lectoscan_app::profiles::{Format, Profile, SaveTarget};
 use lectoscan_app::secrets::MemoryStore;
-use lectoscan_app::settings::Settings;
+use lectoscan_app::settings::{SaneScanner, Settings};
 use lectoscan_automation::{DEFAULT_API_PORT, Hub, api, mqtt};
 use lectoscan_net::Endpoint;
 use lectoscan_service::client;
@@ -41,6 +41,10 @@ struct Cli {
     /// The scanner's IPv4 address (default: search the network, remember the address found)
     #[arg(long, env = "LECTOSCAN_IP", global = true)]
     ip: Option<Ipv4Addr>,
+    /// Use this scanner of another maker through SANE instead of a ScanSnap (Linux); the name as
+    /// `lectoscan-service scanners` lists it, or "off" for a ScanSnap again. Remembered
+    #[arg(long, env = "LECTOSCAN_SANE", global = true)]
+    sane: Option<String>,
     /// File with Paperless-ngx tokens and PDF passwords, readable by its owner only (default:
     /// secrets.json in the configuration folder, if it is there)
     #[arg(long, env = "LECTOSCAN_SECRETS", global = true)]
@@ -176,6 +180,8 @@ enum Command {
     },
     /// Check the configuration and list the profiles (does not talk to the scanner)
     Check,
+    /// List the scanners of other makers that SANE finds, for `--sane` (Linux)
+    Scanners,
     /// Scan with a profile through the running service (its API must be on), as if the Scan
     /// button were pressed with that profile; prints the files saved
     Scan {
@@ -706,7 +712,7 @@ async fn run(cli: &Arc<Cli>, dir: &Path) -> u8 {
         return CONFIG_ERROR;
     }
     let paired = match config::check_settings_file(dir)
-        .and_then(|()| config::paired(dir, usb(cli) || web))
+        .and_then(|()| config::paired(dir, usb(cli) || web || through_sane(cli, dir)))
     {
         Ok(p) => p,
         Err(e) => {
@@ -771,6 +777,10 @@ async fn run(cli: &Arc<Cli>, dir: &Path) -> u8 {
             return CONFIG_ERROR;
         }
     };
+    if let Err(e) = take_sane(cli, &core).await {
+        eprintln!("Error: {e}");
+        return CONFIG_ERROR;
+    }
     let s = core.settings();
     let on = |b: bool| if b { "on" } else { "off" };
     core.log().info(format!(
@@ -778,7 +788,9 @@ async fn run(cli: &Arc<Cli>, dir: &Path) -> u8 {
         env!("CARGO_PKG_VERSION"),
         s.profiles.len(),
         on(s.panel_profiles),
-        if fixed {
+        if core.sane().is_some() {
+            "of another maker, through SANE"
+        } else if fixed {
             "at a fixed address"
         } else if !paired && web {
             "not paired yet (open the web interface)"
@@ -1094,6 +1106,58 @@ fn import(dir: &Path, file: &Path, with_identity: bool, folder: Option<&Path>) -
     0
 }
 
+/// The scanners for `--sane`, one a line: the name, then maker and model.
+async fn scanners() -> u8 {
+    match lectoscan_app::core::sane_scanners().await {
+        Ok(found) if found.is_empty() => {
+            println!("{}", i18n::t("sane.none"));
+            FAILED
+        }
+        Ok(found) => {
+            for s in found {
+                println!("{}\t{}", s.name, s.label);
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("Error: {e}");
+            FAILED
+        }
+    }
+}
+
+/// Whether the settings in `dir` or the command line name a scanner for SANE.
+fn through_sane(cli: &Cli, dir: &Path) -> bool {
+    lectoscan_app::sane::SUPPORTED
+        && match cli.sane.as_deref() {
+            Some(name) => !matches!(name, "" | "off"),
+            None => Settings::load(dir).sane.is_some(),
+        }
+}
+
+/// Remembers what `--sane` says. The label is the one the scanner has in SANE's list, if it is
+/// on now, else its name.
+async fn take_sane(cli: &Cli, core: &Core) -> Result<(), String> {
+    let Some(name) = cli.sane.as_deref() else {
+        return Ok(());
+    };
+    if matches!(name, "" | "off") {
+        return core.choose_sane(None).await;
+    }
+    if core.settings().sane.is_some_and(|s| s.name == name) {
+        return Ok(());
+    }
+    let listed = lectoscan_app::core::sane_scanners().await?;
+    let scanner = listed
+        .into_iter()
+        .find(|s| s.name == name)
+        .unwrap_or_else(|| SaneScanner {
+            name: name.to_owned(),
+            label: name.to_owned(),
+        });
+    core.choose_sane(Some(scanner)).await
+}
+
 fn check(cli: &Cli, dir: &Path) -> u8 {
     println!("Configuration folder: {}", dir.display());
     let web = cli.web == Switch::On;
@@ -1110,7 +1174,7 @@ fn check(cli: &Cli, dir: &Path) -> u8 {
         return CONFIG_ERROR;
     }
     let mut report = Report::default();
-    let paired = config::paired(dir, usb(cli));
+    let paired = config::paired(dir, usb(cli) || through_sane(cli, dir));
     match &paired {
         Err(_) if web && !dir.join(config::IDENTITY).exists() => report
             .warnings
@@ -1139,11 +1203,12 @@ fn check(cli: &Cli, dir: &Path) -> u8 {
         "Paired: {}",
         match paired {
             Ok(true) => "yes",
-            Ok(false) => "no (not needed over USB)",
+            Ok(false) => "no (not needed over USB or SANE)",
             Err(_) => "no",
         }
     );
     match cli.ip {
+        _ if through_sane(cli, dir) => println!("Scanner: through SANE"),
         Some(ip) => println!("Scanner: {ip}"),
         None if core.usb_present() => println!("Scanner: on USB"),
         None if paired == Ok(false) => println!("Scanner: on USB, none plugged in now"),
@@ -1355,6 +1420,7 @@ async fn serve() -> ExitCode {
             folder,
         }) => import(&dir, file, *with_identity, folder.as_deref()),
         Some(Command::Check) => check(&cli, &dir),
+        Some(Command::Scanners) => scanners().await,
         Some(Command::Scan { profile, json }) => {
             ask(&cli, &dir, Some(profile.as_deref()), *json).await
         }

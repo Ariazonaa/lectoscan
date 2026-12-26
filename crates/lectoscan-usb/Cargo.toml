@@ -15,6 +15,8 @@ fake = []
 lectoscan-proto = { path = "../lectoscan-proto" }
 # the pages and errors are the same as over Wi-Fi
 lectoscan-net = { path = "../lectoscan-net" }
+# scanners of other makers under Linux
+lectoscan-sane = { path = "../lectoscan-sane" }
 serde_json.workspace = true
 # the blocking calls run on threads of their own
 tokio = { workspace = true, features = ["sync"] }

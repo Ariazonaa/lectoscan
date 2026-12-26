@@ -1669,7 +1669,7 @@ function renderUpdate() {
 
 // A count as the language writes it (2.008 in German, 2,008 in English).
 function fmtCount(n) {
-  return new Intl.NumberFormat({ de: 'de-DE', fr: 'fr-FR' }[I18N.lang] || 'en-US').format(n);
+  return new Intl.NumberFormat({ de: 'de-DE', fr: 'fr-FR', es: 'es-ES', it: 'it-IT' }[I18N.lang] || 'en-US').format(n);
 }
 
 // The settings' Scanner card and the reminder in the main window. Until the counter of the roller
@@ -2846,6 +2846,64 @@ async function importApply(replace) {
   render();
 }
 
+// ---------- scanners of other makers (Linux: SANE) ----------
+
+// `found`: what the last search gave; the chosen one is offered without a search too
+function renderSane() {
+  const v = ui.sane;
+  const off = !v || !v.supported;
+  $('saneCard').dataset.off = off ? 'yes' : '';
+  $('saneCard').hidden = off || ui.tab !== 'scanner';
+  $('setupSane').hidden = off || ui.setupStep !== 1;
+  if (off) return;
+  const list = [...(ui.saneFound || [])];
+  if (v.chosen && !list.some((s) => s.name === v.chosen.name)) list.unshift(v.chosen);
+  $('saneUse').replaceChildren(new Option(T('sane.scansnap'), ''),
+    ...list.map((s) => new Option(s.label, s.name)));
+  $('saneUse').value = v.chosen ? v.chosen.name : '';
+  $('sanePaper').value = v.paper;
+}
+
+async function loadSane() {
+  try { ui.sane = await invoke('sane_view'); } catch (e) { ui.sane = null; }
+  renderSane();
+}
+
+async function saneSearch() {
+  $('saneSearch').disabled = true;
+  $('saneText').textContent = T('sane.searching');
+  try {
+    ui.saneFound = await invoke('sane_search');
+    $('saneText').textContent = ui.saneFound.length
+      ? T('sane.found', { n: ui.saneFound.length }) : T('sane.none');
+  } catch (e) { $('saneText').textContent = errText(e); }
+  $('saneSearch').disabled = false;
+  renderSane();
+}
+
+async function saneChoose() {
+  const name = $('saneUse').value;
+  const all = [...(ui.saneFound || []), ...(ui.sane.chosen ? [ui.sane.chosen] : [])];
+  const scanner = all.find((s) => s.name === name) || null;
+  $('saneUse').disabled = true;
+  $('saneText').textContent = T('settings.scanner.connecting');
+  try {
+    ui.conn = await invoke('sane_choose', { scanner });
+    $('saneText').textContent = ui.conn.state === 'connected' ? T('status.connected') : ui.conn.text;
+  } catch (e) { $('saneText').textContent = errText(e); }
+  $('saneUse').disabled = false;
+  await loadSane();
+  render();
+}
+
+// from the setup: straight to the card, and the search starts
+async function saneSetup() {
+  await openSettings();
+  showTab('scanner');
+  $('saneSearch').focus();
+  saneSearch();
+}
+
 async function openSettings() {
   ui.view = 'settings';
   $('ip').value = await invoke('scanner_ip');
@@ -2853,6 +2911,7 @@ async function openSettings() {
   ui.autoToken = '';
   renderSettings();
   render();
+  await loadSane();
   await loadOcr();
   await loadAuto();
   await loadAir();
@@ -3235,6 +3294,7 @@ function setupStep(step, text, error) {
   $('setupText').textContent = text;
   $('setupPair').hidden = step !== 1;
   $('setupImport').hidden = step !== 1;
+  $('setupSane').hidden = step !== 1 || !(ui.sane && ui.sane.supported);
   $('setupDone').hidden = step !== 3;
   $('setupError').hidden = !error;
   $('setupError').textContent = error || '';
@@ -4049,6 +4109,14 @@ function wire() {
   $('setupPair').onclick = setupPair;
   $('setupPw').onkeydown = (e) => { if (e.key === 'Enter') setupPair(); };
   $('setupImport').onclick = backupLoad;
+  $('setupSane').onclick = saneSetup;
+  $('saneSearch').onclick = saneSearch;
+  $('saneUse').onchange = saneChoose;
+  $('sanePaper').onchange = async () => {
+    try { await invoke('sane_paper', { paper: $('sanePaper').value }); note(T('settings.saved')); }
+    catch (e) { note(errText(e), true); }
+    loadSane();
+  };
   $('setupDone').onclick = () => { ui.view = 'main'; render(); };
 }
 
@@ -4070,6 +4138,7 @@ async function start() {
   ui.conn = await invoke('status');
   // no identity yet, or a scanner (iX2500) that has not approved this computer yet
   // (a scanner on USB needs no setup)
+  await loadSane();
   if (!(await invoke('is_set_up')) || ui.conn.state === 'not_paired') {
     ui.setupAsked = false;
     ui.view = 'setup';

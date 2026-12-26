@@ -37,7 +37,7 @@ pub enum OcrEngine {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Language {
-    /// As the system: German or French on such a system, English everywhere else.
+    /// As the system, English when the app does not speak its language.
     #[default]
     Auto,
     /// German.
@@ -46,6 +46,10 @@ pub enum Language {
     En,
     /// French.
     Fr,
+    /// Spanish.
+    Es,
+    /// Italian.
+    It,
 }
 
 impl Language {
@@ -56,6 +60,8 @@ impl Language {
             Language::De => Lang::De,
             Language::En => Lang::En,
             Language::Fr => Lang::Fr,
+            Language::Es => Lang::Es,
+            Language::It => Lang::It,
         }
     }
 }
@@ -226,6 +232,12 @@ pub struct Settings {
     /// Offer the scanner to other devices on the local network (desktop app; the service takes
     /// its own switches).
     pub airscan: AirScan,
+    /// A scanner of another maker, used through SANE instead of a ScanSnap (Linux); `None`: a
+    /// ScanSnap.
+    #[serde(deserialize_with = "read_sane")]
+    pub sane: Option<SaneScanner>,
+    /// The paper such a scanner reads.
+    pub sane_paper: SanePaper,
     /// Continue scanning (see [`Profile::continue_scanning`]): seconds without a new scan after
     /// which the collected document is finished by itself; 0: never.
     pub continue_timeout_secs: u32,
@@ -287,6 +299,36 @@ impl Default for Automation {
     }
 }
 
+/// A scanner chosen from SANE's list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaneScanner {
+    /// SANE's name for it.
+    pub name: String,
+    /// Maker and model, for people.
+    pub label: String,
+}
+
+/// The largest sheet a scanner used through SANE reads: it does not say where the paper ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SanePaper {
+    #[default]
+    A4,
+    Letter,
+    Legal,
+    /// All the scanner can read. A value of a newer version reads as this: nothing is cut off.
+    #[serde(other)]
+    Full,
+}
+
+/// A choice this version cannot read counts as none.
+fn read_sane<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<SaneScanner>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(v)
+        .ok()
+        .filter(|s: &SaneScanner| !s.name.is_empty()))
+}
+
 /// Scanning from phones, Macs and other computers through Lectoscan (crate `lectoscan-escl`). It
 /// has no password, so it is off until switched on. Kept apart from [`Automation`]: a value one
 /// version cannot read must not take the other's settings with it.
@@ -337,6 +379,8 @@ impl Default for Settings {
             ocr_engine: OcrEngine::default(),
             automation: Automation::default(),
             airscan: AirScan::default(),
+            sane: None,
+            sane_paper: SanePaper::default(),
             continue_timeout_secs: crate::feeder::DEFAULT_CONTINUE_SECS,
             paper_settle_secs: crate::feeder::DEFAULT_SETTLE_SECS,
             notify_saved: true,

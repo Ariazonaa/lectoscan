@@ -433,7 +433,15 @@ fn start_error(program: &Path, e: &std::io::Error) -> String {
 }
 
 fn spawn(cmd: &mut Command, program: &Path) -> Result<(), String> {
-    cmd.spawn().map(drop).map_err(|e| start_error(program, &e))
+    let child = cmd.spawn().map_err(|e| start_error(program, &e))?;
+    reap(child);
+    Ok(())
+}
+
+/// Collects the program's end without waiting here: a child nobody waits for stays in the
+/// process table as a zombie (Linux, macOS) until this app ends.
+pub fn reap(mut child: std::process::Child) {
+    std::thread::spawn(move || child.wait());
 }
 
 fn run_waiting(cmd: &mut Command, program: &Path) -> Result<(), String> {

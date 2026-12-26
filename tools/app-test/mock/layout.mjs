@@ -168,6 +168,7 @@ async function navigation(browser, lang) {
     is_set_up: true,
     scanner_ip: '',
     scanner_folders: { supported: true, folders: [], error: null },
+    sane_view: { supported: true, chosen: null, paper: 'a4' },
     recent_list: [],
     suggested_name: 'x',
     update_known: { version: null, notes: null, updated_from: null },
@@ -268,7 +269,7 @@ async function quick(browser, lang) {
 
 const browser = await chromium.launch();
 try {
-  for (const lang of ['de', 'en', 'fr']) {
+  for (const lang of ['de', 'en', 'fr', 'es', 'it']) {
     await main(browser, lang);
     await quick(browser, lang);
     await navigation(browser, lang);

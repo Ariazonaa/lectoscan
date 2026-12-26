@@ -2248,6 +2248,7 @@ dependencies = [
  "lectoscan-doc",
  "lectoscan-net",
  "lectoscan-proto",
+ "lectoscan-sane",
  "lectoscan-usb",
  "qrcode",
  "reqwest",
@@ -2408,6 +2409,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "lectoscan-sane"
+version = "0.6.0"
+dependencies = [
+ "image",
+ "lectoscan-net",
+ "lectoscan-proto",
+ "libloading",
+]
+
+[[package]]
 name = "lectoscan-service"
 version = "0.6.0"
 dependencies = [
@@ -2435,6 +2446,7 @@ dependencies = [
  "image",
  "lectoscan-net",
  "lectoscan-proto",
+ "lectoscan-sane",
  "nusb",
  "serde_json",
  "tokio",

@@ -210,7 +210,7 @@ async function windows(browser, lang, theme) {
 }
 
 const browser = await chromium.launch();
-await Promise.all(['light', 'black', 'grey', 'warm', 'contrast', 'glass'].map((theme, i) => windows(browser, ['en', 'de', 'fr'][i % 3], theme)));
+await Promise.all(['light', 'black', 'grey', 'warm', 'contrast', 'glass'].map((theme, i) => windows(browser, ['en', 'de', 'fr', 'es', 'it'][i % 5], theme)));
 await browser.close();
 console.log(failed ? `${failed} failed` : 'all ok');
 process.exit(failed ? 1 : 0);

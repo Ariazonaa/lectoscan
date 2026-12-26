@@ -27,6 +27,7 @@ pub mod settings;
 pub mod split;
 pub mod text_models;
 pub mod update_backup;
+pub use lectoscan_sane as sane;
 pub use lectoscan_usb::link as usb;
 pub mod s3;
 pub mod webdav;

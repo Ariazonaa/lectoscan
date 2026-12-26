@@ -315,11 +315,17 @@ fn system_locales_map_to_a_language_the_app_speaks() {
     for l in ["de-DE", "de", "de_AT.UTF-8", "DE-ch", "de-LI"] {
         assert_eq!(from_locale(Some(l)), Lang::De, "{l}");
     }
-    for l in ["en-US", "en", "it-IT", "nl_NL.UTF-8", "dev", "C", ""] {
+    for l in ["en-US", "en", "pt-BR", "nl_NL.UTF-8", "dev", "C", ""] {
         assert_eq!(from_locale(Some(l)), Lang::En, "{l}");
     }
     for l in ["fr-FR", "fr", "fr_CA.UTF-8"] {
         assert_eq!(from_locale(Some(l)), Lang::Fr, "{l}");
+    }
+    for l in ["es-ES", "es", "es_MX.UTF-8", "es-419"] {
+        assert_eq!(from_locale(Some(l)), Lang::Es, "{l}");
+    }
+    for l in ["it-IT", "it", "it_CH.UTF-8"] {
+        assert_eq!(from_locale(Some(l)), Lang::It, "{l}");
     }
     assert_eq!(from_locale(None), Lang::En);
     assert_eq!(Lang::De.code(), "de");
@@ -338,8 +344,10 @@ fn the_active_language_switches() {
         "3 pages",
         "placeholders in the active language"
     );
-    set_language(Lang::Fr);
-    assert_eq!(language(), Lang::Fr);
+    for l in Lang::ALL {
+        set_language(l);
+        assert_eq!(language(), l);
+    }
     set_language(Lang::De);
     assert_eq!(i18n::t("status.connected"), "Verbunden");
     assert_eq!(i18n::tf("pages.many", &[("n", "3")]), "3 Seiten");

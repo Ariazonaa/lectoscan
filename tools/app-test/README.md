@@ -104,6 +104,7 @@ deleting) and *Work on it again* in the recently saved list; nothing is scanned 
 the connection, saving, the password never shown again); nothing is sent anywhere.
 `mock/scanner-folders.mjs` checks the card *Save without a computer* (hidden for other scanners, what is
 missing, the password never shown again, a refusal by the scanner, deleting); nothing is sent anywhere.
+`mock/sane.mjs` checks the card *Other scanners* (Linux: searching, choosing, back to the ScanSnap);
 `mock/paddle.mjs` checks PaddleOCR in the settings (loading, a failed download, switching, deleting);
 nothing is downloaded.
 `mock/accent.mjs` checks that every theme keeps its contrast with any accent colour, and the choice in the

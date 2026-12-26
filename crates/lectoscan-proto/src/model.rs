@@ -59,6 +59,8 @@ pub enum Api {
     VensOld,
     /// On the USB port (`lectoscan-usb`): nothing is searched, paired or shown on the panel.
     Usb,
+    /// Another maker's scanner through SANE (`lectoscan-sane`): nothing is known but its name.
+    Sane,
 }
 
 /// The order of calls that opens a session.
@@ -504,6 +506,20 @@ static ON_USB: [Model; 6] = [
     on_usb(IX500),
     on_usb(IX100),
 ];
+
+/// A scanner of another maker, called `name`, through SANE. The network's fields say nothing here.
+pub fn through_sane(name: &'static str, both_sides: bool) -> Model {
+    Model {
+        name,
+        short: name,
+        api: Api::Sane,
+        tested: true,
+        duplex: both_sides,
+        upside_down: false,
+        double_feed_switch: false,
+        ..on_usb(IX1600)
+    }
+}
 
 impl Model {
     /// The model called `name` (`ScanSnap iX1600`) when it is connected over USB.

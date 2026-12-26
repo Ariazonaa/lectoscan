@@ -50,7 +50,9 @@ use lectoscan_app::legacy::{self, FolderMove, OldInstall};
 use lectoscan_app::profiles::{Format, Profile, SaveTarget};
 use lectoscan_app::scanner_folders::ScannerFolder;
 use lectoscan_app::scansnap_home;
-use lectoscan_app::settings::{AccentView, AfterButton, Appearance, Language, Settings};
+use lectoscan_app::settings::{
+    AccentView, AfterButton, Appearance, Language, SanePaper, SaneScanner, Settings,
+};
 use lectoscan_automation::{Event as AutoEvent, Source};
 use lectoscan_net::Trigger;
 use serde::Serialize;
@@ -1414,7 +1416,7 @@ fn status(st: State<'_, AppState>) -> StateView {
 /// plugged in over USB, which needs no setup.
 #[tauri::command]
 fn is_set_up(st: State<'_, AppState>) -> bool {
-    st.core.has_identity() || st.core.usb_present()
+    st.core.is_set_up()
 }
 
 /// Scans for the main window. The pages reach it like a button scan's (see [`to_main`]), not as
@@ -2075,6 +2077,50 @@ fn scanner_ip(st: State<'_, AppState>) -> String {
         .scanner_ip()
         .map(|ip| ip.to_string())
         .unwrap_or_default()
+}
+
+/// The scanners of other makers for the settings card (Linux: SANE).
+#[derive(Serialize)]
+struct SaneView {
+    /// This system can have them.
+    supported: bool,
+    /// The one in use; `None`: a ScanSnap.
+    chosen: Option<SaneScanner>,
+    paper: SanePaper,
+}
+
+#[tauri::command]
+fn sane_view(st: State<'_, AppState>) -> SaneView {
+    let s = st.core.settings();
+    SaneView {
+        supported: lectoscan_app::sane::SUPPORTED,
+        chosen: s.sane,
+        paper: s.sane_paper,
+    }
+}
+
+/// Asks SANE for its scanners; looks in the network too and takes seconds.
+#[tauri::command]
+async fn sane_search() -> Result<Vec<SaneScanner>, String> {
+    lectoscan_app::core::sane_scanners().await
+}
+
+/// Uses a scanner from the list, or a ScanSnap again (`None`), and connects to it.
+#[tauri::command]
+async fn sane_choose(
+    app: AppHandle,
+    st: State<'_, AppState>,
+    scanner: Option<SaneScanner>,
+) -> Result<StateView, String> {
+    st.core.choose_sane(scanner).await?;
+    let c = st.core.connect().await;
+    publish(&app, &c, false);
+    Ok(lock(&st.view).clone())
+}
+
+#[tauri::command]
+async fn sane_paper(st: State<'_, AppState>, paper: SanePaper) -> Result<(), String> {
+    st.core.set_sane_paper(paper).await
 }
 
 /// Sets (or clears, when empty) the scanner address and reconnects.
@@ -3080,7 +3126,8 @@ fn open_language_settings() {
     #[cfg(windows)]
     let _ = std::process::Command::new("explorer.exe")
         .arg("ms-settings:regionlanguage")
-        .spawn();
+        .spawn()
+        .map(after_save::reap);
 }
 
 /// Shows `file` selected in Explorer; elsewhere opens its folder. Only for files
@@ -3262,8 +3309,9 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
     };
     match tauri::image::Image::from_bytes(ink) {
         Ok(icon) if cfg!(target_os = "macos") => b = b.icon_templated(icon),
-        Ok(icon) => b = b.icon(icon),
-        Err(_) => {
+        Ok(icon) if cfg!(windows) => b = b.icon(icon),
+        // Linux does not say whether the panel is light or dark: the symbol on its tile shows on both
+        _ => {
             if let Some(icon) = app.default_window_icon() {
                 b = b.icon(icon.clone());
             }
@@ -3487,7 +3535,7 @@ fn main() {
             }
             // after an update the window opens and says so, even when started hidden
             let updated = updater::known(app.handle()).updated_from.is_some();
-            if !from_autostart || !(core.has_identity() || core.usb_present()) || updated {
+            if !from_autostart || !core.is_set_up() || updated {
                 show_main(app.handle());
             }
             tauri::async_runtime::spawn(watch(app.handle().clone()));
@@ -3595,6 +3643,10 @@ fn main() {
             i18n,
             scanner_ip,
             set_scanner_ip,
+            sane_view,
+            sane_search,
+            sane_choose,
+            sane_paper,
             test_connection,
             end_scansnap_home,
             search,

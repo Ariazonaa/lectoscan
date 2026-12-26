@@ -10,7 +10,7 @@ release notes, which the app also shows in its update note.
 - Web interface: set up Paperless-ngx, Nextcloud (WebDAV) and S3 for a profile in the browser, with a connection check.
 - Text recognition: a page in another language is read again in its own, if that language is installed (and among the chosen ones, if you chose some). Good for stacks with letters in several languages.
 - macOS and Linux: the pages of a PDF file can be added to a scan, as on Windows. Linux needs Poppler for it (`poppler-utils`), which the `.deb` and `.rpm` install.
-- The app and the web interface in French. No native speaker has checked the translation yet, corrections are welcome. File names from the document (sender, type, amount) still work best with German and English papers.
+- The app and the web interface in French, Spanish and Italian. No native speaker has checked the translations yet, corrections are welcome. File names from the document (sender, type, amount) still work best with German and English papers.
 - macOS: a notification after saving when no Lectoscan window is open. A click opens the file.
 - Web interface: light colours when the system is set to light, and the arrow keys turn the pages of an open document.
 - `lectoscan completions` prints a script that completes its commands with the Tab key.

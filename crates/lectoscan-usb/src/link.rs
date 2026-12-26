@@ -1,10 +1,10 @@
-//! A scanner on the USB port, used in place of a Wi-Fi session: [`Link`] is either of the two.
+//! A scanner on the USB port, used in place of a Wi-Fi session: [`Link`] is either of the two, or
+//! a scanner of another maker ([`SaneLink`]).
 //!
 //! The USB calls block, so they run on threads of their own. Nothing is paired: whoever may open
 //! the device can scan (Linux: `packaging/linux/70-lectoscan-usb.rules`).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use lectoscan_net::{
@@ -13,6 +13,8 @@ use lectoscan_net::{
 use lectoscan_proto::status::Status;
 use lectoscan_proto::users::SelectedProfile;
 
+pub use crate::sane::SaneLink;
+use crate::sane::StopOnDrop;
 use crate::{End, UsbScanner};
 
 /// Whether Lectoscan looks for scanners on USB on this system: macOS is untested.
@@ -77,15 +79,6 @@ impl Port for System {
 
 fn gone() -> Error {
     Error::Unreachable(std::io::ErrorKind::NotConnected.into())
-}
-
-/// Sets the flag when dropped: a scan nobody waits for any more stops.
-struct StopOnDrop(Arc<AtomicBool>);
-
-impl Drop for StopOnDrop {
-    fn drop(&mut self) {
-        self.0.store(true, Ordering::SeqCst);
-    }
 }
 
 /// A connection over USB.
@@ -232,6 +225,8 @@ pub enum Link {
     Net(Session),
     /// Over a USB cable.
     Usb(Box<UsbLink>),
+    /// Another maker's, through SANE.
+    Sane(Box<SaneLink>),
 }
 
 impl Link {
@@ -245,6 +240,7 @@ impl Link {
         match self {
             Link::Net(s) => s.model(),
             Link::Usb(u) => u.model,
+            Link::Sane(s) => s.model,
         }
     }
 
@@ -253,6 +249,7 @@ impl Link {
         match self {
             Link::Net(s) => s.device(),
             Link::Usb(u) => Some(&u.device),
+            Link::Sane(s) => Some(&s.device),
         }
     }
 
@@ -261,6 +258,7 @@ impl Link {
         match self {
             Link::Net(s) => s.status().await,
             Link::Usb(u) => u.status().await,
+            Link::Sane(s) => Err(s.unknown("the status")),
         }
     }
 
@@ -268,7 +266,7 @@ impl Link {
     pub fn take_button_press(&self) -> bool {
         match self {
             Link::Net(s) => s.take_button_press(),
-            Link::Usb(_) => false,
+            Link::Usb(_) | Link::Sane(_) => false,
         }
     }
 
@@ -289,6 +287,7 @@ impl Link {
                 model: u.model.name,
                 what: "page counters over USB",
             }),
+            Link::Sane(s) => Err(s.unknown("page counters")),
         }
     }
 
@@ -319,13 +318,14 @@ impl Link {
         match self {
             Link::Net(s) => s.scan_each(settings, trigger, on_page).await,
             Link::Usb(u) => u.scan_each(settings, on_page).await,
+            Link::Sane(s) => s.scan_each(settings, on_page).await,
         }
     }
 
     /// What did not go as asked since the last call, for the log.
     pub fn take_warnings(&mut self) -> Vec<String> {
         match self {
-            Link::Net(_) => Vec::new(),
+            Link::Net(_) | Link::Sane(_) => Vec::new(),
             Link::Usb(u) => std::mem::take(&mut u.warnings),
         }
     }
@@ -335,7 +335,7 @@ impl Link {
         match self {
             Link::Net(s) => s.close().await,
             // the device is free again once it is dropped
-            Link::Usb(_) => Ok(()),
+            Link::Usb(_) | Link::Sane(_) => Ok(()),
         }
     }
 }

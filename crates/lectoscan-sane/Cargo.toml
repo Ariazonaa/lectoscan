@@ -1,0 +1,19 @@
+[package]
+name = "lectoscan-sane"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+description = "Scanners through SANE, the scanner system of Linux"
+
+[dependencies]
+lectoscan-proto = { path = "../lectoscan-proto" }
+# the pages and errors are the same as those of a ScanSnap
+lectoscan-net = { path = "../lectoscan-net" }
+# the raw image becomes a JPEG page (already in the tree)
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# loads the system's libsane when it is needed, nothing is linked (ISC, already in the tree)
+libloading = "0.9"

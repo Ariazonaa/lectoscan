@@ -455,6 +455,8 @@ enum Lang2 {
     De,
     En,
     Fr,
+    Es,
+    It,
 }
 
 /// Reads a JSON body.
@@ -703,7 +705,7 @@ impl Site {
             "text": core.last_connection().map(|c| core.connection_text(&c)),
             "model": core.model().map(|m| m.name),
             "paper": status.paper,
-            "paired": core.has_identity(),
+            "paired": core.is_set_up(),
             "last": status.last_scan.map(|d| d.id),
             "live": live,
             "draft": draft,
@@ -1074,6 +1076,8 @@ impl Site {
             Lang2::De => Lang::De,
             Lang2::En => Lang::En,
             Lang2::Fr => Lang::Fr,
+            Lang2::Es => Lang::Es,
+            Lang2::It => Lang::It,
         };
         let mut s = core.settings();
         if s.language != language(lang) {
@@ -1134,6 +1138,8 @@ fn language(l: Lang) -> Language {
         Lang::De => Language::De,
         Lang::En => Language::En,
         Lang::Fr => Language::Fr,
+        Lang::Es => Language::Es,
+        Lang::It => Language::It,
     }
 }
 
