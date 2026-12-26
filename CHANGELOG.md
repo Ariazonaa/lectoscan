@@ -3,7 +3,7 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
-## Unreleased
+## 0.7.0
 
 ### New
 - Web interface: check the pages before saving. Turn them, leave some out, change their order, scan more pages and choose a name.
@@ -11,8 +11,8 @@ release notes, which the app also shows in its update note.
 - Text recognition: a page in another language is read again in its own, if that language is installed (and among the chosen ones, if you chose some). Good for stacks with letters in several languages.
 - macOS and Linux: the pages of a PDF file can be added to a scan, as on Windows. Linux needs Poppler for it (`poppler-utils`), which the `.deb` and `.rpm` install.
 - The app and the web interface in French, Spanish and Italian. No native speaker has checked the translations yet, corrections are welcome. File names from the document (sender, type, amount) still work best with German and English papers.
-- Linux: scanners of other makers work through SANE, over USB and in the network. Choose one under Settings > Scanner > Other scanners. Start the scan in the app, their own Scan button does not work, and pages are not cut to the paper automatically. The service has `--sane` for it. Tested with SANE's test scanner and an AirScan scanner in the network, not with many real ones yet, so please report how yours does.
-- Linux: a Flatpak, for Fedora Silverblue, the Steam Deck and other systems where the packages do not fit. Text recognition and Poppler are inside. It does not update itself and cannot print.
+- Linux: scanners of other makers work through SANE, over USB and in the network. Choose one under Settings > Scanner > Other scanners. Start the scan in the app, their own Scan button does not work, and pages are not cut to the paper automatically. The service has `--sane` for it. Tested only with simulated scanners so far, so please report how yours does.
+- Linux: a Flatpak, for Fedora Silverblue, the Steam Deck and other systems where the packages do not fit. Text recognition and Poppler are inside. It does not update itself and cannot print, and nobody has tried it with a real scanner yet.
 - Carrier sheets (the clear pocket for receipts and torn papers): Lectoscan recognises the sheet by its row of black squares and cuts out only the receipt, straight. Several receipts in one sheet stay together on one page.
 - macOS: a notification after saving when no Lectoscan window is open. A click opens the file.
 - Web interface: light colours when the system is set to light, and the arrow keys turn the pages of an open document.
