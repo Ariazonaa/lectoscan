@@ -1,0 +1,37 @@
+# Adds the Flatpak to a release that has none, because its build failed there. By hand only.
+name: Flatpak for a release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release, such as v0.7.0"
+        required: true
+
+permissions: {}
+
+jobs:
+  flatpak:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The .deb of the release
+        run: gh release download "$TAG" --pattern "*_amd64.deb" --dir linux
+      - name: Flatpak tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils
+          sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+      - name: Build the Flatpak from the .deb
+        run: |
+          sudo env FLATPAK_WORK=/var/tmp/lectoscan-flatpak \
+            sh packaging/flatpak/build.sh "$(find linux -name '*.deb')" flatpak-out
+      - name: Add it to the release
+        run: gh release upload "$TAG" flatpak-out/*.flatpak

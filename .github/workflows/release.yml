@@ -221,7 +221,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils
           sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
       - name: Build the Flatpak from the .deb
-        run: sudo sh packaging/flatpak/build.sh "$(find linux -name '*.deb')" flatpak-out
+        # outside the home folder: the build's sandbox may not look into that one
+        run: |
+          sudo env FLATPAK_WORK=/var/tmp/lectoscan-flatpak \
+            sh packaging/flatpak/build.sh "$(find linux -name '*.deb')" flatpak-out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: flatpak
