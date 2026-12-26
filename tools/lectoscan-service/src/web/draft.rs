@@ -114,9 +114,18 @@ impl Drafts {
         true
     }
 
-    /// Takes the draft out, to save or drop it.
-    pub fn take(&self) -> Option<Draft> {
+    /// Pages that could not be saved wait again, in the order and with the turns chosen.
+    pub fn put_back(&self, r: ScanResult) {
+        self.add(r, false);
+    }
+
+    /// Takes the draft out, to save or drop it; with `seen` only while that is its latest change
+    /// (else another browser changed it since).
+    pub fn take(&self, seen: Option<u64>) -> Option<Draft> {
         let mut i = lock(&self.0);
+        if seen.is_some_and(|v| v != i.version) {
+            return None;
+        }
         i.version += 1;
         i.draft.take()
     }
@@ -174,7 +183,8 @@ mod tests {
             assert!(!d.change(bad));
         }
         assert!(d.due(Duration::ZERO) && !d.due(Duration::from_secs(60)));
-        assert_eq!(d.take().unwrap().leaves, l);
-        assert!(d.take().is_none() && !d.change(l));
+        assert!(d.take(Some(1)).is_none(), "changed since");
+        assert_eq!(d.take(d.look()).unwrap().leaves, l);
+        assert!(d.take(None).is_none() && !d.change(l));
     }
 }

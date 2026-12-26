@@ -1,0 +1,25 @@
+pkgbase = lectoscan-bin
+	pkgdesc = Scan with ScanSnap document scanners over Wi-Fi or USB, without ScanSnap Home
+	pkgver = 0.6.0
+	pkgrel = 1
+	url = https://lectoscan.com
+	arch = x86_64
+	license = MIT OR Apache-2.0
+	depends = webkit2gtk-4.1
+	depends = gtk3
+	depends = libayatana-appindicator
+	depends = hicolor-icon-theme
+	optdepends = tesseract: text recognition
+	optdepends = tesseract-data-osd: turn pages upright by their text
+	optdepends = tesseract-data-eng: text recognition in English
+	optdepends = tesseract-data-deu: text recognition in German
+	provides = lectoscan
+	conflicts = lectoscan
+	options = !strip
+	options = !debug
+	source = https://github.com/Ariazonaa/lectoscan/releases/download/v0.6.0/Lectoscan_0.6.0_amd64.deb
+	source = LICENSE-MIT-0.6.0::https://raw.githubusercontent.com/Ariazonaa/lectoscan/v0.6.0/LICENSE-MIT
+	sha256sums = 0915fdc0d75a260d10d2067d05bb36728dd2fd79aa7478b463ae14f2d50177d1
+	sha256sums = ccfb35daa4d2d80725ea45ab46c3155c72e12aa3a13e9b4469ac4af9fcd0e962
+
+pkgname = lectoscan-bin

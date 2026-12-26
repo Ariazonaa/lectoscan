@@ -125,6 +125,7 @@ async function begin() {
   seen = null;
   draft = null;
   draftSeen = null;
+  showDraft();
   [all, st] = await Promise.all([api('GET', 'profiles'), api('GET', 'state')]);
   picked = (all.profiles.find((p) => p.id === picked) || all.profiles.find((p) => p.active) || all.profiles[0]).id;
   show(st.paired || st.connected ? 'scan' : 'pair');
@@ -237,6 +238,8 @@ $('review').checked = localStorage.getItem('review') === '1';
 $('review').addEventListener('change', () => localStorage.setItem('review', $('review').checked ? '1' : '0'));
 
 async function loadDraft() {
+  // changes on their way come first: their answer has the newest state
+  if (unsent) return;
   draftSeen = st.draft;
   const had = draft;
   try {
@@ -246,12 +249,19 @@ async function loadDraft() {
     note('note', e.message, true);
     return;
   }
+  failed = false;
   if (draft) {
     draftSeen = draft.version;
     if (!had) { closeDoc(); large = 0; resetDrop(); }
     if (!had || $('draftName').value === (had.name || '')) $('draftName').value = draft.name || '';
   }
+  // the button used before went with its panel: the keyboard goes on with what came instead
+  const active = document.activeElement;
+  const mine = active === document.body || $('v-scan').contains(active);
   showDraft();
+  if (!had !== !draft && view === 'scan' && mine && (active === document.body || !active.getClientRects().length)) {
+    (draft ? $('leaves').querySelector('.sheet') : $('scan')).focus();
+  }
 }
 
 function showDraft() {
@@ -272,7 +282,8 @@ function showDraft() {
   const focus = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : '';
   $('leaves').replaceChildren(...draft.leaves.map((l, i) => leaf(l, i, old.get(String(l.id)))));
   const again = focus && $('leaves').querySelector(`[data-key="${focus}"]`);
-  if (again) again.focus();
+  // at the first or last place the button just used is off: the page itself then
+  if (again) (again.disabled ? again.closest('li').querySelector('.sheet') : again).focus();
   if (st) $('draftSave').disabled = st.live.running || !kept;
 }
 
@@ -333,34 +344,46 @@ function move(i, by) {
 
 // changes are kept by the service at once, one after the other
 let sending = Promise.resolve();
+let unsent = 0;
+// a change did not arrive: what is shown is not what would be saved
+let failed = false;
 function change(f) {
   f();
   showDraft();
   const leaves = JSON.parse(JSON.stringify(draft.leaves));
+  unsent++;
   sending = sending.then(async () => {
     try {
-      const d = await api('POST', 'draft', leaves);
+      const d = await api('POST', 'draft', leaves).finally(() => unsent--);
       draftSeen = d.version;
       if (!draft) return;
+      if (!unsent) draft.leaves = d.leaves;
       const typed = $('draftName').value !== (draft.name || '');
       Object.assign(draft, { name: d.name, documents: d.documents, version: d.version });
       if (!typed) $('draftName').value = d.name || '';
       showDraft();
     } catch (e) {
       note('note', e.message, true);
+      failed = true;
       draftSeen = null;
     }
   });
 }
 
-act($('draftSave'), 'note', async () => {
+// waits until the service has every change; an error when one did not arrive
+async function sent() {
   await sending;
+  if (failed) throw new Error(T('web.review_unsent'));
+}
+
+act($('draftSave'), 'note', async () => {
+  await sent();
   const name = $('draftName').value.trim();
-  await api('POST', 'draft/save', { name: name === draft.name ? '' : name });
+  await api('POST', 'draft/save', { name: name === draft.name ? '' : name, version: draft.version });
   await tick();
 });
 act($('draftMore'), 'note', async () => {
-  await sending;
+  await sent();
   await api('POST', 'scan', { profile: picked, review: true });
   await tick();
 });
@@ -377,8 +400,8 @@ act($('draftDrop'), 'note', async () => {
     setTimeout(resetDrop, 5000);
     return;
   }
-  await sending;
-  await api('DELETE', 'draft');
+  await sent();
+  await api('DELETE', `draft?version=${draft.version}`);
   await tick();
 });
 
@@ -448,9 +471,14 @@ function openDoc(d) {
 }
 
 function closeDoc() {
+  const from = doc;
+  const inside = $('viewer').contains(document.activeElement);
   doc = null;
   $('recent').hidden = !!draft;
   $('viewer').hidden = true;
+  // back to the button that opened it
+  const row = from && inside ? docs.filter((d) => d.name.toLowerCase().includes($('find').value.trim().toLowerCase())).indexOf(from) : -1;
+  if (row >= 0) $('docs').children[row].querySelector('button').focus();
 }
 
 function showPage() {

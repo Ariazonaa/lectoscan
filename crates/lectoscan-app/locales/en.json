@@ -472,6 +472,7 @@
   "update.no_connection": "Cannot reach the update server. Try again later.",
   "update.bad_signature": "Update not installed: the signature does not match. The file is damaged or was changed.",
   "update.password_cancelled": "Update not installed: the password prompt was cancelled.",
+  "update.managed": "Lectoscan was installed by your package manager. Please update it there.",
   "update.no_package": "The new version has no package for this system.",
   "update.failed": "Update failed: {error}",
 
@@ -1115,6 +1116,7 @@
   "web.review_drop": "Discard",
   "web.review_drop_sure": "Really discard?",
   "web.review_hint": "Nothing is saved until you press Save. If you close the page, Lectoscan saves by itself after 10 minutes.",
+  "web.review_unsent": "The last change did not arrive and is gone. Please look at the pages again.",
   "web.review_gone": "The pages were changed or saved somewhere else meanwhile",
   "web.review_empty": "All pages are left out. Keep at least one or discard the scan.",
   "web.saving": "Saving …",

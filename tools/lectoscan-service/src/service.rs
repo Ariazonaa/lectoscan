@@ -16,7 +16,7 @@ use lectoscan_app::core::{Connection, Core, Poll, Saved, ScanResult};
 use lectoscan_app::diag::folder_name;
 use lectoscan_app::feeder::{self, Collecting};
 use lectoscan_app::profiles::{Destination, Profile};
-use lectoscan_automation::hub::KeepFuture;
+use lectoscan_automation::hub::{KeepFuture, Kept};
 use lectoscan_automation::{Hub, Job, Keep, Source};
 use tokio::sync::watch;
 
@@ -238,7 +238,8 @@ pub async fn on_button(hub: &Hub) {
 }
 
 /// Saves the pages a scan could not save where its profile says into the fallback folder, with
-/// the profile's format and naming; the pages are never kept in memory afterwards.
+/// the profile's format and naming (or the name chosen). What that folder does not take either is
+/// given back.
 pub struct Fallback {
     pub folder: PathBuf,
 }
@@ -248,25 +249,28 @@ impl Keep for Fallback {
         &'a self,
         core: &'a Core,
         unsaved: ScanResult,
+        name: Option<&'a str>,
         profile: &'a Profile,
     ) -> KeepFuture<'a> {
         Box::pin(async move {
-            let ids: Vec<u64> = unsaved.pages.iter().map(|p| p.id).collect();
             let order: Vec<(u64, u16)> = unsaved.pages.iter().map(|p| (p.id, p.rotate)).collect();
-            let saved = save_fallback(core, &self.folder, &order, profile).await;
-            core.discard(&ids);
-            saved
+            let (saved, done) = save_fallback(core, &self.folder, &order, name, profile).await;
+            core.discard(&done);
+            let mut left: Vec<u64> = order.iter().map(|(id, _)| *id).collect();
+            left.retain(|id| !done.contains(id));
+            Kept { saved, left }
         })
     }
 }
 
-/// Saves `order` into `folder` with `profile`'s format and naming.
+/// Saves `order` into `folder` with `profile`'s format and naming; the documents and their pages.
 async fn save_fallback(
     core: &Core,
     folder: &Path,
     order: &[(u64, u16)],
+    name: Option<&str>,
     profile: &Profile,
-) -> Vec<Saved> {
+) -> (Vec<Saved>, Vec<u64>) {
     core.log().warn(format!(
         "service: {} pages could not be saved where the profile says; saving them into \"{}\"",
         order.len(),
@@ -278,21 +282,21 @@ async fn save_fallback(
     there.folder = folder.to_path_buf();
     there.destination = Destination::Folder;
     core.log().protect_path(folder);
-    match core.save_parts_as(order, None, &there).await {
-        Ok(done) if done.error.is_none() => done.parts,
+    match core.save_parts_as(order, name, &there).await {
+        Ok(done) if done.error.is_none() => (done.parts, done.done),
         Ok(done) => {
             core.log().error(format!(
-                "service: {} pages are lost, the fallback folder failed too",
+                "service: {} pages are not saved, the fallback folder failed too",
                 order.len() - done.done.len()
             ));
-            done.parts
+            (done.parts, done.done)
         }
         Err(_) => {
             core.log().error(format!(
-                "service: {} pages are lost, the fallback folder failed too",
+                "service: {} pages are not saved, the fallback folder failed too",
                 order.len()
             ));
-            Vec::new()
+            (Vec::new(), Vec::new())
         }
     }
 }

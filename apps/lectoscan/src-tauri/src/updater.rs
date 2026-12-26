@@ -42,6 +42,9 @@ use tauri_plugin_updater::{Error, Update, UpdaterExt};
 const FIRST_CHECK: Duration = Duration::from_secs(30);
 const INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 const TIMEOUT: Duration = Duration::from_secs(60);
+/// Put there by packages that bring Lectoscan through a package manager without `.deb` or `.rpm`
+/// (packaging/aur): only that one can update the files it installed.
+const MANAGED: &str = "/usr/share/lectoscan/managed-by-package-manager";
 
 /// What the window shows about updates.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -169,6 +172,14 @@ pub fn check_in_background(
     });
 }
 
+/// Refuses when a package manager looks after the app (the file `managed` exists).
+fn own_update(managed: &std::path::Path) -> Result<(), String> {
+    if managed.exists() {
+        return Err(t("update.managed"));
+    }
+    Ok(())
+}
+
 /// Downloads, verifies and installs the update found last (looking again if none is known),
 /// telling the window how far the download is. `prepare` copies the app's files aside and notes
 /// the update for the new version; `withdraw` takes that note back when installing fails.
@@ -181,6 +192,7 @@ pub async fn install(
     withdraw: impl FnOnce(),
     still_free: impl Fn() -> Result<(), String>,
 ) -> Result<(), String> {
+    own_update(std::path::Path::new(MANAGED))?;
     let known = lock(&app.state::<UpdateState>().found).clone();
     let update = match known {
         Some(u) => u,
@@ -239,6 +251,18 @@ mod tests {
         assert!(message(&Error::AuthenticationFailed).contains("Passwortabfrage"));
         assert!(message(&Error::TargetNotFound("windows-x86_64".into())).contains("kein Paket"));
         assert!(message(&Error::EmptyEndpoints).starts_with("Update fehlgeschlagen"));
+    }
+
+    #[test]
+    fn a_package_manager_keeps_its_own_updates() {
+        let mark = std::env::temp_dir().join(format!("lectoscan-managed-{}", std::process::id()));
+        let _ = std::fs::remove_file(&mark);
+        assert_eq!(own_update(&mark), Ok(()));
+        std::fs::write(&mark, "").unwrap();
+        assert!(own_update(&mark).unwrap_err().contains("Paketverwaltung"));
+        std::fs::remove_file(&mark).unwrap();
+        // the package puts the file where the app looks
+        assert!(include_str!("../../../../packaging/aur/PKGBUILD").contains(MANAGED));
     }
 
     #[test]

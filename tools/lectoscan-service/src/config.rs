@@ -221,9 +221,10 @@ pub fn store_scanner_password(path: &Path, password: &str) -> Result<(), String>
     })
 }
 
-/// A profile is about to be renamed: secrets kept under its `name` are kept under its `id` from
-/// now on, so the next start still finds them.
-pub fn keep_profile_secrets(path: &Path, name: &str, id: &str) -> Result<(), String> {
+/// Secrets kept under a profile's `name` are kept under its `id` from now on, so a new name or
+/// more secrets under the id do not hide them. When the name is `shared` with another profile, the
+/// entry stays for that one too.
+pub fn keep_profile_secrets(path: &Path, name: &str, id: &str, shared: bool) -> Result<(), String> {
     if !path.exists() {
         return Ok(());
     }
@@ -234,26 +235,34 @@ pub fn keep_profile_secrets(path: &Path, name: &str, id: &str) -> Result<(), Str
         if profiles.contains_key(id) {
             return false;
         }
-        match profiles.remove(name) {
+        let own = if shared {
+            profiles.get(name).cloned()
+        } else {
+            profiles.remove(name)
+        };
+        match own {
             Some(s) => profiles.insert(id.to_owned(), s).is_none(),
             None => false,
         }
     })
 }
 
-/// Keeps secrets of the profile `id` (now or before named `name`) typed in the web interface, by
-/// their name in the file; `None` removes one that is no longer used.
+/// Fails when the secrets file could not be changed, before something is stored that needs it.
+pub fn try_secrets(path: &Path) -> Result<(), String> {
+    change_secrets(path, |_| true)
+}
+
+/// Keeps secrets of the profile `id` typed in the web interface, by their name in the file;
+/// `None` removes one that is no longer used. An entry under the id hides one under the profile's
+/// name: see [`keep_profile_secrets`].
 pub fn store_profile_secrets(
     path: &Path,
-    name: &str,
     id: &str,
     values: &[(&str, Option<&str>)],
 ) -> Result<(), String> {
     if !path.exists() && values.iter().all(|(_, v)| v.is_none()) {
         return Ok(());
     }
-    // an entry under its id hides one under its name
-    keep_profile_secrets(path, name, id)?;
     change_secrets(path, |all| {
         let profiles = all
             .entry("profiles")
@@ -661,11 +670,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lectoscan-keep-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(SECRETS);
-        keep_profile_secrets(&path, "Post", "p1").unwrap();
+        keep_profile_secrets(&path, "Post", "p1", false).unwrap();
         assert!(!path.exists());
         let text = r#"{"api_token":"0123456789abcdef","profiles":{"Post":{"pdf_password":"x"}}}"#;
         write_private(&path, text).unwrap();
-        keep_profile_secrets(&path, "Post", "p1").unwrap();
+        keep_profile_secrets(&path, "Post", "p1", false).unwrap();
         let f = read_secrets(&path, true).unwrap();
         assert_eq!(f.profiles["p1"].pdf_password.as_deref(), Some("x"));
         assert!(!f.profiles.contains_key("Post"));
@@ -678,17 +687,18 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lectoscan-typed-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(SECRETS);
-        store_profile_secrets(&path, "Post", "p1", &[("s3_secret", None)]).unwrap();
+        store_profile_secrets(&path, "p1", &[("s3_secret", None)]).unwrap();
         assert!(!path.exists(), "nothing to keep, no file");
         let text = r#"{"profiles":{"Post":{"pdf_password":"x"},"Other":{"pdf_password":"y"}}}"#;
         write_private(&path, text).unwrap();
         let typed = [("paperless_token", Some("t")), ("s3_secret", None)];
-        store_profile_secrets(&path, "Post", "p1", &typed).unwrap();
+        keep_profile_secrets(&path, "Post", "p1", false).unwrap();
+        store_profile_secrets(&path, "p1", &typed).unwrap();
         let f = read_secrets(&path, true).unwrap();
         assert_eq!(f.profiles["p1"].paperless_token.as_deref(), Some("t"));
         assert_eq!(f.profiles["p1"].pdf_password.as_deref(), Some("x"));
         assert_eq!(f.profiles["Other"].pdf_password.as_deref(), Some("y"));
-        store_profile_secrets(&path, "Post", "p1", &[("paperless_token", None)]).unwrap();
+        store_profile_secrets(&path, "p1", &[("paperless_token", None)]).unwrap();
         let f = read_secrets(&path, true).unwrap();
         assert_eq!(f.profiles["p1"].paperless_token, None);
         let _ = std::fs::remove_dir_all(&dir);

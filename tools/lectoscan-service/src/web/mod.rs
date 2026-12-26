@@ -28,8 +28,8 @@ use lectoscan_app::core::{Connection, Core, NewSecrets};
 use lectoscan_app::diag::Secret;
 use lectoscan_app::history::Entry;
 use lectoscan_app::i18n::{self, Lang, t};
-use lectoscan_app::profiles::Profile;
-use lectoscan_app::settings::Language;
+use lectoscan_app::profiles::{Destination, Profile};
+use lectoscan_app::settings::{Language, Settings};
 use lectoscan_app::split::clean_name;
 use lectoscan_automation::{Event, Hub, Job, Source};
 use lectoscan_doc::pdf_view;
@@ -125,7 +125,7 @@ impl Running {
         let _ = self.stop.send(true);
         let _ = self.task.await;
         let work = self.site.work.clone().lock_owned().await;
-        if self.site.save_draft(None, work) {
+        if self.site.save_draft(None, None, work) {
             self.site
                 .core()
                 .log()
@@ -183,6 +183,8 @@ struct Site {
     /// Held by a scan from the page until it is saved or waits as a draft.
     work: Arc<tokio::sync::Mutex<()>>,
     drafts: Arc<Drafts>,
+    /// How many pages are made smaller at a time.
+    decoding: tokio::sync::Semaphore,
 }
 
 type Work = tokio::sync::OwnedMutexGuard<()>;
@@ -212,6 +214,7 @@ pub async fn start(
         pairing: Arc::default(),
         work: Arc::default(),
         drafts: Arc::default(),
+        decoding: tokio::sync::Semaphore::new(2),
     });
     let (stop, rx) = watch::channel(false);
     let task = tokio::spawn(serve(listener, site.clone(), rx));
@@ -401,6 +404,8 @@ struct SaveForm {
     /// Empty: as the profile's pattern says.
     #[serde(default)]
     name: String,
+    /// The state of the pages the browser shows.
+    version: Option<u64>,
 }
 
 /// A profile with the secrets typed with it.
@@ -421,7 +426,7 @@ struct CheckForm {
     secrets: profile::Secrets,
 }
 
-#[derive(Deserialize, Clone, Copy)]
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 enum Place {
     Paperless,
@@ -551,7 +556,13 @@ impl Site {
                 }
             }
             ("DELETE", "/api/draft") => {
-                if let Some(d) = self.drafts.take() {
+                let seen = req.uri().query().and_then(|q| q.strip_prefix("version="));
+                let seen = seen.map(|v| v.parse().unwrap_or(0));
+                let d = self.drafts.take(seen);
+                if d.is_none() && self.drafts.look().is_some() {
+                    return Err((StatusCode::CONFLICT, t("web.review_gone")));
+                }
+                if let Some(d) = d {
                     let ids: Vec<u64> = d.leaves.iter().map(|l| l.id).collect();
                     core.discard(&ids);
                     core.log().info(format!(
@@ -569,7 +580,7 @@ impl Site {
                 if self.drafts.with(|d| d.order().is_empty()) == Some(true) {
                     return Err(refused(t("web.review_empty")));
                 }
-                if !self.save_draft(clean_name(&f.name), work) {
+                if !self.save_draft(clean_name(&f.name), f.version, work) {
                     return Err((StatusCode::CONFLICT, t("web.review_gone")));
                 }
                 json(&json!({}))
@@ -604,12 +615,14 @@ impl Site {
             }
             ("DELETE", p) if p.starts_with("/api/profiles/") => {
                 let id = &p["/api/profiles/".len()..];
-                let gone = core.settings().profiles.into_iter().find(|p| p.id == id);
+                let before = core.settings();
+                let gone = before.profiles.iter().find(|p| p.id == id);
                 core.delete_profile(id).map_err(refused)?;
                 if let Some(p) = gone {
                     let mut none = SECRET_NAMES.map(|name| (name, None)).to_vec();
                     none.push(("pdf_password", None));
-                    config::store_profile_secrets(&self.cfg.secrets, &p.name, &p.id, &none)
+                    self.keep_secrets(&before, p).map_err(refused)?;
+                    config::store_profile_secrets(&self.cfg.secrets, &p.id, &none)
                         .map_err(refused)?;
                 }
                 self.profiles()
@@ -786,6 +799,8 @@ impl Site {
             })
             .ok_or_else(missing)?;
         let jpeg = self.core().page_jpeg(id).ok_or_else(missing)?;
+        // a page in full takes some 100 MB for a moment: not all of them at once
+        let _turn = self.decoding.acquire().await.map_err(broken)?;
         let small = tokio::task::spawn_blocking(move || {
             let img = lectoscan_doc::page::decode(&jpeg).ok()?;
             lectoscan_doc::page::encode_rgb(&pdf_view::shrink(img, side), 82).ok()
@@ -794,9 +809,10 @@ impl Site {
         Ok(reply(StatusCode::OK, small, "image/jpeg"))
     }
 
-    /// Saves the waiting scan in its own task, which holds `work`; `false` without one.
-    fn save_draft(&self, name: Option<String>, work: Work) -> bool {
-        let Some(d) = self.drafts.take() else {
+    /// Saves the waiting scan in its own task, which holds `work`; `false` without one (or when it
+    /// is no longer as `seen`). Pages that cannot be saved anywhere wait on.
+    fn save_draft(&self, name: Option<String>, seen: Option<u64>, work: Work) -> bool {
+        let Some(d) = self.drafts.take(seen) else {
             return false;
         };
         let order = d.order();
@@ -812,12 +828,13 @@ impl Site {
                 ..Live::default()
             };
         }
-        let hub = self.hub.clone();
+        let (hub, drafts) = (self.hub.clone(), self.drafts.clone());
         tokio::spawn(async move {
             let _work = work;
             // every page left out: saved as scanned rather than lost (the page itself asks)
             let order = (!order.is_empty()).then_some(order);
-            hub.save_pages(result, order, name.as_deref(), Source::Web)
+            let left = |r| drafts.put_back(r);
+            hub.save_pages(result, order, name.as_deref(), Source::Web, Some(&left))
                 .await;
         });
         true
@@ -827,7 +844,7 @@ impl Site {
     fn save_forgotten(&self) {
         if self.drafts.due(self.cfg.review_wait)
             && let Ok(work) = self.work.clone().try_lock_owned()
-            && self.save_draft(None, work)
+            && self.save_draft(None, None, work)
         {
             self.core()
                 .log()
@@ -899,26 +916,32 @@ impl Site {
 
     /// A stored token or password goes only to the server it was typed for: whoever sits at the
     /// browser could else send it to one of their own.
+    /// Counts for every place that keeps its secret, also one a JPEG profile sends nothing to, and
+    /// for the one `asked` to be tried.
     fn same_servers(
         &self,
         old: Option<&Profile>,
         new: &Profile,
         s: &profile::Secrets,
+        asked: Option<Place>,
     ) -> Result<(), (StatusCode, String)> {
         let Some(old) = old else { return Ok(()) };
         let core = self.core();
         let moved = |on: bool, typed: &str, a: &str, b: &str, has: Result<bool, String>| {
-            on && typed.trim().is_empty() && has.unwrap_or(true) && !profile::same_server(a, b)
+            on && typed.trim().is_empty()
+                && a.trim() != b.trim()
+                && has.unwrap_or(true)
+                && !profile::same_server(a, b)
         };
         let paperless = moved(
-            new.sends_to_paperless(),
+            keeps_token(new) || asked == Some(Place::Paperless),
             &s.paperless_token,
             &old.paperless_url,
             &new.paperless_url,
             core.has_paperless_token(&old.id),
         );
         let webdav = moved(
-            new.sends_to_webdav(),
+            new.sends_to_webdav() || asked == Some(Place::Webdav),
             &s.webdav_password,
             &old.webdav_url,
             &new.webdav_url,
@@ -936,7 +959,7 @@ impl Site {
         let s = core.settings();
         let old = s.profiles.iter().find(|p| p.id == f.profile.id);
         let p = profile::apply(&f.profile, old, &self.cfg.scans).map_err(refused)?;
-        self.same_servers(old, &p, &f.secrets)?;
+        self.same_servers(old, &p, &f.secrets, Some(f.what))?;
         let id = old.map_or("", |p| p.id.as_str());
         let text = match f.what {
             Place::Paperless => {
@@ -965,15 +988,9 @@ impl Site {
             return Err((StatusCode::NOT_FOUND, t("profiles.gone")));
         }
         let p = profile::apply(f, old, &self.cfg.scans).map_err(refused)?;
-        self.same_servers(old, &p, typed)?;
-        if let Some(o) = old
-            && o.name != p.name
-        {
-            // its token and passwords may be kept under its name
-            config::keep_profile_secrets(&self.cfg.secrets, &o.name, &o.id).map_err(refused)?;
-        }
+        self.same_servers(old, &p, typed, None)?;
         let secrets = [
-            (typed.paperless_token.trim(), p.sends_to_paperless()),
+            (typed.paperless_token.trim(), keeps_token(&p)),
             (typed.webdav_password.as_str(), p.sends_to_webdav()),
             (typed.s3_secret.trim(), p.sends_to_s3()),
         ];
@@ -986,23 +1003,36 @@ impl Site {
             s3_secret: Some(secrets[2].0),
             ..NewSecrets::default()
         };
-        let name = p.name.clone();
-        let now = core.save_profile_all(p, &new).map_err(refused)?;
-        // the store is in memory: for the next start they go into the secrets file
-        let id = match old {
-            Some(o) => Some(o.id.clone()),
-            None => now.profiles.last().map(|p| p.id.clone()),
-        };
         let keep: Vec<(&str, Option<&str>)> = SECRET_NAMES
             .into_iter()
             .zip(secrets)
             .filter(|(_, (v, on))| !v.is_empty() || !on)
             .map(|(key, (v, on))| (key, on.then_some(v)))
             .collect();
+        if keep.iter().any(|(_, v)| v.is_some()) {
+            // a profile without its secret would keep the next start from working
+            config::try_secrets(&self.cfg.secrets).map_err(refused)?;
+        }
+        if let Some(o) = old {
+            // its token and passwords may be kept under its (old) name
+            self.keep_secrets(&s, o).map_err(refused)?;
+        }
+        let now = core.save_profile_all(p, &new).map_err(refused)?;
+        // the store is in memory: for the next start they go into the secrets file
+        let id = match old {
+            Some(o) => Some(o.id.clone()),
+            None => now.profiles.last().map(|p| p.id.clone()),
+        };
         if let Some(id) = id {
-            config::store_profile_secrets(&self.cfg.secrets, &name, &id, &keep).map_err(refused)?;
+            config::store_profile_secrets(&self.cfg.secrets, &id, &keep).map_err(refused)?;
         }
         self.profiles()
+    }
+
+    /// See [`config::keep_profile_secrets`]: for `p`, one of the profiles of `s`.
+    fn keep_secrets(&self, s: &Settings, p: &Profile) -> Result<(), String> {
+        let shared = s.profiles.iter().any(|q| q.id != p.id && q.name == p.name);
+        config::keep_profile_secrets(&self.cfg.secrets, &p.name, &p.id, shared)
     }
 
     fn settings(&self) -> Reply {
@@ -1091,6 +1121,12 @@ impl Site {
 
 /// How the secrets file calls the secrets typed with a profile.
 const SECRET_NAMES: [&str; 3] = ["paperless_token", "webdav_password", "s3_secret"];
+
+/// Whether `p` keeps a Paperless-ngx token: a JPEG profile too, which sends nothing there but
+/// does when it is a PDF one again (as the core decides it).
+fn keeps_token(p: &Profile) -> bool {
+    p.destination != Destination::Folder
+}
 
 fn language(l: Lang) -> Language {
     match l {

@@ -12,7 +12,7 @@ use lectoscan_app::i18n::{t, tf};
 use lectoscan_app::profiles::Profile;
 use lectoscan_app::secrets::{AUTOMATION, Kind};
 use lectoscan_app::settings::Automation;
-use lectoscan_automation::hub::KeepFuture;
+use lectoscan_automation::hub::{KeepFuture, Kept};
 use lectoscan_automation::mqtt::Link;
 use lectoscan_automation::{Event, Hub, Keep, Source, api, mqtt};
 use serde::Serialize;
@@ -27,14 +27,20 @@ struct ToWindow {
 }
 
 impl Keep for ToWindow {
-    fn keep<'a>(&'a self, core: &'a Core, unsaved: ScanResult, _: &'a Profile) -> KeepFuture<'a> {
+    fn keep<'a>(
+        &'a self,
+        core: &'a Core,
+        unsaved: ScanResult,
+        _: Option<&'a str>,
+        _: &'a Profile,
+    ) -> KeepFuture<'a> {
         core.log().warn(format!(
             "automation: {} pages could not be saved, they wait in the main window",
             unsaved.pages.len()
         ));
         to_main(&self.app, unsaved);
         show_main(&self.app);
-        Box::pin(async { Vec::new() })
+        Box::pin(async { Kept::default() })
     }
 }
 

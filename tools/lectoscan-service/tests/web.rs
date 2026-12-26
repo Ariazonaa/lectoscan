@@ -570,3 +570,149 @@ async fn places_to_save_to_are_set_up_in_the_browser() {
     assert!(!log.contains(word));
     rig.stop().await;
 }
+
+/// The profile at `i` as the page sends it back.
+async fn form(rig: &Rig, i: usize) -> Value {
+    let mut p = rig.get("/api/profiles").await.json()["profiles"][i].clone();
+    for k in ["automatic", "active", "path", "has"] {
+        p.as_object_mut().unwrap().remove(k);
+    }
+    p
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stored_token_goes_to_no_other_server_and_outlives_a_jpeg_profile() {
+    let mut rig = start("token").await;
+    rig.sign_in().await;
+    let mut p = form(&rig, 0).await;
+    let id = p["id"].as_str().unwrap().to_owned();
+    p["to"]["paperless"] = json!(true);
+    p["to"]["paperless_url"] = json!("https://paper.example");
+    let token = "made-up-paper-token";
+    let typed = json!({"profile": p, "secrets": {"paperless_token": token}});
+    assert_eq!(rig.post("/api/profiles", &typed).await.status, 200);
+
+    // not by a check of a place that is switched off
+    let mut off = p.clone();
+    off["to"]["paperless"] = json!(false);
+    off["to"]["paperless_url"] = json!("https://other.example");
+    let r = rig
+        .post("/api/check", &json!({"profile": off, "what": "paperless"}))
+        .await;
+    let again = lectoscan_app::i18n::t("web.secret_again");
+    assert!(
+        r.status == 422 && String::from_utf8_lossy(&r.body).contains(&again),
+        "{}",
+        String::from_utf8_lossy(&r.body)
+    );
+    // not by way of a JPEG profile, which sends nothing there
+    let mut jpeg = p.clone();
+    jpeg["format"] = json!("jpeg");
+    let mut moved = jpeg.clone();
+    moved["to"]["paperless_url"] = json!("https://other.example");
+    let r = rig.post("/api/profiles", &json!({"profile": moved})).await;
+    assert_eq!(r.status, 422);
+
+    // JPEG and back: the next start still finds the token
+    for p in [&jpeg, &p] {
+        let r = rig.post("/api/profiles", &json!({"profile": p})).await;
+        assert_eq!(r.status, 200);
+        assert_eq!(r.json()["profiles"][0]["has"]["paperless"], true);
+        let f = config::read_secrets(&rig.dir.join(config::SECRETS), true).unwrap();
+        assert_eq!(f.profiles[&id].paperless_token.as_deref(), Some(token));
+    }
+    rig.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_profile_of_the_same_name_takes_no_secrets_away() {
+    let mut rig = start("same-name").await;
+    rig.sign_in().await;
+    let p = form(&rig, 0).await;
+    let name = p["name"].as_str().unwrap().to_owned();
+    let file = rig.dir.join(config::SECRETS);
+    // under its name, as the guide shows it
+    let token = [("paperless_token", Some("made-up-paper-token"))];
+    config::store_profile_secrets(&file, &name, &token).unwrap();
+    let kept = |what: &str| {
+        let f = config::read_secrets(&file, true).unwrap();
+        assert!(f.profiles.contains_key(&name), "{what}: {:?}", f.profiles);
+    };
+    let mut new = p.clone();
+    new["id"] = json!("");
+    let r = rig.post("/api/profiles", &json!({"profile": new})).await;
+    assert_eq!(r.status, 200);
+    kept("a new one");
+    let all = r.json();
+    let last = all["profiles"].as_array().unwrap().len() - 1;
+    let mut second = form(&rig, last).await;
+    second["name"] = json!("Other");
+    let r = rig.post("/api/profiles", &json!({"profile": second})).await;
+    assert_eq!(r.status, 200);
+    kept("renamed away");
+    second["name"] = json!(name);
+    let r = rig.post("/api/profiles", &json!({"profile": second})).await;
+    assert_eq!(r.status, 200);
+    kept("renamed to it");
+    let origin = format!("Origin: http://127.0.0.1:{}\r\n", rig.web.port);
+    let path = format!("/api/profiles/{}", second["id"].as_str().unwrap());
+    assert_eq!(rig.send("DELETE", &path, &origin, "").await.status, 200);
+    kept("deleted");
+    rig.stop().await;
+}
+
+/// Puts a file where a folder should be: nothing can be saved there.
+fn block(folder: &std::path::Path) {
+    let _ = std::fs::remove_dir_all(folder);
+    std::fs::write(folder, "").unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pages_that_cannot_be_saved_wait_on_and_keep_their_turns_and_name() {
+    let mut rig = start("full").await;
+    rig.sign_in().await;
+    rig.pair().await;
+    let d = review(&rig).await;
+    let mut leaves = d["leaves"].as_array().unwrap().clone();
+    leaves.reverse();
+    leaves.iter_mut().for_each(|l| l["turn"] = json!(90));
+    let v = rig.post("/api/draft", &json!(leaves)).await.json()["version"].clone();
+    let (scans, fallback) = (rig.dir.join("scans"), config::fallback_folder(&rig.dir));
+    block(&scans);
+    block(&fallback);
+    let save = json!({"name": "Mine", "version": v});
+    assert_eq!(rig.post("/api/draft/save", &save).await.status, 200);
+    let s = rig
+        .until("back again", |s| {
+            s["live"]["running"] == false
+                && s["live"]["error"] != Value::Null
+                && s["draft"] != Value::Null
+        })
+        .await;
+    assert_eq!(rig.core.held_pages(), leaves.len(), "{s}");
+    let d = rig.get("/api/draft").await.json();
+    assert_eq!(d["leaves"], json!(leaves), "as they were");
+
+    // another browser with an older view neither saves nor drops them
+    assert_eq!(rig.post("/api/draft/save", &save).await.status, 409);
+    let origin = format!("Origin: http://127.0.0.1:{}\r\n", rig.web.port);
+    let r = rig
+        .send("DELETE", "/api/draft?version=1", &origin, "")
+        .await;
+    assert_eq!(r.status, 409);
+    assert_eq!(rig.core.held_pages(), leaves.len());
+
+    // the fallback folder works again: saved there as chosen
+    std::fs::remove_file(&fallback).unwrap();
+    let save = json!({"name": "Mine", "version": d["version"]});
+    assert_eq!(rig.post("/api/draft/save", &save).await.status, 200);
+    rig.until("saved", |s| {
+        s["live"]["running"] == false && s["draft"] == Value::Null
+    })
+    .await;
+    let file = std::fs::read(fallback.join("Mine.pdf")).unwrap();
+    let text = String::from_utf8_lossy(&file);
+    assert_eq!(text.matches("/Rotate 90").count(), leaves.len());
+    assert_eq!(rig.core.held_pages(), 0);
+    rig.stop().await;
+}

@@ -6,7 +6,9 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
-use lectoscan_app::core::{Connection, Core, Saved, ScanProgress, ScanResult, save_order};
+use lectoscan_app::core::{
+    Connection, Core, PageInfo, Saved, ScanProgress, ScanResult, save_order,
+};
 use lectoscan_app::history::{self, Entry};
 use lectoscan_app::i18n::t;
 use lectoscan_app::profiles::{Destination, Profile};
@@ -223,19 +225,33 @@ pub enum Job {
     Profile(String),
 }
 
+/// What became of the pages given to [`Keep::keep`].
+#[derive(Default)]
+pub struct Kept {
+    pub saved: Vec<Saved>,
+    /// The pages it could do nothing with; the core still holds them.
+    pub left: Vec<u64>,
+}
+
 /// What [`Keep::keep`] returns.
-pub type KeepFuture<'a> = Pin<Box<dyn Future<Output = Vec<Saved>> + Send + 'a>>;
+pub type KeepFuture<'a> = Pin<Box<dyn Future<Output = Kept> + Send + 'a>>;
+
+/// Takes back pages that could be saved nowhere (see [`Hub::save_pages`]).
+pub type Left<'a> = &'a (dyn Fn(ScanResult) + Send + Sync);
 
 /// What the host does with pages that could not be saved where their profile says: the service
 /// saves them into its fallback folder, the desktop app hands them to its main window. A scan is
 /// never lost.
 pub trait Keep: Send + Sync {
-    /// Takes `unsaved.pages` (held by the core) of a scan made with `profile`; returns what it
-    /// saved. It owns the pages from now on: it discards them when they are no longer needed.
+    /// Takes `unsaved.pages` (held by the core, in the order and with the turns to save) of a scan
+    /// made with `profile`, to be called `name` when one was chosen; returns what it saved. It owns
+    /// the pages from now on and discards them when they are no longer needed, but for those it
+    /// gives back.
     fn keep<'a>(
         &'a self,
         core: &'a Core,
         unsaved: ScanResult,
+        name: Option<&'a str>,
         profile: &'a Profile,
     ) -> KeepFuture<'a>;
 }
@@ -248,6 +264,7 @@ impl Keep for Forget {
         &'a self,
         core: &'a Core,
         unsaved: ScanResult,
+        _name: Option<&'a str>,
         _profile: &'a Profile,
     ) -> KeepFuture<'a> {
         let ids: Vec<u64> = unsaved.pages.iter().map(|p| p.id).collect();
@@ -256,7 +273,7 @@ impl Keep for Forget {
             ids.len()
         ));
         core.discard(&ids);
-        Box::pin(async { Vec::new() })
+        Box::pin(async { Kept::default() })
     }
 }
 
@@ -471,19 +488,21 @@ impl Hub {
     /// Saves the pages of `result` with its profile right away, as [`scan`](Self::scan) does;
     /// tells [`Event::ScanFailed`] and [`Event::ScanFinished`].
     pub async fn save_scan(&self, result: ScanResult, source: Source) -> Outcome {
-        self.save_pages(result, None, None, source).await
+        self.save_pages(result, None, None, source, None).await
     }
 
     /// Like [`save_scan`](Self::save_scan), with the pages somebody chose: `order` (id and
     /// clockwise turn; `None`: all but the blank ones the profile leaves out) under `name`
     /// (`None`: as the profile's pattern says). The pages of `result` not in `order` are
-    /// forgotten.
+    /// forgotten. Pages that could be saved nowhere go to `left`, still held by the core; without
+    /// it they are dropped.
     pub async fn save_pages(
         &self,
         result: ScanResult,
         order: Option<Vec<(u64, u16)>>,
         name: Option<&str>,
         source: Source,
+        left: Option<Left<'_>>,
     ) -> Outcome {
         let core = &self.core;
         let (profile, gone) = core.bound_profile(&result.profile);
@@ -544,18 +563,38 @@ impl Hub {
             .collect();
         core.discard(&forget);
         if !unsaved.is_empty() {
+            // in the order and with the turns they were to be saved with
+            let pages: Vec<PageInfo> = order
+                .iter()
+                .filter(|(id, _)| unsaved.contains(id))
+                .filter_map(|(id, turn)| {
+                    let p = result.pages.iter().find(|p| p.id == *id)?;
+                    Some(PageInfo {
+                        rotate: *turn,
+                        ..p.clone()
+                    })
+                })
+                .collect();
             let rest = ScanResult {
-                pages: result
-                    .pages
-                    .iter()
-                    .filter(|p| unsaved.contains(&p.id))
-                    .cloned()
-                    .collect(),
+                pages,
                 error: save_error.clone(),
                 profile: result.profile.clone(),
             };
-            let kept = self.keep.keep(core, rest, &profile).await;
-            outcome.documents.extend(kept.iter().map(SavedDoc::from));
+            let mut again = rest.clone();
+            let kept = self.keep.keep(core, rest, name, &profile).await;
+            outcome
+                .documents
+                .extend(kept.saved.iter().map(SavedDoc::from));
+            if !kept.left.is_empty() {
+                match left {
+                    Some(left) => {
+                        again.pages.retain(|p| kept.left.contains(&p.id));
+                        again.error = None;
+                        left(again);
+                    }
+                    None => core.discard(&kept.left),
+                }
+            }
         }
         if let Some(e) = save_error {
             outcome.error = Some(match outcome.error.take() {

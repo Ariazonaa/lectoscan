@@ -472,6 +472,7 @@
   "update.no_connection": "Keine Verbindung zum Update-Server. Später noch einmal versuchen.",
   "update.bad_signature": "Update nicht installiert: Die Signatur stimmt nicht. Die Datei ist beschädigt oder wurde verändert.",
   "update.password_cancelled": "Update nicht installiert: Die Passwortabfrage wurde abgebrochen.",
+  "update.managed": "Lectoscan wurde über die Paketverwaltung installiert. Bitte dort aktualisieren.",
   "update.no_package": "Für dieses System gibt es in der neuen Version kein Paket.",
   "update.failed": "Update fehlgeschlagen: {error}",
 
@@ -1115,6 +1116,7 @@
   "web.review_drop": "Verwerfen",
   "web.review_drop_sure": "Wirklich verwerfen?",
   "web.review_hint": "Gespeichert wird erst, wenn du auf Speichern drückst. Schließt du die Seite, speichert Lectoscan nach 10 Minuten von selbst.",
+  "web.review_unsent": "Die letzte Änderung kam nicht an, sie steht nicht mehr da. Bitte noch einmal ansehen.",
   "web.review_gone": "Die Seiten wurden inzwischen woanders geändert oder gespeichert",
   "web.review_empty": "Alle Seiten sind weggelassen. Behalte mindestens eine oder verwirf den Scan.",
   "web.saving": "Speichert …",
