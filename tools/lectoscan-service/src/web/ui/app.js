@@ -260,7 +260,9 @@ async function loadDraft() {
   const mine = active === document.body || $('v-scan').contains(active);
   showDraft();
   if (!had !== !draft && view === 'scan' && mine && (active === document.body || !active.getClientRects().length)) {
-    (draft ? $('leaves').querySelector('.sheet') : $('scan')).focus();
+    // with the feeder empty Scan is off and takes no focus: then the profile above it
+    const next = $('scan').disabled ? $('pick').querySelector('[aria-pressed=true]') : $('scan');
+    (draft ? $('leaves').querySelector('.sheet') : next)?.focus();
   }
 }
 
@@ -498,8 +500,21 @@ $('page').addEventListener('error', () => {
 });
 $('back').addEventListener('click', closeDoc);
 $('docLoad').addEventListener('click', () => download(doc));
-$('prev').addEventListener('click', () => { page--; showPage(); });
-$('next').addEventListener('click', () => { page++; showPage(); });
+function turnTo(n) {
+  if (n < 1 || n > doc.pages) return;
+  page = n;
+  showPage();
+}
+$('prev').addEventListener('click', () => turnTo(page - 1));
+$('next').addEventListener('click', () => turnTo(page + 1));
+document.addEventListener('keydown', (e) => {
+  const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+  if (!step || !doc || view !== 'scan' || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+  // the keys move the cursor in a text field and the choice in a list
+  if (e.target.closest('input, select, textarea')) return;
+  e.preventDefault();
+  turnTo(page + step);
+});
 
 // ---- profiles ----
 

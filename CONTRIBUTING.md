@@ -107,11 +107,11 @@ When a model is added or its status changes, update both the table under "Suppor
 
 ## Translations
 
-The user interface uses one language file per language: `crates/lectoscan-app/locales/de.json`
-and `en.json`, flat objects of dotted keys (`"settings.updates.title": "Updates"`). Placeholders
+The user interface uses one language file per language: `crates/lectoscan-app/locales/de.json`,
+`en.json` and `fr.json`, flat objects of dotted keys (`"settings.updates.title": "Updates"`). Placeholders
 in braces (`{version}`) stay as they are. A new language: copy `en.json`, translate the texts, add
-the language in `crates/lectoscan-app/src/i18n.rs` and to the language choice in the settings, and
-send a pull request; `cargo test` checks that every file has the same keys and placeholders.
+the language in `crates/lectoscan-app/src/i18n.rs` and to the language choice in the settings (app and
+web interface), and send a pull request; `cargo test` checks that every file has the same keys and placeholders.
 AI-assisted translations are fine, just say so. Best if someone who speaks the language has had a
 look at it.
 

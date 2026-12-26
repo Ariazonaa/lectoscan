@@ -51,7 +51,10 @@ lectoscan find --all           # every reply of any ScanSnap model, redacted, to
 lectoscan users                # users and profiles on the scanner (read only)
 lectoscan capture analyse <file.pcapng>          # summary of a packet capture (needs no scanner)
 lectoscan capture redact <in.pcapng> <out.pcapng> # copy without private data, to post in an issue
+lectoscan completions bash     # script for the Tab key, also zsh, fish, powershell and elvish
 ```
+
+For the Tab key in bash, put `source <(lectoscan completions bash)` into `~/.bashrc`.
 
 Options for `scan` and `listen`: `--dpi 150|200|300|600`, `--front-only`, `--gray` (the scanner
 sends color, the PC converts). With a scanner on a USB cable (Windows and Linux) there is
@@ -223,6 +226,8 @@ pairs the scanner. A new service needs no `settings.json`: it starts with the st
 
 - You can scan with a profile, view and download the last 50 documents, change profiles, the
   scanner's address, the language, the text recognition and AirScan, and read the log.
+- In an open document the left and right arrow keys turn the pages. The colours follow the system,
+  dark or light.
 - With *Check before saving* the pages are shown first: turn them, leave some out, change their order,
   scan more, choose a name, then save. Until then they are only in the service's memory. When no
   browser shows them for ten minutes, or the service is stopped, they are saved as they are. A power

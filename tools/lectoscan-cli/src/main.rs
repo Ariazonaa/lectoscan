@@ -5,7 +5,7 @@ use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory as _, Parser, Subcommand};
 use lectoscan_net::Found;
 use lectoscan_net::{
     Endpoint, Error, Identity, NetworkFolder, Page, PairReport, PanelProfile, ScanSettings,
@@ -119,6 +119,11 @@ enum Command {
     /// Analyse a packet capture, or make a copy that is safe to post (needs no scanner)
     #[command(subcommand)]
     Capture(CaptureCommand),
+    /// Print a script that completes commands and options with the Tab key
+    Completions {
+        /// The shell to print it for
+        shell: clap_complete::Shell,
+    },
 }
 
 #[derive(Subcommand)]
@@ -502,7 +507,8 @@ async fn run(s: &mut Link, cli: &Cli) -> Result<(), Failure> {
         | Command::Find { .. }
         | Command::Users
         | Command::Panel(_)
-        | Command::Capture(_) => {
+        | Command::Capture(_)
+        | Command::Completions { .. } => {
             unreachable!("handled before the session opens")
         }
         Command::Info => {
@@ -1216,6 +1222,15 @@ async fn real_main(cli: &Cli) -> u8 {
         }
         code
     };
+    if let Command::Completions { shell } = cli.command {
+        // into memory first: a closed pipe is no reason to crash
+        let mut script = Vec::new();
+        clap_complete::generate(shell, &mut Cli::command(), "lectoscan", &mut script);
+        return match std::io::Write::write_all(&mut std::io::stdout(), &script) {
+            Ok(()) => 0,
+            Err(_) => 1,
+        };
+    }
     if let Command::Capture(c) = &cli.command {
         return match run_capture(c) {
             Ok(()) => 0,

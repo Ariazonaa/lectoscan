@@ -602,6 +602,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "clap_complete"
+version = "4.6.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a35200383f20018d41c14d1ab19c1727c697f544492143f7d93aa39f0187848"
+dependencies = [
+ "clap",
+]
+
+[[package]]
 name = "clap_derive"
 version = "4.6.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2282,6 +2291,7 @@ version = "0.6.0"
 dependencies = [
  "ab_glyph",
  "clap",
+ "clap_complete",
  "image",
  "lectoscan-doc",
  "lectoscan-net",
@@ -2298,11 +2308,15 @@ name = "lectoscan-desktop"
 version = "0.6.0"
 dependencies = [
  "auto-launch",
+ "block2",
  "lectoscan-app",
  "lectoscan-automation",
  "lectoscan-escl",
  "lectoscan-net",
  "lectoscan-proto",
+ "objc2",
+ "objc2-foundation",
+ "objc2-user-notifications",
  "serde",
  "serde_json",
  "tauri",
@@ -3087,6 +3101,8 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e"
 dependencies = [
+ "bitflags",
+ "block2",
  "objc2",
  "objc2-foundation",
 ]

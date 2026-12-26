@@ -1,0 +1,178 @@
+// The web interface of the service in a headless Chromium: pairs, scans, checks the pages, saves and
+// looks at the document, all with the keyboard; in dark and light and in every language it looks
+// for controls without a name and for text that stands out too little. It starts the service with
+// its test scanner, on 127.0.0.1 and in a folder of its own, which it removes again.
+//
+//   cargo build -p lectoscan-service --features fake
+//   node tools/app-test/web.mjs target/debug/lectoscan-service [folder for screenshots]
+//
+// Needs Playwright (`npm i --no-save playwright` in this folder). Exit code 1 when a check fails.
+
+import { spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { chromium } from 'playwright';
+import { faults, recordClicks } from './mock/faults.mjs';
+
+const [program, shots] = process.argv.slice(2);
+if (!program) {
+  console.error('web.mjs <lectoscan-service built with --features fake> [folder for screenshots]');
+  process.exit(2);
+}
+if (shots) mkdirSync(shots, { recursive: true });
+const PORT = 18766;
+const dir = mkdtempSync(join(tmpdir(), 'lectoscan-web-'));
+
+let failed = 0;
+function check(ok, what) {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`);
+  if (!ok) failed++;
+}
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// two made-up pages for the test scanner, whose own ones are no real pictures
+const images = join(dir, 'images');
+mkdirSync(images);
+let browser = await chromium.launch();
+{
+  const p = await browser.newPage({ viewport: { width: 827, height: 1169 } });
+  for (const side of [1, 2, 3]) {
+    await p.setContent(`<body style="margin:80px;font:24px sans-serif;background:#fff"><h1>Sample letter, page ${side}</h1>${'<p>Dear reader, this page is made up for a test.</p>'.repeat(12)}`);
+    await p.screenshot({ path: join(images, `${side}.jpg`), type: 'jpeg' });
+  }
+}
+
+const service = spawn(resolve(program), ['--config', dir, '--scans', join(dir, 'scans'), 'run', '--escl', 'off'], {
+  env: {
+    ...process.env, LECTOSCAN_FAKE: '1', LECTOSCAN_FAKE_PAPER: '2', LECTOSCAN_FAKE_IMAGES: images, LECTOSCAN_WEB: 'on', LECTOSCAN_WEB_PORT: String(PORT),
+  },
+});
+let log = '';
+service.stdout.on('data', (d) => { log += d; });
+service.stderr.on('data', (d) => { log += d; });
+
+try {
+  let code;
+  for (let i = 0; i < 60 && !code; i++) {
+    await wait(250);
+    code = (log.match(/password: ([A-Z0-9]{4}-[A-Z0-9]{4})/) || [])[1];
+  }
+  if (!code) throw new Error(`the service did not start:\n${log}`);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'en-US', colorScheme: 'dark' });
+  const p = await context.newPage();
+  p.setDefaultTimeout(15000);
+  const errors = [];
+  p.on('pageerror', (e) => errors.push(String(e)));
+  await p.addInitScript(recordClicks);
+  await p.goto(`http://127.0.0.1:${PORT}/`);
+
+  // both colour schemes: faults and, if wanted, a picture
+  const look = async (what) => {
+    for (const colorScheme of ['dark', 'light']) {
+      await p.emulateMedia({ colorScheme });
+      await wait(150);
+      if (shots) await p.screenshot({ path: join(shots, `${what.replace(/\W+/g, '-')}-${colorScheme}.png`), fullPage: true });
+      const found = await faults(p);
+      check(!found.length, `${what}, ${colorScheme}${found.map((f) => `\n     ${f}`).join('')}`);
+    }
+  };
+  const focus = () => p.evaluate(() => {
+    const a = document.activeElement;
+    return `${a.className}|${a.dataset.key || a.id || a.tagName}`;
+  });
+  const press = async (selector) => { await p.focus(selector); await p.keyboard.press('Enter'); };
+
+  await p.waitForSelector('#v-setup:not([hidden])');
+  await look('setup');
+  await p.fill('#code', code);
+  for (const f of await p.locator('#v-setup input[type=password]').all()) await f.fill('made-up-word');
+  await p.keyboard.press('Enter');
+  await p.waitForSelector('#v-pair:not([hidden])');
+  await p.waitForFunction(() => !document.getElementById('pairGo').disabled);
+  await look('pair');
+  for (let i = 0; i < 12 && await p.locator('#v-pair').isVisible(); i++) {
+    if (await p.locator('#pairGo').isVisible() && await p.locator('#pairGo').isEnabled()) await press('#pairGo');
+    await wait(1000);
+  }
+  await p.waitForFunction(() => !document.getElementById('scan').disabled);
+
+  await p.focus('#review');
+  await p.keyboard.press('Space');
+  await press('#scan');
+  await p.waitForSelector('#draft:not([hidden])');
+  await wait(800);
+  check((await focus()).startsWith('sheet'), `after the scan the first page has the focus: ${await focus()}`);
+  await look('pages to check');
+  await p.locator('#leaves li').nth(1).locator('button[data-key$=back]').focus();
+  await p.keyboard.press('Enter');
+  await wait(400);
+  check((await focus()).startsWith('sheet'), `a page moved to the front keeps the focus: ${await focus()}`);
+  // a change that does not reach the service
+  await p.route('**/api/draft', (r) => (r.request().method() === 'POST' ? r.abort() : r.continue()));
+  await p.locator('#leaves li').first().locator('button[data-key$=keep]').click();
+  await p.click('#draftSave');
+  await wait(500);
+  await p.unroute('**/api/draft');
+  check(await p.locator('#draft').isVisible(), 'a change that did not arrive stops Save');
+  await p.waitForFunction(() => !document.querySelector('#leaves li.out'));
+  await p.fill('#draftName', 'Sample');
+  await press('#draftSave');
+  await p.waitForSelector('#recent:not([hidden]) .doc');
+  await wait(400);
+  const beside = await p.evaluate(() => document.activeElement.closest('#pick, #scan') !== null);
+  check(beside, `after saving Scan or the profile has the focus: ${await focus()}`);
+
+  await press('.doc button');
+  await p.waitForSelector('#viewer:not([hidden])');
+  const page = async () => Number((await p.locator('#page').getAttribute('src')).split('/').pop());
+  const turned = [await page()];
+  for (const key of ['ArrowLeft', 'ArrowRight', 'ArrowRight', 'ArrowLeft']) {
+    await p.keyboard.press(key);
+    turned.push(await page());
+  }
+  check(turned.join() === '1,1,2,3,2', `the arrow keys turn the pages: ${turned}`);
+  for (let i = 0; i < 9; i++) await p.keyboard.press('ArrowRight');
+  check(await p.locator('#next').isDisabled(), `and stop at the last one: ${await page()}`);
+  await p.waitForFunction(() => document.getElementById('page').naturalWidth > 0);
+  check(await p.locator('#page').isVisible(), 'the page is shown');
+  await look('document');
+  await press('#back');
+  check(await p.evaluate(() => !!document.activeElement.closest('.doc')), 'back: the document has the focus again');
+  await p.keyboard.press('ArrowRight');
+
+  await p.click('#nav [data-go=profiles]');
+  for (const t of ['tPl', 'tDav', 'tS3']) await p.check(`#${t}`);
+  await look('profiles');
+  await p.click('#nav [data-go=settings]');
+  await look('settings');
+
+  // every language: its texts, and everything fits on a phone
+  const languages = await p.locator('#sLang option').evaluateAll((l) => l.map((o) => o.value));
+  for (const lang of languages) {
+    await p.setViewportSize({ width: 1280, height: 900 });
+    await p.click('#nav [data-go=settings]');
+    await wait(500); // the settings arrive and fill the form
+    await p.selectOption('#sLang', lang);
+    await p.locator('#v-settings form button.main').first().click();
+    await p.waitForFunction((l) => document.documentElement.lang === l, lang);
+    await p.setViewportSize({ width: 360, height: 760 });
+    for (const view of ['scan', 'profiles', 'settings']) {
+      await p.click(`#nav [data-go=${view}]`);
+      await look(`phone ${view} ${lang}`);
+      const wide = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      check(wide <= 0, `${lang}: ${view} fits a phone (${wide} px too wide)`);
+    }
+  }
+  check(!errors.length, `no errors in the scripts ${errors.join('; ')}`);
+} catch (e) {
+  check(false, String(e.message).slice(0, 800));
+} finally {
+  await browser?.close();
+  const gone = new Promise((r) => { service.once('exit', r); });
+  service.kill();
+  await gone;
+  rmSync(dir, { recursive: true, force: true });
+}
+console.log(failed ? `${failed} failed` : 'all ok');
+process.exit(failed ? 1 : 0);

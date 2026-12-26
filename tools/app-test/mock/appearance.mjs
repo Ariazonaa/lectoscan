@@ -1,5 +1,5 @@
 // The themes (ui/appearance.js, their blocks in ui/app.css), headless in Chromium with a made-up
-// app interface, German and English: the main window with pages and each tab of the settings in
+// app interface, in every language: the main window with pages and each tab of the settings in
 // every theme, every other view in black, glass and light, as screenshots; checks that the choice,
 // the system's preference and a switch at run time show at once, that every tool with only an icon
 // has a name and a tooltip, that the keyboard's focus is visible, and that the smallest window
@@ -376,7 +376,7 @@ async function keyboard(browser, lang) {
 
 const browser = await chromium.launch();
 try {
-  for (const lang of ['de', 'en']) {
+  for (const lang of ['de', 'en', 'fr']) {
     for (const theme of THEMES) {
       await mainWindow(browser, lang, theme);
       if (full(theme)) await quickWindow(browser, lang, theme);

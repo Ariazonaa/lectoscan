@@ -165,17 +165,46 @@ fn every_language_file_is_a_flat_object_of_texts() {
 }
 
 #[test]
-fn german_and_english_have_the_same_keys_and_placeholders() {
+fn every_language_has_the_same_keys_and_placeholders() {
     let de = keys(Lang::De);
-    let en = keys(Lang::En);
-    let only_de: Vec<_> = de.difference(&en).collect();
-    let only_en: Vec<_> = en.difference(&de).collect();
-    assert!(only_de.is_empty(), "missing in en.json: {only_de:?}");
-    assert!(only_en.is_empty(), "missing in de.json: {only_en:?}");
-    for k in &de {
-        let a = placeholders(&text(Lang::De, k));
-        let b = placeholders(&text(Lang::En, k));
-        assert_eq!(a, b, "placeholders of {k} differ");
+    for lang in Lang::ALL {
+        let own = keys(lang);
+        let missing: Vec<_> = de.difference(&own).collect();
+        let extra: Vec<_> = own.difference(&de).collect();
+        assert!(
+            missing.is_empty(),
+            "missing in {}.json: {missing:?}",
+            lang.code()
+        );
+        assert!(extra.is_empty(), "only in {}.json: {extra:?}", lang.code());
+        for k in &de {
+            let a = placeholders(table(Lang::De)[k].as_str().unwrap());
+            let b = placeholders(table(lang)[k].as_str().unwrap());
+            assert_eq!(a, b, "{lang:?}: placeholders of {k} differ");
+        }
+    }
+}
+
+/// The names shown for the placeholders of a file name are ones the app fills in.
+#[test]
+fn the_placeholders_named_in_the_help_are_filled() {
+    for lang in Lang::ALL {
+        for name in ["date", "time", "nr"] {
+            let word = text(lang, &format!("pattern.{name}"));
+            let filled = lectoscan_app::files::file_name(
+                &format!("{{{word}}} x"),
+                (2026, 12, 13, 9, 5),
+                Path::new("no-such-folder"),
+            );
+            assert!(!filled.contains('{'), "{lang:?}: {word}: {filled}");
+        }
+        for name in ["docdate", "sender", "type", "subject", "amount", "shop"] {
+            let tag = format!("{{{}}}", text(lang, &format!("pattern.{name}")));
+            assert!(
+                lectoscan_app::files::uses_doc_parts(&tag),
+                "{lang:?}: {tag}"
+            );
+        }
     }
 }
 
@@ -282,12 +311,15 @@ fn the_windows_get_every_text_of_the_language() {
 }
 
 #[test]
-fn system_locales_map_to_german_or_english() {
+fn system_locales_map_to_a_language_the_app_speaks() {
     for l in ["de-DE", "de", "de_AT.UTF-8", "DE-ch", "de-LI"] {
         assert_eq!(from_locale(Some(l)), Lang::De, "{l}");
     }
-    for l in ["en-US", "en", "fr-FR", "nl_NL.UTF-8", "dev", "C", ""] {
+    for l in ["en-US", "en", "it-IT", "nl_NL.UTF-8", "dev", "C", ""] {
         assert_eq!(from_locale(Some(l)), Lang::En, "{l}");
+    }
+    for l in ["fr-FR", "fr", "fr_CA.UTF-8"] {
+        assert_eq!(from_locale(Some(l)), Lang::Fr, "{l}");
     }
     assert_eq!(from_locale(None), Lang::En);
     assert_eq!(Lang::De.code(), "de");
@@ -306,6 +338,8 @@ fn the_active_language_switches() {
         "3 pages",
         "placeholders in the active language"
     );
+    set_language(Lang::Fr);
+    assert_eq!(language(), Lang::Fr);
     set_language(Lang::De);
     assert_eq!(i18n::t("status.connected"), "Verbunden");
     assert_eq!(i18n::tf("pages.many", &[("n", "3")]), "3 Seiten");
@@ -536,7 +570,7 @@ fn no_text_says_pc_where_a_mac_or_linux_computer_reads_it() {
 /// text would silently get lost (0.2.0 showed "Uninstall" instead of the Onyxscan hint).
 #[test]
 fn no_key_appears_twice_in_a_language_file() {
-    for lang in ["de", "en"] {
+    for lang in Lang::ALL.map(Lang::code) {
         let path = repo().join(format!("crates/lectoscan-app/locales/{lang}.json"));
         let text = std::fs::read_to_string(&path).unwrap();
         let mut seen = BTreeSet::new();

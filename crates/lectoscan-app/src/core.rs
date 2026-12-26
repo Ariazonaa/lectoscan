@@ -5173,6 +5173,7 @@ impl Core {
                         crate::settings::Language::Auto => "as the system",
                         crate::settings::Language::De => "de",
                         crate::settings::Language::En => "en",
+                        crate::settings::Language::Fr => "fr",
                     }
                 ),
             ),
@@ -6776,10 +6777,10 @@ mod tests {
     }
 
     #[test]
-    fn every_kind_of_document_has_a_name_in_both_languages() {
+    fn every_kind_of_document_has_a_name_in_every_language() {
         for kind in DocType::ALL {
             let key = format!("doctype.{}", kind.key());
-            for lang in [Lang::De, Lang::En] {
+            for lang in Lang::ALL {
                 let name = i18n::text(lang, &key);
                 assert_ne!(name, key, "{lang:?}");
                 assert!(!name.contains(['/', ':', '{']), "{name}");

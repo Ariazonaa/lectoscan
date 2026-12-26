@@ -1,8 +1,20 @@
-/* The web interface: the desktop app's black look (see apps/lectoscan/ui/app.css). */
+/* The web interface: the desktop app's black look, or its light one if the system is set to light
+   (see apps/lectoscan/ui/app.css). */
 :root {
   --bg: #000; --panel: #0b0b0d; --edge: #26262a; --raised: #161618; --fill: #1f1f23; --hover: #2b2b30;
   --line: #1f1f22; --text: #f4f4f5; --soft: #b4b4bc; --muted: #a8a8b0; --accent: #2f6bff;
   --accent-ink: #8fb0ff; --chosen: #11265c; --ok: #34d399; --bad: #fca5a5;
+  --main: #fff; --on-main: #000; --main-hover: #d9d9de; --well: #000; --well-edge: #3a3a41; --item-edge: #2e2e33;
+  --focus: #fff; --state: #d4d4d8; --off: #f87171; --log: #c4c4cc; --paper-edge: none;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f4f4f6; --panel: #fff; --edge: #dedee3; --raised: #f4f4f6; --fill: #e6e6eb; --hover: #d9d9e0;
+    --line: #e6e6ea; --text: #18181b; --soft: #33333a; --muted: #52525b; --accent: #2f6bff;
+    --accent-ink: #1d4ed8; --chosen: #dce7ff; --ok: #047857; --bad: #b91c1c;
+    --main: #18181b; --on-main: #fff; --main-hover: #3f3f46; --well: #fff; --well-edge: #8e8e96; --item-edge: #d5d5dc;
+    --focus: #1d4ed8; --state: #33333a; --off: #dc2626; --log: #33333a; --paper-edge: 0 0 0 1px #d5d5dc;
+  }
 }
 * { box-sizing: border-box; min-width: 0; }
 [hidden] { display: none !important; }
@@ -13,25 +25,25 @@ h2 { font-size: 18px; overflow-wrap: anywhere; }
 button, input, select { font: inherit; color: inherit; }
 button { min-height: 44px; border: 0; border-radius: 11px; padding: 0 16px; background: var(--fill); cursor: pointer; }
 button:hover { background: var(--hover); }
-button.main { background: #fff; color: #000; font-weight: 650; }
-button.main:hover { background: #d9d9de; }
+button.main { background: var(--main); color: var(--on-main); font-weight: 650; }
+button.main:hover { background: var(--main-hover); }
 button.big { min-height: 56px; font-size: 18px; border-radius: 14px; }
 button.bad { color: var(--bad); }
 button.plain { background: transparent; justify-self: start; }
 button:disabled { opacity: .45; cursor: default; }
-input:not([type=checkbox]), select { width: 100%; height: 46px; border: 1px solid #3a3a41; border-radius: 10px; background: #000; padding: 0 13px; font-size: 16px; }
+input:not([type=checkbox]), select { width: 100%; height: 46px; border: 1px solid var(--well-edge); border-radius: 10px; background: var(--well); padding: 0 13px; font-size: 16px; }
 input:disabled, select:disabled { opacity: .55; }
 input[type=checkbox] { width: 22px; height: 22px; flex: none; margin: 0; accent-color: var(--accent); }
-:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; padding: 14px clamp(16px, 4vw, 40px); border-bottom: 1px solid var(--line); }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 18px; }
 nav { display: flex; gap: 4px; }
 nav button { background: transparent; padding: 0 14px; }
 nav button[aria-current] { background: var(--chosen); }
-#status { display: flex; align-items: center; gap: 9px; margin-left: auto; font-size: 15px; color: #d4d4d8; }
+#status { display: flex; align-items: center; gap: 9px; margin-left: auto; font-size: 15px; color: var(--state); }
 #dot { width: 9px; height: 9px; flex: none; border-radius: 9px; background: var(--muted); }
-#dot.ok { background: var(--ok); } #dot.busy { background: var(--accent); } #dot.off { background: #f87171; }
+#dot.ok { background: var(--ok); } #dot.busy { background: var(--accent); } #dot.off { background: var(--off); }
 
 main { max-width: 1240px; margin: 0 auto; padding: 24px clamp(16px, 4vw, 40px); }
 .cols { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 20px; }
@@ -49,7 +61,7 @@ main { max-width: 1240px; margin: 0 auto; padding: 24px clamp(16px, 4vw, 40px); 
 .row input { flex: 1 1 200px; width: auto; }
 .center { justify-content: center; }
 .list { display: grid; gap: 8px; }
-.list button { display: grid; gap: 1px; padding: 11px 15px; text-align: left; background: var(--raised); box-shadow: inset 0 0 0 1px #2e2e33; }
+.list button { display: grid; gap: 1px; padding: 11px 15px; text-align: left; background: var(--raised); box-shadow: inset 0 0 0 1px var(--item-edge); }
 .list button[aria-pressed=true] { background: var(--chosen); box-shadow: inset 0 0 0 1px var(--accent); }
 .list span { overflow-wrap: anywhere; }
 .list span + span { font-size: 14px; color: var(--soft); }
@@ -71,7 +83,7 @@ label.c { display: flex; align-items: center; gap: 12px; min-height: 44px; curso
 .doc .soft { font-size: 14px; }
 .doc > div:last-child { display: flex; gap: 8px; }
 .desk { display: grid; justify-items: center; gap: 14px; padding: 18px; border-radius: 12px; background: var(--raised); }
-#page { max-width: 100%; max-height: 75vh; background: #fff; border-radius: 3px; }
+#page { max-width: 100%; max-height: 75vh; background: #fff; border-radius: 3px; box-shadow: var(--paper-edge); }
 #draft { display: grid; gap: 16px; }
 #leaves { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); gap: 14px; }
 #leaves li { display: grid; gap: 10px; align-content: start; padding: 12px; border-radius: 12px; background: var(--raised); }
@@ -79,13 +91,13 @@ label.c { display: flex; align-items: center; gap: 12px; min-height: 44px; curso
 #leaves li.large { grid-column: 1 / -1; }
 .sheet { position: relative; aspect-ratio: 1; width: 100%; padding: 0; background: transparent; overflow: hidden; }
 .large .sheet { aspect-ratio: auto; height: 80vh; }
-.sheet img { position: absolute; inset: 0; margin: auto; max-width: 100%; max-height: 100%; background: #fff; border-radius: 3px; }
+.sheet img { position: absolute; inset: 0; margin: auto; max-width: 100%; max-height: 100%; background: #fff; border-radius: 3px; box-shadow: var(--paper-edge); }
 #leaves .row { gap: 6px; }
 #leaves .row span { flex: 1; font-size: 14px; }
 #leaves .row button { min-width: 44px; padding: 0 10px; font-size: 14px; }
 fieldset { border: 0; margin: 0; padding: 0; }
 legend { padding: 0 0 6px; font-weight: 600; }
 .place { display: grid; gap: 14px; padding: 16px; border-radius: 12px; background: var(--raised); }
-#log { font: 14px/1.7 ui-monospace, Consolas, monospace; color: #c4c4cc; max-height: 340px; overflow: auto; white-space: pre; }
+#log { font: 14px/1.7 ui-monospace, Consolas, monospace; color: var(--log); max-height: 340px; overflow: auto; white-space: pre; }
 pre { font: 15px/1.6 ui-monospace, Consolas, monospace; background: var(--panel); border: 1px solid var(--edge); border-radius: 11px; padding: 12px 15px; overflow-x: auto; }
 @media (max-width: 720px) { #status { order: 1; } nav { order: 2; width: 100%; } nav button { flex: 1; } .panel { padding: 18px; } }

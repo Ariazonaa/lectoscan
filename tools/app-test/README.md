@@ -108,11 +108,13 @@ missing, the password never shown again, a refusal by the scanner, deleting); no
 nothing is downloaded.
 `mock/accent.mjs` checks that every theme keeps its contrast with any accent colour, and the choice in the
 settings. `mock/glass.mjs` checks the hint that the scanner's glass may be dirty and its switch.
-`mock/layout.mjs` checks the layout at the default window sizes in German and English: the
+`mock/layout.mjs` checks the layout at the default window sizes in every language: the
 buttons under the page stay on one line (also with *Keep it* and *Undo*), and the small window
 asks for the height its fields and hints need (`quick_fit`), with Save in sight on a low screen.
 `mock/a11y.mjs` checks the use without a mouse and with a screen reader in every theme: names of all
 controls, contrast, and that a dialog keeps Tab, Delete and Escape to itself.
+`web.mjs` does the same for the web interface, with the real service and its test scanner: it pairs,
+scans, checks the pages, saves and turns pages, in dark, light and all languages.
 `mock/appearance.mjs` draws the main window with pages and every tab of the settings in every theme,
 every other view in black, glass and light (`ALL_VIEWS=1`: all of them in every theme), and checks
 that the choice, the system's preference and a switch show at once, that the icon tools have names

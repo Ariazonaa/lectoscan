@@ -1,5 +1,5 @@
 // The windows' layout at their default size, headless in Chromium with a made-up app interface:
-// the main window's page tools stay on one line in German and English (buttons that are not
+// the main window's page tools stay on one line in every language (buttons that are not
 // shown take no room), and the small window grows with the fields read and the page hints, so
 // its Save button is never cut off (on a low screen the content scrolls, the buttons stay).
 // Nothing is read or saved, only the calls are recorded.
@@ -268,7 +268,7 @@ async function quick(browser, lang) {
 
 const browser = await chromium.launch();
 try {
-  for (const lang of ['de', 'en']) {
+  for (const lang of ['de', 'en', 'fr']) {
     await main(browser, lang);
     await quick(browser, lang);
     await navigation(browser, lang);

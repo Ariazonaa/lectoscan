@@ -332,7 +332,7 @@ async function quick(browser, lang) {
 
 const browser = await chromium.launch();
 try {
-  for (const lang of ['de', 'en']) {
+  for (const lang of ['de', 'en', 'fr']) {
     await main(browser, lang);
     await quick(browser, lang);
   }

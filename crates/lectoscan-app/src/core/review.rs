@@ -17,7 +17,7 @@ use serde::Serialize;
 
 use super::{Core, StoredPage, Target, doc_type_name, now_local};
 use crate::files::{DocParts, doc_parts_used};
-use crate::i18n::{self, Lang, t, tf};
+use crate::i18n::{self, t, tf};
 use crate::profiles::Format;
 
 /// The fields the review can show, in their order.
@@ -67,7 +67,7 @@ impl Edits {
 
     /// `doc` with the corrections.
     pub(super) fn apply_to_parts(&self, doc: &mut DocParts) {
-        let lang_comma = i18n::language() == Lang::De;
+        let lang_comma = i18n::language().decimal_comma();
         if let Some(v) = &self.date {
             doc.date = *v;
         }
@@ -432,7 +432,7 @@ pub(super) fn parts_read(f: &Fields) -> DocParts {
         subject: f.subject.clone(),
         amount: f
             .amount
-            .map(|a| format_cents(a, i18n::language() == Lang::De)),
+            .map(|a| format_cents(a, i18n::language().decimal_comma())),
         shop: f.shop.clone(),
     }
 }

@@ -149,7 +149,7 @@ async function run(browser, lang, system) {
 }
 
 const browser = await chromium.launch();
-await Promise.all([['de', 'windows'], ['en', 'windows'], ['de', 'missing']].map(([l, s]) => run(browser, l, s)));
+await Promise.all([['de', 'windows'], ['en', 'windows'], ['de', 'missing'], ['fr', 'windows']].map(([l, s]) => run(browser, l, s)));
 await browser.close();
 console.log(failed ? `${failed} failed` : 'all passed');
 process.exit(failed ? 1 : 0);

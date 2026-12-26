@@ -38,7 +38,7 @@ Website and guide: [lectoscan.com](https://lectoscan.com/)
 - Phones and Macs can scan through it with AirScan, switch it on in the settings.
 - Home Assistant and your own scripts can talk to it over MQTT or a local API.
 - It sits in the notification area, reconnects on its own and updates when you click.
-- English and German, with dark and light themes and a glass one.
+- English, German and French, with dark and light themes and a glass one.
 
 ![The same invoice in the main window with the theme Glass: see-through panels on a dark red background](docs/screenshots/main-glass-en.png)
 

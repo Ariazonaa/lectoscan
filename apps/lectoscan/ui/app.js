@@ -1669,7 +1669,7 @@ function renderUpdate() {
 
 // A count as the language writes it (2.008 in German, 2,008 in English).
 function fmtCount(n) {
-  return new Intl.NumberFormat(I18N.lang === 'de' ? 'de-DE' : 'en-US').format(n);
+  return new Intl.NumberFormat({ de: 'de-DE', fr: 'fr-FR' }[I18N.lang] || 'en-US').format(n);
 }
 
 // The settings' Scanner card and the reminder in the main window. Until the counter of the roller

@@ -199,7 +199,7 @@ async function small(browser, lang) {
 
 const browser = await chromium.launch();
 try {
-  for (const lang of ['de', 'en']) { await main(browser, lang); await small(browser, lang); }
+  for (const lang of ['de', 'en', 'fr']) { await main(browser, lang); await small(browser, lang); }
 } finally {
   await browser.close();
 }

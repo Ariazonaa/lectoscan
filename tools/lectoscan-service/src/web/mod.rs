@@ -316,19 +316,18 @@ fn asked_language(h: &HeaderMap) -> Option<Lang> {
 
 /// The texts the page uses.
 fn strings(lang: Lang) -> &'static Map<String, Value> {
-    static DE: OnceLock<Map<String, Value>> = OnceLock::new();
-    static EN: OnceLock<Map<String, Value>> = OnceLock::new();
-    let cell = match lang {
-        Lang::De => &DE,
-        Lang::En => &EN,
-    };
-    cell.get_or_init(|| {
-        let mut all = i18n::strings(lang);
-        all.retain(|k, _| {
-            SCRIPT.contains(&format!("'{k}'")) || INDEX.contains(&format!("=\"{k}\""))
-        });
-        all
-    })
+    static ALL: OnceLock<Vec<Map<String, Value>>> = OnceLock::new();
+    let all = ALL.get_or_init(|| {
+        let used = |lang: &Lang| {
+            let mut all = i18n::strings(*lang);
+            all.retain(|k, _| {
+                SCRIPT.contains(&format!("'{k}'")) || INDEX.contains(&format!("=\"{k}\""))
+            });
+            all
+        };
+        Lang::ALL.iter().map(used).collect()
+    });
+    &all[lang as usize]
 }
 
 /// A file name for `Content-Disposition` (RFC 5987): everything but letters, digits and `.-_`
@@ -455,6 +454,7 @@ struct SettingsForm {
 enum Lang2 {
     De,
     En,
+    Fr,
 }
 
 /// Reads a JSON body.
@@ -1073,6 +1073,7 @@ impl Site {
         let lang = match f.language {
             Lang2::De => Lang::De,
             Lang2::En => Lang::En,
+            Lang2::Fr => Lang::Fr,
         };
         let mut s = core.settings();
         if s.language != language(lang) {
@@ -1132,6 +1133,7 @@ fn language(l: Lang) -> Language {
     match l {
         Lang::De => Language::De,
         Lang::En => Language::En,
+        Lang::Fr => Language::Fr,
     }
 }
 
@@ -1240,8 +1242,9 @@ mod tests {
 
     #[test]
     fn the_page_gets_the_texts_it_uses() {
-        for lang in [Lang::De, Lang::En] {
+        for lang in Lang::ALL {
             let s = strings(lang);
+            assert_eq!(s["web.scan"], i18n::text(lang, "web.scan"));
             assert!(s.contains_key("web.scan") && s.contains_key("profiles.title"));
             assert!(s.len() < 200, "{}", s.len());
         }

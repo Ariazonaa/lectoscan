@@ -164,7 +164,7 @@ async function run(browser, lang) {
 
 const browser = await chromium.launch();
 try {
-  for (const lang of ['de', 'en']) await run(browser, lang);
+  for (const lang of ['de', 'en', 'fr']) await run(browser, lang);
 } finally {
   await browser.close();
 }

@@ -153,7 +153,7 @@ async function run(browser, lang, platform) {
 
 const browser = await chromium.launch();
 try {
-  for (const lang of ['de', 'en']) for (const platform of ['windows', 'mac', 'linux']) await run(browser, lang, platform);
+  for (const lang of ['de', 'en', 'fr']) for (const platform of ['windows', 'mac', 'linux']) await run(browser, lang, platform);
 } finally {
   await browser.close();
 }

@@ -836,3 +836,25 @@ fn the_ix1300_is_checked_by_pair_and_scans() {
         let _ = std::fs::remove_dir_all(&dir);
     });
 }
+
+#[test]
+fn completions_come_for_every_shell_without_a_scanner() {
+    for (shell, start) in [
+        ("bash", "complete -F _lectoscan"),
+        ("zsh", "#compdef lectoscan"),
+        ("fish", "complete -c lectoscan"),
+        ("powershell", "Register-ArgumentCompleter"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_lectoscan"))
+            .args(["completions", shell])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{shell}");
+        let script = String::from_utf8(out.stdout).unwrap();
+        assert!(script.contains(start), "{shell}: {script}");
+        assert!(
+            script.contains("listen") && script.contains("front-only"),
+            "{shell}"
+        );
+    }
+}

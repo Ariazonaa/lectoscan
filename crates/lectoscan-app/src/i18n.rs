@@ -1,6 +1,6 @@
-//! The app's texts in German and English.
+//! The app's texts in German, English and French.
 //!
-//! One JSON file per language in `locales/` (`de.json`, `en.json`) holds every text the user
+//! One JSON file per language in `locales/` (`de.json`, `en.json`, `fr.json`) holds every text the user
 //! sees, Rust messages and window texts alike: a flat object of dotted keys grouped by area
 //! (`status.not_found`, `settings.updates.title`). Placeholders are written `{name}` and filled
 //! by [`tf`]. A key missing in a language falls back to English, then German, then the key
@@ -26,17 +26,20 @@ pub enum Lang {
     De,
     /// English.
     En,
+    /// French.
+    Fr,
 }
 
 impl Lang {
     /// Every language, German first.
-    pub const ALL: [Lang; 2] = [Lang::De, Lang::En];
+    pub const ALL: [Lang; 3] = [Lang::De, Lang::En, Lang::Fr];
 
-    /// The language code (`de`, `en`), also used for `<html lang>`.
+    /// The language code (`de`, `en`, `fr`), also used for `<html lang>`.
     pub fn code(self) -> &'static str {
         match self {
             Lang::De => "de",
             Lang::En => "en",
+            Lang::Fr => "fr",
         }
     }
 
@@ -44,7 +47,13 @@ impl Lang {
         match self {
             Lang::De => include_str!("../locales/de.json"),
             Lang::En => include_str!("../locales/en.json"),
+            Lang::Fr => include_str!("../locales/fr.json"),
         }
+    }
+
+    /// Whether amounts have a comma before the cents (`18,50`).
+    pub fn decimal_comma(self) -> bool {
+        self != Lang::En
     }
 }
 
@@ -53,19 +62,14 @@ static CURRENT: AtomicU8 = AtomicU8::new(0);
 
 /// Makes `lang` the active language.
 pub fn set_language(lang: Lang) {
-    CURRENT.store(
-        match lang {
-            Lang::De => 0,
-            Lang::En => 1,
-        },
-        Ordering::SeqCst,
-    );
+    CURRENT.store(lang as u8, Ordering::SeqCst);
 }
 
 /// The active language.
 pub fn language() -> Lang {
     match CURRENT.load(Ordering::SeqCst) {
         1 => Lang::En,
+        2 => Lang::Fr,
         _ => Lang::De,
     }
 }
@@ -200,12 +204,17 @@ pub fn strings_on(lang: Lang, platform: Option<&str>) -> Map<String, Value> {
 }
 
 /// The language a system locale such as `de-DE`, `de_AT.UTF-8` or `en-US` asks for: German for
-/// any German locale, English for everything else (and when the locale is unknown).
+/// any German locale, French for any French one, English for everything else (and when the locale
+/// is unknown).
 pub fn from_locale(locale: Option<&str>) -> Lang {
     let Some(l) = locale else { return Lang::En };
     let l = l.trim().to_ascii_lowercase();
     let primary = l.split(['-', '_', '.', '@']).next().unwrap_or("");
-    if primary == "de" { Lang::De } else { Lang::En }
+    match primary {
+        "de" => Lang::De,
+        "fr" => Lang::Fr,
+        _ => Lang::En,
+    }
 }
 
 /// The system's language (see [`from_locale`]).

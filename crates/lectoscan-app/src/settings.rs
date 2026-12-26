@@ -37,13 +37,15 @@ pub enum OcrEngine {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Language {
-    /// As the system: German on a German system, English everywhere else.
+    /// As the system: German or French on such a system, English everywhere else.
     #[default]
     Auto,
     /// German.
     De,
     /// English.
     En,
+    /// French.
+    Fr,
 }
 
 impl Language {
@@ -53,6 +55,7 @@ impl Language {
             Language::Auto => i18n::detect(),
             Language::De => Lang::De,
             Language::En => Lang::En,
+            Language::Fr => Lang::Fr,
         }
     }
 }
@@ -749,7 +752,7 @@ mod tests {
         // a language a newer version added: auto, the rest stays
         std::fs::write(
             d.join("settings.json"),
-            r#"{"language": "fr", "ocr": false}"#,
+            r#"{"language": "xx", "ocr": false}"#,
         )
         .unwrap();
         let s = Settings::load(&d);
@@ -760,7 +763,7 @@ mod tests {
         let v: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(d.join("settings.json")).unwrap())
                 .unwrap();
-        assert_eq!(v["language"], "fr");
+        assert_eq!(v["language"], "xx");
         let _ = std::fs::remove_dir_all(&d);
     }
 

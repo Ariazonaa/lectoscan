@@ -1,8 +1,8 @@
 //! The notification after saving while no Lectoscan window is in view: a Windows toast, a Linux
-//! desktop notification (D-Bus `org.freedesktop.Notifications`). Its text names the file and
+//! desktop notification (D-Bus `org.freedesktop.Notifications`), a notification of macOS. Its text names the file and
 //! its folder only (see `lectoscan_app::after_save::notification_text`); a click opens the file.
 //!
-//! `tauri-plugin-notification` cannot tell a click on desktop systems, so both talk to the
+//! `tauri-plugin-notification` cannot tell a click on desktop systems, so all talk to the
 //! system directly. Each new notification replaces the one before.
 
 use std::path::PathBuf;
@@ -167,7 +167,119 @@ mod imp {
     }
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+mod imp {
+    //! macOS' notification centre (the UserNotifications framework). The first notification makes
+    //! macOS ask the user whether Lectoscan may show any.
+
+    use std::path::PathBuf;
+    use std::sync::{Mutex, Once};
+
+    use block2::{DynBlock, RcBlock};
+    use lectoscan_app::after_save::{Launch, Runner as _, System};
+    use objc2::rc::{Retained, autoreleasepool};
+    use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
+    use objc2::{AnyThread, define_class, msg_send};
+    use objc2_foundation::{NSBundle, NSError, NSString};
+    use objc2_user_notifications::{
+        UNAuthorizationOptions, UNMutableNotificationContent, UNNotification,
+        UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
+        UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+    };
+
+    /// What a click on the notification shown last opens.
+    static CLICK: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+    define_class!(
+        // SAFETY: NSObject has no rules for its subclasses, and this one has no `Drop`.
+        #[unsafe(super(NSObject))]
+        #[thread_kind = AnyThread]
+        #[name = "LectoscanNotificationDelegate"]
+        struct Delegate;
+
+        // SAFETY: NSObjectProtocol has no rules of its own.
+        unsafe impl NSObjectProtocol for Delegate {}
+
+        // SAFETY: the methods have the signatures of the protocol, and both call the handler
+        // they are given once.
+        unsafe impl UNUserNotificationCenterDelegate for Delegate {
+            /// Lectoscan runs without a window then, but may still count as the active app:
+            /// without this, macOS would show nothing.
+            #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
+            fn will_present(
+                &self,
+                _center: &UNUserNotificationCenter,
+                _notification: &UNNotification,
+                done: &DynBlock<dyn Fn(UNNotificationPresentationOptions)>,
+            ) {
+                done.call((UNNotificationPresentationOptions::Banner
+                    | UNNotificationPresentationOptions::List,));
+            }
+
+            #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
+            fn clicked(
+                &self,
+                _center: &UNUserNotificationCenter,
+                _response: &UNNotificationResponse,
+                done: &DynBlock<dyn Fn()>,
+            ) {
+                let path = CLICK.lock().unwrap_or_else(|p| p.into_inner()).take();
+                if let Some(path) = path {
+                    let _ = System.run(&Launch::Open(path));
+                }
+                done.call(());
+            }
+        }
+    );
+
+    impl Delegate {
+        fn new() -> Retained<Delegate> {
+            // SAFETY: NSObject's plain initialiser; the class has no fields to set.
+            unsafe { msg_send![Delegate::alloc(), init] }
+        }
+    }
+
+    pub fn show(_app_id: &str, body: &str, click: Option<PathBuf>) -> Result<(), String> {
+        autoreleasepool(|_| {
+            // outside an app bundle (`cargo run`) macOS ends the program that asks for the centre
+            if NSBundle::mainBundle().bundleIdentifier().is_none() {
+                return Err("not started from an app bundle".to_owned());
+            }
+            let center = UNUserNotificationCenter::currentNotificationCenter();
+            static DELEGATE: Once = Once::new();
+            DELEGATE.call_once(|| {
+                let delegate = Delegate::new();
+                center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+                // the centre does not keep it alive, and it serves as long as the app runs
+                std::mem::forget(delegate);
+            });
+            *CLICK.lock().unwrap_or_else(|p| p.into_inner()) = click;
+            let content = UNMutableNotificationContent::new();
+            content.setTitle(&NSString::from_str("Lectoscan"));
+            content.setBody(&NSString::from_str(body));
+            // the same name: a new one replaces the one before
+            let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
+                &NSString::from_str("saved"),
+                &content,
+                None,
+            );
+            // asked once by macOS, answered at once from then on
+            let allowed = RcBlock::new(move |yes: Bool, _: *mut NSError| {
+                if yes.as_bool() {
+                    UNUserNotificationCenter::currentNotificationCenter()
+                        .addNotificationRequest_withCompletionHandler(&request, None);
+                }
+            });
+            center.requestAuthorizationWithOptions_completionHandler(
+                UNAuthorizationOptions::Alert,
+                &allowed,
+            );
+            Ok(())
+        })
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 mod imp {
     use std::path::PathBuf;
 

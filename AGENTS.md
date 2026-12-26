@@ -25,8 +25,8 @@ built-in test scanner (see `tools/app-test/README.md`) and look at the screensho
 
 ## Style
 
-- User interface texts: German and English, short, no emojis. Every text the user sees lives in
-  the language files `crates/lectoscan-app/locales/de.json` and `en.json` (same keys in both; a
+- User interface texts: German, English and French, short, no emojis. Every text the user sees lives in
+  the language files `crates/lectoscan-app/locales/{de,en,fr}.json` (same keys in all; a
   test checks it): Rust uses `lectoscan_app::i18n::{t, tf}`, the windows `T(key)` and
   `data-i18n` attributes. No user texts as literals in Rust, JS or HTML.
 - Code comments, doc comments, commit messages: English. No emojis anywhere.

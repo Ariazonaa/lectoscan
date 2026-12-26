@@ -2,9 +2,9 @@
 //! or "Business card → vCard" writes next to the saved files (the reading itself is in
 //! `lectoscan_doc::receipt` and `lectoscan_doc::card`).
 //!
-//! The receipts list is one CSV file per folder, `belege.csv` (German) or `receipts.csv`
-//! (English): UTF-8 with a byte order mark so Excel reads the umlauts, semicolons by default,
-//! amounts with a decimal comma in German and a point in English, no thousands separators,
+//! The receipts list is one CSV file per folder, `belege.csv` (German), `receipts.csv`
+//! (English) or `tickets.csv` (French, its columns are in `locales/fr.json`): UTF-8 with a byte order mark so Excel reads the umlauts, semicolons by default,
+//! amounts with a decimal comma in German and French and a point in English, no thousands separators,
 //! dates as `YYYY-MM-DD`. One line per saved file; saving a file of the same name again replaces
 //! its line instead of adding a second one. Renaming a file under "Recently saved" changes its
 //! name in the list (see [`rename_rows`]); a file moved into another folder there keeps its line,
@@ -80,7 +80,7 @@ fn rate(tenths: u16, comma: bool) -> String {
 
 /// The cells of one receipt's line for the saved `file`, in `lang`.
 pub fn row(file: &str, r: &Receipt, lang: Lang) -> Vec<String> {
-    let comma = lang == Lang::De;
+    let comma = lang.decimal_comma();
     let money = |v: Option<i64>| v.map(|c| format_cents(c, comma)).unwrap_or_default();
     let at = |tenths: u16| r.vat.iter().find(|v| v.rate == tenths);
     let others: Vec<String> = r
@@ -192,7 +192,7 @@ struct Layout {
 
 /// Match only the first non-empty record. A note further down can itself say "File".
 fn layout(csv: &[u8], utf8: bool) -> std::io::Result<Option<Layout>> {
-    let names = [Lang::De, Lang::En].map(|lang| {
+    let names = Lang::ALL.map(|lang| {
         header(lang)
             .iter()
             .map(|s| encode(s, utf8))
@@ -505,12 +505,12 @@ pub fn rename_rows(list: &Path, names: &[(String, String)]) -> std::io::Result<(
     replace_list(list, &new)
 }
 
-/// The receipts list next to `file` with a line for it, in either language. One that cannot be
+/// The receipts list next to `file` with a line for it, in any language. One that cannot be
 /// read now counts too: it may have the line.
 pub fn find_list(file: &Path) -> Option<PathBuf> {
     let folder = file.parent()?;
     let name = plain(&file.file_name()?.to_string_lossy());
-    [Lang::De, Lang::En]
+    Lang::ALL
         .map(|l| folder.join(receipts_file(l)))
         .into_iter()
         .find(|list| match std::fs::read(list) {

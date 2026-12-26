@@ -12,6 +12,8 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
+# `lectoscan completions <shell>`
+clap_complete = "4"
 lectoscan-net = { path = "../../crates/lectoscan-net" }
 lectoscan-doc = { path = "../../crates/lectoscan-doc" }
 lectoscan-proto = { path = "../../crates/lectoscan-proto" }
