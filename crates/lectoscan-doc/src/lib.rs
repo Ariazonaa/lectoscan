@@ -2,6 +2,7 @@
 
 pub mod blank;
 pub mod card;
+pub mod carrier;
 pub mod clean;
 #[cfg(windows)]
 mod com;

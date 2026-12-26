@@ -485,6 +485,9 @@ pub fn crop_image(rgb: &RgbImage) -> Option<RgbImage> {
 
 /// [`crop_image`] and [`paper_cut`] in one: the cut-out and where it lay.
 fn crop_planned(rgb: &RgbImage) -> Option<(RgbImage, Paper)> {
+    if let Some(room) = crate::carrier::paper_room(rgb) {
+        return Some((cut(rgb, &room), room));
+    }
     crop_found(rgb, locate_rgb(rgb)?)
 }
 
@@ -555,6 +558,9 @@ pub fn photo_cut(rgb: &RgbImage) -> Option<Paper> {
 }
 
 fn photo_planned(rgb: &RgbImage) -> Option<(RgbImage, Paper)> {
+    if let Some(room) = crate::carrier::paper_room(rgb) {
+        return Some((cut(rgb, &room), room));
+    }
     let found = locate_rgb(rgb)?;
     let paper = found.0;
     let (out, p) = crop_found(rgb, found)?;
@@ -789,6 +795,9 @@ fn paint_end(rgb: &mut RgbImage, beyond: &Beyond) {
 /// What [`crop_image`] cuts out of a decoded scan: the paper with its margin; `None` when the
 /// page stays as it is.
 pub fn paper_cut(rgb: &RgbImage) -> Option<Paper> {
+    if let Some(room) = crate::carrier::paper_room(rgb) {
+        return Some(room);
+    }
     Some(plan(rgb)?.0)
 }
 
