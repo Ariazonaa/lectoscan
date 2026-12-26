@@ -158,6 +158,9 @@ const MIN_SHADOW_RUN: f32 = 0.0011;
 const MAX_MARGIN_PRINT: f32 = 6.0;
 /// An edge is moved outwards by at most this share of the paper's side.
 const MAX_WIDEN: f32 = 0.15;
+/// Beside paper darker than the feeder by at most this share of the scan's width (4 mm): enough
+/// for print close to a corner of a sheet whose turn was measured a little wrong.
+const MAX_WIDEN_DARKER: f32 = 0.018;
 /// Feeder background left on each side of the paper when cutting, as a share of the scan's width
 /// (about 3 mm of the 221 mm feeder): a little background never hurts, a cut into the paper does.
 /// A residual error of 0.2 degrees in the turn moves a corner of an A4 sheet by about 1 mm.
@@ -2345,11 +2348,18 @@ fn runs_to_border(
 /// the outermost line found is print close to the border (a text line), and cutting there would
 /// cut into the paper. A shadow under the paper is darker than the feeder and stops nothing.
 /// The ends in `settled` (top, bottom) are already known from the side lines and stay.
+/// Around paper darker than the feeder (see [`darker_sheet`]) what is lighter than the feeder is
+/// the glow or the feeder itself: there an edge moves by [`MAX_WIDEN_DARKER`] at most.
 fn widen(e: Edges, small: &Small, full: (f32, f32), settled: [bool; 2]) -> Edges {
     let bin = small.f;
     let sc = e.angle.to_radians().sin_cos();
     let Some(feeder) = feeder_level(&e, small, full) else {
         return e;
+    };
+    let most = if darker_sheet(&e, small, full) {
+        MAX_WIDEN_DARKER * full.0
+    } else {
+        f32::INFINITY
     };
     // median grey of a strip parallel to an edge (its middle 80 %); `None` when mostly off the scan
     let strip = |across: bool, pos: f32, lo: f32, hi: f32| {
@@ -2377,7 +2387,7 @@ fn widen(e: Edges, small: &Small, full: (f32, f32), settled: [bool; 2]) -> Edges
     };
     // how far (full pixels) the paper continues beyond `pos` in direction `dir`
     let reach = |across: bool, pos: f32, dir: f32, lo: f32, hi: f32, side: f32| {
-        let steps = (MAX_WIDEN * side / bin).ceil() as i32;
+        let steps = ((MAX_WIDEN * side).min(most) / bin).ceil() as i32;
         let mut moved = 0.0;
         for k in 1..=steps {
             let p = pos + dir * k as f32 * bin;
@@ -2401,6 +2411,20 @@ fn widen(e: Edges, small: &Small, full: (f32, f32), settled: [bool; 2]) -> Edges
         out.v1 += reach(false, e.v1, 1.0, e.u0, e.u1, h);
     }
     out
+}
+
+/// Whether `e` is a sheet darker than the feeder: the glow lies in front of it, both its sides
+/// are the shadow lines of such paper (see [`dark_grey_side`]), and next to both the paper is
+/// darker than the feeder beyond.
+fn darker_sheet(e: &Edges, small: &Small, full: (f32, f32)) -> bool {
+    glow(e, small, full)
+        && [(e.u0, 1.0), (e.u1, -1.0)]
+            .into_iter()
+            .all(|(pos, inward)| {
+                dark_grey_side(e, small, full, pos, inward)
+                    && matches!(side_band(e, small, full, pos, inward),
+                    Some((i, o)) if o - i >= MIN_PAPER_STEP)
+            })
 }
 
 /// The feeder's grey in each column of the small image, from the scan's first and last rows (the

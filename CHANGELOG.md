@@ -12,7 +12,7 @@ release notes, which the app also shows in its update note.
 - Local API: `POST /api/v1/ocr` takes a scanned PDF and gives it back searchable. The pictures stay untouched.
 
 ### Fixed
-- Cropping: next to white paper no strip of the background stays any more where it gets lighter towards the side.
+- Cropping: next to white paper no strip of the background stays any more where it gets lighter towards the side, and next to blue or grey paper only a narrow one.
 
 ## 0.6.0
 

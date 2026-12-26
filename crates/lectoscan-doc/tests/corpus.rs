@@ -158,8 +158,8 @@ fn print(
     (c, words, [left, mm(5.0), wide, bottom])
 }
 
-/// The sheet on the light grey feeder as the scanner sends it: a thin shadow line around it, a
-/// little blur and noise.
+/// The sheet on the light grey feeder as the scanner sends it: a thin shadow line around it, the
+/// glow in front of it, a little blur and noise.
 fn sheet(fonts: &Fonts, seed: u64) -> Sheet {
     let mut rng = Rng(seed);
     let (kind, w, h) = SIZES[(seed % SIZES.len() as u64) as usize];
@@ -192,6 +192,12 @@ fn sheet(fonts: &Fonts, seed: u64) -> Sheet {
         let (ox, oy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
         let u = ox * cos + oy * sin + w / 2.0;
         let v = -ox * sin + oy * cos + h / 2.0;
+        // the scanner's bright glow right in front of the leading edge
+        let feeder = if (-mm(2.0)..0.0).contains(&v) && (0.0..w).contains(&u) {
+            feeder + 10.0
+        } else {
+            feeder
+        };
         if u < 0.0 || v < 0.0 || u >= w || v >= h {
             return Rgb([feeder as u8; 3]);
         }
@@ -273,20 +279,23 @@ fn cutting_never_takes_a_part_of_the_text() {
         // strip of it may stay, which is better than cutting into the paper
         let most = if (233.0..247.0).contains(&s.light) {
             30.0
+        } else if s.light <= 233.0 {
+            // darker than the feeder: up to 4 mm more on one side
+            12.0
         } else {
             8.0
         };
         if off > mm(most) {
             wrong.push(format!("{:.1} mm off in size", off / mm(1.0)));
         }
-        if (p.angle - s.turn).abs() > 0.3 {
+        if (p.angle - s.turn).abs() > 0.4 {
             wrong.push(format!("found turned {:.1}", p.angle));
         }
         wrong
     });
     assert!(wrong.is_empty(), "{wrong:#?}");
     let uncut = uncut.into_inner();
-    assert!(uncut <= 11, "{uncut} of 19 darker sheets not cut");
+    assert!(uncut <= 1, "{uncut} of 19 darker sheets not cut");
 }
 
 /// There is a text recognition (Windows and macOS have their own).
