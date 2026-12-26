@@ -471,6 +471,20 @@ impl Hub {
     /// Saves the pages of `result` with its profile right away, as [`scan`](Self::scan) does;
     /// tells [`Event::ScanFailed`] and [`Event::ScanFinished`].
     pub async fn save_scan(&self, result: ScanResult, source: Source) -> Outcome {
+        self.save_pages(result, None, None, source).await
+    }
+
+    /// Like [`save_scan`](Self::save_scan), with the pages somebody chose: `order` (id and
+    /// clockwise turn; `None`: all but the blank ones the profile leaves out) under `name`
+    /// (`None`: as the profile's pattern says). The pages of `result` not in `order` are
+    /// forgotten.
+    pub async fn save_pages(
+        &self,
+        result: ScanResult,
+        order: Option<Vec<(u64, u16)>>,
+        name: Option<&str>,
+        source: Source,
+    ) -> Outcome {
         let core = &self.core;
         let (profile, gone) = core.bound_profile(&result.profile);
         let mut outcome = Outcome {
@@ -505,9 +519,9 @@ impl Hub {
                 .warn("automation: the scan's profile is gone, saving with the active one");
         }
         // blank back sides stay out and the stack is split as the profile says, as in the windows
-        let order = save_order(&result.pages, profile.drop_blank);
+        let order = order.unwrap_or_else(|| save_order(&result.pages, profile.drop_blank));
         let (done, save_error): (Vec<u64>, Option<String>) =
-            match core.save_parts_as(&order, None, &profile).await {
+            match core.save_parts_as(&order, name, &profile).await {
                 Ok(saved) => {
                     outcome
                         .documents

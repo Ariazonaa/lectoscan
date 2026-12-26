@@ -563,6 +563,7 @@ async fn start_web(
         scans: scans_folder(cli),
         secrets: secrets_path(cli, dir),
         ip_fixed: cli.ip.is_some(),
+        review_wait: web::REVIEW_WAIT,
     };
     let log = hub.core().log();
     match web::start(hub.clone(), parts.clone(), dir, cfg).await {

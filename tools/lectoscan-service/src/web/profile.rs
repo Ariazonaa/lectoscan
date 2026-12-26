@@ -1,12 +1,13 @@
 //! A profile as the web interface shows and changes it: the values most people set. Everything
-//! else a profile has (Paperless-ngx, WebDAV, S3, splitting and so on) stays as it is.
+//! else a profile has (splitting, metadata and so on) stays as it is.
 
 use std::path::{Component, Path, PathBuf};
 
 use lectoscan_app::after_save::AfterSave;
 use lectoscan_app::i18n::t;
-use lectoscan_app::profiles::{ColorMode, Format, Profile};
+use lectoscan_app::profiles::{ColorMode, Format, Profile, SaveTarget};
 use lectoscan_app::settings::Settings;
+use lectoscan_app::{s3, webdav};
 use serde::{Deserialize, Serialize};
 
 const MAX_TEXT: usize = 200;
@@ -30,6 +31,127 @@ pub struct Form {
     pub drop_blank: bool,
     pub auto_rotate: bool,
     pub clean: bool,
+    /// Where it saves; missing: as before.
+    #[serde(default)]
+    pub to: Option<Targets>,
+}
+
+/// Where a profile saves, with the values of each place also while it is off.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Targets {
+    /// Its folder, and further ones the desktop app gave it.
+    pub folder: bool,
+    pub paperless: bool,
+    pub paperless_url: String,
+    pub paperless_correspondent: String,
+    pub paperless_document_type: String,
+    pub paperless_tags: Vec<String>,
+    pub webdav: bool,
+    pub webdav_url: String,
+    pub webdav_user: String,
+    pub webdav_folder: String,
+    pub s3: bool,
+    pub s3_place: s3::Place,
+}
+
+impl Targets {
+    fn of(p: &Profile) -> Targets {
+        // settings of an older version have no list yet
+        let mut p = p.clone();
+        p.fix_targets();
+        Targets {
+            folder: p.targets.iter().any(|t| t.path().is_some()),
+            // kept for a JPEG profile, which sends nothing there
+            paperless: p.targets.contains(&SaveTarget::Paperless),
+            paperless_url: p.paperless_url.clone(),
+            paperless_correspondent: p.paperless_correspondent.clone(),
+            paperless_document_type: p.paperless_document_type.clone(),
+            paperless_tags: p.paperless_tags.clone(),
+            webdav: p.sends_to_webdav(),
+            webdav_url: p.webdav_url.clone(),
+            webdav_user: p.webdav_user.clone(),
+            webdav_folder: p.webdav_folder.clone(),
+            s3: p.sends_to_s3(),
+            s3_place: p.s3.clone(),
+        }
+    }
+
+    /// Puts the values into `p`; the core checks them when it stores the profile.
+    fn put(&self, p: &mut Profile) -> Result<(), String> {
+        let texts = [
+            &self.paperless_url,
+            &self.paperless_correspondent,
+            &self.paperless_document_type,
+            &self.webdav_url,
+            &self.webdav_user,
+            &self.webdav_folder,
+            &self.s3_place.url,
+            &self.s3_place.region,
+            &self.s3_place.bucket,
+            &self.s3_place.folder,
+            &self.s3_place.key_id,
+        ];
+        let tags = &self.paperless_tags;
+        if tags.len() > 50 || texts.into_iter().chain(tags).any(|s| unusable(s)) {
+            return Err(t("web.text_invalid"));
+        }
+        p.paperless_url.clone_from(&self.paperless_url);
+        p.paperless_correspondent
+            .clone_from(&self.paperless_correspondent);
+        p.paperless_document_type
+            .clone_from(&self.paperless_document_type);
+        p.paperless_tags.clone_from(tags);
+        p.webdav_url.clone_from(&self.webdav_url);
+        p.webdav_user.clone_from(&self.webdav_user);
+        p.webdav_folder.clone_from(&self.webdav_folder);
+        p.s3 = self.s3_place.clone();
+        // the list follows the folder just chosen
+        p.fix_targets();
+        let mut list = p.targets.clone();
+        for (target, on) in [
+            (SaveTarget::Paperless, self.paperless),
+            (SaveTarget::Webdav, self.webdav),
+            (SaveTarget::S3, self.s3),
+        ] {
+            if !on {
+                list.retain(|t| *t != target);
+            } else if !list.contains(&target) {
+                list.push(target);
+            }
+        }
+        if !self.folder {
+            list.retain(|t| t.path().is_none());
+        } else if list.iter().all(|t| t.path().is_none()) {
+            list.insert(0, SaveTarget::folder(p.folder.clone()));
+        }
+        if list.is_empty() {
+            return Err(t("profiles.targets_none"));
+        }
+        p.set_targets(list);
+        Ok(())
+    }
+}
+
+/// The secrets typed with a profile; empty: as before.
+#[derive(Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Secrets {
+    pub paperless_token: String,
+    pub webdav_password: String,
+    pub s3_secret: String,
+}
+
+/// Whether two addresses are the same server: a stored secret goes to no other one.
+pub fn same_server(a: &str, b: &str) -> bool {
+    match (webdav::base_url(a), webdav::base_url(b)) {
+        (Ok(a), Ok(b)) => a.origin() == b.origin(),
+        _ => false,
+    }
+}
+
+fn unusable(s: &str) -> bool {
+    s.chars().count() > MAX_TEXT || s.chars().any(char::is_control)
 }
 
 /// What the list shows besides the form.
@@ -41,6 +163,12 @@ pub struct View {
     pub active: bool,
     /// The folder in full.
     pub path: String,
+    /// Which secrets are stored (never the secrets).
+    pub has: Has,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+pub struct Has {
     pub paperless: bool,
     pub webdav: bool,
     pub s3: bool,
@@ -79,7 +207,7 @@ pub fn folder_in(root: &Path, text: &str) -> Result<PathBuf, String> {
     Ok(out)
 }
 
-pub fn view(p: &Profile, root: &Path, active: bool) -> View {
+pub fn view(p: &Profile, root: &Path, active: bool, has: Has) -> View {
     View {
         form: Form {
             id: p.id.clone(),
@@ -94,13 +222,12 @@ pub fn view(p: &Profile, root: &Path, active: bool) -> View {
             drop_blank: p.drop_blank,
             auto_rotate: p.auto_rotate,
             clean: p.cleans_background(),
+            to: Some(Targets::of(p)),
         },
         automatic: p.automatic,
         active,
         path: p.folder.display().to_string(),
-        paperless: p.sends_to_paperless(),
-        webdav: p.sends_to_webdav(),
-        s3: p.sends_to_s3(),
+        has,
     }
 }
 
@@ -116,8 +243,7 @@ pub fn apply(form: &Form, old: Option<&Profile>, root: &Path) -> Result<Profile,
             Profile::from_settings(&s, "")
         }
     };
-    let long = |s: &str| s.chars().count() > MAX_TEXT || s.chars().any(char::is_control);
-    if long(&form.name) || long(&form.pattern) {
+    if unusable(&form.name) || unusable(&form.pattern) {
         return Err(t("web.text_invalid"));
     }
     p.name = form.name.trim().to_owned();
@@ -147,6 +273,9 @@ pub fn apply(form: &Form, old: Option<&Profile>, root: &Path) -> Result<Profile,
         && (old.is_none() || below(root, &p.folder).is_some())
     {
         p.folder = folder_in(root, f)?;
+    }
+    if let Some(to) = &form.to {
+        to.put(&mut p)?;
     }
     Ok(p)
 }
@@ -187,7 +316,9 @@ mod tests {
             paperless_tags: vec!["scan".into()],
             ..Profile::default()
         };
-        let mut form = view(&old, &r, false).form;
+        let mut form = view(&old, &r, false, Has::default()).form;
+        let mut old = old;
+        old.fix_targets();
         assert_eq!(form.folder.as_deref(), Some("Post"));
         assert_eq!(apply(&form, Some(&old), &r).unwrap(), old);
         form.name = " Briefe ".into();
@@ -202,6 +333,63 @@ mod tests {
     }
 
     #[test]
+    fn targets_are_added_and_taken_away() {
+        let r = root();
+        let far = std::env::temp_dir().join("far");
+        let mut old = Profile {
+            id: "p1".into(),
+            name: "Post".into(),
+            folder: r.join("Post"),
+            ..Profile::default()
+        };
+        old.set_targets(vec![
+            SaveTarget::folder(r.join("Post")),
+            SaveTarget::folder(far.clone()),
+        ]);
+        let mut form = view(&old, &r, false, Has::default()).form;
+        assert_eq!(apply(&form, Some(&old), &r).unwrap(), old);
+        let to = form.to.as_mut().unwrap();
+        (to.paperless, to.s3) = (true, true);
+        to.paperless_url = "paperless.example".into();
+        form.folder = Some("Neu".into());
+        let new = apply(&form, Some(&old), &r).unwrap();
+        assert_eq!(
+            new.targets,
+            [
+                SaveTarget::folder(r.join("Neu")),
+                SaveTarget::folder(far),
+                SaveTarget::Paperless,
+                SaveTarget::S3
+            ]
+        );
+        let to = form.to.as_mut().unwrap();
+        (to.folder, to.paperless) = (false, false);
+        let only = apply(&form, Some(&new), &r).unwrap();
+        assert_eq!(only.targets, [SaveTarget::S3]);
+        assert_eq!(only.folder, r.join("Neu"), "for a failed upload");
+        form.to.as_mut().unwrap().s3 = false;
+        assert!(apply(&form, Some(&only), &r).is_err(), "no target left");
+        form.to.as_mut().unwrap().folder = true;
+        let back = apply(&form, Some(&only), &r).unwrap();
+        assert_eq!(back.targets, [SaveTarget::folder(r.join("Neu"))]);
+        form.to = None;
+        assert_eq!(apply(&form, Some(&only), &r).unwrap().targets, only.targets);
+    }
+
+    #[test]
+    fn a_stored_secret_stays_with_its_server() {
+        assert!(same_server("nas.example/a", "https://nas.example/b"));
+        for other in [
+            "http://nas.example",
+            "https://nas.example:444",
+            "x.example",
+            "",
+        ] {
+            assert!(!same_server("https://nas.example", other), "{other}");
+        }
+    }
+
+    #[test]
     fn a_folder_elsewhere_is_shown_but_not_moved() {
         let r = root();
         let elsewhere = std::env::temp_dir().join("other");
@@ -209,7 +397,7 @@ mod tests {
             folder: elsewhere.clone(),
             ..Profile::default()
         };
-        let mut form = view(&old, &r, false).form;
+        let mut form = view(&old, &r, false, Has::default()).form;
         assert_eq!(form.folder, None);
         form.folder = Some("Post".into());
         assert_eq!(apply(&form, Some(&old), &r).unwrap().folder, elsewhere);

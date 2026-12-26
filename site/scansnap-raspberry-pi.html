@@ -86,7 +86,7 @@
         <pre><code>docker compose up -d
 docker compose logs lectoscan</code></pre>
         <p>Open <code>http://&lt;address of the host&gt;:8766</code>, enter the code and choose a password. The page then pairs the scanner. After that you can scan, download recent scans and change profiles there, also on a phone. The page has no HTTPS, so keep the port inside your network. To switch it off, set <code>LECTOSCAN_WEB=off</code>.</p>
-        <p>That is all for a new setup. The next two sections are for taking over profiles from the desktop app or using Paperless-ngx.</p>
+        <p>That is all for a new setup. You can also add Paperless-ngx, Nextcloud and S3 to a profile there. The next two sections are for taking over profiles from the desktop app or setting the service up with files.</p>
         <h2 id="profiles">Set up profiles and secrets</h2>
         <p>In the desktop app’s settings, click <strong>Back up</strong>. Copy the backup to <code>/srv/lectoscan/backup.json</code> and quit the app. Import it using the folder path inside the container.</p>
         <pre><code>docker compose run --rm lectoscan import /config/backup.json --folder /scans</code></pre>

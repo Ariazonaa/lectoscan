@@ -241,6 +241,44 @@ pub fn keep_profile_secrets(path: &Path, name: &str, id: &str) -> Result<(), Str
     })
 }
 
+/// Keeps secrets of the profile `id` (now or before named `name`) typed in the web interface, by
+/// their name in the file; `None` removes one that is no longer used.
+pub fn store_profile_secrets(
+    path: &Path,
+    name: &str,
+    id: &str,
+    values: &[(&str, Option<&str>)],
+) -> Result<(), String> {
+    if !path.exists() && values.iter().all(|(_, v)| v.is_none()) {
+        return Ok(());
+    }
+    // an entry under its id hides one under its name
+    keep_profile_secrets(path, name, id)?;
+    change_secrets(path, |all| {
+        let profiles = all
+            .entry("profiles")
+            .or_insert_with(|| serde_json::json!({}));
+        let Some(profiles) = profiles.as_object_mut() else {
+            return false;
+        };
+        let own = profiles.entry(id).or_insert_with(|| serde_json::json!({}));
+        let Some(own) = own.as_object_mut() else {
+            return false;
+        };
+        let mut changed = false;
+        for (key, value) in values {
+            changed |= match value {
+                Some(v) => own.insert((*key).into(), (*v).into()) != Some((*v).into()),
+                None => own.remove(*key).is_some(),
+            };
+        }
+        if own.is_empty() {
+            profiles.remove(id);
+        }
+        changed
+    })
+}
+
 /// Changes the secrets file at `path` (made when missing) when `f` says it changed something.
 fn change_secrets(
     path: &Path,
@@ -632,6 +670,27 @@ mod tests {
         assert_eq!(f.profiles["p1"].pdf_password.as_deref(), Some("x"));
         assert!(!f.profiles.contains_key("Post"));
         assert_eq!(f.api_token.as_deref(), Some("0123456789abcdef"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn secrets_typed_in_the_browser_are_there_at_the_next_start() {
+        let dir = std::env::temp_dir().join(format!("lectoscan-typed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(SECRETS);
+        store_profile_secrets(&path, "Post", "p1", &[("s3_secret", None)]).unwrap();
+        assert!(!path.exists(), "nothing to keep, no file");
+        let text = r#"{"profiles":{"Post":{"pdf_password":"x"},"Other":{"pdf_password":"y"}}}"#;
+        write_private(&path, text).unwrap();
+        let typed = [("paperless_token", Some("t")), ("s3_secret", None)];
+        store_profile_secrets(&path, "Post", "p1", &typed).unwrap();
+        let f = read_secrets(&path, true).unwrap();
+        assert_eq!(f.profiles["p1"].paperless_token.as_deref(), Some("t"));
+        assert_eq!(f.profiles["p1"].pdf_password.as_deref(), Some("x"));
+        assert_eq!(f.profiles["Other"].pdf_password.as_deref(), Some("y"));
+        store_profile_secrets(&path, "Post", "p1", &[("paperless_token", None)]).unwrap();
+        let f = read_secrets(&path, true).unwrap();
+        assert_eq!(f.profiles["p1"].paperless_token, None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

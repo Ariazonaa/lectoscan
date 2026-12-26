@@ -3,6 +3,12 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
+## Unreleased
+
+### New
+- Web interface: check the pages before saving. Turn them, leave some out, change their order, scan more pages and choose a name.
+- Web interface: set up Paperless-ngx, Nextcloud (WebDAV) and S3 for a profile in the browser, with a connection check.
+
 ## 0.6.0
 
 ### New

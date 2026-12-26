@@ -73,6 +73,10 @@ impl Reply {
 
 /// A new service nobody has set up: no pairing, no settings but the first ones.
 async fn start(name: &str) -> Rig {
+    start_with(name, web::REVIEW_WAIT).await
+}
+
+async fn start_with(name: &str, wait: Duration) -> Rig {
     let dir = std::env::temp_dir().join(format!("lectoscan-web-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -102,6 +106,7 @@ async fn start(name: &str) -> Rig {
         scans,
         secrets: dir.join(config::SECRETS),
         ip_fixed: true,
+        review_wait: wait,
     };
     let parts = Arc::new(Parts(Mutex::new(("auto".into(), true))));
     let web = web::start(hub.clone(), parts, &dir, cfg).await.unwrap();
@@ -286,6 +291,12 @@ async fn nothing_is_told_or_changed_without_signing_in() {
         ("GET", "/api/pair"),
         ("POST", "/api/pair"),
         ("POST", "/api/scan"),
+        ("GET", "/api/draft"),
+        ("POST", "/api/draft"),
+        ("DELETE", "/api/draft"),
+        ("POST", "/api/draft/save"),
+        ("GET", "/api/draft/page/1"),
+        ("POST", "/api/check"),
         ("POST", "/api/profiles"),
         ("DELETE", "/api/profiles/x"),
         ("POST", "/api/settings"),
@@ -334,7 +345,7 @@ async fn profiles_and_settings_are_changed_in_the_browser() {
         "folder": "Post/2026", "pattern": "{date} {nr}", "ocr": true, "drop_blank": true,
         "auto_rotate": true, "clean": false,
     });
-    let r = rig.post("/api/profiles", &form).await;
+    let r = rig.post("/api/profiles", &json!({"profile": form})).await;
     assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
     let list = r.json()["profiles"].as_array().unwrap().clone();
     assert_eq!(list.len(), count + 1);
@@ -357,10 +368,21 @@ async fn profiles_and_settings_are_changed_in_the_browser() {
     ] {
         let mut f = form.clone();
         f[key] = bad;
-        assert_eq!(rig.post("/api/profiles", &f).await.status, 422, "{key}");
+        assert_eq!(
+            rig.post("/api/profiles", &json!({"profile": f}))
+                .await
+                .status,
+            422,
+            "{key}"
+        );
     }
     form["name"] = json!("Briefe");
-    assert_eq!(rig.post("/api/profiles", &form).await.status, 200);
+    assert_eq!(
+        rig.post("/api/profiles", &json!({"profile": form}))
+            .await
+            .status,
+        200
+    );
     let origin = format!("Origin: http://127.0.0.1:{}\r\n", rig.web.port);
     let path = format!("/api/profiles/{id}");
     assert_eq!(rig.send("DELETE", &path, &origin, "").await.status, 200);
@@ -372,5 +394,179 @@ async fn profiles_and_settings_are_changed_in_the_browser() {
     assert_eq!(r["switches"]["airscan"], false);
     set["ip"] = json!("no address");
     assert_eq!(rig.post("/api/settings", &set).await.status, 422);
+    rig.stop().await;
+}
+
+/// Two sheets scanned to be looked at first; the sides in the draft.
+async fn review(rig: &Rig) -> Value {
+    let sheet = image::RgbImage::from_fn(1240, 1754, |x, y| {
+        image::Rgb(if x > 300 && y % 40 < 18 {
+            [20; 3]
+        } else {
+            [250; 3]
+        })
+    });
+    let jpeg = lectoscan_doc::page::encode_rgb(&sheet, 90).unwrap();
+    rig.h.images(vec![jpeg], 1240, 1754);
+    rig.h.pages(2);
+    let all = rig.get("/api/profiles").await.json();
+    let before = rig.get("/api/state").await.json()["live"]["ended"].clone();
+    let form = json!({"profile": all["profiles"][0]["id"], "review": true});
+    let r = rig.post("/api/scan", &form).await;
+    assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
+    rig.until("scanned", |s| s["live"]["ended"] != before).await;
+    rig.get("/api/draft").await.json()
+}
+
+fn pdfs(rig: &Rig) -> Vec<String> {
+    let docs = rig.core.recent();
+    docs.iter().map(|v| v.name.clone()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pages_are_looked_at_before_they_are_saved() {
+    let mut rig = start("review").await;
+    rig.sign_in().await;
+    rig.pair().await;
+    assert_eq!(rig.get("/api/draft").await.json(), Value::Null);
+    let d = review(&rig).await;
+    let first = d["leaves"].as_array().unwrap().len();
+    assert!(
+        first >= 2 && pdfs(&rig).is_empty(),
+        "nothing saved yet: {d}"
+    );
+    let page = format!("/api/draft/page/{}", d["leaves"][0]["id"]);
+    let small = rig.get(&page).await;
+    let big = rig.get(&format!("{page}/large")).await;
+    assert_eq!((small.status, big.status), (200, 200));
+    assert!(small.body.len() < big.body.len());
+    assert_eq!(rig.get("/api/draft/page/99999").await.status, 404);
+
+    // more pages for the same document
+    let d = review(&rig).await;
+    let mut leaves = d["leaves"].as_array().unwrap().clone();
+    assert_eq!(leaves.len(), 2 * first);
+    leaves.reverse();
+    leaves[0]["turn"] = json!(90);
+    leaves[1]["keep"] = json!(false);
+    let r = rig.post("/api/draft", &json!(leaves)).await;
+    assert_eq!(r.json()["leaves"], json!(leaves));
+    let short = json!(leaves[1..]);
+    assert_eq!(rig.post("/api/draft", &short).await.status, 409);
+
+    let ended = rig.get("/api/state").await.json()["live"]["ended"].clone();
+    let r = rig
+        .post("/api/draft/save", &json!({"name": "../Brief: 1"}))
+        .await;
+    assert_eq!(r.status, 200);
+    let s = rig.until("saved", |s| s["live"]["ended"] != ended).await;
+    assert_eq!(
+        (&s["draft"], &s["live"]["error"]),
+        (&Value::Null, &Value::Null)
+    );
+    let docs = rig.get("/api/documents").await.json();
+    assert_eq!(docs[0]["pages"], json!(leaves.len() - 1), "{docs}");
+    assert_eq!(pdfs(&rig), ["Brief 1.pdf"]);
+    assert_eq!(rig.core.held_pages(), 0);
+    let r = rig.post("/api/draft/save", &json!({})).await;
+    assert_eq!(r.status, 409);
+
+    // left out altogether: asked, not saved; then thrown away
+    let d = review(&rig).await;
+    let mut leaves = d["leaves"].as_array().unwrap().clone();
+    leaves.iter_mut().for_each(|l| l["keep"] = json!(false));
+    rig.post("/api/draft", &json!(leaves)).await;
+    assert_eq!(rig.post("/api/draft/save", &json!({})).await.status, 422);
+    let origin = format!("Origin: http://127.0.0.1:{}\r\n", rig.web.port);
+    let r = rig.send("DELETE", "/api/draft", &origin, "").await;
+    assert_eq!(r.status, 200);
+    assert_eq!((rig.core.held_pages(), pdfs(&rig).len()), (0, 1));
+    rig.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scan_nobody_looks_at_is_saved_in_the_end() {
+    let mut rig = start_with("forgotten", Duration::from_millis(400)).await;
+    rig.sign_in().await;
+    rig.pair().await;
+    review(&rig).await;
+    // the browser is closed
+    for _ in 0..200 {
+        if !pdfs(&rig).is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(pdfs(&rig).len(), 1);
+    rig.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_scan_is_saved_when_the_service_stops() {
+    let mut rig = start("stopped").await;
+    rig.sign_in().await;
+    rig.pair().await;
+    review(&rig).await;
+    let core = rig.core.clone();
+    rig.stop().await;
+    assert_eq!((core.recent_entries().len(), core.held_pages()), (1, 0));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn places_to_save_to_are_set_up_in_the_browser() {
+    let mut rig = start("places").await;
+    rig.sign_in().await;
+    let all = rig.get("/api/profiles").await.json();
+    let text = |r: &Reply| String::from_utf8_lossy(&r.body).into_owned();
+    let mut p = all["profiles"][0].clone();
+    for k in ["automatic", "active", "path", "has"] {
+        p.as_object_mut().unwrap().remove(k);
+    }
+    let id = p["id"].as_str().unwrap().to_owned();
+    p["to"]["webdav"] = json!(true);
+    p["to"]["webdav_url"] = json!("https://cloud.example/dav");
+    p["to"]["webdav_user"] = json!("lecto");
+    let r = rig.post("/api/profiles", &json!({"profile": p})).await;
+    assert_eq!(r.status, 422, "no password yet");
+    let word = "made-up-dav-word";
+    let typed = json!({"profile": p, "secrets": {"webdav_password": word}});
+    let r = rig.post("/api/profiles", &typed).await;
+    assert_eq!(r.status, 200, "{}", text(&r));
+    assert!(!text(&r).contains(word), "never shown again");
+    assert_eq!(r.json()["profiles"][0]["has"]["webdav"], true);
+    // there at the next start, and not in the settings
+    let file = rig.dir.join(config::SECRETS);
+    let f = config::read_secrets(&file, true).unwrap();
+    assert_eq!(f.profiles[&id].webdav_password.as_deref(), Some(word));
+    let settings = std::fs::read_to_string(rig.dir.join("settings.json")).unwrap();
+    assert!(!settings.contains(word));
+
+    // kept when nothing is typed, but only for the same server
+    let same = json!({"profile": p});
+    assert_eq!(rig.post("/api/profiles", &same).await.status, 200);
+    let mut moved = p.clone();
+    moved["to"]["webdav_url"] = json!("https://other.example/dav");
+    let moved = json!({"profile": moved, "what": "webdav"});
+    let r = rig.post("/api/check", &moved).await;
+    assert!(
+        r.status == 422 && text(&r).contains(&lectoscan_app::i18n::t("web.secret_again")),
+        "{}",
+        text(&r)
+    );
+
+    // a check says why not
+    let mut near = p.clone();
+    near["to"]["webdav_url"] = json!(format!("http://127.0.0.1:{}/x", rig.web.port));
+    let near = json!({"profile": near, "what": "webdav", "secrets": {"webdav_password": "x"}});
+    let r = rig.post("/api/check", &near).await;
+    assert_eq!(r.status, 422, "{}", text(&r));
+
+    p["to"]["webdav"] = json!(false);
+    let r = rig.post("/api/profiles", &json!({"profile": p})).await;
+    assert_eq!(r.json()["profiles"][0]["has"]["webdav"], false);
+    let f = config::read_secrets(&file, true).unwrap();
+    assert!(!f.profiles.contains_key(&id));
+    let log = rig.get("/api/log").await.json().to_string();
+    assert!(!log.contains(word));
     rig.stop().await;
 }

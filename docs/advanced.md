@@ -219,9 +219,14 @@ browser on the same network. The first time it asks for a code, which the servic
 pairs the scanner. A new service needs no `settings.json`: it starts with the standard profiles.
 
 - You can scan with a profile, view and download the last 50 documents, change profiles, the
-  scanner's address, the language, the text recognition and AirScan, and read the log. Paperless-ngx,
-  WebDAV and S3 still come from the desktop app's backup or the settings file; the page leaves them as
-  they are.
+  scanner's address, the language, the text recognition and AirScan, and read the log.
+- With *Check before saving* the pages are shown first: turn them, leave some out, change their order,
+  scan more, choose a name, then save. Until then they are only in the service's memory. When no
+  browser shows them for ten minutes, or the service is stopped, they are saved as they are. A power
+  cut loses them.
+- A profile can save to a folder, Paperless-ngx, Nextcloud or another WebDAV server, and S3. Tokens and
+  passwords typed there are written to `secrets.json` in the configuration folder and are never shown
+  again. When you change a server's address, type them again.
 - Profiles save below one folder: `--scans` (`LECTOSCAN_SCANS`, `/scans` in the image). The page
   cannot choose a folder outside it.
 - Only addresses of the local network are answered (`--web-any-source` lifts that). The page speaks

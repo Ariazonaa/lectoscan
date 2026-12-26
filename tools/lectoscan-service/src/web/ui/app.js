@@ -18,6 +18,9 @@ let seen = null; // scans ended, as last seen
 let lastDoc = null;
 let timer = 0;
 let pairStep = '';
+let draft = null; // the scan waiting to be looked at
+let draftSeen = null; // its version as last loaded
+let large = 0; // the page shown large
 
 function T(key, args) {
   let s = strings[key] || key;
@@ -120,6 +123,8 @@ async function begin() {
     return;
   }
   seen = null;
+  draft = null;
+  draftSeen = null;
   [all, st] = await Promise.all([api('GET', 'profiles'), api('GET', 'state')]);
   picked = (all.profiles.find((p) => p.id === picked) || all.profiles.find((p) => p.active) || all.profiles[0]).id;
   show(st.paired || st.connected ? 'scan' : 'pair');
@@ -167,14 +172,19 @@ function showState() {
   const live = st.live;
   const model = (st.model || 'ScanSnap').replace(/^ScanSnap /, '');
   $('dot').className = live.running ? 'busy' : st.connected ? 'ok' : 'off';
-  $('statusText').textContent = live.running ? T('web.model_scanning', { model })
+  $('statusText').textContent = live.saving ? T('web.saving') : live.running ? T('web.model_scanning', { model })
     : st.connected ? T('web.model_ready', { model }) : T('web.model_away');
   const go = $('scan');
-  go.disabled = live.running || !st.connected || st.paper === false;
+  go.disabled = live.running || !st.connected || st.paper === false || st.draft !== null;
+  $('draftMore').disabled = live.running || !st.connected || st.paper === false;
+  $('draftSave').disabled = live.running || !!draft && !draft.leaves.some((l) => l.keep);
+  $('draftDrop').disabled = live.running;
+  if (st.draft !== draftSeen) loadDraft();
   go.textContent = !live.running ? T('web.scan')
+    : live.saving ? T('web.saving')
     : live.total ? T('web.page_of', { n: Math.min(live.done + 1, live.total), total: live.total }) : T('web.scanning');
   const p = all.profiles.find((x) => x.id === picked);
-  const to = p ? T('web.saved_to', { folder: p.path }) : '';
+  const to = p ? T('web.saved_to', { folder: goesTo(p) }) : '';
   $('hint').textContent = live.running ? to
     : !st.connected ? st.text || T('common.searching')
       : st.paper === false ? T('web.insert_paper') : to;
@@ -186,6 +196,11 @@ function showState() {
   if (!live.running) seen = live.ended;
   if (st.last !== lastDoc && view === 'scan') loadDocs();
   if (view === 'pair' && pairStep === 'select' && st.connected) pairReady();
+}
+
+function goesTo(p) {
+  const t = p.to;
+  return [t.folder && p.path, t.paperless && p.format === 'pdf' && 'Paperless-ngx', t.webdav && 'WebDAV', t.s3 && 'S3'].filter(Boolean).join(', ');
 }
 
 function info(p) {
@@ -210,8 +225,160 @@ function showProfiles() {
 }
 
 act($('scan'), 'note', async () => {
-  await api('POST', 'scan', { profile: picked });
+  await api('POST', 'scan', { profile: picked, review: $('review').checked });
   closeDoc();
+  await tick();
+});
+
+// ---- looking at the pages before they are saved ----
+
+// each browser remembers whether it wants to look
+$('review').checked = localStorage.getItem('review') === '1';
+$('review').addEventListener('change', () => localStorage.setItem('review', $('review').checked ? '1' : '0'));
+
+async function loadDraft() {
+  draftSeen = st.draft;
+  const had = draft;
+  try {
+    draft = st.draft === null ? null : await api('GET', 'draft');
+  } catch (e) {
+    draftSeen = null;
+    note('note', e.message, true);
+    return;
+  }
+  if (draft) {
+    draftSeen = draft.version;
+    if (!had) { closeDoc(); large = 0; resetDrop(); }
+    if (!had || $('draftName').value === (had.name || '')) $('draftName').value = draft.name || '';
+  }
+  showDraft();
+}
+
+function showDraft() {
+  $('draft').hidden = !draft;
+  // the profile is chosen, the pages get the room
+  $('v-scan').querySelector('.side').hidden = !!draft;
+  $('recent').hidden = !!draft || !!doc;
+  if (!draft) {
+    $('leaves').replaceChildren();
+    return;
+  }
+  const kept = draft.leaves.filter((l) => l.keep).length;
+  const pages = kept === 1 ? T('web.one_page') : T('web.pages', { n: kept });
+  $('draftCount').textContent = draft.documents > 1 ? T('web.review_split', { pages, n: draft.documents }) : pages;
+  $('draftNameBox').hidden = draft.name === null;
+  // the pictures stay while pages move or turn
+  const old = new Map([...$('leaves').children].map((e) => [e.dataset.id, e]));
+  const focus = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : '';
+  $('leaves').replaceChildren(...draft.leaves.map((l, i) => leaf(l, i, old.get(String(l.id)))));
+  const again = focus && $('leaves').querySelector(`[data-key="${focus}"]`);
+  if (again) again.focus();
+  if (st) $('draftSave').disabled = st.live.running || !kept;
+}
+
+function leaf(l, i, old) {
+  const n = i + 1;
+  const li = el('li', (l.keep ? '' : 'out') + (large === l.id ? ' large' : ''));
+  li.dataset.id = l.id;
+  const label = T('web.page_no', { n, total: draft.leaves.length });
+  let img = old && old.querySelector('img');
+  if (!img) img = document.createElement('img');
+  const src = `/api/draft/page/${l.id}${large === l.id ? '/large' : ''}`;
+  if (img.getAttribute('src') !== src) img.src = src;
+  img.alt = label;
+  const sheet = button('', () => { large = large === l.id ? 0 : l.id; showDraft(); }, T('page.view') + ', ' + label);
+  sheet.className = 'sheet';
+  sheet.dataset.key = l.id + 'view';
+  sheet.append(img);
+  fit(img, l.turn);
+  img.onload = () => fit(img, l.turn);
+  const row = el('div', 'row');
+  const tool = (key, text, name, f, off) => {
+    const b = button(text, f, T(name) + ', ' + label);
+    b.title = T(name);
+    b.dataset.key = l.id + key;
+    b.disabled = !!off;
+    return b;
+  };
+  row.append(
+    tool('back', '←', 'page.forward', () => move(i, -1), i === 0),
+    tool('on', '→', 'page.backward', () => move(i, 1), n === draft.leaves.length),
+    tool('turn', '↻', 'page.rotate', () => change(() => { l.turn = (l.turn + 90) % 360; })),
+    button(l.keep ? T('page.drop') : T('page.keep'), () => change(() => { l.keep = !l.keep; }), (l.keep ? T('page.drop') : T('page.keep')) + ', ' + label),
+  );
+  row.lastChild.dataset.key = l.id + 'keep';
+  li.append(sheet, el('span', 'soft small', label), row);
+  return li;
+}
+
+// a page lying on its side fits into the box as well
+function fit(img, turn) {
+  const box = img.parentElement;
+  const w = img.naturalWidth;
+  const h = img.naturalHeight;
+  let scale = 1;
+  if (turn % 180 && w && h && box && box.clientWidth) {
+    const upright = Math.min(box.clientWidth / w, box.clientHeight / h, 1);
+    scale = Math.min(box.clientWidth / h, box.clientHeight / w, 1) / upright;
+  }
+  img.style.transform = turn ? `rotate(${turn}deg) scale(${scale})` : '';
+}
+
+function move(i, by) {
+  change(() => {
+    const [l] = draft.leaves.splice(i, 1);
+    draft.leaves.splice(i + by, 0, l);
+  });
+}
+
+// changes are kept by the service at once, one after the other
+let sending = Promise.resolve();
+function change(f) {
+  f();
+  showDraft();
+  const leaves = JSON.parse(JSON.stringify(draft.leaves));
+  sending = sending.then(async () => {
+    try {
+      const d = await api('POST', 'draft', leaves);
+      draftSeen = d.version;
+      if (!draft) return;
+      const typed = $('draftName').value !== (draft.name || '');
+      Object.assign(draft, { name: d.name, documents: d.documents, version: d.version });
+      if (!typed) $('draftName').value = d.name || '';
+      showDraft();
+    } catch (e) {
+      note('note', e.message, true);
+      draftSeen = null;
+    }
+  });
+}
+
+act($('draftSave'), 'note', async () => {
+  await sending;
+  const name = $('draftName').value.trim();
+  await api('POST', 'draft/save', { name: name === draft.name ? '' : name });
+  await tick();
+});
+act($('draftMore'), 'note', async () => {
+  await sending;
+  await api('POST', 'scan', { profile: picked, review: true });
+  await tick();
+});
+
+function resetDrop() {
+  $('draftDrop').dataset.sure = '';
+  $('draftDrop').textContent = T('web.review_drop');
+}
+// the first click asks, the second throws the pages away
+act($('draftDrop'), 'note', async () => {
+  if (!$('draftDrop').dataset.sure) {
+    $('draftDrop').dataset.sure = '1';
+    $('draftDrop').textContent = T('web.review_drop_sure');
+    setTimeout(resetDrop, 5000);
+    return;
+  }
+  await sending;
+  await api('DELETE', 'draft');
   await tick();
 });
 
@@ -282,7 +449,7 @@ function openDoc(d) {
 
 function closeDoc() {
   doc = null;
-  $('recent').hidden = false;
+  $('recent').hidden = !!draft;
   $('viewer').hidden = true;
 }
 
@@ -328,11 +495,83 @@ function editProfile(p) {
   $('pClean').checked = p.clean;
   for (const e of $('pForm').querySelectorAll('.auto')) e.hidden = p.automatic;
   $('pAuto').hidden = !p.automatic;
-  const also = [p.paperless && 'Paperless-ngx', p.webdav && 'WebDAV', p.s3 && 'S3'].filter(Boolean);
-  $('pAlso').hidden = !also.length;
-  $('pAlso').textContent = T('web.also_to', { where: also.join(', ') });
+  fillTargets(p);
   resetDelete();
   showExample();
+}
+
+// where the profile saves: each place opens its fields
+const PLACES = [['tPl', 'paperless'], ['tDav', 'webdav'], ['tS3', 's3']];
+
+function fillTargets(p) {
+  const t = p.to;
+  const has = p.has || {};
+  const unchanged = (on) => (on ? T('profiles.password_unchanged') : '');
+  $('tFolder').checked = t.folder;
+  $('tPl').checked = t.paperless;
+  $('tPlUrl').value = t.paperless_url;
+  $('tPlCorr').value = t.paperless_correspondent;
+  $('tPlType').value = t.paperless_document_type;
+  $('tPlTags').value = t.paperless_tags.join(', ');
+  $('tDav').checked = t.webdav;
+  $('tDavUrl').value = t.webdav_url;
+  $('tDavFolder').value = t.webdav_folder;
+  $('tDavUser').value = t.webdav_user;
+  $('tS3').checked = t.s3;
+  $('tS3Url').value = t.s3_place.url;
+  $('tS3Bucket').value = t.s3_place.bucket;
+  $('tS3Folder').value = t.s3_place.folder;
+  $('tS3Region').value = t.s3_place.region;
+  $('tS3Key').value = t.s3_place.key_id;
+  for (const [id, on] of [['tPlToken', has.paperless], ['tDavPw', has.webdav], ['tS3Secret', has.s3]]) {
+    $(id).value = '';
+    $(id).placeholder = unchanged(on);
+  }
+  for (const [id] of PLACES) note(id + 'Note', '');
+  showTargets();
+}
+
+function showTargets() {
+  if (!edit) return;
+  // Paperless-ngx takes PDFs only
+  const jpeg = $('pFormat').value === 'jpeg';
+  $('tPl').closest('label').hidden = jpeg;
+  $('tPlBox').hidden = jpeg || !$('tPl').checked;
+  $('tDavBox').hidden = !$('tDav').checked;
+  $('tS3Box').hidden = !$('tS3').checked;
+  const http = (on, url) => !$(on + 'Box').hidden && /^\s*http:\/\//i.test($(url).value);
+  $('tHttp').hidden = !(http('tPl', 'tPlUrl') || http('tDav', 'tDavUrl') || http('tS3', 'tS3Url'));
+  $('tHint').hidden = $('tPlBox').hidden && $('tDavBox').hidden && $('tS3Box').hidden;
+}
+for (const id of ['tPl', 'tDav', 'tS3', 'pFormat']) $(id).addEventListener('change', showTargets);
+for (const id of ['tPlUrl', 'tDavUrl', 'tS3Url']) $(id).addEventListener('input', showTargets);
+
+function profileForm() {
+  const v = (id) => $(id).value.trim();
+  return {
+    profile: {
+      id: edit.id, name: $('pName').value, dpi: Number($('pDpi').value), color: $('pColor').value,
+      duplex: $('pSides').value === '2', format: $('pFormat').value,
+      folder: edit.folder === null ? null : $('pFolder').value, pattern: $('pPattern').value,
+      ocr: $('pOcr').checked, drop_blank: $('pBlank').checked, auto_rotate: $('pTurn').checked, clean: $('pClean').checked,
+      to: {
+        folder: $('tFolder').checked,
+        paperless: $('tPl').checked, paperless_url: v('tPlUrl'), paperless_correspondent: v('tPlCorr'),
+        paperless_document_type: v('tPlType'), paperless_tags: v('tPlTags').split(',').map((x) => x.trim()).filter(Boolean),
+        webdav: $('tDav').checked, webdav_url: v('tDavUrl'), webdav_user: v('tDavUser'), webdav_folder: v('tDavFolder'),
+        s3: $('tS3').checked,
+        s3_place: { url: v('tS3Url'), region: v('tS3Region'), bucket: v('tS3Bucket'), folder: v('tS3Folder'), key_id: v('tS3Key') },
+      },
+    },
+    secrets: { paperless_token: v('tPlToken'), webdav_password: $('tDavPw').value, s3_secret: v('tS3Secret') },
+  };
+}
+
+for (const [id, what] of PLACES) {
+  act($(id + 'Check'), id + 'Note', async () => {
+    note(id + 'Note', T('profiles.paperless_checking'));
+    note(id + 'Note', (await api('POST', 'check', { what, ...profileForm() })).text);
+  });
 }
 
 function resetDelete() {
@@ -365,18 +604,18 @@ $('pNew').addEventListener('click', () => {
   editProfile({
     id: '', name: '', dpi: 300, color: 'color', duplex: true, format: 'pdf', folder: '', path: '', pattern: '{' + T('pattern.date') + '} Scan {' + T('pattern.nr') + '}',
     ocr: true, drop_blank: true, auto_rotate: true, clean: true, automatic: false,
+    to: {
+      folder: true, paperless: false, paperless_url: '', paperless_correspondent: '', paperless_document_type: '', paperless_tags: [],
+      webdav: false, webdav_url: '', webdav_user: '', webdav_folder: '',
+      s3: false, s3_place: { url: '', region: '', bucket: '', folder: '', key_id: '' },
+    },
   });
   $('pName').focus();
 });
 
 act($('pForm'), 'pNote', async () => {
   const old = new Set(all.profiles.map((p) => p.id));
-  all = await api('POST', 'profiles', {
-    id: edit.id, name: $('pName').value, dpi: Number($('pDpi').value), color: $('pColor').value,
-    duplex: $('pSides').value === '2', format: $('pFormat').value,
-    folder: edit.folder === null ? null : $('pFolder').value, pattern: $('pPattern').value,
-    ocr: $('pOcr').checked, drop_blank: $('pBlank').checked, auto_rotate: $('pTurn').checked, clean: $('pClean').checked,
-  });
+  all = await api('POST', 'profiles', profileForm());
   editProfile(all.profiles.find((p) => (edit.id ? p.id === edit.id : !old.has(p.id))));
   note('pNote', T('web.done'));
 });

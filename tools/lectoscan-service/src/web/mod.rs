@@ -8,6 +8,7 @@
 //! only through a VPN or a proxy with HTTPS.
 
 pub mod auth;
+mod draft;
 pub mod profile;
 
 use std::convert::Infallible;
@@ -23,10 +24,13 @@ use hyper::body::{Bytes, Incoming};
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
-use lectoscan_app::core::{Connection, Core};
+use lectoscan_app::core::{Connection, Core, NewSecrets};
+use lectoscan_app::diag::Secret;
 use lectoscan_app::history::Entry;
 use lectoscan_app::i18n::{self, Lang, t};
+use lectoscan_app::profiles::Profile;
 use lectoscan_app::settings::Language;
+use lectoscan_app::split::clean_name;
 use lectoscan_automation::{Event, Hub, Job, Source};
 use lectoscan_doc::pdf_view;
 use lectoscan_escl::server::{is_local, listen};
@@ -39,6 +43,7 @@ use tokio::task::{JoinHandle, JoinSet};
 
 use crate::config;
 use auth::{Access, Denied};
+use draft::{Drafts, Leaf};
 
 /// The port unless another is set.
 pub const DEFAULT_PORT: u16 = 8766;
@@ -48,6 +53,10 @@ const CLIENT_WAIT: Duration = Duration::from_secs(20);
 const MAX_CONNECTIONS: usize = 64;
 /// The longest side of a page in the preview.
 const PREVIEW_SIDE: u32 = 1600;
+/// The same for the small pages before saving.
+const SMALL_SIDE: u32 = 700;
+/// A scan waiting to be looked at is saved when no browser shows it for this long.
+pub const REVIEW_WAIT: Duration = Duration::from_secs(10 * 60);
 const LOG_LINES: usize = 200;
 const COOKIE: &str = "lectoscan_web";
 
@@ -71,6 +80,8 @@ pub struct Config {
     pub secrets: PathBuf,
     /// The scanner's address was given at the start and cannot be changed here.
     pub ip_fixed: bool,
+    /// See [`REVIEW_WAIT`].
+    pub review_wait: Duration,
 }
 
 /// The parts of the service the settings page switches.
@@ -108,10 +119,19 @@ impl Running {
         self.site.access.code()
     }
 
-    /// Stops serving. A scan it started is still saved, a pairing finished.
+    /// Stops serving. A scan it started is still saved, also one waiting to be looked at, and a
+    /// pairing finished.
     pub async fn stop(self) {
         let _ = self.stop.send(true);
         let _ = self.task.await;
+        let work = self.site.work.clone().lock_owned().await;
+        if self.site.save_draft(None, work) {
+            self.site
+                .core()
+                .log()
+                .info("web interface: stopping, saving the scan that waited to be looked at");
+            drop(self.site.work.lock().await);
+        }
         let _ = self.site.pairing.lock().await;
     }
 }
@@ -121,6 +141,8 @@ impl Running {
 struct Live {
     /// The scanner feeds or the pages are prepared.
     running: bool,
+    /// The pages looked at are being saved.
+    saving: bool,
     done: usize,
     total: usize,
     /// Counts the scans ended, so the page notices the next one.
@@ -143,7 +165,7 @@ impl Live {
             Event::Saved(d) => self.saved.push(d.name),
             Event::ScanFailed { message, .. } => self.error = Some(message),
             Event::ScanFinished { .. } => {
-                self.running = false;
+                (self.running, self.saving) = (false, false);
                 self.ended += 1;
             }
         }
@@ -158,8 +180,12 @@ struct Site {
     live: Arc<Mutex<Live>>,
     /// Held while pairing.
     pairing: Arc<tokio::sync::Mutex<()>>,
+    /// Held by a scan from the page until it is saved or waits as a draft.
+    work: Arc<tokio::sync::Mutex<()>>,
+    drafts: Arc<Drafts>,
 }
 
+type Work = tokio::sync::OwnedMutexGuard<()>;
 type Body = Full<Bytes>;
 type Reply = Result<Response<Body>, (StatusCode, String)>;
 
@@ -184,6 +210,8 @@ pub async fn start(
         cfg,
         live: Arc::default(),
         pairing: Arc::default(),
+        work: Arc::default(),
+        drafts: Arc::default(),
     });
     let (stop, rx) = watch::channel(false);
     let task = tokio::spawn(serve(listener, site.clone(), rx));
@@ -362,6 +390,43 @@ struct PasswordForm {
 #[serde(deny_unknown_fields)]
 struct ScanForm {
     profile: String,
+    /// Show the pages before saving them.
+    #[serde(default)]
+    review: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SaveForm {
+    /// Empty: as the profile's pattern says.
+    #[serde(default)]
+    name: String,
+}
+
+/// A profile with the secrets typed with it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProfileForm {
+    profile: profile::Form,
+    #[serde(default)]
+    secrets: profile::Secrets,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckForm {
+    what: Place,
+    profile: profile::Form,
+    #[serde(default)]
+    secrets: profile::Secrets,
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum Place {
+    Paperless,
+    Webdav,
+    S3,
 }
 
 #[derive(Deserialize, Default)]
@@ -474,8 +539,42 @@ impl Site {
             ("GET", "/api/state") => json(&self.state()),
             ("POST", "/api/scan") => {
                 let f: ScanForm = body(req).await?;
-                self.scan(&f.profile)
+                self.scan(f)
             }
+            ("GET", "/api/draft") => self.draft(),
+            ("POST", "/api/draft") => {
+                let leaves: Vec<Leaf> = body(req).await?;
+                if self.drafts.change(leaves) {
+                    self.draft()
+                } else {
+                    Err((StatusCode::CONFLICT, t("web.review_gone")))
+                }
+            }
+            ("DELETE", "/api/draft") => {
+                if let Some(d) = self.drafts.take() {
+                    let ids: Vec<u64> = d.leaves.iter().map(|l| l.id).collect();
+                    core.discard(&ids);
+                    core.log().info(format!(
+                        "web interface: {} pages thrown away before saving",
+                        ids.len()
+                    ));
+                }
+                json(&json!({}))
+            }
+            ("POST", "/api/draft/save") => {
+                let f: SaveForm = body(req).await?;
+                let Ok(work) = self.work.clone().try_lock_owned() else {
+                    return Err((StatusCode::CONFLICT, t("error.scan_running")));
+                };
+                if self.drafts.with(|d| d.order().is_empty()) == Some(true) {
+                    return Err(refused(t("web.review_empty")));
+                }
+                if !self.save_draft(clean_name(&f.name), work) {
+                    return Err((StatusCode::CONFLICT, t("web.review_gone")));
+                }
+                json(&json!({}))
+            }
+            ("GET", p) if p.starts_with("/api/draft/page/") => self.draft_page(p).await,
             ("GET", "/api/documents") => {
                 let list = tokio::task::spawn_blocking(move || {
                     let show = |v: &lectoscan_app::history::View| {
@@ -496,12 +595,23 @@ impl Site {
             ("GET", p) if p.starts_with("/api/documents/") => self.document(p).await,
             ("GET", "/api/profiles") => self.profiles(),
             ("POST", "/api/profiles") => {
-                let f: profile::Form = body(req).await?;
+                let f: ProfileForm = body(req).await?;
                 self.save_profile(&f)
+            }
+            ("POST", "/api/check") => {
+                let f: CheckForm = body(req).await?;
+                self.check(&f).await
             }
             ("DELETE", p) if p.starts_with("/api/profiles/") => {
                 let id = &p["/api/profiles/".len()..];
+                let gone = core.settings().profiles.into_iter().find(|p| p.id == id);
                 core.delete_profile(id).map_err(refused)?;
+                if let Some(p) = gone {
+                    let mut none = SECRET_NAMES.map(|name| (name, None)).to_vec();
+                    none.push(("pdf_password", None));
+                    config::store_profile_secrets(&self.cfg.secrets, &p.name, &p.id, &none)
+                        .map_err(refused)?;
+                }
                 self.profiles()
             }
             ("GET", "/api/settings") => self.settings(),
@@ -573,6 +683,7 @@ impl Site {
         let mut live = lock(&self.live).clone();
         // a phone scanning over AirScan is no scan of the hub
         live.running |= status.scanning;
+        let draft = self.drafts.look();
         json!({
             "connection": status.connection,
             "connected": status.connected,
@@ -582,11 +693,23 @@ impl Site {
             "paired": core.has_identity(),
             "last": status.last_scan.map(|d| d.id),
             "live": live,
+            "draft": draft,
         })
     }
 
-    fn scan(&self, id: &str) -> Reply {
+    fn scan(self: &Arc<Self>, f: ScanForm) -> Reply {
         let core = self.core();
+        // more pages for the waiting scan are scanned as its first ones
+        let waiting = self.drafts.with(|d| d.result.profile.clone());
+        let id = match waiting {
+            Some(id) if f.review => core.bound_profile(&id).0.id,
+            _ => f.profile,
+        };
+        let id = id.as_str();
+        let work = self.work.clone().try_lock_owned();
+        let Ok(work) = work else {
+            return Err((StatusCode::CONFLICT, t("error.scan_running")));
+        };
         if core.is_scanning() {
             return Err((StatusCode::CONFLICT, t("error.scan_running")));
         }
@@ -596,8 +719,120 @@ impl Site {
         core.log().info("web interface: scan asked for");
         // its own task: closing the browser does not cut the scan or its saving short
         let (hub, id) = (self.hub.clone(), id.to_owned());
-        tokio::spawn(async move { hub.scan(Job::Profile(id), Source::Web).await });
+        if !f.review {
+            tokio::spawn(async move {
+                let _work = work;
+                hub.scan(Job::Profile(id), Source::Web).await
+            });
+            return json(&json!({}));
+        }
+        let site = self.clone();
+        tokio::spawn(async move {
+            let _work = work;
+            let Ok(r) = hub.scan_only(Job::Profile(id), Source::Web).await else {
+                return;
+            };
+            if r.pages.is_empty() {
+                // only tells why
+                hub.save_scan(r, Source::Web).await;
+                return;
+            }
+            let drop_blank = hub.core().bound_profile(&r.profile).0.drop_blank;
+            let error = r.error.clone();
+            site.drafts.add(r, drop_blank);
+            let mut live = lock(&site.live);
+            live.running = false;
+            live.ended += 1;
+            live.error = error;
+        });
         json(&json!({}))
+    }
+
+    /// The scan waiting to be looked at.
+    fn draft(&self) -> Reply {
+        let core = self.core();
+        let look = self.drafts.with(|d| {
+            let pages: Vec<u64> = d.order().iter().map(|(id, _)| *id).collect();
+            (d.result.profile.clone(), d.leaves.clone(), pages)
+        });
+        let Some((id, leaves, pages)) = look else {
+            return json(&Value::Null);
+        };
+        let p = core.bound_profile(&id).0;
+        json(&json!({
+            "version": self.drafts.look(),
+            "profile": p.name,
+            "leaves": leaves,
+            // each document of the automatic profile gets its own
+            "name": (!p.automatic).then(|| core.suggested_name_for(&p, &pages)),
+            "documents": core.part_sizes_for(&p, &pages).len(),
+        }))
+    }
+
+    /// `/api/draft/page/<id>` and `/api/draft/page/<id>/large`: a page as scanned, not turned.
+    async fn draft_page(&self, path: &str) -> Reply {
+        let mut parts = path.split('/').skip(4);
+        let id = parts.next().and_then(|p| p.parse::<u64>().ok());
+        let side = match parts.next() {
+            None => SMALL_SIDE,
+            Some("large") => PREVIEW_SIDE,
+            Some(_) => return Err(missing()),
+        };
+        // only the waiting pages, no others the core holds
+        let id = id
+            .filter(|id| {
+                let ours = |d: &draft::Draft| d.leaves.iter().any(|l| l.id == *id);
+                self.drafts.with(ours).unwrap_or(false)
+            })
+            .ok_or_else(missing)?;
+        let jpeg = self.core().page_jpeg(id).ok_or_else(missing)?;
+        let small = tokio::task::spawn_blocking(move || {
+            let img = lectoscan_doc::page::decode(&jpeg).ok()?;
+            lectoscan_doc::page::encode_rgb(&pdf_view::shrink(img, side), 82).ok()
+        });
+        let small = small.await.map_err(broken)?.ok_or_else(missing)?;
+        Ok(reply(StatusCode::OK, small, "image/jpeg"))
+    }
+
+    /// Saves the waiting scan in its own task, which holds `work`; `false` without one.
+    fn save_draft(&self, name: Option<String>, work: Work) -> bool {
+        let Some(d) = self.drafts.take() else {
+            return false;
+        };
+        let order = d.order();
+        let mut result = d.result;
+        // looked at: a message of one of its scans is no longer news
+        result.error = None;
+        {
+            let mut live = lock(&self.live);
+            *live = Live {
+                running: true,
+                saving: true,
+                ended: live.ended,
+                ..Live::default()
+            };
+        }
+        let hub = self.hub.clone();
+        tokio::spawn(async move {
+            let _work = work;
+            // every page left out: saved as scanned rather than lost (the page itself asks)
+            let order = (!order.is_empty()).then_some(order);
+            hub.save_pages(result, order, name.as_deref(), Source::Web)
+                .await;
+        });
+        true
+    }
+
+    /// Saves the waiting scan when nobody looks at it any more.
+    fn save_forgotten(&self) {
+        if self.drafts.due(self.cfg.review_wait)
+            && let Ok(work) = self.work.clone().try_lock_owned()
+            && self.save_draft(None, work)
+        {
+            self.core()
+                .log()
+                .info("web interface: no browser looks at the waiting scan any more, saving it");
+        }
     }
 
     /// `/api/documents/<id>/page/<n>` (from 1) and `/api/documents/<id>/file/<n>`.
@@ -645,7 +880,15 @@ impl Site {
         let list: Vec<_> = s
             .profiles
             .iter()
-            .map(|p| profile::view(p, root, p.id == s.profile))
+            .map(|p| {
+                let core = self.core();
+                let has = profile::Has {
+                    paperless: core.has_paperless_token(&p.id).unwrap_or(false),
+                    webdav: core.has_webdav_password(&p.id).unwrap_or(false),
+                    s3: core.has_s3_secret(&p.id).unwrap_or(false),
+                };
+                profile::view(p, root, p.id == s.profile, has)
+            })
             .collect();
         json(&json!({
             "profiles": list,
@@ -654,7 +897,67 @@ impl Site {
         }))
     }
 
-    fn save_profile(&self, f: &profile::Form) -> Reply {
+    /// A stored token or password goes only to the server it was typed for: whoever sits at the
+    /// browser could else send it to one of their own.
+    fn same_servers(
+        &self,
+        old: Option<&Profile>,
+        new: &Profile,
+        s: &profile::Secrets,
+    ) -> Result<(), (StatusCode, String)> {
+        let Some(old) = old else { return Ok(()) };
+        let core = self.core();
+        let moved = |on: bool, typed: &str, a: &str, b: &str, has: Result<bool, String>| {
+            on && typed.trim().is_empty() && has.unwrap_or(true) && !profile::same_server(a, b)
+        };
+        let paperless = moved(
+            new.sends_to_paperless(),
+            &s.paperless_token,
+            &old.paperless_url,
+            &new.paperless_url,
+            core.has_paperless_token(&old.id),
+        );
+        let webdav = moved(
+            new.sends_to_webdav(),
+            &s.webdav_password,
+            &old.webdav_url,
+            &new.webdav_url,
+            core.has_webdav_password(&old.id),
+        );
+        if paperless || webdav {
+            return Err(refused(t("web.secret_again")));
+        }
+        Ok(())
+    }
+
+    /// Tries the place `f.what` with the values in the form.
+    async fn check(&self, f: &CheckForm) -> Reply {
+        let core = self.core();
+        let s = core.settings();
+        let old = s.profiles.iter().find(|p| p.id == f.profile.id);
+        let p = profile::apply(&f.profile, old, &self.cfg.scans).map_err(refused)?;
+        self.same_servers(old, &p, &f.secrets)?;
+        let id = old.map_or("", |p| p.id.as_str());
+        let text = match f.what {
+            Place::Paperless => {
+                core.check_paperless(&p.paperless_url, Some(&f.secrets.paperless_token), id)
+                    .await
+            }
+            Place::Webdav => {
+                let pw = Some(f.secrets.webdav_password.as_str());
+                core.check_webdav(&p.webdav_url, &p.webdav_user, &p.webdav_folder, pw, id)
+                    .await
+            }
+            Place::S3 => {
+                core.check_s3(&p.s3, Some(f.secrets.s3_secret.trim()), id)
+                    .await
+            }
+        };
+        json(&json!({ "text": text.map_err(refused)? }))
+    }
+
+    fn save_profile(&self, form: &ProfileForm) -> Reply {
+        let (f, typed) = (&form.profile, &form.secrets);
         let core = self.core();
         let s = core.settings();
         let old = s.profiles.iter().find(|p| p.id == f.id);
@@ -662,13 +965,43 @@ impl Site {
             return Err((StatusCode::NOT_FOUND, t("profiles.gone")));
         }
         let p = profile::apply(f, old, &self.cfg.scans).map_err(refused)?;
+        self.same_servers(old, &p, typed)?;
         if let Some(o) = old
             && o.name != p.name
         {
             // its token and passwords may be kept under its name
             config::keep_profile_secrets(&self.cfg.secrets, &o.name, &o.id).map_err(refused)?;
         }
-        core.save_profile(p).map_err(refused)?;
+        let secrets = [
+            (typed.paperless_token.trim(), p.sends_to_paperless()),
+            (typed.webdav_password.as_str(), p.sends_to_webdav()),
+            (typed.s3_secret.trim(), p.sends_to_s3()),
+        ];
+        for (v, _) in secrets.iter().filter(|(v, _)| !v.is_empty()) {
+            core.log().protect(Secret::Id, v);
+        }
+        let new = NewSecrets {
+            token: Some(secrets[0].0),
+            webdav_password: Some(secrets[1].0),
+            s3_secret: Some(secrets[2].0),
+            ..NewSecrets::default()
+        };
+        let name = p.name.clone();
+        let now = core.save_profile_all(p, &new).map_err(refused)?;
+        // the store is in memory: for the next start they go into the secrets file
+        let id = match old {
+            Some(o) => Some(o.id.clone()),
+            None => now.profiles.last().map(|p| p.id.clone()),
+        };
+        let keep: Vec<(&str, Option<&str>)> = SECRET_NAMES
+            .into_iter()
+            .zip(secrets)
+            .filter(|(_, (v, on))| !v.is_empty() || !on)
+            .map(|(key, (v, on))| (key, on.then_some(v)))
+            .collect();
+        if let Some(id) = id {
+            config::store_profile_secrets(&self.cfg.secrets, &name, &id, &keep).map_err(refused)?;
+        }
         self.profiles()
     }
 
@@ -756,6 +1089,9 @@ impl Site {
     }
 }
 
+/// How the secrets file calls the secrets typed with a profile.
+const SECRET_NAMES: [&str; 3] = ["paperless_token", "webdav_password", "s3_secret"];
+
 fn language(l: Lang) -> Language {
     match l {
         Lang::De => Language::De,
@@ -778,8 +1114,11 @@ async fn serve(listener: TcpListener, site: Arc<Site>, mut stop: watch::Receiver
     let mut conns = JoinSet::new();
     let follower = tokio::spawn(follow(site.hub.subscribe(), site.live.clone()));
     let mut refused_logged = false;
+    let mut look =
+        tokio::time::interval((site.cfg.review_wait / 20).max(Duration::from_millis(50)));
     loop {
         tokio::select! {
+            _ = look.tick() => site.save_forgotten(),
             _ = stop.wait_for(|s| *s) => break,
             Some(_) = conns.join_next(), if !conns.is_empty() => {}
             accepted = listener.accept(), if conns.len() < MAX_CONNECTIONS => {
@@ -868,7 +1207,7 @@ mod tests {
         for lang in [Lang::De, Lang::En] {
             let s = strings(lang);
             assert!(s.contains_key("web.scan") && s.contains_key("profiles.title"));
-            assert!(s.len() < 150, "{}", s.len());
+            assert!(s.len() < 200, "{}", s.len());
         }
     }
 }

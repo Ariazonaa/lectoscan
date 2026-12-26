@@ -25,6 +25,7 @@
     <h1 data-i18n="web.scan"></h1>
     <div id="pick" class="list" role="group" data-i18n-aria="profiles.choose"></div>
     <button type="button" id="scan" class="main big"></button>
+    <label class="c"><input type="checkbox" id="review"><span data-i18n="web.review"></span></label>
     <p id="hint" class="soft" role="status"></p>
     <button type="button" id="toPair" data-i18n="setup.pair" hidden></button>
   </section>
@@ -40,6 +41,13 @@
         <p id="noPage" class="soft" hidden></p>
         <div class="row center"><button type="button" id="prev" data-i18n="web.prev"></button><span id="pageNo"></span><button type="button" id="next" data-i18n="web.next"></button></div>
       </div>
+    </div>
+    <div id="draft" hidden>
+      <div class="row"><h2 data-i18n="web.review_title"></h2><span id="draftCount" class="soft" role="status"></span></div>
+      <ol id="leaves"></ol>
+      <label class="f" id="draftNameBox"><span data-i18n="web.name"></span><input id="draftName" maxlength="120" autocomplete="off"></label>
+      <div class="row"><button type="button" id="draftSave" class="main" data-i18n="profiles.save"></button><button type="button" id="draftMore" data-i18n="web.review_more"></button><button type="button" id="draftDrop" class="bad"></button></div>
+      <p class="soft small" data-i18n="web.review_hint"></p>
     </div>
     <p id="note" class="note" role="status"></p>
   </section>
@@ -74,7 +82,48 @@
       <label class="c"><input type="checkbox" id="pClean"><span data-i18n="web.clean"></span></label>
     </div>
     <p id="pAuto" class="soft" data-i18n="web.automatic_hint" hidden></p>
-    <p id="pAlso" class="soft" hidden></p>
+    <fieldset class="auto stack">
+      <legend data-i18n="profiles.targets"></legend>
+      <label class="c"><input type="checkbox" id="tFolder"><span data-i18n="web.folder"></span></label>
+      <label class="c"><input type="checkbox" id="tPl"><span>Paperless-ngx</span></label>
+      <div id="tPlBox" class="place" hidden>
+        <div class="grid">
+        <label class="f"><span data-i18n="profiles.paperless_url"></span><input id="tPlUrl" type="url" maxlength="200" autocomplete="off" spellcheck="false" data-i18n-placeholder="profiles.paperless_url_placeholder"></label>
+        <label class="f"><span data-i18n="profiles.paperless_token"></span><input id="tPlToken" type="password" autocomplete="new-password" spellcheck="false"></label>
+        <label class="f"><span data-i18n="profiles.paperless_correspondent"></span><input id="tPlCorr" type="text" maxlength="200" autocomplete="off" spellcheck="false"></label>
+        <label class="f"><span data-i18n="profiles.paperless_type"></span><input id="tPlType" type="text" maxlength="200" autocomplete="off" spellcheck="false"></label>
+        <label class="f"><span data-i18n="profiles.paperless_tags"></span><input id="tPlTags" type="text" maxlength="200" autocomplete="off" spellcheck="false"></label>
+        </div>
+        <p class="soft small" data-i18n="profiles.paperless_names_hint"></p>
+        <div class="row"><button type="button" id="tPlCheck" data-i18n="profiles.paperless_check"></button><span id="tPlNote" class="note" role="status"></span></div>
+      </div>
+      <label class="c"><input type="checkbox" id="tDav"><span>Nextcloud, WebDAV</span></label>
+      <div id="tDavBox" class="place" hidden>
+        <div class="grid">
+        <label class="f"><span data-i18n="profiles.webdav_url"></span><input id="tDavUrl" type="url" maxlength="200" autocomplete="off" spellcheck="false" data-i18n-placeholder="profiles.webdav_url_placeholder"></label>
+        <label class="f"><span data-i18n="profiles.webdav_folder"></span><input id="tDavFolder" type="text" maxlength="200" autocomplete="off" spellcheck="false" data-i18n-placeholder="profiles.webdav_folder_placeholder"></label>
+        <label class="f"><span data-i18n="profiles.webdav_user"></span><input id="tDavUser" type="text" maxlength="200" autocomplete="off" spellcheck="false"></label>
+        <label class="f"><span data-i18n="profiles.webdav_password"></span><input id="tDavPw" type="password" autocomplete="new-password" spellcheck="false"></label>
+        </div>
+        <p class="soft small" data-i18n="web.webdav_hint"></p>
+        <div class="row"><button type="button" id="tDavCheck" data-i18n="profiles.paperless_check"></button><span id="tDavNote" class="note" role="status"></span></div>
+      </div>
+      <label class="c"><input type="checkbox" id="tS3"><span>S3</span></label>
+      <div id="tS3Box" class="place" hidden>
+        <div class="grid">
+        <label class="f"><span data-i18n="profiles.s3_url"></span><input id="tS3Url" type="url" maxlength="200" autocomplete="off" spellcheck="false" data-i18n-placeholder="profiles.s3_url_placeholder"></label>
+        <label class="f"><span data-i18n="profiles.s3_bucket"></span><input id="tS3Bucket" type="text" maxlength="200" autocomplete="off" spellcheck="false"></label>
+        <label class="f"><span data-i18n="profiles.s3_folder"></span><input id="tS3Folder" type="text" maxlength="200" autocomplete="off" spellcheck="false" data-i18n-placeholder="profiles.webdav_folder_placeholder"></label>
+        <label class="f"><span data-i18n="profiles.s3_region"></span><input id="tS3Region" type="text" maxlength="200" autocomplete="off" spellcheck="false" data-i18n-placeholder="profiles.s3_region_placeholder"></label>
+        <label class="f"><span data-i18n="profiles.s3_key_id"></span><input id="tS3Key" type="text" maxlength="200" autocomplete="off" spellcheck="false"></label>
+        <label class="f"><span data-i18n="profiles.s3_secret"></span><input id="tS3Secret" type="password" autocomplete="new-password" spellcheck="false"></label>
+        </div>
+        <p class="soft small" data-i18n="profiles.s3_region_hint"></p>
+        <div class="row"><button type="button" id="tS3Check" data-i18n="profiles.paperless_check"></button><span id="tS3Note" class="note" role="status"></span></div>
+      </div>
+      <p id="tHttp" class="note bad" data-i18n="web.http" hidden></p>
+      <p id="tHint" class="soft small" data-i18n="web.targets_hint" hidden></p>
+    </fieldset>
     <div class="row"><button class="main" data-i18n="profiles.save"></button><button type="button" id="pDelete" class="bad"></button><span id="pNote" class="note" role="status"></span></div>
   </form>
 </main>

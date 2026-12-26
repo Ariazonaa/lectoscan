@@ -420,6 +420,11 @@ Docker image, otherwise off. December 2026.
   framed, and puts names from outside only into `textContent`.
 - **Files**: documents are addressed by their number in the list of recent scans, never by a path.
   Profile folders are checked part by part and stay below the scans folder.
+- **Pages before saving**: addressed by their number, and only those of the waiting scan.
+- **Secrets of destinations**: the page can set them, never read them. They go to `secrets.json` (mode
+  600). A stored Paperless-ngx token or WebDAV password is not used for another server address, so
+  whoever is signed in cannot send it to a server of their own. (S3 secrets only sign requests and are
+  never sent.) Signed in, one can make the service connect to any address typed as a destination.
 - **Left**: the password and the scans cross the local network unencrypted; cookies are shared by
   all ports of a machine, so another web service on the same address could read the session.
 - No `unsafe`. Tests: `tools/lectoscan-service/tests/web.rs` and in the modules.
