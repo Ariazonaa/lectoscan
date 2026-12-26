@@ -28,7 +28,7 @@ lets two programs talk to the scanner at once, and their commands would mix.
 Linux lets only root use the scanner until a udev rule allows it. The `.deb` and `.rpm` install the rule.
 Plug the scanner in again after the installation.
 
-For the AppImage, the service and Docker, install it yourself:
+For the AppImage, the Flatpak, the service and Docker, install it yourself:
 
 ```
 sudo cp packaging/linux/70-lectoscan-usb.rules /etc/udev/rules.d/

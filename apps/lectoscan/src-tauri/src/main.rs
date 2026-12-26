@@ -1901,6 +1901,11 @@ fn autostart_enabled(app: &AppHandle) -> Result<bool, String> {
     #[cfg(windows)]
     let auto = launcher(&app.package_info().name)?;
     #[cfg(not(windows))]
+    if flatpak_id().is_some() {
+        let auto = launcher(&app.package_info().name)?;
+        return Ok(auto.is_enabled().unwrap_or(false));
+    }
+    #[cfg(not(windows))]
     let auto = app.autolaunch();
     auto.is_enabled()
         .map_err(|e| tf("error.autostart", &[("error", &e.to_string())]))
@@ -1917,6 +1922,13 @@ fn mac_agent(app: &AppHandle) -> Result<lectoscan_app::launch_agent::LaunchAgent
         &[AUTOSTART_ARG],
     )
     .ok_or_else(|| tf("error.autostart", &[("error", "no home folder")]))
+}
+
+/// The app's ID when it runs from a Flatpak: its paths mean nothing outside the sandbox then.
+#[cfg(not(target_os = "macos"))]
+fn flatpak_id() -> Option<String> {
+    let sandbox = cfg!(target_os = "linux") && std::path::Path::new(updater::FLATPAK).exists();
+    std::env::var("FLATPAK_ID").ok().filter(|_| sandbox)
 }
 
 /// Turns starting with the system on or off.
@@ -1939,6 +1951,15 @@ fn set_autostart(app: &AppHandle, want: bool) -> Result<(), String> {
         #[cfg(windows)]
         let auto = launcher(&app.package_info().name)?;
         #[cfg(not(windows))]
+        if flatpak_id().is_some() {
+            let own = launcher(&app.package_info().name)?;
+            if own.is_enabled().unwrap_or(false) != want {
+                let r = if want { own.enable() } else { own.disable() };
+                r.map_err(|e| tf("error.autostart", &[("error", &e.to_string())]))?;
+            }
+            return Ok(());
+        }
+        #[cfg(not(windows))]
         let auto = app.autolaunch();
         if auto.is_enabled().unwrap_or(false) != want {
             let r = if want { auto.enable() } else { auto.disable() };
@@ -1952,15 +1973,23 @@ fn set_autostart(app: &AppHandle, want: bool) -> Result<(), String> {
 /// plugin writes to the machine-wide Run key whenever Lectoscan has admin rights (seen in
 /// Windows Sandbox); that entry would start a per-user installation for every user and outlive
 /// the uninstaller, which removes only the current user's entry. Linux: the desktop file
-/// `~/.config/autostart/<name>.desktop`, as the plugin names it.
+/// `~/.config/autostart/<name>.desktop`, as the plugin names it; from a Flatpak it starts that.
 #[cfg(not(target_os = "macos"))]
 fn launcher(name: &str) -> Result<auto_launch::AutoLaunch, String> {
-    let exe =
-        std::env::current_exe().map_err(|e| tf("error.autostart", &[("error", &e.to_string())]))?;
+    let (program, args) = match flatpak_id() {
+        // the program is written in quotes, so its arguments must not be part of it
+        Some(id) => (
+            "flatpak".into(),
+            vec!["run".into(), id, AUTOSTART_ARG.into()],
+        ),
+        None => {
+            let exe = std::env::current_exe()
+                .map_err(|e| tf("error.autostart", &[("error", &e.to_string())]))?;
+            (exe.display().to_string(), vec![AUTOSTART_ARG.to_string()])
+        }
+    };
     let mut b = auto_launch::AutoLaunchBuilder::new();
-    b.set_app_name(name)
-        .set_app_path(&exe.display().to_string())
-        .set_args(&[AUTOSTART_ARG]);
+    b.set_app_name(name).set_app_path(&program).set_args(&args);
     #[cfg(windows)]
     b.set_windows_enable_mode(auto_launch::WindowsEnableMode::CurrentUser);
     b.build()
@@ -2079,6 +2108,14 @@ fn scanner_ip(st: State<'_, AppState>) -> String {
         .unwrap_or_default()
 }
 
+/// Whether the app runs from a Flatpak: SANE and its drivers cannot be reached from one.
+fn in_flatpak() -> bool {
+    #[cfg(target_os = "linux")]
+    return flatpak_id().is_some();
+    #[cfg(not(target_os = "linux"))]
+    false
+}
+
 /// The scanners of other makers for the settings card (Linux: SANE).
 #[derive(Serialize)]
 struct SaneView {
@@ -2093,7 +2130,7 @@ struct SaneView {
 fn sane_view(st: State<'_, AppState>) -> SaneView {
     let s = st.core.settings();
     SaneView {
-        supported: lectoscan_app::sane::SUPPORTED,
+        supported: lectoscan_app::sane::SUPPORTED && !in_flatpak(),
         chosen: s.sane,
         paper: s.sane_paper,
     }
@@ -3315,6 +3352,16 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
             if let Some(icon) = app.default_window_icon() {
                 b = b.icon(icon.clone());
             }
+        }
+    }
+    // from a Flatpak: the panel outside reads the icon's file, and of the sandbox's folders the
+    // cache has the same path there. A crash leaves files behind, so the folder starts empty.
+    #[cfg(target_os = "linux")]
+    if let (Some(_), Some(cache)) = (flatpak_id(), std::env::var_os("XDG_CACHE_HOME")) {
+        let icons = std::path::Path::new(&cache).join("tray");
+        let _ = std::fs::remove_dir_all(&icons);
+        if std::fs::create_dir_all(&icons).is_ok() {
+            b = b.temp_dir_path(icons);
         }
     }
     b.build(app)?;

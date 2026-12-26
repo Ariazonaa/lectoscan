@@ -46,6 +46,9 @@ const TIMEOUT: Duration = Duration::from_secs(60);
 /// (packaging/aur): only that one can update the files it installed.
 const MANAGED: &str = "/usr/share/lectoscan/managed-by-package-manager";
 
+/// There in every Flatpak: the app cannot replace itself in one.
+pub const FLATPAK: &str = "/.flatpak-info";
+
 /// What the window shows about updates.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct UpdateInfo {
@@ -172,8 +175,12 @@ pub fn check_in_background(
     });
 }
 
-/// Refuses when a package manager looks after the app (the file `managed` exists).
-fn own_update(managed: &std::path::Path) -> Result<(), String> {
+/// Refuses when a package manager looks after the app (the file `managed` exists) or it runs from
+/// a Flatpak (`flatpak` exists).
+fn own_update(managed: &std::path::Path, flatpak: &std::path::Path) -> Result<(), String> {
+    if flatpak.exists() {
+        return Err(t("update.flatpak"));
+    }
     if managed.exists() {
         return Err(t("update.managed"));
     }
@@ -192,7 +199,7 @@ pub async fn install(
     withdraw: impl FnOnce(),
     still_free: impl Fn() -> Result<(), String>,
 ) -> Result<(), String> {
-    own_update(std::path::Path::new(MANAGED))?;
+    own_update(std::path::Path::new(MANAGED), std::path::Path::new(FLATPAK))?;
     let known = lock(&app.state::<UpdateState>().found).clone();
     let update = match known {
         Some(u) => u,
@@ -257,9 +264,15 @@ mod tests {
     fn a_package_manager_keeps_its_own_updates() {
         let mark = std::env::temp_dir().join(format!("lectoscan-managed-{}", std::process::id()));
         let _ = std::fs::remove_file(&mark);
-        assert_eq!(own_update(&mark), Ok(()));
+        let none = mark.with_extension("none");
+        assert_eq!(own_update(&mark, &none), Ok(()));
         std::fs::write(&mark, "").unwrap();
-        assert!(own_update(&mark).unwrap_err().contains("Paketverwaltung"));
+        assert!(own_update(&none, &mark).unwrap_err().contains("Flatpak"));
+        assert!(
+            own_update(&mark, &none)
+                .unwrap_err()
+                .contains("Paketverwaltung")
+        );
         std::fs::remove_file(&mark).unwrap();
         // the package puts the file where the app looks
         assert!(include_str!("../../../../packaging/aur/PKGBUILD").contains(MANAGED));

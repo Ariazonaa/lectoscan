@@ -473,6 +473,7 @@
   "update.bad_signature": "Mise à jour non installée : la signature ne correspond pas. Le fichier est endommagé ou a été modifié.",
   "update.password_cancelled": "Mise à jour non installée : la demande de mot de passe a été annulée.",
   "update.managed": "Lectoscan a été installé par votre gestionnaire de paquets. Veuillez le mettre à jour par ce biais.",
+  "update.flatpak": "En tant que Flatpak, Lectoscan ne peut pas se mettre à jour lui-même. Téléchargez le nouveau fichier Flatpak sur la page des téléchargements et installez-le par-dessus.",
   "update.no_package": "La nouvelle version ne propose pas de paquet pour ce système.",
   "update.failed": "La mise à jour a échoué : {error}",
 

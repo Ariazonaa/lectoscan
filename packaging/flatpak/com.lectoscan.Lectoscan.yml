@@ -1,0 +1,178 @@
+# A Flatpak of the release's .deb, offered as one file with the releases (not on Flathub).
+# build.sh puts the package next to this file as lectoscan.deb and builds it.
+id: com.lectoscan.Lectoscan
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: lectoscan-app
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  # the scanner, Paperless-ngx, WebDAV, S3, AirScan
+  - --share=network
+  # the scanner on USB (and the graphics card); needs the udev rule on the system, see the guide
+  - --device=all
+  # scans go into any folder one chooses, also on other disks and mounted shares
+  - --filesystem=home
+  - --filesystem=/media
+  - --filesystem=/run/media
+  - --filesystem=/mnt
+  # passwords, the tray icon, notifications, "Show in folder"
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.freedesktop.FileManager1
+  - --env=TESSDATA_PREFIX=/app/share/tessdata
+cleanup:
+  - /include
+  - /lib/cmake
+  - /lib/pkgconfig
+  - /share/gir-1.0
+  - /share/man
+  - /share/vala
+  - '*.a'
+  - '*.la'
+modules:
+  # the tray icon (libdbusmenu needs intltool to build)
+  - name: intltool
+    cleanup: ['*']
+    sources:
+      - type: archive
+        url: https://launchpad.net/intltool/trunk/0.51.0/+download/intltool-0.51.0.tar.gz
+        sha256: 67c74d94196b153b774ab9f89b2fa6c6ba79352407037c8c14d5aeb334e959cd
+  - name: libdbusmenu
+    config-opts:
+      - --disable-static
+      - --disable-dumper
+      - --disable-tests
+      - --disable-vala
+      - --disable-introspection
+      - --disable-gtk-doc
+      - --with-gtk=3
+    build-options:
+      env:
+        HAVE_VALGRIND_TRUE: '#'
+        HAVE_VALGRIND_FALSE: ''
+        CFLAGS: -std=gnu17 -Wno-error
+    sources:
+      - type: archive
+        url: https://launchpad.net/libdbusmenu/16.04/16.04.0/+download/libdbusmenu-16.04.0.tar.gz
+        sha256: b9cc4a2acd74509435892823607d966d424bd9ad5d0b00938f27240a1bfa878a
+  - name: ayatana-ido
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts: [-DENABLE_INTROSPECTION=OFF, -DENABLE_TESTS=OFF, -DGSETTINGS_COMPILE=OFF]
+    sources:
+      - type: git
+        url: https://github.com/AyatanaIndicators/ayatana-ido.git
+        tag: 0.10.4
+        commit: f968079b09e2310fefc3fc307359025f1c74b3eb
+  - name: libayatana-indicator
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts: [-DENABLE_TESTS=OFF]
+    sources:
+      - type: git
+        url: https://github.com/AyatanaIndicators/libayatana-indicator.git
+        tag: 0.9.5
+        commit: 0db7877be8c61953b50540183d5932ab159181f1
+  - name: libayatana-appindicator
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts: [-DENABLE_BINDINGS_MONO=OFF, -DENABLE_BINDINGS_VALA=OFF, -DENABLE_GTKDOC=OFF, -DENABLE_TESTS=OFF]
+    sources:
+      - type: git
+        url: https://github.com/AyatanaIndicators/libayatana-appindicator.git
+        tag: 0.6.1
+        commit: 836356daa20c833cbc051c77c6b4f97c94de5e61
+  # text recognition
+  - name: leptonica
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts: [-DBUILD_SHARED_LIBS=ON, -DBUILD_PROG=OFF, -DCMAKE_BUILD_TYPE=Release]
+    sources:
+      - type: git
+        url: https://github.com/DanBloomberg/leptonica.git
+        tag: 1.87.0
+        commit: 13275a278eb55b5746e33f95fbf5a2c8f604b3ab
+  - name: tesseract
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts: [-DBUILD_SHARED_LIBS=ON, -DBUILD_TRAINING_TOOLS=OFF, -DCMAKE_BUILD_TYPE=Release, -DENABLE_NATIVE=OFF]
+    sources:
+      - type: git
+        url: https://github.com/tesseract-ocr/tesseract.git
+        tag: 5.5.6
+        commit: fd17c671c51d6f752f5497345b8cd789297042a6
+  - name: tessdata
+    buildsystem: simple
+    build-commands:
+      - install -Dm644 -t /app/share/tessdata *.traineddata
+    sources:
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/deu.traineddata
+        sha256: 19d219bbb6672c869d20a9636c6816a81eb9a71796cb93ebe0cb1530e2cdb22d
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/eng.traineddata
+        sha256: 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/fra.traineddata
+        sha256: ced037562e8c80c13122dece28dd477d399af80911a28791a66a63ac1e3445ca
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/spa.traineddata
+        sha256: 6f2e04d02774a18f01bed44b1111f2cd7f3ba7ac9dc4373cd3f898a40ea6b464
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/ita.traineddata
+        sha256: b8f89e1e785118dac4d51ae042c029a64edb5c3ee42ef73027a6d412748d8827
+      - type: file
+        url: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/osd.traineddata
+        sha256: 9cf5d576fcc47564f11265841e5ca839001e7e6f38ff7f7aacf46d15a96b00ff
+  # adding the pages of a PDF file
+  - name: poppler
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DENABLE_UTILS=ON
+      - -DENABLE_CPP=OFF
+      - -DENABLE_GLIB=OFF
+      - -DENABLE_QT5=OFF
+      - -DENABLE_QT6=OFF
+      - -DENABLE_BOOST=OFF
+      - -DENABLE_GPGME=OFF
+      - -DENABLE_NSS3=OFF
+      - -DENABLE_LIBCURL=OFF
+      - -DBUILD_GTK_TESTS=OFF
+      - -DBUILD_CPP_TESTS=OFF
+      - -DBUILD_MANUAL_TESTS=OFF
+    sources:
+      - type: archive
+        url: https://poppler.freedesktop.org/poppler-26.04.0.tar.xz
+        sha256: b0955163114af96bc0106f68cb24daf973a629462453d8b82775f81b0d4e0693
+  - name: lectoscan
+    buildsystem: simple
+    build-commands:
+      - ar x lectoscan.deb && tar xf data.tar.*
+      - install -Dm755 -t /app/bin usr/bin/lectoscan-app
+      - |
+        for s in 32x32 128x128 256x256@2; do
+          install -Dm644 usr/share/icons/hicolor/$s/apps/lectoscan-app.png \
+            /app/share/icons/hicolor/$s/apps/$FLATPAK_ID.png
+        done
+      - install -Dm644 -t /app/share/applications $FLATPAK_ID.desktop
+      - install -Dm644 -t /app/share/metainfo $FLATPAK_ID.metainfo.xml
+      - install -Dm644 -t /app/share/licenses/$FLATPAK_ID LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md
+    sources:
+      - type: file
+        path: lectoscan.deb
+      - type: file
+        path: com.lectoscan.Lectoscan.desktop
+      - type: file
+        path: com.lectoscan.Lectoscan.metainfo.xml
+      - type: file
+        path: ../../LICENSE-MIT
+      - type: file
+        path: ../../LICENSE-APACHE
+      - type: file
+        path: ../../THIRD_PARTY_NOTICES.md

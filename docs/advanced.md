@@ -295,6 +295,27 @@ connection to the scanner it is "ScanSnap (Lectoscan)"; the model's name comes w
   8080 and UDP 5353 in a firewall on the machine. Avahi on the same machine does not get in the
   way.
 
+## Flatpak (Linux)
+
+The Flatpak is a file with the releases, it is not on Flathub:
+
+```
+flatpak install --user Lectoscan_<version>_x86_64.flatpak
+```
+
+Text recognition (German, English, French, Spanish, Italian) and Poppler are inside. Some things differ from
+the packages:
+
+- It does not update itself. Download the new file and install it the same way.
+- Printing from Lectoscan does not work. Open the PDF and print from there.
+- Scanners of other makers (SANE) do not work.
+- A ScanSnap on USB needs the [udev rule](usb.md#linux-access-to-the-scanner) on your system.
+- Lectoscan can save to your home folder and to drives under `/media`, `/run/media` and `/mnt`. For another
+  folder run `flatpak override --user --filesystem=/path com.lectoscan.Lectoscan`.
+- It has its own settings. To take them along from the `.deb` or `.rpm`, make a backup there and restore it here.
+
+`packaging/flatpak/build.sh` builds it from the `.deb`.
+
 ## Scanners of other makers (Linux)
 
 Lectoscan can use the scanners that SANE knows, over USB and in the network. SANE itself is not part

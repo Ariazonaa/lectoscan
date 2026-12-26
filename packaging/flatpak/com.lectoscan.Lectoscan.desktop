@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Lectoscan
+Comment=Scan with ScanSnap document scanners over Wi-Fi or USB
+Comment[de]=Mit ScanSnap-Dokumentenscannern über WLAN oder USB scannen
+Exec=lectoscan-app
+Icon=com.lectoscan.Lectoscan
+Terminal=false
+Categories=Office;Graphics;Scanning;
+StartupWMClass=lectoscan-app

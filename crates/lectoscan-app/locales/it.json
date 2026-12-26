@@ -473,6 +473,7 @@
   "update.bad_signature": "Aggiornamento non installato: la firma non corrisponde. Il file è danneggiato o è stato modificato.",
   "update.password_cancelled": "Aggiornamento non installato: la richiesta della password è stata annullata.",
   "update.managed": "Lectoscan è stato installato dal gestore di pacchetti. Aggiornalo da lì.",
+  "update.flatpak": "Come Flatpak, Lectoscan non può aggiornarsi da solo. Scarica il nuovo file Flatpak dalla pagina dei download e installalo sopra quello attuale.",
   "update.no_package": "La nuova versione non ha un pacchetto per questo sistema.",
   "update.failed": "Aggiornamento non riuscito: {error}",
 

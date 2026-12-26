@@ -201,6 +201,33 @@ jobs:
             cli/lectoscan-service-*
           if-no-files-found: error
 
+  flatpak:
+    # one more way to get the app: when this fails (it downloads and builds several libraries),
+    # the release goes on without the file
+    continue-on-error: true
+    needs: [linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux
+          path: linux
+      - name: Flatpak tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils
+          sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+      - name: Build the Flatpak from the .deb
+        run: sudo sh packaging/flatpak/build.sh "$(find linux -name '*.deb')" flatpak-out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flatpak
+          path: flatpak-out/*.flatpak
+          if-no-files-found: error
+
   macos:
     needs: [version, licenses]
     runs-on: macos-latest
@@ -269,7 +296,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [version, licenses, windows, linux, macos]
+    needs: [version, licenses, windows, linux, flatpak, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -333,5 +360,5 @@ jobs:
         run: |
           cd dist
           gh release create "v$VERSION" --draft --title "Lectoscan $VERSION" --notes-file notes.md \
-            ./*-setup.exe ./*.AppImage ./*.deb ./*.rpm ./*.dmg ./*.app.tar.gz ./*.sig ./*.cdx.json ./lectoscan-cli-* ./lectoscan-service-* THIRD_PARTY_NOTICES.md \
+            ./*-setup.exe ./*.AppImage ./*.deb ./*.rpm $(find . -name '*.flatpak') ./*.dmg ./*.app.tar.gz ./*.sig ./*.cdx.json ./lectoscan-cli-* ./lectoscan-service-* THIRD_PARTY_NOTICES.md \
             latest.json
