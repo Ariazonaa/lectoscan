@@ -44,12 +44,19 @@ pub struct System;
 
 /// The scanners on this computer's USB ports, without talking to them.
 pub fn plugged_in() -> Vec<&'static lectoscan_proto::classic::UsbModel> {
-    #[cfg(windows)]
-    let found = crate::find_with_driver();
-    #[cfg(not(windows))]
-    let found = crate::find();
     // no USB at all (a container without the devices) is no scanner
-    found.map_or_else(|_| Vec::new(), |f| f.iter().map(|f| f.model).collect())
+    #[cfg(windows)]
+    {
+        let with_driver = crate::find_with_driver().unwrap_or_default();
+        let winusb = crate::find_with_winusb().unwrap_or_default();
+        let with_driver = with_driver.iter().map(|f| f.model);
+        with_driver.chain(winusb.iter().map(|f| f.model)).collect()
+    }
+    #[cfg(not(windows))]
+    {
+        let found = crate::find().unwrap_or_default();
+        found.iter().map(|f| f.model).collect()
+    }
 }
 
 #[cfg(not(windows))]
@@ -64,7 +71,8 @@ impl Port for System {
     }
 }
 
-/// Through the scanner driver that Windows fetches when a ScanSnap is plugged in.
+/// Through the scanner driver that Windows fetches when a ScanSnap is plugged in, else through
+/// WinUSB.
 #[cfg(windows)]
 impl Port for System {
     fn present(&self) -> bool {
@@ -72,8 +80,12 @@ impl Port for System {
     }
 
     fn open(&self) -> Option<Result<UsbScanner, Error>> {
-        let found = crate::find_with_driver().ok()?;
-        found.first().map(UsbScanner::open_with_driver)
+        let found = crate::find_with_driver().unwrap_or_default();
+        if let Some(f) = found.first() {
+            return Some(UsbScanner::open_with_driver(f));
+        }
+        let found = crate::find_with_winusb().unwrap_or_default();
+        found.first().map(UsbScanner::open)
     }
 }
 

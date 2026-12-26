@@ -53,6 +53,59 @@ pub struct UsbModel {
     /// Has a touch panel whose Scan button works once a computer has signed in (see
     /// [`crate::usb_panel`]).
     pub panel: bool,
+    /// From before the iX500: asked for the short hardware status only, and its Scan button also
+    /// shows in bit 5 of byte 4 while it is held.
+    pub old: bool,
+    /// Notices double feeds by ultrasound.
+    pub ultrasound: bool,
+}
+
+/// How the colours of an image follow each other. Which one a scanner takes shows only when the
+/// window is set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColorOrder {
+    /// Red, green, blue for each pixel.
+    Rgb,
+    /// Blue, green, red for each pixel.
+    Bgr,
+    /// A line of red, one of green, one of blue.
+    Lines,
+}
+
+impl ColorOrder {
+    /// All of them, the usual one first.
+    pub const ALL: [ColorOrder; 3] = [ColorOrder::Rgb, ColorOrder::Bgr, ColorOrder::Lines];
+
+    /// Bytes `2A` and `2B` of a window.
+    pub fn code(self) -> [u8; 2] {
+        match self {
+            ColorOrder::Rgb => [1, 0],
+            ColorOrder::Bgr => [1, 5],
+            ColorOrder::Lines => [0, 0],
+        }
+    }
+
+    /// Puts whole lines of `width` pixels into the order red, green, blue.
+    pub fn sort(self, data: &mut [u8], width: usize) {
+        match self {
+            ColorOrder::Rgb => {}
+            ColorOrder::Bgr => data
+                .as_chunks_mut::<3>()
+                .0
+                .iter_mut()
+                .for_each(|p| p.swap(0, 2)),
+            ColorOrder::Lines => {
+                for line in data.chunks_exact_mut((width * 3).max(1)) {
+                    let planes = line.to_vec();
+                    for (x, p) in line.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+                        for (c, v) in p.iter_mut().enumerate() {
+                            *v = planes[c * width + x];
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// ScanSnaps that speak the classic command set (`docs/scanners-usb.md`, section 2).
@@ -62,36 +115,72 @@ pub const USB_MODELS: &[UsbModel] = &[
         ids: &[(0x04c5, 0x1632), (0x05ca, 0x03cb)],
         early: false,
         panel: true,
+        old: false,
+        ultrasound: true,
     },
     UsbModel {
         name: "ScanSnap iX1500",
         ids: &[(0x04c5, 0x159f)],
         early: false,
         panel: true,
+        old: false,
+        ultrasound: true,
     },
     UsbModel {
         name: "ScanSnap iX1400",
         ids: &[(0x04c5, 0x1630), (0x05ca, 0x03ca)],
         early: false,
         panel: false,
+        old: false,
+        ultrasound: true,
     },
     UsbModel {
         name: "ScanSnap iX1300",
         ids: &[(0x04c5, 0x162c), (0x05ca, 0x03c9)],
         early: false,
         panel: false,
+        old: false,
+        ultrasound: true,
     },
     UsbModel {
         name: "ScanSnap iX500",
         ids: &[(0x04c5, 0x132b)],
         early: true,
         panel: false,
+        old: false,
+        ultrasound: true,
     },
     UsbModel {
         name: "ScanSnap iX100",
         ids: &[(0x04c5, 0x13f4), (0x05ca, 0x03c8)],
         early: true,
         panel: false,
+        old: false,
+        ultrasound: true,
+    },
+    UsbModel {
+        name: "ScanSnap S1500",
+        ids: &[(0x04c5, 0x11a2)],
+        early: false,
+        panel: false,
+        old: true,
+        ultrasound: true,
+    },
+    UsbModel {
+        name: "ScanSnap S510",
+        ids: &[(0x04c5, 0x1155), (0x04c5, 0x116f)],
+        early: false,
+        panel: false,
+        old: true,
+        ultrasound: false,
+    },
+    UsbModel {
+        name: "ScanSnap S500",
+        ids: &[(0x04c5, 0x10fe), (0x04c5, 0x1135)],
+        early: false,
+        panel: false,
+        old: true,
+        ultrasound: false,
     },
 ];
 
@@ -130,9 +219,13 @@ pub const CAPABILITIES_LEN: u8 = 0xCC;
 
 /// Reads the capability page; `None` if it is too short or makes no sense.
 pub fn parse_capabilities(d: &[u8]) -> Option<Capabilities> {
-    if d.len() < 0x5b {
+    if d.len() < 0x32 {
         return None;
     }
+    // an old scanner may say less; what is missing it cannot do
+    let mut all = d.to_vec();
+    all.resize(all.len().max(0x5b), 0);
+    let d = &all[..];
     let u16_at = |o: usize| u32::from(u16::from_be_bytes([d[o], d[o + 1]]));
     let u32_at = |o: usize| u32::from_be_bytes([d[o], d[o + 1], d[o + 2], d[o + 3]]);
     // sizes are in pixels at the basic resolution
@@ -185,7 +278,7 @@ impl Area {
 
 /// The parameters of SET WINDOW: a header of 8 bytes and 64 bytes per side. Colour, 8 bits, not
 /// compressed.
-pub fn windows(area: &Area, sides: &[Side], own_gamma: bool) -> Vec<u8> {
+pub fn windows(area: &Area, sides: &[Side], own_gamma: bool, order: ColorOrder) -> Vec<u8> {
     let mut out = vec![0, 0, 0, 0, 0, 0, 0, 64];
     for (i, &side) in sides.iter().enumerate() {
         let mut w = [0u8; 64];
@@ -199,7 +292,7 @@ pub fn windows(area: &Area, sides: &[Side], own_gamma: bool) -> Vec<u8> {
         w[0x1a] = 8; // bits per colour
         w[0x28] = 0xc1; // colour parameters follow
         w[0x29] = if own_gamma { 0x80 } else { 0 };
-        w[0x2a] = 1; // pixel by pixel, red green blue
+        w[0x2a..0x2c].copy_from_slice(&order.code());
         if i == 0 {
             // the paper: only in the first window
             w[0x35] = 0xc0;
@@ -472,7 +565,10 @@ mod tests {
         assert_eq!((c.max_width, c.max_length, c.max_dpi), (10400, 40000, 600));
         assert!(c.duplex && c.color && c.control && c.needs_gamma && !c.jpeg);
         assert_eq!(c.depth, 8);
-        assert_eq!(parse_capabilities(&page()[..0x5a]), None);
+        assert_eq!(parse_capabilities(&page()[..0x31]), None);
+        // an old scanner that says less
+        let short = parse_capabilities(&page()[..0x40]).unwrap();
+        assert_eq!((short.max_width, short.needs_gamma), (c.max_width, false));
         let mut broken = page();
         broken[0x05..0x07].fill(0);
         assert_eq!(parse_capabilities(&broken), None);
@@ -502,7 +598,7 @@ mod tests {
             width: 4960,
             height: 7016,
         };
-        let w = windows(&a, &[Side::Front, Side::Back], true);
+        let w = windows(&a, &[Side::Front, Side::Back], true, ColorOrder::Rgb);
         let mut want = vec![0u8; 136];
         want[7] = 0x40;
         for (at, id) in [(8, 0x00), (72, 0x80)] {
@@ -518,7 +614,10 @@ mod tests {
         want[64..66].copy_from_slice(&[0x26, 0xc0]);
         want[68..70].copy_from_slice(&[0x36, 0xd0]);
         assert_eq!(w, want);
-        assert_eq!(windows(&a, &[Side::Front], false).len(), 72);
+        assert_eq!(
+            windows(&a, &[Side::Front], false, ColorOrder::Rgb).len(),
+            72
+        );
         assert_eq!(cdb::set_window(136), [0x24, 0, 0, 0, 0, 0, 0, 0, 0x88, 0]);
     }
 

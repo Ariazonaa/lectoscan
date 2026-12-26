@@ -8,7 +8,7 @@ use image::ExtendedColorType;
 use image::codecs::jpeg::{JpegEncoder, PixelDensity};
 use lectoscan_net::{Error, Inquiry, MAX_SHEETS, Page, ScanSettings, Step};
 use lectoscan_proto::classic::{
-    self, Area, CAPABILITIES_LEN, Capabilities, UsbModel, cdb, parse_capabilities,
+    self, Area, CAPABILITIES_LEN, Capabilities, ColorOrder, UsbModel, cdb, parse_capabilities,
 };
 use lectoscan_proto::scsi::{Sense, Side, parse_inquiry};
 use lectoscan_proto::usb_panel::{self, Subject};
@@ -62,6 +62,8 @@ pub struct UsbScanner<P = Box<dyn Pipe + Send>> {
     warnings: Vec<String>,
     /// It answers the 32 byte status (not known of every model).
     long_status: bool,
+    /// How it sends the colours, as far as is known.
+    order: ColorOrder,
     /// Whom to sign in as, once the scanner told.
     user_id: Option<String>,
     patience: Patience,
@@ -101,7 +103,7 @@ struct Image {
     width: u32,
     /// Bytes at most, by the size the scanner names.
     full: usize,
-    /// Red, green, blue; inverted, as the scanner sends it.
+    /// Inverted and in the order the scanner sends it.
     raw: Vec<u8>,
     /// The last read brought less than asked.
     short: bool,
@@ -120,7 +122,7 @@ impl Image {
         (lines * line).min(self.full - self.raw.len())
     }
 
-    fn into_page(mut self, sheet: u32, dpi: u16) -> Result<Page, Error> {
+    fn into_page(mut self, sheet: u32, dpi: u16, order: ColorOrder) -> Result<Page, Error> {
         if self.raw.is_empty() {
             return Err(Error::Protocol(format!(
                 "sheet {sheet}: no image of the {}",
@@ -136,6 +138,7 @@ impl Image {
         for b in &mut self.raw {
             *b = !*b;
         }
+        order.sort(&mut self.raw, self.width as usize);
         let height = (self.raw.len() / line) as u32;
         let mut jpeg = Vec::new();
         let mut encoder = JpegEncoder::new_with_quality(Cursor::new(&mut jpeg), QUALITY);
@@ -189,7 +192,8 @@ impl<P: Pipe> UsbScanner<P> {
             device,
             caps,
             warnings: Vec::new(),
-            long_status: true,
+            long_status: !model.old,
+            order: ColorOrder::Rgb,
             user_id: None,
             patience: Patience::DEFAULT,
             waking: Patience::WAKING,
@@ -248,6 +252,10 @@ impl<P: Pipe> UsbScanner<P> {
             return Err(Error::Protocol("status too short".into()));
         }
         data.resize(data.len().max(32), 0);
+        if self.model.old {
+            // held; let go it shows as the press of the others, in one answer
+            data[4] |= data[4] >> 5 & 1;
+        }
         // over the network the press of the Scan button, over USB set for no reason (iX1600)
         data[14] &= !0x20;
         Ok(lectoscan_proto::status::Status(data))
@@ -440,7 +448,7 @@ impl<P: Pipe> UsbScanner<P> {
             // both sides first: a sheet is handed on whole or not at all
             let pages = images
                 .into_iter()
-                .map(|i| i.into_page(sheet, settings.dpi))
+                .map(|i| i.into_page(sheet, settings.dpi, self.order))
                 .collect::<Result<Vec<_>, _>>()?;
             pages.into_iter().for_each(&mut *on_page);
         }
@@ -463,15 +471,16 @@ impl<P: Pipe> UsbScanner<P> {
         self.wish("page length", &mode, &classic::page_length_mode())?;
         self.wish("buffer", &mode, &classic::buffer_mode())?;
         let df = classic::double_feed_mode(double_feed);
-        if double_feed {
+        if !self.model.ultrasound {
+            // it has nothing to notice them with
+        } else if double_feed {
             // two sheets at once would lose one without a word: no scan without it
             self.must(&mode, &df)?;
         } else {
             self.wish("double feed", &mode, &df)?;
         }
         let gamma = self.caps.needs_gamma;
-        let w = classic::windows(area, sides, gamma);
-        self.must(&cdb::set_window(w.len() as u32), &w)?;
+        self.set_windows(area, sides, gamma)?;
         if gamma {
             let depth = if self.model.early { 8 } else { self.caps.depth };
             let t = classic::plain_gamma(depth);
@@ -485,6 +494,32 @@ impl<P: Pipe> UsbScanner<P> {
             self.lamp()?;
         }
         Ok(())
+    }
+
+    /// Sets the scan area and colour of each side. Refused, the scanner may only want the colours
+    /// in another order.
+    fn set_windows(&mut self, area: &Area, sides: &[Side], gamma: bool) -> Result<(), Error> {
+        let known = self.order;
+        let others = ColorOrder::ALL.into_iter().filter(|&o| o != known);
+        let mut first = None;
+        for order in std::iter::once(known).chain(others) {
+            let w = classic::windows(area, sides, gamma, order);
+            match self.must(&cdb::set_window(w.len() as u32), &w) {
+                Ok(()) => {
+                    if order != known {
+                        self.warnings.push(format!("colours come as {order:?}"));
+                    }
+                    self.order = order;
+                    return Ok(());
+                }
+                Err(e @ Error::Scanner(s)) if s.key == 5 => {
+                    first.get_or_insert(e);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        // the refusal of what it should take says the most
+        Err(first.unwrap_or(Error::Busy))
     }
 
     /// Lamp on; a cold one may need several tries.

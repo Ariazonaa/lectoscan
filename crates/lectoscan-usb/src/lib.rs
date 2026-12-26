@@ -19,6 +19,8 @@ mod tests;
 mod windows;
 mod wire;
 
+#[cfg(windows)]
+pub use device::find_with_winusb;
 pub use device::{Found, UsbPipe, find};
 pub use scanner::{End, UsbScanner};
 #[cfg(windows)]

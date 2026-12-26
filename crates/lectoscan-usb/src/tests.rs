@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use lectoscan_net::{Error, Page, ScanSettings};
-use lectoscan_proto::classic::usb_model;
+use lectoscan_proto::classic::{ColorOrder, usb_model};
 use lectoscan_proto::scsi::Side;
 
 use crate::fake::{Fake, Sense, Sheet, State};
@@ -400,4 +400,59 @@ fn drops_what_a_program_before_left_unread() {
     let (_, mut s) = open(state);
     assert_eq!(s.device().product, "ScanSnap iX1600");
     assert_eq!(scan(&mut s, SETTINGS).0.len(), 2);
+}
+
+#[test]
+fn colours_in_every_order_a_scanner_may_want() {
+    for order in ColorOrder::ALL {
+        let mut state = with(&[(40, 40), (40, 40)]);
+        state.order = Some(order);
+        let (_, mut s) = open_as(state, 0x11a2);
+        let (pages, end) = scan(&mut s, SETTINGS);
+        assert_eq!(end.unwrap(), End::FeederEmpty);
+        assert_eq!(pages.len(), 4);
+        assert!(
+            near(pixel(&pages[0], 5, 5), [0xdf, 0x1f, 0x1f]),
+            "{order:?}"
+        );
+        assert!(
+            near(pixel(&pages[3], 5, 5), [0x1f, 0x1f, 0xdf]),
+            "{order:?}"
+        );
+        assert_eq!(s.warnings().is_empty(), order == ColorOrder::Rgb);
+    }
+    // refused for another reason: that is said
+    let mut state = with(&[(10, 10)]);
+    state.faults = vec![(0x24, 0, INVALID); 3];
+    let (_, mut s) = open_as(state, 0x11a2);
+    let e = scan(&mut s, SETTINGS).1.unwrap_err();
+    assert!(matches!(e, Error::Scanner(s) if s.key == 5), "{e}");
+}
+
+#[test]
+fn an_s1500_is_asked_for_the_short_status_and_tells_of_its_button_twice() {
+    let (fake, mut s) = open_as(with(&[(10, 10)]), 0x11a2);
+    let st = s.hardware_status().unwrap();
+    assert!(!st.button_requested() && st.paper_loaded());
+    assert_eq!(fake.state().log, [0xc2], "asked once");
+    assert!(!s.wifi_on().unwrap());
+    fake.state().held = true;
+    assert!(s.hardware_status().unwrap().button_requested());
+    fake.state().held = false;
+    fake.state().button = true;
+    assert!(s.hardware_status().unwrap().button_requested());
+
+    // on an iX1600 that bit is a long press
+    let (fake, mut s) = open(with(&[(10, 10)]));
+    fake.state().held = true;
+    assert!(!s.hardware_status().unwrap().button_requested());
+}
+
+#[test]
+fn an_s500_has_nothing_to_notice_double_feeds_with() {
+    for (product, asked) in [(0x11a2, Some(0x90)), (0x10fe, None), (0x116f, None)] {
+        let (fake, mut s) = open_as(with(&[(10, 10)]), product);
+        assert_eq!(scan(&mut s, SETTINGS).0.len(), 2);
+        assert_eq!(fake.state().double_feed, asked, "{product:04x}");
+    }
 }

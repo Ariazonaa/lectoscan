@@ -31,6 +31,18 @@ pub fn find() -> io::Result<Vec<Found>> {
         .collect())
 }
 
+/// The known scanners that have the driver WinUSB, which people put on scanners Windows has no
+/// driver for (with Zadig).
+#[cfg(windows)]
+pub fn find_with_winusb() -> io::Result<Vec<Found>> {
+    let mut found = find()?;
+    found.retain(|f| {
+        let driver = f.device.driver().unwrap_or_default();
+        driver.eq_ignore_ascii_case("winusb")
+    });
+    Ok(found)
+}
+
 /// The connection to a scanner; the interface is free again when it is dropped.
 pub struct UsbPipe {
     out: Endpoint<Bulk, Out>,

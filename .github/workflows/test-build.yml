@@ -1,0 +1,65 @@
+# A Windows installer from the current main, for someone who tries a scanner nobody here has. By hand
+# only. It becomes a pre-release: not "latest", not offered as an update. Made with the workflow's own
+# token it starts no other workflow (Docker image, website).
+name: Test build for Windows
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: "Short name, such as s1500-1"
+        required: true
+      notes:
+        description: "What to try"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Rust toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Build
+        shell: bash
+        working-directory: apps/lectoscan
+        env:
+          NAME: ${{ inputs.name }}
+        run: |
+          [[ "$NAME" =~ ^[a-z0-9-]+$ ]] || { echo "::error::only a-z, 0-9 and - in the name"; exit 1; }
+          npm ci --no-audit --no-fund
+          npx tauri build --bundles nsis
+          mkdir -p ../../out
+          cp ../../target/release/bundle/nsis/*-setup.exe "../../out/Lectoscan-test-$NAME-x64-setup.exe"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: out/*.exe
+          if-no-files-found: error
+
+  release:
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows
+          path: out
+      - name: Pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NAME: ${{ inputs.name }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          gh release create "test-$NAME" out/*.exe --prerelease --latest=false \
+            --target "$GITHUB_SHA" --title "Test build $NAME" --notes "$NOTES"

@@ -7,6 +7,7 @@ There is nothing to pair.
 |---|---|
 | iX1600 | Tried on a real scanner |
 | iX1500, iX1400, iX1300, iX500, iX100 | Should work, nobody has tried it yet |
+| S1500, S1500M, S510, S510M, S500, S500M | Should work, nobody has tried it yet |
 
 **On an iX1600, switch Wi-Fi off on the scanner.** It refuses to scan over USB while Wi-Fi is on. If Wi-Fi
 is on and this computer is paired, Lectoscan scans over Wi-Fi.
@@ -22,6 +23,10 @@ app, or set it up over Wi-Fi once. With an address set by hand (`--ip`), USB is 
 Windows fetches Fujitsu's small USB driver by itself when the scanner is plugged in for the first time
 (this needs internet). ScanSnap Home is not needed. If it is installed, quit it before you scan: the driver
 lets two programs talk to the scanner at once, and their commands would mix.
+
+For the old S models Windows 11 may find no driver. Then put WinUSB on the scanner with
+[Zadig](https://zadig.akeo.ie/): choose the ScanSnap there, WinUSB, then **Install Driver**. ScanSnap Manager
+does not find the scanner any more after that, until you remove the driver in the Device Manager.
 
 ## Linux: access to the scanner
 

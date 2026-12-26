@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use lectoscan_net::Error;
-use lectoscan_proto::classic::usb_model;
+use lectoscan_proto::classic::{ColorOrder, usb_model};
 
 use crate::UsbScanner;
 use crate::wire::Pipe;
@@ -51,6 +51,10 @@ pub struct State {
     pub counts_from_zero: bool,
     /// The Scan button is held.
     pub button: bool,
+    /// The Scan button is held, as an S1500 says it.
+    pub held: bool,
+    /// The only order of colours it takes, any if `None`.
+    pub order: Option<ColorOrder>,
     /// Byte 16 of the hardware status: not 0 while its Wi-Fi is on.
     pub wifi: u8,
 
@@ -171,7 +175,7 @@ impl State {
                 let mut d = vec![0u8; 32];
                 d[3] = if self.sheets.is_empty() { 0x80 } else { 0 };
                 (d[4], d[16]) = (
-                    u8::from(self.button) | u8::from(self.asleep) << 7,
+                    u8::from(self.button) | u8::from(self.held) << 5 | u8::from(self.asleep) << 7,
                     self.wifi,
                 );
                 // set for no reason, as on an iX1600
@@ -188,6 +192,9 @@ impl State {
                     self.panel_mode = Some(out[6]);
                 }
                 self.answer(None, 0);
+            }
+            0x24 if self.order.is_some_and(|o| out[0x32..0x34] != o.code()) => {
+                self.refuse((5, 0x26, 0), false);
             }
             0x24 => {
                 self.windows = out.to_vec();
@@ -290,7 +297,20 @@ impl State {
     /// Inverted: the front red with a black last line, the back blue.
     fn draw(&self, lines: usize, side: usize) -> Vec<u8> {
         let color: [u8; 3] = [[0x20, 0xe0, 0xe0], [0xe0, 0xe0, 0x20]][side];
-        let mut b = color.repeat(self.inner.width * lines);
+        let mut b = match self.order {
+            Some(ColorOrder::Bgr) => {
+                let [r, g, b] = color;
+                [b, g, r].repeat(self.inner.width * lines)
+            }
+            Some(ColorOrder::Lines) => {
+                let line: Vec<u8> = color
+                    .iter()
+                    .flat_map(|&c| vec![c; self.inner.width])
+                    .collect();
+                line.repeat(lines)
+            }
+            _ => color.repeat(self.inner.width * lines),
+        };
         if side == 0 {
             let from = b.len().saturating_sub(self.inner.width * 3 * 16);
             b[from..].fill(0xff);

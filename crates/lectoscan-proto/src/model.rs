@@ -483,7 +483,7 @@ const fn on_usb(base: Model) -> Model {
 }
 
 /// The ScanSnaps `lectoscan-usb` knows (`classic::USB_MODELS`).
-static ON_USB: [Model; 6] = [
+static ON_USB: [Model; 9] = [
     Model {
         tested: true,
         // named after a press, as over the network
@@ -505,6 +505,24 @@ static ON_USB: [Model; 6] = [
     on_usb(IX1300),
     on_usb(IX500),
     on_usb(IX100),
+    // never had Wi-Fi
+    Model {
+        name: "ScanSnap S1500",
+        short: "S1500",
+        ..on_usb(IX500)
+    },
+    Model {
+        name: "ScanSnap S510",
+        short: "S510",
+        double_feed_switch: false,
+        ..on_usb(IX500)
+    },
+    Model {
+        name: "ScanSnap S500",
+        short: "S500",
+        double_feed_switch: false,
+        ..on_usb(IX500)
+    },
 ];
 
 /// A scanner of another maker, called `name`, through SANE. The network's fields say nothing here.
@@ -703,6 +721,7 @@ mod tests {
                 (Api::Usb, false, u.panel)
             );
             assert!(m.name.ends_with(m.short));
+            assert_eq!(m.double_feed_switch, u.ultrasound, "{}", u.name);
         }
         assert_eq!(ON_USB.len(), crate::classic::USB_MODELS.len());
         assert!(!Model::over_usb("ScanSnap iX100").unwrap().duplex);
