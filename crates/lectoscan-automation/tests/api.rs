@@ -452,3 +452,61 @@ async fn a_finished_pdf_comes_back_searchable() {
     assert_eq!(r.headers["lectoscan-pages-read"], "0");
     rig.stop().await;
 }
+
+/// A PDF whose pages keep a reader busy: each draws the same long form again and again.
+fn busy_pdf(pages: usize) -> String {
+    let content = "/F Do ".repeat(3000);
+    let form = " ".repeat(5000);
+    let kids: String = (0..pages).map(|n| format!("{} 0 R ", n + 5)).collect();
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        format!("<< /Type /Pages /Kids [{kids}] /Count {pages} /MediaBox [0 0 100 100] >>"),
+        format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        ),
+        format!(
+            "<< /Subtype /Form /Length {} >>\nstream\n{form}\nendstream",
+            form.len()
+        ),
+    ];
+    let page = "<< /Type /Page /Contents 3 0 R /Resources << /XObject << /F 4 0 R >> >> >>";
+    objects.extend((0..pages).map(|_| page.to_owned()));
+    let mut out = "%PDF-1.4\n".to_owned();
+    let mut table = String::new();
+    for (i, o) in objects.iter().enumerate() {
+        table += &format!("{:010} 00000 n \n", out.len());
+        out += &format!("{} 0 obj\n{o}\nendobj\n", i + 1);
+    }
+    let (at, size) = (out.len(), objects.len() + 1);
+    out + &format!(
+        "xref\n0 {size}\n0000000000 65535 f \n{table}trailer\n<< /Size {size} /Root 1 0 R >>\n\
+         startxref\n{at}\n%%EOF\n"
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_that_hangs_up_stops_its_pdf() {
+    let rig = start("api-hang-up").await;
+    let auth = format!("Bearer {}", rig.token);
+    let port = rig.port();
+    let head = [("Authorization", auth.as_str())];
+    let took = |started: std::time::Instant| started.elapsed();
+    let started = std::time::Instant::now();
+    let r = http(port, "POST", "/api/v1/ocr", &head, &busy_pdf(4)).await;
+    assert_eq!(r.status, 200);
+    let four = took(started);
+
+    let many = busy_pdf(60);
+    let gone = http(port, "POST", "/api/v1/ocr", &head, &many);
+    let _ = tokio::time::timeout(four / 2, gone).await;
+    let started = std::time::Instant::now();
+    let r = http(port, "POST", "/api/v1/ocr", &head, "no pdf").await;
+    assert_eq!(r.status, 422);
+    assert!(
+        took(started) < four * 3,
+        "{:?}, four pages took {four:?}",
+        took(started)
+    );
+    rig.stop().await;
+}

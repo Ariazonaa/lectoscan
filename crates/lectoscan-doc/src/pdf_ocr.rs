@@ -6,14 +6,21 @@
 //! already is left alone, as is one whose picture is packed in a way this module does not know
 //! (JBIG2, JPEG 2000, LZW). Lines and shapes are not drawn: the recognition sees the pictures only.
 
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use image::{GrayImage, Luma, imageops};
 
 use crate::ocr::{OcrError, TextLine};
 use crate::pdf::{self, PdfPage};
-use crate::pdf_file::{Dict, File, MAX_UNPACKED, Obj, Reader, get, set};
+use crate::pdf_file::{Dict, File, MAX_CONTENT_PARTS, MAX_UNPACKED, Obj, Reader, get, set};
 
 /// The most pages a file may have.
 const MAX_PAGES: usize = 5000;
+/// Nodes of the page tree waiting to be looked at, at most.
+const MAX_NODES: usize = 100_000;
+/// What the text may add to a file at most.
+const MAX_ADDED: usize = 256 << 20;
 /// The most pixels a picture may have.
 const MAX_PIXELS: usize = 250_000_000;
 /// Pages are put together at this resolution at most, and at least at the lower one.
@@ -37,6 +44,10 @@ pub enum PdfOcrError {
     Damaged,
     #[error("the PDF has too many pages")]
     TooLong,
+    #[error("the PDF takes too much work to read")]
+    TooMuch,
+    #[error("stopped")]
+    Stopped,
     #[error("no text recognition on this system")]
     NoTextRecognition,
 }
@@ -59,12 +70,13 @@ pub struct Searchable {
 type Read = Result<Option<(u16, Vec<TextLine>)>, OcrError>;
 
 /// Adds the text on its pictures to `file`, a few pages side by side. `languages` as
-/// [`crate::ocr::with_languages`] takes them.
+/// [`crate::ocr::with_languages`] takes them. Once `stop` is set it ends after the pages at hand.
 pub fn make_searchable(
     file: &[u8],
     languages: Option<&[String]>,
+    stop: &AtomicBool,
 ) -> Result<Searchable, PdfOcrError> {
-    searchable(file, &|img, dpi, turn| {
+    searchable(file, stop, &|img, dpi, turn| {
         crate::ocr::with_languages(languages, || {
             let jpeg =
                 crate::page::encode_luma(img, 90).map_err(|e| OcrError::Decode(e.to_string()))?;
@@ -83,24 +95,58 @@ pub fn make_searchable(
 struct Page {
     no: u32,
     version: u16,
-    dict: Dict,
+    /// What it says itself, and what it has from the nodes above.
+    own: Dict,
+    inherited: Rc<Dict>,
     /// Its lower left corner and its size, in points.
     area: [f64; 4],
     turn: u16,
 }
 
+impl Page {
+    /// With what it inherits. Not kept: pages may share a big list of resources.
+    fn dict(&self) -> Dict {
+        let mut d = self.own.clone();
+        for (k, v) in self.inherited.iter() {
+            if !d.iter().any(|(key, _)| key == k) {
+                d.push((k.clone(), v.clone()));
+            }
+        }
+        d
+    }
+}
+
+/// A page's layer of text, and how many states its content leaves saved.
+struct Layer<'a> {
+    page: &'a Page,
+    text: String,
+    open: usize,
+}
+
 fn searchable(
     bytes: &[u8],
+    stop: &AtomicBool,
     read: &(dyn Fn(&GrayImage, u16, u16) -> Read + Sync),
 ) -> Result<Searchable, PdfOcrError> {
     if !bytes.starts_with(b"%PDF-") {
         return Err(PdfOcrError::NoPdf);
     }
-    let file = File::open(bytes).ok_or(PdfOcrError::Damaged)?;
+    let file = File::open(bytes, stop).ok_or(PdfOcrError::Damaged)?;
+    // why nothing more comes from the file
+    let over = || {
+        if stop.load(Ordering::Relaxed) {
+            Err(PdfOcrError::Stopped)
+        } else if file.spent() {
+            Err(PdfOcrError::TooMuch)
+        } else {
+            Ok(())
+        }
+    };
     if get(&file.trailer, "Encrypt").is_some() {
         return Err(PdfOcrError::Protected);
     }
-    let pages = pages(&file)?;
+    let pages = pages(&file).map_err(|e| over().err().unwrap_or(e))?;
+    file.allow_pages(pages.len());
     let mut done = Searchable {
         pdf: Vec::new(),
         pages: pages.len(),
@@ -108,21 +154,27 @@ fn searchable(
         had_text: 0,
     };
     let mut codes = pdf::Codes::default();
-    let mut layers: Vec<(&Page, String)> = Vec::new();
+    let mut layers: Vec<Layer> = Vec::new();
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     for batch in pages.chunks(threads.clamp(1, 4)) {
         let mut drawn = Vec::new();
         for p in batch {
-            match draw(&file, p) {
+            file.next_page();
+            let now = draw(&file, p);
+            over()?;
+            match now {
                 Drawn::Text => done.had_text += 1,
                 Drawn::Nothing => {}
-                Drawn::Picture(img, dpi) => drawn.push((p, img, dpi)),
+                Drawn::Picture(img, dpi, open) => drawn.push((p, img, dpi, open)),
             }
         }
         let texts: Vec<Read> = std::thread::scope(|s| {
             let jobs: Vec<_> = drawn
                 .iter()
-                .map(|(p, img, dpi)| s.spawn(move || read(img, *dpi, p.turn)))
+                .map(|(p, img, dpi, _)| {
+                    let turn = p.turn;
+                    s.spawn(move || read(img, *dpi, turn))
+                })
                 .collect();
             jobs.into_iter()
                 .map(|j| {
@@ -131,7 +183,7 @@ fn searchable(
                 })
                 .collect()
         });
-        for ((p, img, dpi), text) in drawn.iter().zip(texts) {
+        for ((p, img, dpi, open), text) in drawn.iter().zip(texts) {
             let (rotate, text) = match text {
                 Ok(Some(t)) => t,
                 Ok(None) => return Err(PdfOcrError::NoTextRecognition),
@@ -153,13 +205,18 @@ fn searchable(
                 &mut codes,
             );
             if !layer.is_empty() {
-                layers.push((p, layer));
+                layers.push(Layer {
+                    page: p,
+                    text: layer,
+                    open: *open,
+                });
             }
         }
     }
     done.pdf = if layers.is_empty() {
         bytes.to_vec()
     } else {
+        file.next_page();
         update(&file, &layers, &codes).ok_or(PdfOcrError::Damaged)?
     };
     Ok(done)
@@ -173,7 +230,7 @@ fn pages(file: &File) -> Result<Vec<Page>, PdfOcrError> {
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
     // (node, what it inherits)
-    let mut todo = vec![(top, Dict::new())];
+    let mut todo = vec![(top, Rc::new(Dict::new()))];
     while let Some((node, mut inherited)) = todo.pop() {
         let Obj::Ref(no, version) = node else {
             return Err(damaged);
@@ -181,37 +238,38 @@ fn pages(file: &File) -> Result<Vec<Page>, PdfOcrError> {
         if !seen.insert(no) {
             return Err(damaged);
         }
-        let Some((Obj::Dict(mut d), _)) = file.object(no) else {
+        let Some((Obj::Dict(d), _)) = file.object(no) else {
             return Err(damaged);
         };
-        for key in ["Resources", "MediaBox", "Rotate"] {
-            if let Some(v) = get(&d, key) {
-                set(&mut inherited, key, v.clone());
-            }
-        }
         if let Some(Obj::Array(kids)) = file.value(&d, "Kids") {
+            for key in ["Resources", "MediaBox", "Rotate"] {
+                if let Some(v) = get(&d, key) {
+                    set(Rc::make_mut(&mut inherited), key, v.clone());
+                }
+            }
+            if todo.len() + kids.len() > MAX_NODES {
+                return Err(PdfOcrError::TooLong);
+            }
             todo.extend(kids.into_iter().rev().map(|k| (k, inherited.clone())));
             continue;
         }
         if out.len() == MAX_PAGES {
             return Err(PdfOcrError::TooLong);
         }
-        for (k, v) in &inherited {
-            d.retain(|(key, _)| key != k);
-            d.push((k.clone(), v.clone()));
-        }
-        let corners = file.value(&d, "MediaBox").and_then(|b| {
+        let value = |key: &str| file.follow(get(&d, key).or_else(|| get(&inherited, key))?);
+        let corners = value("MediaBox").and_then(|b| {
             let b = b.array()?;
             let n = b.iter().map(|v| file.follow(v)?.num());
             <[f64; 4]>::try_from(n.collect::<Option<Vec<f64>>>()?).ok()
         });
         // US letter is the usual stand-in for a missing size
         let [a, b, c, e] = corners.unwrap_or([0.0, 0.0, 612.0, 792.0]);
-        let turn = file.value(&d, "Rotate").and_then(|r| r.num());
+        let turn = value("Rotate").and_then(|r| r.num());
         out.push(Page {
             no,
             version,
-            dict: d,
+            own: d,
+            inherited,
             area: [a.min(c), b.min(e), (c - a).abs(), (e - b).abs()],
             turn: (turn.unwrap_or(0.0) as i64).rem_euclid(360) as u16 / 90 * 90,
         });
@@ -242,10 +300,11 @@ fn matrix(o: &[Obj]) -> Option<Matrix> {
     n.try_into().ok()
 }
 
-/// A picture on a page: its object, where it goes, and the grey it is stamped in if it is a mask.
+/// A picture on a page: its object, how many pixels wide it is, where it goes, and the grey it is
+/// stamped in if it is a mask.
 struct Placed {
-    dict: Dict,
     no: u32,
+    wide: Option<f64>,
     to: Matrix,
     ink: u8,
 }
@@ -255,7 +314,8 @@ enum Drawn {
     Text,
     /// There is no picture on it, or one that cannot be unpacked.
     Nothing,
-    Picture(GrayImage, u16),
+    /// The picture, its resolution, and how many states the content leaves saved.
+    Picture(GrayImage, u16, usize),
 }
 
 /// The pictures of a page put together as it lies in the file (not turned).
@@ -270,11 +330,13 @@ fn draw(file: &File, p: &Page) -> Drawn {
         text: false,
         strange: false,
         left: MAX_OPERATORS,
+        open: 0,
     };
-    let Some(content) = content(file, &p.dict) else {
+    let dict = p.dict();
+    let Some(content) = content(file, &dict) else {
         return Drawn::Nothing;
     };
-    let resources = file.dict(&p.dict, "Resources").unwrap_or_default();
+    let resources = file.dict(&dict, "Resources").unwrap_or_default();
     look.content(&content, &resources, [1.0, 0.0, 0.0, 1.0, -x, -y], 0);
     if look.text {
         return Drawn::Text;
@@ -286,10 +348,7 @@ fn draw(file: &File, p: &Page) -> Drawn {
     let finest = look
         .pictures
         .iter()
-        .filter_map(|i| {
-            let wide = file.value(&i.dict, "Width")?.count()? as f64;
-            Some(wide * 72.0 / long(i.to[0], i.to[1]))
-        })
+        .filter_map(|i| Some(i.wide? * 72.0 / long(i.to[0], i.to[1])))
         .fold(0.0, f64::max);
     let dpi = finest
         .clamp(DPI.0, DPI.1)
@@ -306,9 +365,13 @@ fn draw(file: &File, p: &Page) -> Drawn {
         // from the unit square to pixels, y downwards
         let to = then(i.to, [s, 0.0, 0.0, -s, 0.0, ch]);
         img.shrink(long(to[0], to[1]), long(to[2], to[3]));
+        // twice the page when it covers all of it
+        if file.work(2 * (cw * ch) as usize).is_none() {
+            return Drawn::Nothing;
+        }
         img.stamp(&mut canvas, to);
     }
-    Drawn::Picture(canvas, dpi as u16)
+    Drawn::Picture(canvas, dpi as u16, look.open)
 }
 
 /// The content of a page, its streams one after the other.
@@ -348,11 +411,18 @@ struct Look<'a, 'b> {
     strange: bool,
     /// Operators left to look at.
     left: usize,
+    /// How many states the page's own content saves (`q`) without taking them back (`Q`).
+    open: usize,
 }
 
 impl Look<'_, '_> {
     fn content(&mut self, content: &[u8], resources: &Dict, base: Matrix, depth: usize) {
+        if self.file.work(content.len() * 8).is_none() {
+            self.strange = true;
+            return;
+        }
         let mut r = Reader::new(content, 0);
+        r.most = MAX_CONTENT_PARTS;
         let mut args: Vec<Obj> = Vec::new();
         let mut now = (base, 0_u8);
         let mut kept = Vec::new();
@@ -379,8 +449,19 @@ impl Look<'_, '_> {
             self.left -= 1;
             let n: Vec<f64> = args.iter().filter_map(Obj::num).collect();
             match (op.as_slice(), n.as_slice()) {
-                (b"q", _) if kept.len() < 1000 => kept.push(now),
-                (b"Q", _) => now = kept.pop().unwrap_or(now),
+                (b"q", _) if kept.len() < 1000 => {
+                    kept.push(now);
+                    self.open += usize::from(depth == 0);
+                }
+                (b"q", _) => self.strange = true,
+                (b"Q", _) => match kept.pop() {
+                    Some(k) => {
+                        now = k;
+                        self.open -= usize::from(depth == 0);
+                    }
+                    // more than were saved: around it, this would take back what is ours
+                    None => self.strange |= depth == 0,
+                },
                 (b"cm", _) => {
                     if let Some(m) = matrix(&args) {
                         now.0 = then(m, now.0);
@@ -425,8 +506,12 @@ impl Look<'_, '_> {
         };
         match self.file.value(&d, "Subtype").as_ref().and_then(Obj::name) {
             Some(b"Image") => self.pictures.push(Placed {
-                dict: d,
                 no: *no,
+                wide: self
+                    .file
+                    .value(&d, "Width")
+                    .and_then(|w| w.count())
+                    .map(|w| w as f64),
                 to: now.0,
                 ink: now.1,
             }),
@@ -530,9 +615,11 @@ impl Unpacked {
 
 /// Unpacks a picture with its mask; `None` if it is packed in a way not known here.
 fn picture(file: &File, p: &Placed) -> Option<Unpacked> {
-    let (_, data) = file.object(p.no)?;
-    let img = samples(file, &p.dict, data?)?;
-    if file.value(&p.dict, "ImageMask") == Some(Obj::Bool(true)) {
+    let (Obj::Dict(dict), data) = file.object(p.no)? else {
+        return None;
+    };
+    let img = samples(file, &dict, data?)?;
+    if file.value(&dict, "ImageMask") == Some(Obj::Bool(true)) {
         // black samples (0) are painted, in the colour set before
         let mut cover = img;
         imageops::invert(&mut cover);
@@ -542,7 +629,7 @@ fn picture(file: &File, p: &Placed) -> Option<Unpacked> {
         });
     }
     let mask = |key: &str| {
-        let Some(Obj::Ref(no, _)) = get(&p.dict, key) else {
+        let Some(Obj::Ref(no, _)) = get(&dict, key) else {
             return Some(None);
         };
         let (Obj::Dict(d), data) = file.object(*no)? else {
@@ -567,6 +654,8 @@ fn samples(file: &File, d: &Dict, data: &[u8]) -> Option<GrayImage> {
     if w == 0 || h == 0 || w.checked_mul(h)? > MAX_PIXELS {
         return None;
     }
+    // its bytes as a colour picture, and the way to grey
+    file.work(w * h * 4)?;
     // [1 0] turns the values around
     let turned = match file.value(d, "Decode") {
         Some(Obj::Array(a)) => matches!(a[..], [Obj::Num(a), Obj::Num(b), ..] if a > b),
@@ -579,7 +668,14 @@ fn samples(file: &File, d: &Dict, data: &[u8]) -> Option<GrayImage> {
             return None;
         }
         match name.as_slice() {
-            b"DCTDecode" | b"DCT" => img = Some(jpeg(&data)?),
+            b"DCTDecode" | b"DCT" => {
+                let i = jpeg(&data)?;
+                // it may be larger than the file says
+                file.work(
+                    (i.width() as usize * i.height() as usize * 4).saturating_sub(w * h * 4),
+                )?;
+                img = Some(i);
+            }
             b"CCITTFaxDecode" | b"CCF" => img = Some(fax(file, &parms, &data, w, h)?),
             _ => data = file.unpack(&name, &parms, &data)?.into(),
         }
@@ -732,7 +828,7 @@ fn raw(file: &File, d: &Dict, data: &[u8], w: usize, h: usize) -> Option<GrayIma
 }
 
 /// The file with the pages written again behind it, each with its layer of text.
-fn update(file: &File, layers: &[(&Page, String)], codes: &pdf::Codes) -> Option<Vec<u8>> {
+fn update(file: &File, layers: &[Layer], codes: &pdf::Codes) -> Option<Vec<u8>> {
     let mut start = file.b.to_vec();
     if !start.ends_with(b"\n") {
         start.push(b'\n');
@@ -744,28 +840,37 @@ fn update(file: &File, layers: &[(&Page, String)], codes: &pdf::Codes) -> Option
     let open = w.next();
     w.stream("", b"q");
     let mut pages = Vec::new();
-    for (p, layer) in layers {
+    let mut added = 0;
+    for l in layers {
+        let p = l.page;
+        let dict = p.dict();
         let [x, y, ..] = p.area;
         let text = format!(
-            "Q\nq 1 0 0 1 {} {} cm\n{layer}\nQ",
+            "{}Q\nq 1 0 0 1 {} {} cm\n{}\nQ",
+            "Q ".repeat(l.open),
             pdf::num(x),
-            pdf::num(y)
+            pdf::num(y),
+            l.text
         );
         let close = w.next();
         w.stream("", text.as_bytes());
         let new = |no: usize| Obj::Ref(no as u32, 0);
         let mut parts = vec![new(open)];
-        parts.extend(content_parts(file, &p.dict));
+        parts.extend(content_parts(file, &dict));
         parts.push(new(close));
-        let mut resources = file.dict(&p.dict, "Resources").unwrap_or_default();
+        let mut resources = file.dict(&dict, "Resources").unwrap_or_default();
         let mut fonts = file.dict(&resources, "Font").unwrap_or_default();
         set(&mut fonts, FONT, new(font as usize));
         set(&mut resources, "Font", Obj::Dict(fonts));
-        let mut d = p.dict.clone();
+        let mut d = dict;
         set(&mut d, "Resources", Obj::Dict(resources));
         set(&mut d, "Contents", Obj::Array(parts));
         let mut source = Vec::new();
         Obj::Dict(d).write(&mut source);
+        added += source.len() + text.len();
+        if added > MAX_ADDED {
+            return None;
+        }
         pages.push((p.no as usize, p.version, source));
     }
     let first = file.next as usize;
@@ -845,6 +950,8 @@ mod tests {
     use super::*;
     use crate::ocr::TextWord;
     use std::sync::Mutex;
+
+    static NEVER: AtomicBool = AtomicBool::new(false);
 
     /// A sheet with a dark bar near its top left corner.
     fn sheet() -> GrayImage {
@@ -933,7 +1040,7 @@ mod tests {
     /// Runs with a reader that finds one word; also the pictures it was shown.
     fn run(bytes: &[u8]) -> (Result<Searchable, PdfOcrError>, Vec<Shown>) {
         let shown = Mutex::new(Vec::new());
-        let done = searchable(bytes, &|img, dpi, turn| {
+        let done = searchable(bytes, &NEVER, &|img, dpi, turn| {
             shown.lock().unwrap().push((img.clone(), dpi, turn));
             Ok(Some((turn, word("Wort"))))
         });
@@ -976,7 +1083,7 @@ mod tests {
         let again = again.unwrap();
         assert_eq!((again.read, again.had_text, shown.len()), (0, 1, 0));
         assert_eq!(again.pdf, done.pdf);
-        let f = File::open(&done.pdf).unwrap();
+        let f = File::open(&done.pdf, &NEVER).unwrap();
         let Some((Obj::Dict(p), _)) = f.object(3) else {
             panic!("page")
         };
@@ -1127,12 +1234,95 @@ mod tests {
         locked.splice(at..at, *b"/Encrypt 5 0 R ");
         assert_eq!(run(&locked).0, Err(PdfOcrError::Protected));
         assert_eq!(
-            searchable(&good, &|_, _, _| Ok(None)),
+            searchable(&good, &NEVER, &|_, _, _| Ok(None)),
             Err(PdfOcrError::NoTextRecognition)
         );
         // a reading that fails leaves the page as it is
-        let done = searchable(&good, &|_, _, _| Err(OcrError::Ocr("no".into()))).unwrap();
+        let done = searchable(&good, &NEVER, &|_, _, _| Err(OcrError::Ocr("no".into()))).unwrap();
         assert_eq!((done.read, done.pdf == good), (0, true));
+    }
+
+    #[test]
+    fn states_left_saved_are_taken_back_before_the_text() {
+        let left = "q 1 0 0 1 100 100 cm q 300 0 0 450 -90 -80 cm /I Do";
+        let done = run(&one_page("", left, grey_image(&sheet()))).0.unwrap();
+        assert_eq!(done.read, 1);
+        let text = String::from_utf8_lossy(&done.pdf).into_owned();
+        assert!(
+            text.contains("stream\nQ Q Q\nq 1 0 0 1 10 20 cm\n"),
+            "two and ours"
+        );
+        // more taken back than saved: ours would go with them
+        let more = format!("{FULL} Q");
+        let before = one_page("", &more, grey_image(&sheet()));
+        assert_eq!(run(&before).0.unwrap().pdf, before);
+    }
+
+    #[test]
+    fn a_reading_can_be_stopped() {
+        let stop = AtomicBool::new(false);
+        let good = one_page("", FULL, grey_image(&sheet()));
+        let done = searchable(&good, &stop, &|_, _, turn| Ok(Some((turn, Vec::new()))));
+        assert_eq!(done.unwrap().read, 1);
+        stop.store(true, Ordering::Relaxed);
+        let done = searchable(&good, &stop, &|_, _, _| panic!("read"));
+        assert!(done.is_err());
+    }
+
+    /// Small files that would take hours or all the memory end soon, and unharmed.
+    #[test]
+    fn small_files_cannot_ask_for_endless_work() {
+        let flat = |v: &[u8]| miniz_oxide::deflate::compress_to_vec_zlib(v, 6);
+        let with = |content: &str, five: Vec<u8>| {
+            let started = std::time::Instant::now();
+            let before = one_page("", content, five);
+            assert!(before.len() < 400_000);
+            let done = run(&before).0;
+            assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
+            if let Ok(d) = done {
+                assert_eq!((d.read, d.pdf == before), (0, true));
+            }
+        };
+        // a form of blanks, and a big picture, again and again
+        let form = stream(
+            "/Subtype /Form /Filter /FlateDecode",
+            &flat(&vec![b' '; 32 << 20]),
+        );
+        with(&"/I Do ".repeat(3000), form);
+        let big = stream(
+            "/Subtype /Image /Width 8000 /Height 8000 /BitsPerComponent 8 /ColorSpace /DeviceGray \
+             /Filter /FlateDecode",
+            &flat(&vec![255; 64_000_000]),
+        );
+        with(&"1 0 0 1 0 0 cm /I Do ".repeat(3000), big);
+        // a list of millions of names
+        let mut list = vec![b'/'; 64 << 20];
+        list[0] = b'[';
+        let list = stream("/Subtype /Form /Filter /FlateDecode", &flat(&list));
+        with("/I Do", list);
+        // the same long table under a thousand addresses
+        let mut b = b"%PDF-1.4\n".to_vec();
+        let blanks = b.len();
+        b.resize(blanks + 1000, b' ');
+        b.extend_from_slice(b"xref\n0 100000\n");
+        b.extend_from_slice(&b"0000000000 00000 f \n".repeat(100_000));
+        b.extend_from_slice(format!("trailer\n<< /Size 9 /Prev {blanks} >>\n").as_bytes());
+        let mut at = blanks;
+        for _ in 0..3000 {
+            let here = b.len();
+            b.extend_from_slice(
+                format!(
+                    "xref\ntrailer\n<< /Size 9 /Prev {at} /XRefStm {} >>\n",
+                    blanks + here % 1000
+                )
+                .as_bytes(),
+            );
+            at = here;
+        }
+        b.extend_from_slice(format!("startxref\n{at}\n%%EOF\n").as_bytes());
+        let started = std::time::Instant::now();
+        assert!(run(&b).0.is_err());
+        assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
     }
 
     /// Damaged files give an error or a file, never a crash or an endless run.
@@ -1152,7 +1342,7 @@ mod tests {
             (seed % below as u64) as usize
         };
         let quick = |b: &[u8]| {
-            searchable(b, &|img, _, turn| {
+            searchable(b, &NEVER, &|img, _, turn| {
                 assert!(img.width() > 0);
                 Ok(Some((turn, word("x"))))
             })

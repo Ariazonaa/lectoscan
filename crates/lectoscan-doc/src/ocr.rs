@@ -332,6 +332,15 @@ fn in_its_language(
     if used.iter().any(|l| crate::language::same(l, lang)) {
         return read;
     }
+    // a page in a language not known here (Catalan) is taken for one close to it (Spanish)
+    if !used.iter().all(|l| crate::language::known(l)) {
+        return read;
+    }
+    // a second language on the page would lose its accents
+    let words = read.iter().flat_map(|l| &l.words);
+    if crate::language::mixed(words.map(|w| w.text.as_str()), lang, &used) {
+        return read;
+    }
     let Some(tag) = choice.iter().find(|l| crate::language::same(l, lang)) else {
         return read;
     };

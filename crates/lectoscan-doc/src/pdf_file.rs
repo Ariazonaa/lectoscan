@@ -2,14 +2,28 @@
 //! cross-reference tables and streams, object streams and Flate data. The file is not trusted:
 //! everything is bounded, nothing panics, and what does not fit gives `None`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Arrays and dictionaries inside each other at most.
 const MAX_DEPTH: usize = 40;
 /// The most a compressed stream may unpack to.
 pub(crate) const MAX_UNPACKED: usize = 256 << 20;
+/// Objects inside one object, and inside one in a page's content, at most: each takes some room.
+const MAX_PARTS: usize = 1_000_000;
+pub(crate) const MAX_CONTENT_PARTS: usize = 100_000;
+/// Filters on one stream at most.
+const MAX_FILTERS: usize = 8;
+/// Reading source costs about this many times what unpacking the same bytes does.
+const READING: usize = 8;
+/// The work spent on a file at most, in bytes handled (about a nanosecond each): for the file
+/// itself, for each page more, and what a single page may take of it. A small file can ask for
+/// endless work (the same picture drawn again and again); a real one stays far below.
+const WORK: u64 = 4 << 30;
+const PAGE_WORK: u64 = 128 << 20;
+const ONE_PAGE_WORK: u64 = 2 << 30;
 /// The highest object number taken.
 const MAX_OBJECTS: usize = 8_000_000;
 
@@ -125,11 +139,19 @@ fn is_delimiter(b: u8) -> bool {
 pub(crate) struct Reader<'a> {
     pub b: &'a [u8],
     pub at: usize,
+    /// How many objects one may hold, and how many the one read now still may.
+    pub most: usize,
+    left: usize,
 }
 
 impl<'a> Reader<'a> {
     pub fn new(b: &'a [u8], at: usize) -> Self {
-        Reader { b, at }
+        Reader {
+            b,
+            at,
+            most: MAX_PARTS,
+            left: 0,
+        }
     }
 
     fn peek(&self) -> Option<u8> {
@@ -174,13 +196,15 @@ impl<'a> Reader<'a> {
 
     /// The next object; `None` at the end or where there is none.
     pub fn object(&mut self) -> Option<Obj> {
+        self.left = self.most;
         self.nested(0)
     }
 
     fn nested(&mut self, depth: usize) -> Option<Obj> {
-        if depth > MAX_DEPTH {
+        if depth > MAX_DEPTH || self.left == 0 {
             return None;
         }
+        self.left -= 1;
         self.space();
         match self.peek()? {
             b'/' => {
@@ -343,10 +367,15 @@ pub(crate) struct File<'a> {
     /// The first object number not used.
     pub next: u32,
     unpacked: RefCell<HashMap<u32, Option<Rc<Vec<u8>>>>>,
+    /// The work left for the file and for the page looked at (see [`WORK`]).
+    work: Cell<u64>,
+    page_work: Cell<u64>,
+    stop: &'a AtomicBool,
 }
 
 impl<'a> File<'a> {
-    pub fn open(b: &'a [u8]) -> Option<File<'a>> {
+    /// Opens `b`; once `stop` is set, nothing more is read (see [`File::spent`]).
+    pub fn open(b: &'a [u8], stop: &'a AtomicBool) -> Option<File<'a>> {
         let tail = b.len().saturating_sub(2048);
         let start = tail + b[tail..].windows(9).rposition(|w| w == b"startxref")? + 9;
         let xref_at = Reader::new(b, start).object()?.count()?;
@@ -358,6 +387,9 @@ impl<'a> File<'a> {
             xref_stream: false,
             next: 1,
             unpacked: RefCell::default(),
+            work: Cell::new(WORK),
+            page_work: Cell::new(WORK),
+            stop,
         };
         let mut todo = vec![xref_at];
         let mut seen = Vec::new();
@@ -386,6 +418,30 @@ impl<'a> File<'a> {
         Some(file)
     }
 
+    /// Takes `n` bytes of work off what is left; `None` when it is used up or the reading is to stop.
+    pub fn work(&self, n: usize) -> Option<()> {
+        let n = n as u64;
+        let (all, page) = (self.work.get(), self.page_work.get());
+        self.work.set(all.saturating_sub(n));
+        self.page_work.set(page.saturating_sub(n));
+        (n <= all && n <= page && !self.stop.load(Ordering::Relaxed)).then_some(())
+    }
+
+    /// The work of a file with `n` pages.
+    pub fn allow_pages(&self, n: usize) {
+        self.work.set(self.work.get() + n as u64 * PAGE_WORK);
+    }
+
+    /// Another page is looked at.
+    pub fn next_page(&self) {
+        self.page_work.set(ONE_PAGE_WORK);
+    }
+
+    /// Whether the work for the whole file is used up.
+    pub fn spent(&self) -> bool {
+        self.work.get() == 0
+    }
+
     fn place(&mut self, no: usize, p: Place) {
         if no < MAX_OBJECTS {
             self.places.entry(no as u32).or_insert(p);
@@ -402,6 +458,7 @@ impl<'a> File<'a> {
             self.stream_section(&d, data)?;
             return Some((d, true));
         }
+        let mut from = at;
         while !r.word(b"trailer") {
             let first = r.object()?.count()?;
             let count = r.object()?.count()?;
@@ -414,7 +471,10 @@ impl<'a> File<'a> {
                     _ => return None,
                 }
             }
+            self.work((r.at - from) * READING)?;
+            from = r.at;
         }
+        self.work((r.at - from) * READING)?;
         match r.object()? {
             Obj::Dict(d) => Some((d, false)),
             _ => None,
@@ -474,7 +534,9 @@ impl<'a> File<'a> {
         if !r.word(b"obj") || no.is_some_and(|n| n as usize != found) {
             return None;
         }
-        let o = r.object()?;
+        let o = r.object();
+        self.work(r.at.saturating_sub(at) * READING)?;
+        let o = o?;
         let Obj::Dict(d) = &o else {
             return Some((o, None));
         };
@@ -507,7 +569,11 @@ impl<'a> File<'a> {
         let len = match said.filter(ends) {
             Some(n) => n,
             // a wrong length: up to the end mark
-            None => rest.windows(9).position(|w| w == b"endstream")?,
+            None => {
+                let end = rest.windows(9).position(|w| w == b"endstream");
+                self.work(end.unwrap_or(rest.len()))?;
+                end?
+            }
         };
         Some((o, Some(&rest[..len])))
     }
@@ -527,7 +593,12 @@ impl<'a> File<'a> {
                 let known = self.unpacked.borrow().get(holder).cloned();
                 let data = known.unwrap_or_else(|| {
                     let data = self.unfiltered(&d, data).map(Rc::new);
-                    self.unpacked.borrow_mut().insert(*holder, data.clone());
+                    let mut all = self.unpacked.borrow_mut();
+                    let size = |d: &Option<Rc<Vec<u8>>>| d.as_ref().map_or(0, |d| d.len());
+                    if all.values().map(size).sum::<usize>() + size(&data) > MAX_UNPACKED {
+                        all.clear();
+                    }
+                    all.insert(*holder, data.clone());
                     data
                 })?;
                 let mut heads = Reader::new(&data, 0);
@@ -535,11 +606,15 @@ impl<'a> File<'a> {
                     heads.object()?;
                     heads.object()?;
                 }
+                self.work(heads.at * READING)?;
                 if heads.object()?.count()? != no as usize {
                     return None;
                 }
                 let at = get(&d, "First")?.count()? + heads.object()?.count()?;
-                Some((Reader::new(&data, at).object()?, None))
+                let mut r = Reader::new(&data, at);
+                let o = r.object();
+                self.work(r.at.saturating_sub(at) * READING)?;
+                Some((o?, None))
             }
         }
     }
@@ -581,6 +656,9 @@ impl<'a> File<'a> {
             }
         };
         let names = list("Filter", "F")?;
+        if names.len() > MAX_FILTERS {
+            return None;
+        }
         let mut parms = list("DecodeParms", "DP")?.into_iter();
         names
             .into_iter()
@@ -596,6 +674,7 @@ impl<'a> File<'a> {
 
     /// The data of a stream that is packed with Flate at most.
     pub fn unfiltered(&self, d: &Dict, data: &[u8]) -> Option<Vec<u8>> {
+        self.work(data.len())?;
         let mut data = data.to_vec();
         for (name, parms) in self.filters(d)? {
             data = self.unpack(&name, &parms, &data)?;
@@ -613,8 +692,12 @@ impl<'a> File<'a> {
             Ok(v) => v,
             // cut short or with a wrong check sum: what is there counts, but not a bomb
             Err(e) if e.output.len() < MAX_UNPACKED && !e.output.is_empty() => e.output,
-            Err(_) => return None,
+            Err(e) => {
+                self.work(e.output.len())?;
+                return None;
+            }
         };
+        self.work(data.len() + out.len())?;
         let number = |key: &str, or: usize| match self.value(parms, key) {
             Some(v) => v.count(),
             None => Some(or),

@@ -11,7 +11,7 @@ fn main() {
         .first()
         .map(|l| l.split(',').map(str::to_owned).collect());
     let pdf = std::fs::read(from).expect("the PDF is read");
-    match lectoscan_doc::pdf_ocr::make_searchable(&pdf, langs.as_deref()) {
+    match lectoscan_doc::pdf_ocr::make_searchable(&pdf, langs.as_deref(), &false.into()) {
         Ok(d) => {
             std::fs::write(to, &d.pdf).expect("the PDF is written");
             println!(

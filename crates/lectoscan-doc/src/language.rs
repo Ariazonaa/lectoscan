@@ -85,6 +85,11 @@ const KNOWN: [Known; 9] = [
     ),
 ];
 
+/// Common in Danish or Norwegian and not in Swedish, which shares most of its words with them.
+const NOT_SWEDISH: [&str; 9] = [
+    "og", "ikke", "af", "ved", "skal", "jeg", "et", "deres", "fra",
+];
+
 /// Fewer common words than this say nothing: an address, a receipt, a table.
 const MIN_HITS: usize = 8;
 
@@ -100,11 +105,36 @@ pub(crate) fn same(a: &str, b: &str) -> bool {
     short(a) == short(b)
 }
 
+/// Whether the language of `tag` is one told apart here.
+pub(crate) fn known(tag: &str) -> bool {
+    KNOWN.iter().any(|k| same(k.0, tag))
+}
+
+/// Whether `words`, mostly in `lang`, are partly in one of the languages `used` as well: words
+/// that are common there and not in `lang`.
+pub(crate) fn mixed<'a>(words: impl Iterator<Item = &'a str>, lang: &str, used: &[String]) -> bool {
+    let of = |tag: &str| KNOWN.iter().find(|k| same(k.0, tag)).map(|k| k.2);
+    let Some(main) = of(lang) else { return false };
+    let used: Vec<_> = used.iter().filter_map(|u| of(u)).collect();
+    let (mut own, mut other) = (0, 0);
+    for w in words {
+        let w = w
+            .trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase();
+        if main.contains(&w.as_str()) {
+            own += 1;
+        } else if used.iter().any(|u| u.contains(&w.as_str())) {
+            other += 1;
+        }
+    }
+    other >= MIN_HITS / 2 && other * 6 >= own
+}
+
 /// The language of `words` as its two-letter code. `None` unless it is plain: enough common
 /// words, more than one word in six, and half as many again as any other language has.
 pub(crate) fn of<'a>(words: impl Iterator<Item = &'a str>) -> Option<&'static str> {
     let mut hits = [0; KNOWN.len()];
-    let mut all = 0;
+    let (mut all, mut not_swedish) = (0, 0);
     for w in words {
         let w = w
             .trim_matches(|c: char| !c.is_alphanumeric())
@@ -113,6 +143,7 @@ pub(crate) fn of<'a>(words: impl Iterator<Item = &'a str>) -> Option<&'static st
             continue;
         }
         all += 1;
+        not_swedish += usize::from(NOT_SWEDISH.contains(&w.as_str()));
         for (n, (_, _, common)) in KNOWN.iter().enumerate() {
             hits[n] += usize::from(common.contains(&w.as_str()));
         }
@@ -123,7 +154,8 @@ pub(crate) fn of<'a>(words: impl Iterator<Item = &'a str>) -> Option<&'static st
         .map(|n| hits[n])
         .max()?;
     let plain = hits[best] >= MIN_HITS && hits[best] * 6 >= all && hits[best] * 2 >= next * 3;
-    plain.then_some(KNOWN[best].0)
+    let lang = KNOWN[best].0;
+    (plain && !(lang == "sv" && not_swedish >= 2)).then_some(lang)
 }
 
 #[cfg(test)]
@@ -197,6 +229,34 @@ mod tests {
     }
 
     #[test]
+    fn languages_close_to_another_are_not_taken_for_it() {
+        for text in [
+            "Hej, vi har modtaget din betaling og sender det, du har bestilt, til den adresse som \
+             står i aftalen. Hvis der er noget som ikke stemmer, kan du ringe til os eller skrive \
+             et brev med dit nummer.",
+            "Hei, vi har mottatt betalingen din og sender det du har bestilt til den adressen som \
+             står i avtalen. Hvis det er noe som ikke stemmer, kan du ringe oss eller skrive et \
+             brev med ditt nummer.",
+        ] {
+            let lang = told(text);
+            assert!(lang != Some("sv"), "{lang:?}: {text}");
+        }
+    }
+
+    #[test]
+    fn a_page_partly_in_the_language_used_is_mixed() {
+        let french = "Madame, Monsieur, nous vous remercions pour votre commande. Le montant de la \
+                      facture est à payer dans les trente jours. Vous trouverez les conditions sur \
+                      notre site et une copie de votre contrat avec cette lettre.";
+        let german = " Bitte prüfen Sie die Angaben und melden Sie sich bei uns, wenn sie nicht \
+                      stimmen.";
+        let used = ["de-DE".to_owned()];
+        assert!(!mixed(french.split_whitespace(), "fr", &used));
+        let both = french.to_owned() + german;
+        assert!(mixed(both.split_whitespace(), "fr", &used));
+    }
+
+    #[test]
     fn too_little_text_or_a_mix_says_nothing() {
         assert_eq!(told(""), None);
         assert_eq!(told("Summe EUR 18,50 Karte 18,50 Bon 0815 Kasse 2"), None);
@@ -211,5 +271,6 @@ mod tests {
         assert!(same("fr-CA", "fra") && same("fr", "fr-FR") && same("deu", "de"));
         assert!(same("rus", "rus") && same("tr-TR", "tr"));
         assert!(!same("fr", "de-DE") && !same("fil", "fi"));
+        assert!(known("deu") && !known("nb-NO") && !known("ca-ES"));
     }
 }

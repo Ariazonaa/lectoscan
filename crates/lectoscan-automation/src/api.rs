@@ -13,6 +13,7 @@
 use std::convert::Infallible;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
@@ -21,7 +22,7 @@ use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Bytes, Frame, Incoming};
 use hyper::header::{
-    AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, HeaderValue, ORIGIN, WWW_AUTHENTICATE,
+    AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, HeaderValue, ORIGIN, RETRY_AFTER, WWW_AUTHENTICATE,
 };
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
@@ -39,6 +40,8 @@ const MAX_BODY: usize = 4 * 1024;
 /// Largest PDF read for its text, and how long a client may take to send it.
 const MAX_PDF: usize = 200 << 20;
 const PDF_WAIT: Duration = Duration::from_secs(300);
+/// PDFs taken at a time: one is read, the others wait.
+const MAX_PDFS: usize = 4;
 /// Longest wait for a client's request header or body.
 const CLIENT_WAIT: Duration = Duration::from_secs(10);
 /// Connections served at once (event streams included); more wait until one ends.
@@ -106,6 +109,7 @@ pub async fn start(hub: Arc<Hub>, cfg: &Config) -> Result<Running, String> {
         hub,
         token: token.clone(),
         reading: Arc::default(),
+        waiting: tokio::sync::Semaphore::new(MAX_PDFS),
         refused: Mutex::new(None),
     });
     let (stop, rx) = watch::channel(false);
@@ -250,11 +254,22 @@ fn ocr_languages(query: &str) -> Result<Option<Vec<String>>, String> {
     }
 }
 
+/// Stops the reading of a PDF when it is dropped.
+struct Stop(Arc<AtomicBool>);
+
+impl Drop for Stop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 struct Site {
     hub: Arc<Hub>,
     token: Arc<Mutex<String>>,
     /// Held while a PDF is read: one at a time, more wait.
     reading: Arc<tokio::sync::Mutex<()>>,
+    /// Places for the PDF being read and those that wait.
+    waiting: tokio::sync::Semaphore,
     /// When a refused request was logged last.
     refused: Mutex<Option<Instant>>,
 }
@@ -328,16 +343,26 @@ impl Site {
             Ok(l) => l,
             Err(e) => return error(StatusCode::BAD_REQUEST, &e),
         };
-        // waits before the file is taken, so that only one is in memory
+        // waits before the file is taken, so that only one is in memory; few may wait, or they
+        // would take all connections
+        let Ok(_place) = self.waiting.try_acquire() else {
+            let mut r = error(StatusCode::SERVICE_UNAVAILABLE, "busy with other PDFs");
+            r.headers_mut()
+                .insert(RETRY_AFTER, HeaderValue::from_static("30"));
+            return r;
+        };
         let turn = self.reading.clone().lock_owned().await;
         let pdf = match body(req, MAX_PDF, PDF_WAIT).await {
             Ok(b) => b,
             Err(r) => return r,
         };
         let started = Instant::now();
+        // dropped with this answer when the client hangs up or the service stops
+        let stop = Stop(Arc::default());
+        let stopped = stop.0.clone();
         let job = tokio::task::spawn_blocking(move || {
             let _turn = turn;
-            lectoscan_doc::pdf_ocr::make_searchable(&pdf, languages.as_deref())
+            lectoscan_doc::pdf_ocr::make_searchable(&pdf, languages.as_deref(), &stopped)
         });
         let log = self.hub.core().log();
         match job.await {
