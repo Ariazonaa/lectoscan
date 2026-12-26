@@ -319,7 +319,16 @@ mod tests {
 
         s.apply(&core, &dir, None).await;
         assert!(!s.view().running);
-        assert!(TcpStream::connect(("127.0.0.1", v.port)).await.is_err());
+        // the system may take a moment to close the port, or lend it to another test for one
+        let mut closed = false;
+        for _ in 0..100 {
+            closed = TcpStream::connect(("127.0.0.1", v.port)).await.is_err();
+            if closed {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(closed);
         // on again: the same scanner to other devices
         s.apply(&core, &dir, Some(here(Some(0)))).await;
         let (_, again) = http(s.view().port, "GET", "/eSCL/ScannerCapabilities", "").await;

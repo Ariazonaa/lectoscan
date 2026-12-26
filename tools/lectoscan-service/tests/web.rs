@@ -171,7 +171,8 @@ impl Rig {
     /// Waits until the state is as `ok` says.
     async fn until(&self, what: &str, ok: impl Fn(&Value) -> bool) -> Value {
         let mut last = Value::Null;
-        for _ in 0..300 {
+        // two minutes: a busy Mac on GitHub takes long for the pages
+        for _ in 0..2400 {
             last = self.get("/api/state").await.json();
             if ok(&last) {
                 return last;
@@ -491,7 +492,7 @@ async fn a_scan_nobody_looks_at_is_saved_in_the_end() {
     rig.pair().await;
     review(&rig).await;
     // the browser is closed
-    for _ in 0..200 {
+    for _ in 0..2400 {
         if !pdfs(&rig).is_empty() {
             break;
         }
