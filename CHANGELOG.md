@@ -8,6 +8,11 @@ release notes, which the app also shows in its update note.
 ### New
 - Web interface: check the pages before saving. Turn them, leave some out, change their order, scan more pages and choose a name.
 - Web interface: set up Paperless-ngx, Nextcloud (WebDAV) and S3 for a profile in the browser, with a connection check.
+- Text recognition: a page in another language is read again in its own, if that language is installed (and among the chosen ones, if you chose some). Good for stacks with letters in several languages.
+- Local API: `POST /api/v1/ocr` takes a scanned PDF and gives it back searchable. The pictures stay untouched.
+
+### Fixed
+- Cropping: next to white paper no strip of the background stays any more where it gets lighter towards the side.
 
 ## 0.6.0
 

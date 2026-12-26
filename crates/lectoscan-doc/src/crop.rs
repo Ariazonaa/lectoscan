@@ -2363,6 +2363,18 @@ fn widen(e: Edges, small: &Small, full: (f32, f32), settled: [bool; 2]) -> Edges
         }
         if g.len() < 16 { None } else { median(g) }
     };
+    // the feeder gets lighter towards one side: what is no lighter than the scan's first and last
+    // rows are in the same columns is feeder, not paper
+    let shaded = shading(&e, small, full);
+    let bare = |pos: f32, lo: f32, hi: f32, g: f32| {
+        let Some(shaded) = &shaded else { return false };
+        let there = (0..32).filter_map(|k| {
+            let v = lo + (hi - lo) * (0.1 + 0.8 * k as f32 / 31.0);
+            let x = pos * sc.1 - v * sc.0 + full.0 / 2.0;
+            shaded.get((x / bin) as usize).copied()
+        });
+        median(there.collect()).is_some_and(|f| g < f + MIN_PAPER_STEP)
+    };
     // how far (full pixels) the paper continues beyond `pos` in direction `dir`
     let reach = |across: bool, pos: f32, dir: f32, lo: f32, hi: f32, side: f32| {
         let steps = (MAX_WIDEN * side / bin).ceil() as i32;
@@ -2370,7 +2382,9 @@ fn widen(e: Edges, small: &Small, full: (f32, f32), settled: [bool; 2]) -> Edges
         for k in 1..=steps {
             let p = pos + dir * k as f32 * bin;
             match strip(across, p, lo, hi) {
-                Some(g) if g >= feeder + MIN_PAPER_STEP => moved = k as f32 * bin,
+                Some(g) if g >= feeder + MIN_PAPER_STEP && !(across && bare(p, lo, hi, g)) => {
+                    moved = k as f32 * bin;
+                }
                 _ => break,
             }
         }
@@ -2387,6 +2401,34 @@ fn widen(e: Edges, small: &Small, full: (f32, f32), settled: [bool; 2]) -> Edges
         out.v1 += reach(false, e.v1, 1.0, e.u0, e.u1, h);
     }
     out
+}
+
+/// The feeder's grey in each column of the small image, from the scan's first and last rows (the
+/// darker of the two). `None` when those may show the paper of `e` or something as light: when
+/// they are not clearly darker than it is.
+fn shading(e: &Edges, small: &Small, full: (f32, f32)) -> Option<Vec<f32>> {
+    const ROWS: usize = 2;
+    if small.h < 8 * ROWS {
+        return None;
+    }
+    let mean = |rows: std::ops::Range<usize>, x: usize| {
+        rows.map(|y| small.px[y * small.w + x]).sum::<f32>() / ROWS as f32
+    };
+    let columns: Vec<f32> = (0..small.w)
+        .map(|x| mean(0..ROWS, x).min(mean(small.h - ROWS..small.h, x)))
+        .collect();
+    let sc = e.angle.to_radians().sin_cos();
+    let mut inside = Vec::new();
+    for k in 0..40 * 40 {
+        let (i, j) = ((k % 40) as f32 / 39.0, (k / 40) as f32 / 39.0);
+        let (u, v) = (e.u0 + (e.u1 - e.u0) * i, e.v0 + (e.v1 - e.v0) * j);
+        inside.extend(small.at(full, u, v, sc));
+    }
+    // print only darkens it: the paper is among the lighter ones
+    inside.sort_by(f32::total_cmp);
+    let paper = *inside.get(inside.len() * 3 / 4)?;
+    let lightest = columns.iter().copied().fold(0.0, f32::max);
+    (lightest + MIN_PAPER_STEP < paper).then_some(columns)
 }
 
 /// The feeder's grey around the paper of `e`: the median of everything a little away from it.

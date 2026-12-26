@@ -160,6 +160,9 @@ lectoscan-service --config /var/lib/lectoscan run      # the service itself
   Without it the log warns once and the PDFs have no text. Installed while the service runs, it is
   used from the next scan on (the service looks for it again every 30 seconds); no restart needed.
   On macOS the service uses the text recognition built into macOS instead.
+  Every page is read in German and English, or in the languages chosen in the settings. A page in
+  another installed language (French, Spanish, Italian, Portuguese, Dutch, Polish, Swedish) is noticed
+  and read again in it.
 - **PaddleOCR or Tesseract**: `--ocr` (`LECTOSCAN_OCR`) chooses what reads the text.
   - `auto` (the default): PaddleOCR on Linux if its models are there and the machine (or the
     container's limit) has 2 GB of memory, otherwise Tesseract.
@@ -308,6 +311,19 @@ Only names, page counts, times and profiles go out, never a document's text or a
   `scan_started`, `page`, `saved`, `scan_failed` and `scan_finished` as server-sent events. On the
   service's machine `lectoscan-service scan --profile Documents` and `lectoscan-service status` do
   the same from a shell script or a cron job. The desktop app has the API only (no command line).
+- **Text for finished PDFs**: `POST /api/v1/ocr` takes a scanned PDF from any program and gives it back
+  searchable.
+
+  ```
+  curl -H "Authorization: Bearer $TOKEN" --data-binary @scan.pdf -o searchable.pdf \
+    "http://127.0.0.1:8765/api/v1/ocr?language=fra"
+  ```
+
+  `language` is optional (Tesseract codes, on Windows and macOS tags such as `fr-FR`; several with
+  commas). The original stays in the file byte for byte, the text is added behind it, which a digital
+  signature shows as a change. Pages that have text already are left alone, as are pictures packed with
+  JBIG2 or JPEG 2000. The headers `Lectoscan-Pages`, `Lectoscan-Pages-Read` and
+  `Lectoscan-Pages-With-Text` say what was done. Files up to 200 MB, none with a password.
 - **MQTT with Home Assistant discovery** (`LECTOSCAN_MQTT=mqtt://broker:1883` or `mqtts://` for TLS,
   `LECTOSCAN_MQTT_USER`, `LECTOSCAN_MQTT_PASSWORD` or `mqtt_password` in `secrets.json`): a device
   *Lectoscan* with *Scanning*, *Paper in the feeder*, *Connected*, *Last saved*, an event entity

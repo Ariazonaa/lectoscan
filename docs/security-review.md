@@ -436,6 +436,11 @@ of our own (`src/mqtt/client.rs`; TLS with rustls and ring through tokio-rustls,
 checked against the system's store by `rustls-platform-verifier`) with Home Assistant discovery. In
 the service and in the desktop app, both off by default. December 2026, branch `homeauto`.
 
+`POST /api/v1/ocr` reads PDF files from outside (`crates/lectoscan-doc/src/pdf_file.rs`, `pdf_ocr.rs`):
+our own small reader without `unsafe`, with limits on size, nesting, unpacked data, pages and picture
+size, tested with thousands of damaged files. It needs the token, takes one file at a time and keeps
+nothing on the disk.
+
 The MQTT client is our own because the pure-Rust client crates (`rumqttc` 0.25) bring
 `rustls-webpki` 0.102 with five open advisories (RUSTSEC-2026-0049, -0098, -0099, -0104, -0382),
 even when TLS is set up from outside. It speaks only what Lectoscan needs: CONNECT with clean
