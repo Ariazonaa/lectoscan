@@ -3,7 +3,6 @@
 //! in the folder when sending fails (401, 500, no answer, no server), the token never in the
 //! settings, the log or the diagnostics, and the token's place in the credential store.
 
-use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -198,6 +197,10 @@ fn pdfs_in(dir: &std::path::Path) -> Vec<String> {
     names.sort();
     names
 }
+
+/// Nobody listens there. A free port, bound and given up, could go to the server of another test
+/// in the meantime; the system never hands out port 1.
+const NOBODY: &str = "http://127.0.0.1:1";
 
 #[tokio::test]
 async fn a_pdf_goes_to_paperless_with_title_token_and_the_known_names() {
@@ -406,12 +409,7 @@ async fn a_folder_that_is_gone_does_not_stop_paperless_or_the_other_folder() {
 #[tokio::test]
 async fn nothing_taking_the_pdf_keeps_the_pages() {
     let r = setup("nothing-took-it").await;
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    to_folders_and_paperless(&r, &format!("http://127.0.0.1:{port}"), &["nas"]);
+    to_folders_and_paperless(&r, NOBODY, &["nas"]);
     std::fs::write(r.dir.join("nas"), b"x").unwrap();
     let order = scan(&r).await;
     let e = r.core.save_pdf(&order, Some("Weg")).await.unwrap_err();
@@ -486,14 +484,7 @@ async fn no_answer_in_time_keeps_the_pdf_in_the_folder() {
 
 #[tokio::test]
 async fn no_server_keeps_the_pdf_in_the_folder() {
-    // a port nobody listens on: bound once, then given up
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let url = format!("http://127.0.0.1:{port}");
-    failing("refused", Some(&url), paperless_like, "nicht erreichbar").await;
+    failing("refused", Some(NOBODY), paperless_like, "nicht erreichbar").await;
 }
 
 #[tokio::test]
@@ -533,16 +524,7 @@ async fn without_folder_and_paperless_the_pages_stay() {
     // the folder is blocked by a file, and nobody listens
     let blocked = r.dir.join("blocker");
     std::fs::write(&blocked, b"x").unwrap();
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let p = to_paperless(
-        &r,
-        &format!("http://127.0.0.1:{port}"),
-        Destination::Paperless,
-    );
+    let p = to_paperless(&r, NOBODY, Destination::Paperless);
     let p = Profile {
         folder: blocked.join("out"),
         ..p

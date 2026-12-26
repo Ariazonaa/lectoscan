@@ -93,12 +93,8 @@ async fn hello_gets_no_reply() {
 async fn nobody_listening_is_unreachable() {
     let (mut ep, h) = FakeScanner::start().await;
     drop(h);
-    // a port that was just free: bind, remember, release
-    ep.control_port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    // never handed out by the system, so no other test listens there
+    ep.control_port = 1;
     let e = control(&ep, &ctl(CMD_NAME, &[]), T).await.unwrap_err();
     assert!(matches!(e, Error::Unreachable(_)), "{e:?}");
 }
@@ -261,11 +257,9 @@ async fn reachable_sees_a_listening_port() {
 
 #[tokio::test]
 async fn reachable_answers_quickly_when_nobody_listens() {
-    // a port that was just free: refused at once, well within the wait
-    let port = {
-        let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-        l.local_addr().unwrap().port()
-    };
+    // never handed out by the system, so no other test listens there: refused at once, well
+    // within the wait
+    let port = 1;
     let t = std::time::Instant::now();
     assert!(
         !lectoscan_net::reachable(Ipv4Addr::LOCALHOST, port, Duration::from_millis(1500)).await
