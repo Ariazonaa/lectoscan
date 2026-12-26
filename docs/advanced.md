@@ -323,7 +323,8 @@ Only names, page counts, times and profiles go out, never a document's text or a
   commas). The original stays in the file byte for byte, the text is added behind it, which a digital
   signature shows as a change. Pages that have text already are left alone, as are pictures packed with
   JBIG2 or JPEG 2000. The headers `Lectoscan-Pages`, `Lectoscan-Pages-Read` and
-  `Lectoscan-Pages-With-Text` say what was done. Files up to 200 MB, none with a password.
+  `Lectoscan-Pages-With-Text` say what was done. Files up to 200 MB, none with a password. One file is read at a time and three
+  more wait; after that the answer is 503. Hanging up stops the reading.
 - **MQTT with Home Assistant discovery** (`LECTOSCAN_MQTT=mqtt://broker:1883` or `mqtts://` for TLS,
   `LECTOSCAN_MQTT_USER`, `LECTOSCAN_MQTT_PASSWORD` or `mqtt_password` in `secrets.json`): a device
   *Lectoscan* with *Scanning*, *Paper in the feeder*, *Connected*, *Last saved*, an event entity

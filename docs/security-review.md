@@ -438,7 +438,9 @@ the service and in the desktop app, both off by default. December 2026, branch `
 
 `POST /api/v1/ocr` reads PDF files from outside (`crates/lectoscan-doc/src/pdf_file.rs`, `pdf_ocr.rs`):
 our own small reader without `unsafe`, with limits on size, nesting, unpacked data, pages and picture
-size, tested with thousands of damaged files. It needs the token, takes one file at a time and keeps
+size, and one on the work for the whole file (a small file can ask for the same picture a thousand
+times), tested with thousands of damaged files. It needs the token, takes one file at a time (three wait), stops when the client
+hangs up and keeps
 nothing on the disk.
 
 The MQTT client is our own because the pure-Rust client crates (`rumqttc` 0.25) bring
