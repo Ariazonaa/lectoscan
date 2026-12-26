@@ -13,6 +13,7 @@ pkgbase = lectoscan-bin
 	optdepends = tesseract-data-osd: turn pages upright by their text
 	optdepends = tesseract-data-eng: text recognition in English
 	optdepends = tesseract-data-deu: text recognition in German
+	optdepends = poppler: add the pages of a PDF file to a scan
 	provides = lectoscan
 	conflicts = lectoscan
 	options = !strip

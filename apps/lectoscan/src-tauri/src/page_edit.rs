@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use lectoscan_app::core::{Core, Frame, FrameView, PageInfo, can_add_pdf};
+use lectoscan_app::core::{Core, Frame, FrameView, PageInfo};
 use lectoscan_app::i18n::{t, tf};
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt as _;
@@ -74,16 +74,11 @@ pub async fn pick_page_files(
     }
     #[cfg(not(feature = "fake"))]
     let _ = paths;
-    let kinds: &[&str] = if can_add_pdf() {
-        &["jpg", "jpeg", "png", "pdf"]
-    } else {
-        &["jpg", "jpeg", "png"]
-    };
     let picked = app
         .dialog()
         .file()
         .set_title(t("dialog.pick_pages"))
-        .add_filter(t("dialog.pages_filter"), kinds)
+        .add_filter(t("dialog.pages_filter"), &["jpg", "jpeg", "png", "pdf"])
         .blocking_pick_files();
     Ok(picked.map(|files| {
         files

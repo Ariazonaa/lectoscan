@@ -50,8 +50,9 @@ Grab the newest version from [Releases](https://github.com/Ariazonaa/lectoscan/r
   rights needed.
 - **macOS 12 or newer**, Apple Silicon and Intel: `Lectoscan_<version>_universal.dmg`. New and not
   tested much yet. Text recognition is built into macOS.
-- **Linux**: `.deb`, `.rpm` or AppImage. Text recognition needs Tesseract. The `.deb` and `.rpm`
-  install it for you; on Arch run `pacman -S tesseract tesseract-data-deu tesseract-data-eng`.
+- **Linux**: `.deb`, `.rpm` or AppImage. Text recognition needs Tesseract, adding pages from PDF
+  files needs Poppler. The `.deb` and `.rpm` install both for you; on Arch run
+  `pacman -S tesseract tesseract-data-deu tesseract-data-eng poppler`.
 
 #### "Windows protected your PC"
 

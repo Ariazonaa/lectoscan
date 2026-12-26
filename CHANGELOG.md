@@ -9,6 +9,7 @@ release notes, which the app also shows in its update note.
 - Web interface: check the pages before saving. Turn them, leave some out, change their order, scan more pages and choose a name.
 - Web interface: set up Paperless-ngx, Nextcloud (WebDAV) and S3 for a profile in the browser, with a connection check.
 - Text recognition: a page in another language is read again in its own, if that language is installed (and among the chosen ones, if you chose some). Good for stacks with letters in several languages.
+- macOS and Linux: the pages of a PDF file can be added to a scan, as on Windows. Linux needs Poppler for it (`poppler-utils`), which the `.deb` and `.rpm` install.
 - Local API: `POST /api/v1/ocr` takes a scanned PDF and gives it back searchable. The pictures stay untouched.
 
 ### Fixed

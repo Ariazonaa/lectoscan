@@ -58,14 +58,14 @@
         "files": {
           "/usr/lib/udev/rules.d/70-lectoscan-usb.rules": "../../../packaging/linux/70-lectoscan-usb.rules"
         },
-        "recommends": ["tesseract-ocr", "tesseract-ocr-deu"]
+        "recommends": ["tesseract-ocr", "tesseract-ocr-deu", "poppler-utils"]
       },
       "rpm": {
         "depends": ["libayatana-appindicator-gtk3"],
         "files": {
           "/usr/lib/udev/rules.d/70-lectoscan-usb.rules": "../../../packaging/linux/70-lectoscan-usb.rules"
         },
-        "recommends": ["tesseract", "tesseract-langpack-deu", "tesseract-osd"]
+        "recommends": ["tesseract", "tesseract-langpack-deu", "tesseract-osd", "poppler-utils"]
       }
     },
     "shortDescription": "Scan with the ScanSnap iX1600 over Wi-Fi",

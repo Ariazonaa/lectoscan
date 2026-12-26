@@ -1,4 +1,4 @@
-//! PDF pages drawn as pictures (Windows' own renderer; other systems refuse PDFs).
+//! PDF pages drawn as pictures (on Linux only with Poppler installed).
 
 use image::{Rgb, RgbImage};
 use lectoscan_doc::edit::EditError;
@@ -21,6 +21,10 @@ fn jpeg() -> Vec<u8> {
 }
 
 fn pdf(pages: usize) -> Vec<u8> {
+    turned(pages, 0)
+}
+
+fn turned(pages: usize, rotate: u16) -> Vec<u8> {
     let j = jpeg();
     let list: Vec<PdfPage> = (0..pages)
         .map(|_| PdfPage {
@@ -30,7 +34,7 @@ fn pdf(pages: usize) -> Vec<u8> {
             width: 600,
             height: 800,
             dpi: 100,
-            rotate: 0,
+            rotate,
             text: &[],
         })
         .collect();
@@ -38,8 +42,10 @@ fn pdf(pages: usize) -> Vec<u8> {
 }
 
 #[test]
-#[cfg(windows)]
 fn each_page_is_drawn_at_the_resolution_asked_for() {
+    if !pdf_pages::supported() {
+        return;
+    }
     let mut seen = Vec::new();
     let n = pdf_pages::render(&pdf(2), 200, |img| {
         seen.push(img);
@@ -58,8 +64,10 @@ fn each_page_is_drawn_at_the_resolution_asked_for() {
 }
 
 #[test]
-#[cfg(windows)]
 fn a_broken_pdf_is_refused_before_any_page() {
+    if !pdf_pages::supported() {
+        return;
+    }
     let mut called = false;
     let mut broken = pdf(1);
     broken.truncate(broken.len() / 3);
@@ -73,9 +81,38 @@ fn a_broken_pdf_is_refused_before_any_page() {
 }
 
 #[test]
-#[cfg(not(windows))]
-fn other_systems_say_pdfs_cannot_be_read() {
-    assert!(!pdf_pages::supported());
-    let r = pdf_pages::render(&pdf(1), 150, |_| Ok(()));
-    assert_eq!(r, Err(EditError::PdfUnsupported));
+fn a_turned_page_is_drawn_as_it_is_shown() {
+    if !pdf_pages::supported() {
+        return;
+    }
+    let mut seen = Vec::new();
+    let draw = pdf_pages::render(&turned(1, 90), 100, |img| {
+        seen.push(img);
+        Ok(())
+    });
+    assert_eq!(draw, Ok(1));
+    let img = &seen[0];
+    assert!(img.width().abs_diff(800) <= 2 && img.height().abs_diff(600) <= 2);
+    // turned clockwise, the bar near the top stands near the right side
+    assert!(img.get_pixel(650, 300).0[0] < 60);
+    assert!(img.get_pixel(150, 300).0[0] > 230);
+}
+
+#[test]
+fn too_many_pages_are_refused_before_any_page() {
+    if !pdf_pages::supported() {
+        return;
+    }
+    let r = pdf_pages::render(&pdf(201), 50, |_| panic!("drawn"));
+    assert_eq!(r, Err(EditError::PdfTooLong(201)));
+}
+
+/// Without Poppler the PDF is refused with a hint (Windows and macOS always can).
+#[test]
+#[cfg(not(any(windows, target_os = "macos")))]
+fn a_missing_poppler_is_told() {
+    if !pdf_pages::supported() {
+        let r = pdf_pages::render(&pdf(1), 150, |_| Ok(()));
+        assert_eq!(r, Err(EditError::PdfUnsupported));
+    }
 }

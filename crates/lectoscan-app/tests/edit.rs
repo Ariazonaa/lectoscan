@@ -396,7 +396,7 @@ async fn a_file_that_is_no_picture_adds_nothing_and_says_which_it_was() {
     if !lectoscan_doc::pdf_pages::supported() {
         let pdf = write(&dir, "x.pdf", b"%PDF-1.7\n");
         let e = core.add_files(&[pdf], None).unwrap_err();
-        assert!(e.contains("Windows"), "{e}");
+        assert!(e.contains("Poppler"), "{e}");
     }
     assert_eq!(core.held_pages(), held);
     assert_eq!(core.add_files(&[good], None).unwrap().len(), 1);

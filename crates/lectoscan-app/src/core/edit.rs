@@ -22,11 +22,6 @@ use crate::profiles::{AUTOMATIC_DPI, Profile};
 /// The largest file taken as pages, in MB.
 pub const MAX_FILE_MB: u64 = 200;
 
-/// Whether PDF files can be added as pages on this system (see `lectoscan_doc::pdf_pages`).
-pub fn can_add_pdf() -> bool {
-    lectoscan_doc::pdf_pages::supported()
-}
-
 /// What the window's frame editor needs for a page: the size of the page as scanned and the
 /// frame on it (see [`lectoscan_doc::edit::Frame`]).
 #[derive(Debug, Clone, PartialEq, Serialize)]

@@ -156,7 +156,7 @@
   "edit.failed": "Die Seite ließ sich nicht ändern: {error}",
   "edit.join_same": "Zum Verbinden zwei verschiedene Seiten wählen.",
   "edit.file_kind": "„{file}“ ist weder JPEG noch PNG noch PDF.",
-  "edit.pdf_unsupported": "„{file}“ ist ein PDF. PDF-Seiten lassen sich nur unter Windows hinzufügen, JPEG und PNG überall.",
+  "edit.pdf_unsupported": "„{file}“ ist ein PDF. Um seine Seiten hinzuzufügen, installiere Poppler (Paket poppler-utils, bei Arch poppler).",
   "edit.pdf_too_long": "„{file}“ hat {n} Seiten. Auf einmal gehen höchstens {max}.",
   "edit.pdf_unreadable": "„{file}“ lässt sich nicht öffnen. Vielleicht ist das PDF beschädigt oder hat ein Passwort.",
   "edit.file_broken": "„{file}“ lässt sich nicht lesen. Vielleicht ist die Datei beschädigt.",

@@ -1447,11 +1447,17 @@ pub(crate) mod backend {
     }
 
     /// The `tesseract` command. One thread per run: with OpenMP's default Tesseract is several
-    /// times slower on small machines. Started from an AppImage, the bundled libraries are left
-    /// out of the library path, so the system's Tesseract loads its own.
+    /// times slower on small machines.
     fn command() -> Command {
-        let mut cmd = Command::new("tesseract");
+        let mut cmd = program("tesseract");
         cmd.env("OMP_THREAD_LIMIT", "1");
+        cmd
+    }
+
+    /// The system's program `name`. Started from an AppImage, the bundled libraries are left out
+    /// of the library path, so the program loads its own.
+    pub(crate) fn program(name: &str) -> Command {
+        let mut cmd = Command::new(name);
         if let (Some(appdir), Some(paths)) = (
             std::env::var_os("APPDIR"),
             std::env::var_os("LD_LIBRARY_PATH"),
@@ -1502,7 +1508,7 @@ pub(crate) mod backend {
     /// once `limit` has passed, which is an error. The pipes are served by threads of their
     /// own that are not waited for after a kill: a program the child started (a wrapper
     /// script's Tesseract) may hold them open longer.
-    fn finish(
+    pub(crate) fn finish(
         mut child: Child,
         input: Vec<u8>,
         limit: Duration,

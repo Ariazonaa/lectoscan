@@ -156,7 +156,7 @@
   "edit.failed": "The page couldn't be changed: {error}",
   "edit.join_same": "Choose two different pages to join.",
   "edit.file_kind": "“{file}” is not a JPEG, PNG or PDF file.",
-  "edit.pdf_unsupported": "“{file}” is a PDF. PDF pages can only be added on Windows; JPEG and PNG work everywhere.",
+  "edit.pdf_unsupported": "“{file}” is a PDF. To add its pages, install Poppler (the package poppler-utils, on Arch poppler).",
   "edit.pdf_too_long": "“{file}” has {n} pages; at most {max} can be added at once.",
   "edit.pdf_unreadable": "“{file}” can't be opened. The PDF may be damaged or protected with a password.",
   "edit.file_broken": "“{file}” can't be read. The file may be damaged.",

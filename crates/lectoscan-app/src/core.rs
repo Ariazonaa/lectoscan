@@ -58,7 +58,7 @@ mod review;
 mod scanner_folders;
 pub use scanner_folders::{FolderView, ScannerFolders};
 mod text_models;
-pub use edit::{Frame, FrameView, MAX_FILE_MB, can_add_pdf};
+pub use edit::{Frame, FrameView, MAX_FILE_MB};
 pub use review::{
     FIELD_KEYS, FieldView, MarkView, PageMark, PageMarks, ReviewView, parse_amount, parse_date,
 };
