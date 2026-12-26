@@ -13,7 +13,7 @@ release notes, which the app also shows in its update note.
 - The app and the web interface in French, Spanish and Italian. No native speaker has checked the translations yet, corrections are welcome. File names from the document (sender, type, amount) still work best with German and English papers.
 - Linux: scanners of other makers work through SANE, over USB and in the network. Choose one under Settings > Scanner > Other scanners. Start the scan in the app, their own Scan button does not work, and pages are not cut to the paper automatically. The service has `--sane` for it. Tested with SANE's test scanner and an AirScan scanner in the network, not with many real ones yet, so please report how yours does.
 - Linux: a Flatpak, for Fedora Silverblue, the Steam Deck and other systems where the packages do not fit. Text recognition and Poppler are inside. It does not update itself and cannot print.
-- Carrier sheets (the clear pocket for receipts and torn papers): Lectoscan recognises the sheet by its row of black squares and cuts off that end and the one with the pictograms. The empty part of the sheet around a small receipt still stays.
+- Carrier sheets (the clear pocket for receipts and torn papers): Lectoscan recognises the sheet by its row of black squares and cuts out only the receipt, straight. Several receipts in one sheet stay together on one page.
 - macOS: a notification after saving when no Lectoscan window is open. A click opens the file.
 - Web interface: light colours when the system is set to light, and the arrow keys turn the pages of an open document.
 - `lectoscan completions` prints a script that completes its commands with the Tab key.
