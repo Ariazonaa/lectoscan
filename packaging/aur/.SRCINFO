@@ -1,6 +1,6 @@
 pkgbase = lectoscan-bin
 	pkgdesc = Scan with ScanSnap document scanners over Wi-Fi or USB, without ScanSnap Home
-	pkgver = 0.7.0
+	pkgver = 0.8.0
 	pkgrel = 1
 	url = https://lectoscan.com
 	arch = x86_64
@@ -18,9 +18,9 @@ pkgbase = lectoscan-bin
 	conflicts = lectoscan
 	options = !strip
 	options = !debug
-	source = https://github.com/Ariazonaa/lectoscan/releases/download/v0.7.0/Lectoscan_0.7.0_amd64.deb
-	source = LICENSE-MIT-0.7.0::https://raw.githubusercontent.com/Ariazonaa/lectoscan/v0.7.0/LICENSE-MIT
-	sha256sums = 4f05e02944d519640d97ae2781a1caefab72987dc5c02184d6cfbba0df73a3ca
+	source = https://github.com/Ariazonaa/lectoscan/releases/download/v0.8.0/Lectoscan_0.8.0_amd64.deb
+	source = LICENSE-MIT-0.8.0::https://raw.githubusercontent.com/Ariazonaa/lectoscan/v0.8.0/LICENSE-MIT
+	sha256sums = 476342dac94d57d24e37978c537d201c1e9587405408f2a64b3dc6de9db84453
 	sha256sums = ccfb35daa4d2d80725ea45ab46c3155c72e12aa3a13e9b4469ac4af9fcd0e962
 
 pkgname = lectoscan-bin
