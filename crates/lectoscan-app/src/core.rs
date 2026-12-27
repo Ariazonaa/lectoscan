@@ -510,6 +510,9 @@ pub struct Core {
     /// The two identities in the last backup preview. Neither goes to the window.
     identity_preview: Mutex<Option<(Identity, Identity)>>,
     scanning: AtomicBool,
+    /// The Scan button was pressed while a scan's last pages arrived or were saved: for the next
+    /// stack, if there is one (see [`Core::poll`]).
+    pressed_early: AtomicBool,
     /// Paper in the feeder as the last status poll said: 0 not polled yet, 1 no, 2 yes.
     paper: AtomicU8,
     /// When paper put into the feeder starts a scan (see [`Core::poll`]).
@@ -1139,6 +1142,7 @@ impl Core {
             session: tokio::sync::Mutex::new(None),
             identity_preview: Mutex::new(None),
             scanning: AtomicBool::new(false),
+            pressed_early: AtomicBool::new(false),
             paper: AtomicU8::new(0),
             paper_watch: Mutex::new(PaperWatch::new()),
             network_client: Mutex::new(NetworkClient::default()),
@@ -2599,27 +2603,60 @@ impl Core {
                     Instant::now(),
                     feeder::paper_settle(&settings),
                 );
-                Ok(if st.button_requested() || s.take_button_press() {
-                    Poll::Button
-                } else if start && settings.profiles.iter().any(|p| p.scan_on_paper) {
-                    if self.network_client_active() {
-                        self.log.info(
-                            "paper in the feeder, not scanning: an AirScan device is using the \
-                             scanner",
-                        );
-                        Poll::Idle
+                let early = self.pressed_early.swap(false, Ordering::SeqCst);
+                if early {
+                    self.log.info(if loaded {
+                        "the Scan button was pressed during the last scan: scanning the next stack"
                     } else {
-                        Poll::Paper
-                    }
-                } else {
-                    Poll::Idle
-                })
+                        "the Scan button was pressed during the last scan, but no paper is in"
+                    });
+                }
+                Ok(
+                    if st.button_requested() || s.take_button_press() || early && loaded {
+                        Poll::Button
+                    } else if start && settings.profiles.iter().any(|p| p.scan_on_paper) {
+                        if self.network_client_active() {
+                            self.log.info(
+                                "paper in the feeder, not scanning: an AirScan device is using the \
+                             scanner",
+                            );
+                            Poll::Idle
+                        } else {
+                            Poll::Paper
+                        }
+                    } else {
+                        Poll::Idle
+                    },
+                )
             }
             Err(e) => {
                 *slot = None;
                 self.log
                     .warn(format!("status poll failed, connecting again: {e}"));
                 Err(net_error(&e))
+            }
+        }
+    }
+
+    /// Waits for `work` (pages prepared or saved) and looks at the Scan button of a scanner on
+    /// USB meanwhile: it tells of a press only as long as it is held. Over the network a press
+    /// waits for the next [`poll`](Self::poll).
+    pub async fn while_watching<T>(&self, work: impl Future<Output = T>) -> T {
+        let mut work = std::pin::pin!(work);
+        loop {
+            tokio::select! {
+                done = &mut work => return done,
+                () = tokio::time::sleep(self.poll_pause()) => {}
+            }
+            // never cut short: a dropped look would lose the connection
+            let Ok(mut slot) = self.session.try_lock() else {
+                continue;
+            };
+            if let Some(s) = slot.as_mut().filter(|s| s.is_usb())
+                && let Ok(st) = s.status().await
+                && st.button_requested()
+            {
+                self.pressed_early.store(true, Ordering::SeqCst);
             }
         }
     }
@@ -2729,6 +2766,7 @@ impl Core {
             };
         }
         let _flag = ScanFlag(&self.scanning);
+        self.pressed_early.store(false, Ordering::SeqCst);
         let mut slot = self.session.lock().await;
         let state = self.open_into(&mut slot).await;
         self.note_connection(&state);
@@ -2835,6 +2873,9 @@ impl Core {
             self.log.warn(format!("USB scan: {w}"));
         }
         tracker.scan_over();
+        if outcome.is_ok() && session.take_button_press() {
+            self.pressed_early.store(true, Ordering::SeqCst);
+        }
         let scanned = Instant::now();
         // paper seen from now on was put in afresh, unless the scan left some in the feeder
         self.paper_watch()
@@ -2892,7 +2933,7 @@ impl Core {
             self.read_counters(session).await;
         }
         drop(slot);
-        let prepared = match workers.await {
+        let prepared = match self.while_watching(workers).await {
             Ok(p) => p,
             Err(e) => {
                 self.log.error(format!(

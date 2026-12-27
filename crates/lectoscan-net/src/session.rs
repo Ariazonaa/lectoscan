@@ -145,6 +145,21 @@ impl ButtonListener {
     }
 }
 
+/// `on_page`, forgetting the `presses` of the Scan button counted until the first page arrives:
+/// the scanner can tell of the press that started the scan once more after it began.
+pub(crate) fn first_forgets<'a>(
+    presses: Option<Arc<AtomicU32>>,
+    on_page: &'a mut (dyn FnMut(Page) + Send),
+) -> impl FnMut(Page) + Send + 'a {
+    let mut presses = presses;
+    move |page| {
+        if let Some(p) = presses.take() {
+            p.store(0, Ordering::SeqCst);
+        }
+        on_page(page);
+    }
+}
+
 /// A registered connection to an `ssNR` scanner (iX1500, iX1600) over the SCSI tunnel.
 ///
 /// Dropping it without [`close`](Ssnr::close) sends no `D6`: an open scan job stays unreleased
@@ -519,7 +534,8 @@ impl Ssnr {
 
     /// Whether the scanner sent a Scan button notice by UDP since the last call (models with
     /// [`ButtonSignal::Udp`]; always `false` for the others, whose button is in the
-    /// [`status`](Self::status)). A scan answers every press made before it.
+    /// [`status`](Self::status)). A scan answers every press made before its first page; later
+    /// ones count, unless it fails.
     pub fn take_button_press(&self) -> bool {
         self.button.as_ref().is_some_and(ButtonListener::take)
     }
@@ -611,10 +627,14 @@ impl Ssnr {
         // this scan answers the presses made before it
         self.take_button_press();
         self.job_open = true;
-        let result = self.run_job(settings, &mut on_page).await;
+        let presses = self.button.as_ref().map(|b| b.pending.clone());
+        let result = self
+            .run_job(settings, &mut first_forgets(presses, &mut on_page))
+            .await;
         let _ = self.close_job().await;
-        // and those made while it ran (the scanner sends the same press as status and notice)
-        self.take_button_press();
+        if result.is_err() {
+            self.take_button_press();
+        }
         // A failed scan reports its own error. After a good scan the pages are kept even if
         // D6 failed: `job_open` stays set and the next scan retries the release.
         result
@@ -1011,7 +1031,8 @@ impl Session {
 
     /// Whether the scanner sent a Scan button notice by UDP since the last call (models with
     /// [`ButtonSignal::Udp`]; always `false` for the others, whose button is in the
-    /// [`status`](Self::status)). A scan answers every press made before it.
+    /// [`status`](Self::status)). A scan answers every press made before its first page; later
+    /// ones count, unless it fails.
     pub fn take_button_press(&self) -> bool {
         match &self.inner {
             Inner::Ssnr(s) => s.take_button_press(),

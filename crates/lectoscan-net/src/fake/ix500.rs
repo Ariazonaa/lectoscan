@@ -242,7 +242,7 @@ pub(super) async fn scan_conn(mut s: TcpStream, st: Shared) {
         let word = |o: usize| u32::from_be_bytes([f[o], f[o + 1], f[o + 2], f[o + 3]]) as usize;
         let (cdb_len, in_len) = (word(32).min(16), word(36));
         let cdb = f[48..(48 + cdb_len).min(f.len())].to_vec();
-        let answer = {
+        let (answer, delay) = {
             let mut g = lock(&st);
             g.frames.push((true, f.clone()));
             // scansnack: frames of another MAC than the registered one get the connection closed
@@ -258,11 +258,15 @@ pub(super) async fn scan_conn(mut s: TcpStream, st: Shared) {
             {
                 g.v1.dpi = u16::from_be_bytes([b[0], b[1]]);
             }
-            scsi(&mut g, &cdb, in_len)
+            let delay = g.feed_delay.filter(|_| cdb.first() == Some(&0xE0));
+            (scsi(&mut g, &cdb, in_len), delay)
         };
         let Some((status, data)) = answer else {
             continue;
         };
+        if let Some(d) = delay {
+            tokio::time::sleep(d).await;
+        }
         let mut body = vec![0u8; 24];
         body.extend_from_slice(&data);
         if s.write_all(&vens::server_frame(status, &body))

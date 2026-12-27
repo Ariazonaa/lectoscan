@@ -254,3 +254,30 @@ async fn signs_in_again_when_the_scanner_wakes_up() {
     assert!(plug.scanner.state().signed_in.is_some());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_press_while_a_document_is_saved_scans_the_next_stack() {
+    let (core, plug, dir) = plugged("saving", sheets(1));
+    core.connect().await;
+    let press = async || {
+        core.scan(Trigger::Pc).await;
+        // let go again before the saving is over, as people do
+        core.while_watching(async {
+            plug.scanner.state().button = true;
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            plug.scanner.state().button = false;
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        })
+        .await;
+    };
+    press().await;
+    plug.scanner.state().sheets = [(900, 900)].into();
+    assert_eq!(core.poll().await, Ok(Poll::Button));
+    assert_eq!(core.scan(Trigger::Button).await.pages.len(), 2);
+    assert_eq!(core.poll().await, Ok(Poll::Idle), "once");
+    // no paper: nothing to scan
+    plug.scanner.state().sheets = [(900, 900)].into();
+    press().await;
+    assert_eq!(core.poll().await, Ok(Poll::Idle));
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -127,10 +127,11 @@ async fn scans(hub: &Hub, mut stop: watch::Receiver<bool>, opts: &Options) {
             match core.poll().await {
                 Ok(Poll::Button) => {
                     if let Ok(r) = hub.scan_only(Job::Button, Source::Button).await {
-                        keep_or_save(hub, r, Source::Button, &mut held).await;
+                        let saved = keep_or_save(hub, r, Source::Button, &mut held);
+                        core.while_watching(saved).await;
                     }
                 }
-                Ok(Poll::Paper) => on_paper(hub, &mut held).await,
+                Ok(Poll::Paper) => core.while_watching(on_paper(hub, &mut held)).await,
                 Ok(Poll::Idle) => {
                     finish_due(hub, &mut held).await;
                     core.sync_panel().await;

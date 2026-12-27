@@ -968,7 +968,8 @@ async fn on_scan(app: &AppHandle, how: How) {
     let documents = match continuous::next(open.as_deref(), &profile, pages) {
         Next::Normal => {
             set_collect(app, None);
-            show_scan(app, result, s.after_button, &profile, gone).await
+            let shown = show_scan(app, result, s.after_button, &profile, gone);
+            core.while_watching(shown).await
         }
         next => {
             collect_scan(

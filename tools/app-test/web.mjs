@@ -103,6 +103,16 @@ try {
 
   await p.waitForSelector('#v-setup:not([hidden])');
   await look('setup');
+  const names = await p.evaluate(() => {
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const open = [];
+    while (walk.nextNode()) {
+      const e = walk.currentNode.parentElement;
+      if (walk.currentNode.data.includes('Lectoscan') && e.translate && e.tagName !== 'NOSCRIPT') open.push(walk.currentNode.data);
+    }
+    return open;
+  });
+  check(!names.length, `the browser leaves the name Lectoscan alone ${names.join(' | ')}`);
   await p.fill('#code', code);
   for (const f of await p.locator('#v-setup input[type=password]').all()) await f.fill('made-up-word');
   await p.keyboard.press('Enter');

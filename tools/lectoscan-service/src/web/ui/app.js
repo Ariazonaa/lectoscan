@@ -68,9 +68,22 @@ function act(el, id, f) {
   });
 }
 
+// shows a text; the browser's own translation leaves the program's name alone (it is also the name
+// to look for on the scanner)
+function say(e, text) {
+  const parts = text.split('Lectoscan');
+  e.replaceChildren(...parts.flatMap((part, i) => {
+    if (!i) return [part];
+    const name = document.createElement('span');
+    name.translate = false;
+    name.textContent = 'Lectoscan';
+    return [name, part];
+  }));
+}
+
 function translate() {
   document.documentElement.lang = lang;
-  for (const e of document.querySelectorAll('[data-i18n]')) e.textContent = T(e.dataset.i18n);
+  for (const e of document.querySelectorAll('[data-i18n]')) say(e, T(e.dataset.i18n));
   for (const e of document.querySelectorAll('[data-i18n-aria]')) e.setAttribute('aria-label', T(e.dataset.i18nAria));
   for (const e of document.querySelectorAll('[data-i18n-placeholder]')) e.placeholder = T(e.dataset.i18nPlaceholder);
   $('tokens').replaceChildren(...[
@@ -192,8 +205,8 @@ function showState() {
   $('toPair').hidden = st.paired || st.connected;
   const r = st.rescued;
   $('rescued').hidden = !r.saved && !r.left;
-  $('rescued').firstChild.textContent = [r.saved ? T('web.rescued', { n: r.saved }) : '',
-    r.left ? T('web.rescue_left', { n: r.left }) : ''].join(' ').trim();
+  const told = [r.saved ? T('web.rescued', { n: r.saved }) : '', r.left ? T('web.rescue_left', { n: r.left }) : ''].join(' ').trim();
+  if ($('rescued').firstChild.textContent !== told) say($('rescued').firstChild, told);
   if (seen !== null && live.ended !== seen && !live.running) {
     if (live.error) note('note', live.error, true);
     else if (live.saved.length) note('note', T('web.saved', { name: live.saved.join(', ') }));
@@ -859,8 +872,8 @@ async function startPair() {
   $('pairGo').disabled = false;
   $('pairModel').textContent = pairInfo.model || 'ScanSnap';
   $('pairFound').textContent = pairInfo.found ? T('web.found_at', { ip: pairInfo.found }) : T('web.not_found');
-  $('pairText').textContent = pairInfo.kind === 'vens_new' ? T('setup.start_ix1300')
-    : pairInfo.kind === 'vens_old' ? T('setup.start_ix500') : T('web.pair_text');
+  say($('pairText'), pairInfo.kind === 'vens_new' ? T('setup.start_ix1300')
+    : pairInfo.kind === 'vens_old' ? T('setup.start_ix500') : T('web.pair_text'));
   $('pairPwBox').hidden = pairInfo.kind !== 'vens_old';
   if (!pairInfo.found) $('pairGo').textContent = T('web.search_again');
 }
@@ -875,7 +888,7 @@ function pairReady() {
 act($('fPair'), 'pairNote', async () => {
   if (pairStep === 'done') { await begin(); show('scan'); return; }
   if (!pairInfo.found) { await startPair(); return; }
-  $('pairText').textContent = pairInfo.confirm ? T('setup.confirm_panel') : T('setup.pairing');
+  say($('pairText'), pairInfo.confirm ? T('setup.confirm_panel') : T('setup.pairing'));
   try {
     const r = await api('POST', 'pair', { password: $('pairPw').value });
     if (r.ready || pairInfo.kind !== 'panel') {
@@ -883,7 +896,7 @@ act($('fPair'), 'pairNote', async () => {
     } else {
       pairStep = 'select';
       // nothing to press here: the page goes on once Lectoscan is selected on the display
-      $('pairText').textContent = T('web.pair_select');
+      say($('pairText'), T('web.pair_select'));
       $('pairGo').hidden = true;
     }
     await tick();

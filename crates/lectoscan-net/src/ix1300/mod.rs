@@ -44,7 +44,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use crate::error::Step;
-use crate::session::{MAX_PAGE_BYTES, MAX_SHEETS, registration_time};
+use crate::session::{MAX_PAGE_BYTES, MAX_SHEETS, first_forgets, registration_time};
 use crate::{Endpoint, Error, Identity, Page};
 
 /// Limit for connecting, the greeting and every ordinary command.
@@ -618,12 +618,16 @@ impl Ix1300 {
         if path == PaperPath::Empty {
             return Err(Error::FeederEmpty);
         }
-        let result = self.run_job(settings, path, on_page).await;
+        let presses = Some(self.triggers.presses.clone());
+        let result = self
+            .run_job(settings, path, &mut first_forgets(presses, on_page))
+            .await;
         if self.job_open {
             let _ = self.close_job().await;
         }
-        // and those made while it ran (repeats can come late)
-        self.take_button_press();
+        if result.is_err() {
+            self.take_button_press();
+        }
         result
     }
 

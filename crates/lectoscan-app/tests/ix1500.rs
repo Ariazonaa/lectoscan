@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use image::{GenericImageView, Rgb, RgbImage};
-use lectoscan_app::core::{AppDirs, Connection, Core};
+use lectoscan_app::core::{AppDirs, Connection, Core, Poll};
 use lectoscan_app::diag::Environment;
 use lectoscan_app::profiles::Format;
 use lectoscan_net::Trigger;
@@ -174,5 +174,40 @@ async fn pages_are_turned_upright() {
     let img = image::load_from_memory(&jpeg).unwrap();
     let (top, bottom) = (mean_row(&img, 10), mean_row(&img, img.height() - 10));
     assert!(top > 200 && bottom < 80, "top {top}, bottom {bottom}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Starts a scan of two sheets and presses the Scan button once the last one is fed.
+async fn scan_and_press(core: &Arc<Core>, h: &FakeHandle) {
+    h.feed_delay(Duration::from_millis(300));
+    h.pages(2);
+    let before = h.sheets_fed();
+    let c = core.clone();
+    let scan = tokio::spawn(async move { c.scan(Trigger::Pc).await });
+    while h.sheets_fed() < before + 2 {
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    h.button_after(Duration::ZERO);
+    let r = scan.await.unwrap();
+    assert_eq!((r.pages.len(), r.error), (4, None));
+    // the repeats of the press
+    tokio::time::sleep(Duration::from_millis(200)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_press_while_the_last_pages_arrive_scans_the_next_stack() {
+    let (core, h, dir) = setup("early").await;
+    core.connect().await;
+    scan_and_press(&core, &h).await;
+    h.pages(1);
+    assert_eq!(core.poll().await, Ok(Poll::Button));
+    assert_eq!(core.scan(Trigger::Button).await.pages.len(), 2);
+    assert_eq!(core.poll().await, Ok(Poll::Idle), "once");
+
+    // without more paper it was impatience: no scan that finds the feeder empty
+    scan_and_press(&core, &h).await;
+    assert_eq!(core.poll().await, Ok(Poll::Idle));
+    h.pages(1);
+    assert_eq!(core.poll().await, Ok(Poll::Idle));
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -41,7 +41,9 @@ use serde::{Deserialize, Serialize};
 use tokio::net::UdpSocket;
 use tokio::task::JoinHandle;
 
-use crate::session::{CMD_T, MAX_PAGE_BYTES, MAX_SHEETS, Page, QUICK_T, registration_time};
+use crate::session::{
+    CMD_T, MAX_PAGE_BYTES, MAX_SHEETS, Page, QUICK_T, first_forgets, registration_time,
+};
 use crate::{Endpoint, Error, Identity};
 use wire::Channel;
 
@@ -762,12 +764,16 @@ impl Ix500 {
         // this scan answers the presses made before it
         self.take_button_press();
         self.job_open = true;
+        let presses = self.notices.as_ref().map(|n| n.presses.clone());
+        let on_page = &mut first_forgets(presses, on_page);
         let result = match self.variant {
             Variant::Ix500 => self.run_ix500(settings, on_page).await,
             Variant::Ix100 => self.run_ix100(settings, on_page).await,
         };
         let _ = self.close_job().await;
-        self.take_button_press();
+        if result.is_err() {
+            self.take_button_press();
+        }
         result
     }
 
