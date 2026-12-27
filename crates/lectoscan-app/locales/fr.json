@@ -821,6 +821,7 @@
   "quit.unsaved_one": "1 page numérisée n’est pas encore enregistrée. Quitter quand même ?",
   "quit.unsaved_many": "{n} pages numérisées ne sont pas encore enregistrées. Quitter quand même ?",
   "rescue.text": "Lectoscan s’est arrêté avant d’avoir tout enregistré. Pages non enregistrées : {n}, numérisées le {when}.",
+  "rescue.cut": "Une numérisation a été interrompue, il peut donc manquer des feuilles. Veuillez comparer avec le papier.",
   "rescue.open": "Ouvrir",
   "quit.scanning": "Une numérisation est en cours. Lectoscan proposera les pages déjà reçues au prochain démarrage. Quitter quand même ?",
   "quit.quit": "Quitter",

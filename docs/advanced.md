@@ -98,7 +98,7 @@ mounted network share works), to Paperless-ngx, to a WebDAV server or to S3 stor
 (the journal, `docker logs`) with the same redacted log as the app, and a stop lets a running scan
 finish first. A scan that cannot be saved where its profile says goes into `unsaved` in the
 configuration folder. Pages not saved yet are in `rescue` there: after a crash or a power cut the next
-start saves them with their profile. When it crashes three times over them, they stay in that folder.
+start saves them with their profile, and says so when the scan was cut short and sheets may be missing. When it crashes three times over them, they stay in that folder.
 
 ```
 lectoscan-service --config /var/lib/lectoscan import backup.json --folder /srv/scans

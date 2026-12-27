@@ -16,6 +16,7 @@ use super::{
     Core, PageInfo, Prep, ScanResult, StoredPage, ToPrepare, Tracker, VALUES_PROFILE, known_model,
     now_local, prep_threads, prepare_all,
 };
+use crate::i18n::t;
 use crate::rescue::{Key, Lost, Note, Rescue};
 use crate::settings::Settings;
 
@@ -28,12 +29,15 @@ pub struct RescueInfo {
     pub pages: usize,
     /// When the last of them was scanned, in seconds since 1970-01-01 UTC.
     pub scanned: Option<i64>,
+    /// Lectoscan ended in the middle of a scan: sheets may be missing.
+    pub cut: bool,
 }
 
 /// Writes a scan's pages while the scanner feeds.
 pub(super) struct Keeper {
     tx: mpsc::Sender<(Note, Vec<u8>)>,
     task: tokio::task::JoinHandle<Kept>,
+    store: Arc<Rescue>,
     /// The scan's part of each page's note.
     note: Note,
 }
@@ -51,10 +55,14 @@ impl Keeper {
         let _ = self.tx.send((note, page.jpeg.clone()));
     }
 
-    /// Waits until every page is written.
-    pub(super) async fn done(self) -> Kept {
+    /// Waits until every page is written. `whole`: the scan came to its end.
+    pub(super) async fn done(self, whole: bool) -> Kept {
         drop(self.tx);
-        self.task.await.unwrap_or_default()
+        let kept = self.task.await.unwrap_or_default();
+        if whole {
+            self.store.whole(self.note.scan);
+        }
+        kept
     }
 }
 
@@ -90,11 +98,12 @@ impl Core {
         };
         let log = self.log.clone();
         let (tx, rx) = mpsc::channel::<(Note, Vec<u8>)>();
+        let writer = store.clone();
         let task = tokio::task::spawn_blocking(move || {
             let mut kept = Kept::new();
             let mut failed = false;
             for (note, jpeg) in rx {
-                match store.put(&note, &jpeg) {
+                match writer.put(&note, &jpeg) {
                     Ok(key) => {
                         kept.insert((note.sheet, note.back), key);
                     }
@@ -110,7 +119,12 @@ impl Core {
             }
             kept
         });
-        Some(Keeper { tx, task, note })
+        Some(Keeper {
+            tx,
+            task,
+            store,
+            note,
+        })
     }
 
     /// Deletes the files of pages that are not needed any more.
@@ -152,6 +166,7 @@ impl Core {
         RescueInfo {
             pages: lost.len(),
             scanned: lost.iter().map(|l| l.note.scanned).max(),
+            cut: lost.iter().any(|l| l.cut),
         }
     }
 
@@ -165,6 +180,7 @@ impl Core {
     pub fn rescue_open(&self) -> ScanResult {
         let s = self.settings();
         let mut lost = self.lost();
+        let error = cut_short(&lost);
         let mut pages = Vec::new();
         while !lost.is_empty() {
             let rest = lost.split_off(scan_len(&lost));
@@ -173,7 +189,7 @@ impl Core {
         }
         ScanResult {
             pages,
-            error: None,
+            error,
             profile: s.profile,
         }
     }
@@ -195,7 +211,7 @@ impl Core {
             if !pages.is_empty() {
                 return Some(ScanResult {
                     pages,
-                    error: None,
+                    error: cut_short(&tried),
                     profile: s.profile,
                 });
             }
@@ -302,6 +318,11 @@ impl Core {
         ));
         pages
     }
+}
+
+/// What to say with pages of a scan that did not come to its end.
+fn cut_short(lost: &[Lost]) -> Option<String> {
+    lost.iter().any(|l| l.cut).then(|| t("rescue.cut"))
 }
 
 /// How many pages at the start of `lost` are of one scan.

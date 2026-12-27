@@ -27,7 +27,7 @@ function check(ok, what) {
 function mockInterface(init) {
   const calls = [];
   const heard = {};
-  let lost = { pages: 3, scanned: 1766400000 };
+  let lost = { pages: 3, scanned: 1766400000, cut: true };
   window.__mock = { calls };
   const answer = {
     i18n: () => init.i18n,
@@ -78,6 +78,7 @@ async function run(browser, lang) {
   let p = await open();
   const text = await p.locator('#rescueText').textContent();
   check(text.startsWith(t['rescue.text'].split('{n}')[0] + '3') && !text.includes('{'), `${lang}: ${text}`);
+  check(text.endsWith(t['rescue.cut']), `${lang}: says that sheets may be missing`);
   if (shots) await p.screenshot({ path: join(shots, `rescue-${lang}.png`) });
   await p.locator('#rescueOpen').click();
   await p.waitForFunction(() => ui.pages.length === 3);

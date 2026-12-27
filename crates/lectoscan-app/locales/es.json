@@ -821,6 +821,7 @@
   "quit.unsaved_one": "Hay 1 página escaneada que aún no se ha guardado. ¿Salir de todos modos?",
   "quit.unsaved_many": "Hay {n} páginas escaneadas que aún no se han guardado. ¿Salir de todos modos?",
   "rescue.text": "Lectoscan se cerró antes de guardarlo todo. Páginas sin guardar: {n}, escaneadas el {when}.",
+  "rescue.cut": "Un escaneo se interrumpió, por lo que pueden faltar hojas. Compare las páginas con el papel.",
   "rescue.open": "Abrir",
   "quit.scanning": "Hay un escaneo en curso. Lectoscan ofrecerá las páginas ya recibidas la próxima vez que se inicie. ¿Salir de todos modos?",
   "quit.quit": "Salir",

@@ -225,6 +225,16 @@ try {
   await p.waitForFunction((n) => document.querySelectorAll('.doc').length === n + 1, saved);
   check(true, 'the scan is among the saved documents');
   await look('after a crash');
+  // as if it had ended in the middle of the scan
+  await p.route('**/api/state', async (route) => {
+    const r = await route.fetch();
+    const body = await r.json();
+    if (body.rescued) body.rescued.cut = true;
+    await route.fulfill({ response: r, json: body });
+  });
+  await p.waitForFunction(() => /sheets may be missing/.test(document.querySelector('#rescued p').textContent));
+  check(true, 'a scan cut short says that sheets may be missing');
+  await p.unroute('**/api/state');
   await press('#rescuedOk');
   await p.waitForSelector('#rescued', { state: 'hidden' });
 

@@ -821,6 +821,7 @@
   "quit.unsaved_one": "Es liegt 1 gescannte Seite vor, die noch nicht gespeichert ist. Trotzdem beenden?",
   "quit.unsaved_many": "Es liegen {n} gescannte Seiten vor, die noch nicht gespeichert sind. Trotzdem beenden?",
   "rescue.text": "Lectoscan wurde beendet, bevor alles gespeichert war. Nicht gespeicherte Seiten: {n}, gescannt {when}.",
+  "rescue.cut": "Ein Scan wurde mittendrin unterbrochen, es können Blätter fehlen. Bitte mit dem Papier vergleichen.",
   "rescue.open": "Öffnen",
   "quit.scanning": "Es läuft gerade ein Scan. Seiten, die schon angekommen sind, bietet Lectoscan beim nächsten Start an. Trotzdem beenden?",
   "quit.quit": "Beenden",

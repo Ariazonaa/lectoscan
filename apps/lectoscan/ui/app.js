@@ -43,7 +43,7 @@ const ui = {
   restore: null,      // picked backup waiting for confirmation: { path, info }
   update: { current: '', version: null, notes: null }, // from update_known / update-available
   updateLater: '',    // version the user put off in this window
-  rescue: null,     // pages not saved when Lectoscan ended: { pages, scanned, busy, sure }
+  rescue: null,     // pages not saved when Lectoscan ended: { pages, scanned, cut, busy, sure }
   glassLater: false, // the hint about the glass was put off until it is clean again
   rollerLater: false, // the roller set reminder was put off in this window
   updateNotes: false, // release notes shown
@@ -2020,7 +2020,7 @@ function renderRescue() {
   const r = ui.rescue;
   $('rescueBar').hidden = !(r && r.pages) || ui.pages.length > 0 || ui.busy || ui.saving || ui.conn.scanning;
   if ($('rescueBar').hidden) return;
-  $('rescueText').textContent = T('rescue.text', { n: r.pages, when: savedAt(r.scanned) });
+  $('rescueText').textContent = T('rescue.text', { n: r.pages, when: savedAt(r.scanned) }) + (r.cut ? ' ' + T('rescue.cut') : '');
   $('rescueOpen').textContent = r.busy ? T('recent.again_busy') : T('rescue.open');
   $('rescueDrop').textContent = r.sure ? T('web.review_drop_sure') : T('quick.discard');
   $('rescueOpen').disabled = $('rescueDrop').disabled = !!r.busy;

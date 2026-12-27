@@ -821,6 +821,7 @@
   "quit.unsaved_one": "There is 1 scanned page that is not saved yet. Quit anyway?",
   "quit.unsaved_many": "There are {n} scanned pages that are not saved yet. Quit anyway?",
   "rescue.text": "Lectoscan ended before everything was saved. Pages not saved: {n}, scanned {when}.",
+  "rescue.cut": "A scan was cut short, so sheets may be missing. Please compare with the paper.",
   "rescue.open": "Open",
   "quit.scanning": "A scan is running. Lectoscan offers the pages that have arrived at the next start. Quit anyway?",
   "quit.quit": "Quit",

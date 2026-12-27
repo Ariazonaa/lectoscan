@@ -3,7 +3,8 @@
 //!
 //! They lie in `rescue` in the app folder, a folder per run of Lectoscan. Each page is written as
 //! soon as the scanner has sent it: `0001-0001.json` (scan and page) with what belongs to it,
-//! then the JPEG as scanned beside it. A run holds a lock on its folder, so the pages of a
+//! then the JPEG as scanned beside it. Until the scan is over, `0001.cut` lies there too: sheets
+//! may be missing when it is still there. A run holds a lock on its folder, so the pages of a
 //! Lectoscan that is still running are never taken for lost ones; the system lets go of it
 //! however the run ends. Like the raw scans they are private: they never go into backups or the
 //! diagnostics, and the log only counts them.
@@ -58,6 +59,8 @@ pub struct Note {
 pub struct Lost {
     pub key: Key,
     pub note: Note,
+    /// Its scan did not come to its end.
+    pub cut: bool,
 }
 
 #[derive(Default)]
@@ -93,6 +96,10 @@ impl Rescue {
     /// Writes a page; it is on the disk when this returns.
     pub fn put(&self, note: &Note, jpeg: &[u8]) -> std::io::Result<Key> {
         let dir = self.own_dir()?;
+        if note.page == 1 {
+            // the page counts for more than the marker
+            let _ = write(&cut(&dir, note.scan), b"");
+        }
         let key: Key = dir
             .join(format!("{:04}-{:04}", note.scan, note.page))
             .into();
@@ -103,6 +110,13 @@ impl Rescue {
             return Err(e);
         }
         Ok(key)
+    }
+
+    /// The scan came to its end, and all its pages are written.
+    pub fn whole(&self, scan: u64) {
+        if let Some((dir, _)) = &self.state().own {
+            let _ = std::fs::remove_file(cut(dir, scan));
+        }
     }
 
     fn own_dir(&self) -> std::io::Result<PathBuf> {
@@ -228,6 +242,11 @@ impl Rescue {
     }
 }
 
+/// Lies in a run's folder until the scan is over.
+fn cut(dir: &Path, scan: u64) -> PathBuf {
+    dir.join(format!("{scan:04}.cut"))
+}
+
 fn json(key: &Path) -> PathBuf {
     key.with_extension("json")
 }
@@ -258,7 +277,8 @@ fn pages_of(dir: &Path) -> Vec<Lost> {
             let note: Note = serde_json::from_slice(&std::fs::read(&p).ok()?).ok()?;
             let key: Key = p.with_extension("").into();
             let size = std::fs::metadata(jpg(&key)).ok()?.len();
-            (size == note.bytes).then_some(Lost { key, note })
+            let cut = cut(dir, note.scan).exists();
+            (size == note.bytes).then_some(Lost { key, note, cut })
         })
         .collect();
     all.sort_by_key(|l| (l.note.scan, l.note.page));

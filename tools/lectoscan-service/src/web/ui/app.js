@@ -205,7 +205,8 @@ function showState() {
   $('toPair').hidden = st.paired || st.connected;
   const r = st.rescued;
   $('rescued').hidden = !r.saved && !r.left;
-  const told = [r.saved ? T('web.rescued', { n: r.saved }) : '', r.left ? T('web.rescue_left', { n: r.left }) : ''].join(' ').trim();
+  const told = [r.saved ? T('web.rescued', { n: r.saved }) : '', r.left ? T('web.rescue_left', { n: r.left }) : '',
+    r.cut ? T('rescue.cut') : ''].filter(Boolean).join(' ').trim();
   if ($('rescued').firstChild.textContent !== told) say($('rescued').firstChild, told);
   if (seen !== null && live.ended !== seen && !live.running) {
     if (live.error) note('note', live.error, true);
@@ -486,7 +487,7 @@ function resetDrop() {
 // the first click asks, the second throws the pages away
 act($('rescuedOk'), 'note', async () => {
   await api('POST', 'rescued');
-  st.rescued = { saved: 0, left: 0 };
+  st.rescued = { saved: 0, left: 0, cut: false };
 });
 act($('draftDrop'), 'note', async () => {
   if (!$('draftDrop').dataset.sure) {

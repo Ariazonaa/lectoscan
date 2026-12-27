@@ -2869,6 +2869,10 @@ impl Core {
             })
             .await;
         drop(tx);
+        let kept = match keeper {
+            Some(k) => k.done(outcome.is_ok()).await,
+            None => Default::default(),
+        };
         for w in session.take_warnings() {
             self.log.warn(format!("USB scan: {w}"));
         }
@@ -2941,10 +2945,6 @@ impl Core {
                 ));
                 Vec::new()
             }
-        };
-        let kept = match keeper {
-            Some(k) => k.done().await,
-            None => Default::default(),
         };
         if arrived > 0 {
             self.log.info(format!(

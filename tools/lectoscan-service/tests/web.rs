@@ -792,6 +792,7 @@ async fn a_scan_the_service_did_not_get_to_save_is_saved_at_the_next_start() {
     rig.sign_in().await;
     let s = rig.until("saved", |s| s["rescued"]["saved"] == n).await;
     assert_eq!(s["rescued"]["left"], 0);
+    assert_eq!(s["rescued"]["cut"], false);
     assert_eq!((pdfs(&rig).len(), rig.core.held_pages()), (1, 0));
     assert_eq!(rig.post("/api/rescued", &json!({})).await.status, 200);
     let s = rig.get("/api/state").await.json();

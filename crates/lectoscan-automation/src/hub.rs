@@ -314,6 +314,8 @@ pub struct Rescued {
     pub saved: usize,
     /// Kept on the disk: they could not be saved, or Lectoscan crashed with them.
     pub left: usize,
+    /// Lectoscan ended in the middle of a scan: sheets may be missing.
+    pub cut: bool,
 }
 
 impl Hub {

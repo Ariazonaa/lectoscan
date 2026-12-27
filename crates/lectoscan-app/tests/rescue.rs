@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use image::{Rgb, RgbImage};
 use lectoscan_app::core::{AppDirs, Core, ScanValues, save_order};
+use lectoscan_app::i18n::t;
 use lectoscan_app::profiles::{ColorMode, Format};
 use lectoscan_app::rescue::DIR;
 use lectoscan_net::Trigger;
@@ -147,6 +148,47 @@ async fn unsaved_pages_come_back_after_a_crash_and_can_be_saved() {
     drop(core);
     let (core, _h) = start(&dir).await;
     assert_eq!(core.rescue_info().pages, 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scan_cut_short_by_the_crash_says_that_sheets_may_be_missing() {
+    let (core, h, dir) = setup("cut").await;
+    h.pages(4);
+    h.images(vec![sheet(BLUE), sheet(BLUE)], W, H);
+    h.feed_delay(std::time::Duration::from_millis(400));
+    core.connect().await;
+    let c = core.clone();
+    let scan_task = tokio::spawn(async move { c.scan(Trigger::Pc).await });
+    while on_disk(&dir).is_empty() {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    scan_task.abort();
+    assert!(scan_task.await.is_err(), "the scan was over already");
+    drop(core);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+
+    let (core, _h) = start(&dir).await;
+    let info = core.rescue_info();
+    assert!((1..4).contains(&info.pages) && info.cut, "{info:?}");
+    let r = core.rescue_open();
+    assert_eq!(r.pages.len(), info.pages);
+    assert_eq!(r.error, Some(t("rescue.cut")), "said beside the pages too");
+    drop(core);
+    // opened, but not saved: still true at the next start, also when they are saved by themselves
+    let (core, h) = start(&dir).await;
+    assert!(core.rescue_info().cut);
+    let r = core.rescue_next().unwrap();
+    assert_eq!(r.error, Some(t("rescue.cut")));
+    core.discard(&r.pages.iter().map(|p| p.id).collect::<Vec<_>>());
+
+    // a scan that ended by itself says nothing of the kind
+    scan(&core, &h, &[RED]).await;
+    drop(core);
+    let (core, _h) = start(&dir).await;
+    let info = core.rescue_info();
+    assert_eq!((info.pages, info.cut), (1, false));
+    assert_eq!(core.rescue_open().error, None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

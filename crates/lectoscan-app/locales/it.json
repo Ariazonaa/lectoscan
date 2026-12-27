@@ -821,6 +821,7 @@
   "quit.unsaved_one": "C’è 1 pagina scansionata non ancora salvata. Uscire comunque?",
   "quit.unsaved_many": "Ci sono {n} pagine scansionate non ancora salvate. Uscire comunque?",
   "rescue.text": "Lectoscan si è chiuso prima di salvare tutto. Pagine non salvate: {n}, scansionate il {when}.",
+  "rescue.cut": "Una scansione è stata interrotta, quindi potrebbero mancare dei fogli. Confronta le pagine con la carta.",
   "rescue.open": "Apri",
   "quit.scanning": "È in corso una scansione. Al prossimo avvio Lectoscan proporrà le pagine già arrivate. Uscire comunque?",
   "quit.quit": "Esci",

@@ -79,6 +79,7 @@ async fn rescue(hub: &Hub, stop: watch::Receiver<bool>) {
         let next = tokio::task::spawn_blocking(move || c.rescue_next()).await;
         let Ok(Some(scan)) = next else { break };
         let ids: Vec<u64> = scan.pages.iter().map(|p| p.id).collect();
+        r.cut |= scan.error.is_some();
         let o = hub.save_scan(scan, Source::Rescue).await;
         // what could not be saved waits on the disk again
         if o.documents.is_empty() {
@@ -89,9 +90,11 @@ async fn rescue(hub: &Hub, stop: watch::Receiver<bool>) {
         hub.set_rescued(r);
     }
     core.rescue_done();
-    let left = core.rescue_info().pages;
+    let info = core.rescue_info();
+    let left = info.pages;
     if left > 0 && !stopped(&stop) {
         r.left += left;
+        r.cut |= info.cut;
         hub.set_rescued(r);
         core.log().error(format!(
             "service: {left} pages of an earlier run stay in the folder \"{}\": Lectoscan ended \
