@@ -1,0 +1,27 @@
+# Takes "waiting for response" off an issue as soon as someone other than the maintainer writes
+# there, or when it is closed. The maintainer sets the label by hand.
+name: Waiting label
+
+on:
+  issue_comment:
+    types: [created]
+  issues:
+    types: [closed]
+
+permissions:
+  issues: write
+
+jobs:
+  remove:
+    if: >-
+      !github.event.issue.pull_request
+      && contains(github.event.issue.labels.*.name, 'waiting for response')
+      && (github.event_name == 'issues'
+      || (github.event.comment.user.login != github.repository_owner && github.event.comment.user.type != 'Bot'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --remove-label "waiting for response"
+        env:
+          ISSUE: ${{ github.event.issue.number }}
+          GH_TOKEN: ${{ github.token }}
