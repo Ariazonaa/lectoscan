@@ -5,11 +5,15 @@
 //! fallback folder ([`Fallback`]), and a lost connection is opened again, for as long as the
 //! service runs.
 //!
+//! Text recognition and saving go on behind (see [`Hub::save_behind`]): the next stack is scanned as
+//! soon as its paper is in, up to a few scans ahead.
+//!
 //! A profile that scans as soon as paper is in the feeder starts without the button; one that
 //! continues scanning holds its pages until no new scan came for the timeout in the settings (or
 //! the service stops), then saves them as one document (see [`lectoscan_app::feeder`]).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use lectoscan_app::core::{Connection, Core, Poll, Saved, ScanResult};
@@ -62,10 +66,19 @@ async fn pause(stop: &mut watch::Receiver<bool>, d: Duration) -> bool {
 /// the button ends at once. Scans go through `hub`, which tells the API and MQTT. Meanwhile saves
 /// what an earlier run had not (see [`rescue`]) and sends again what a place did not take (see
 /// [`Core::send_unsent`]); what is left of that waits on the disk for the next start.
-pub async fn run(hub: &Hub, stop: watch::Receiver<bool>, opts: &Options) {
-    let work = async { tokio::join!(rescue(hub, stop.clone()), scans(hub, stop.clone(), opts)) };
+pub async fn run(hub: &Arc<Hub>, stop: watch::Receiver<bool>, opts: &Options) {
+    let work = async {
+        tokio::join!(rescue(hub, stop.clone()), scans(hub, stop.clone(), opts));
+        if hub.saving() > 0 {
+            hub.core().log().info(format!(
+                "service: stopping, {} scans are saved first",
+                hub.saving()
+            ));
+        }
+        hub.all_saved().await;
+    };
     tokio::select! {
-        _ = work => {}
+        () = work => {}
         () = hub.core().send_unsent() => {}
     }
     hub.core()
@@ -110,7 +123,7 @@ async fn rescue(hub: &Hub, stop: watch::Receiver<bool>) {
 }
 
 /// The loop for the scanner.
-async fn scans(hub: &Hub, mut stop: watch::Receiver<bool>, opts: &Options) {
+async fn scans(hub: &Arc<Hub>, mut stop: watch::Receiver<bool>, opts: &Options) {
     let core = hub.core();
     note_asking(core);
     let mut held: Option<Held> = None;
@@ -170,7 +183,7 @@ struct Held {
 
 /// Paper was put into the feeder: scans with the active profile when it scans as soon as paper
 /// is in, unless a document of another profile waits for more paper.
-async fn on_paper(hub: &Hub, held: &mut Option<Held>) {
+async fn on_paper(hub: &Arc<Hub>, held: &mut Option<Held>) {
     let core = hub.core();
     let Some(profile) = core.paper_profile() else {
         return;
@@ -190,10 +203,10 @@ async fn on_paper(hub: &Hub, held: &mut Option<Held>) {
     }
 }
 
-/// A scan from the button or the feeder ended: its pages are saved right away, or held for
-/// more when its profile continues scanning. A document of another profile held so far is saved
+/// A scan from the button or the feeder ended: its pages are saved right away, behind the next
+/// scan, or held for more when its profile continues scanning. A document of another profile held so far is saved
 /// first.
-async fn keep_or_save(hub: &Hub, result: ScanResult, source: Source, held: &mut Option<Held>) {
+async fn keep_or_save(hub: &Arc<Hub>, result: ScanResult, source: Source, held: &mut Option<Held>) {
     let core = hub.core();
     if held
         .as_ref()
@@ -204,7 +217,7 @@ async fn keep_or_save(hub: &Hub, result: ScanResult, source: Source, held: &mut 
     }
     let (profile, _) = core.bound_profile(&result.profile);
     if !profile.continue_scanning || (result.pages.is_empty() && held.is_none()) {
-        hub.save_scan(result, source).await;
+        hub.save_behind(result, source).await;
         return;
     }
     let now = Instant::now();
@@ -238,7 +251,7 @@ async fn keep_or_save(hub: &Hub, result: ScanResult, source: Source, held: &mut 
 }
 
 /// Saves the held document once no new scan came for the timeout in the settings.
-async fn finish_due(hub: &Hub, held: &mut Option<Held>) {
+async fn finish_due(hub: &Arc<Hub>, held: &mut Option<Held>) {
     let timeout = feeder::continue_timeout(&hub.core().settings());
     if held
         .as_ref()
@@ -253,13 +266,13 @@ async fn finish_due(hub: &Hub, held: &mut Option<Held>) {
 }
 
 /// Saves a collected document as one, as a single scan's pages would be.
-async fn finish(hub: &Hub, h: Held) {
+async fn finish(hub: &Arc<Hub>, h: Held) {
     let mut result = h.result;
     // the document is complete: a message of one of its scans (an empty feeder) is not its own
     if !result.pages.is_empty() {
         result.error = None;
     }
-    hub.save_scan(result, h.source).await;
+    hub.save_behind(result, h.source).await;
 }
 
 /// Logs once that profiles which ask where to save after the scan (a choice of the desktop

@@ -140,8 +140,13 @@ impl Running {
 /// The scan running now and how the last one ended.
 #[derive(Debug, Clone, Default, Serialize)]
 struct Live {
-    /// The scanner feeds or the pages are prepared.
+    /// The scanner feeds or the pages are prepared, or the pages looked at are being saved.
     running: bool,
+    /// Scans that are saved behind: the next one may start.
+    behind: usize,
+    /// Scans begun and not over yet: how they ended is told together.
+    #[serde(skip)]
+    open: usize,
     /// The pages looked at are being saved.
     saving: bool,
     done: usize,
@@ -155,21 +160,26 @@ struct Live {
 impl Live {
     fn take(&mut self, e: Event) {
         match e {
-            Event::ScanStarted { .. } => {
-                *self = Live {
-                    running: true,
-                    ended: self.ended,
-                    ..Live::default()
-                }
-            }
+            Event::ScanStarted { .. } => self.begin(),
             Event::Page { done, total } => (self.done, self.total) = (done, total),
             Event::Saved(d) => self.saved.push(d.name),
             Event::ScanFailed { message, .. } => self.error = Some(message),
-            Event::ScanFinished { .. } => {
-                (self.running, self.saving) = (false, false);
-                self.ended += 1;
-            }
+            Event::ScanFinished { .. } => self.end(),
         }
+    }
+
+    fn begin(&mut self) {
+        (self.done, self.total) = (0, 0);
+        if self.open == 0 {
+            self.error = None;
+            self.saved.clear();
+        }
+        self.open += 1;
+    }
+
+    fn end(&mut self) {
+        self.open = self.open.saturating_sub(1);
+        self.ended += 1;
     }
 }
 
@@ -784,7 +794,8 @@ impl Site {
         let status = self.hub.status();
         let mut live = lock(&self.live).clone();
         // a phone scanning over AirScan is no scan of the hub
-        live.running |= status.scanning;
+        live.running = live.saving || self.hub.is_scanning() || status.scanning;
+        live.behind = self.hub.saving();
         let draft = self.drafts.look();
         json!({
             "connection": status.connection,
@@ -826,7 +837,9 @@ impl Site {
         if !f.review {
             tokio::spawn(async move {
                 let _work = work;
-                hub.scan(Job::Profile(id), Source::Web).await
+                if let Ok(r) = hub.scan_only(Job::Profile(id), Source::Web).await {
+                    hub.save_behind(r, Source::Web).await;
+                }
             });
             return json(&json!({}));
         }
@@ -845,9 +858,9 @@ impl Site {
             let error = r.error.clone();
             site.drafts.add(r, drop_blank);
             let mut live = lock(&site.live);
-            live.running = false;
-            live.ended += 1;
-            live.error = error;
+            live.end();
+            // one of a scan saved behind meanwhile stays
+            live.error = error.or(live.error.take());
         });
         json(&json!({}))
     }
@@ -912,14 +925,10 @@ impl Site {
         result.error = None;
         {
             let mut live = lock(&self.live);
-            *live = Live {
-                running: true,
-                saving: true,
-                ended: live.ended,
-                ..Live::default()
-            };
+            live.begin();
+            live.saving = true;
         }
-        let (hub, drafts) = (self.hub.clone(), self.drafts.clone());
+        let (hub, drafts, live) = (self.hub.clone(), self.drafts.clone(), self.live.clone());
         tokio::spawn(async move {
             let _work = work;
             // every page left out: saved as scanned rather than lost (the page itself asks)
@@ -927,6 +936,7 @@ impl Site {
             let left = |r| drafts.put_back(r);
             hub.save_pages(result, order, name.as_deref(), Source::Web, Some(&left))
                 .await;
+            lock(&live).saving = false;
         });
         true
     }

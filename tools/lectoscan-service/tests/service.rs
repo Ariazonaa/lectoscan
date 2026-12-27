@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use lectoscan_app::core::{AppDirs, Core};
-use lectoscan_app::secrets::MemoryStore;
-use lectoscan_automation::{Event, Hub};
+use lectoscan_app::secrets::{Kind, MemoryStore};
+use lectoscan_automation::{Event, Hub, Job, Source};
 use lectoscan_net::fake::{FakeHandle, FakeModel, FakeScanner};
 use lectoscan_service::service::{self, Fallback, Options};
 use serde_json::json;
@@ -121,7 +121,7 @@ async fn start_with(dir: PathBuf, more: impl FnOnce(Core) -> Core) -> Rig {
 impl Rig {
     async fn stop(self) -> (Arc<Core>, PathBuf) {
         self.stop.send(true).unwrap();
-        tokio::time::timeout(Duration::from_secs(30), self.task)
+        tokio::time::timeout(Duration::from_secs(60), self.task)
             .await
             .expect("the service stops")
             .unwrap();
@@ -312,6 +312,144 @@ async fn a_profile_with_several_folders_saves_into_each_without_asking() {
         1,
         "the first scan's copy is listed"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A service whose saving takes `long`: its Paperless-ngx never answers, then the PDF goes into
+/// `out` as "Scan 1", "Scan 2" ...
+async fn start_slow(name: &str, long: Duration) -> Rig {
+    let dir = config(name);
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", server.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let mut held = Vec::new();
+        while let Ok((s, _)) = server.accept() {
+            held.push(s);
+        }
+    });
+    let out = dir.join("out");
+    write_settings(
+        &dir,
+        &json!({"folder": out, "language": "en", "name_pattern": "Scan {nr}", "ocr": false,
+                "crop": false, "auto_rotate": false, "drop_blank": false,
+                "profile": "p1", "profiles": [
+            {"id": "p1", "name": "Post", "folder": out, "name_pattern": "Scan {nr}", "ocr": false,
+             "crop": false, "auto_rotate": false, "drop_blank": false, "destination": "paperless",
+             "targets": [{"kind": "paperless"}], "paperless_url": url}
+        ]}),
+    );
+    let rig = start_with(dir, |c| c.with_rescue().with_paperless_timeout(long)).await;
+    let store = rig.core.secret_store();
+    store.set(Kind::PaperlessToken, "p1", "made-up").unwrap();
+    rig
+}
+
+impl Rig {
+    /// Puts in a stack of `sheets`, presses Scan and waits until the scan (the `n`-th) is over.
+    async fn stack(&self, sheets: u32, n: usize) {
+        self.h.pages(sheets);
+        self.h.button_after(Duration::ZERO);
+        wait_log(self, "scan finished:", n).await;
+    }
+}
+
+fn sizes(dir: &Path) -> Vec<(String, usize)> {
+    let name = |p: &PathBuf| p.file_stem().unwrap().to_string_lossy().into_owned();
+    let all = files(dir, "pdf");
+    all.iter().map(|p| (name(p), pdf_pages(p))).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_next_stack_is_scanned_while_the_last_one_is_saved_and_the_order_stays() {
+    let rig = start_slow("behind", Duration::from_secs(4)).await;
+    let mut events = rig.hub.subscribe();
+    let out = rig.dir.join("out");
+    rig.stack(1, 1).await;
+    rig.stack(2, 2).await;
+    // a script's scan comes after both
+    rig.h.pages(3);
+    let hub = rig.hub.clone();
+    let script =
+        tokio::spawn(async move { hub.scan(Job::Profile("p1".into()), Source::Api).await });
+    wait_log(&rig, "scan finished:", 3).await;
+    assert!(
+        files(&out, "pdf").is_empty(),
+        "nothing is saved yet:\n{}",
+        rig.log()
+    );
+    assert_eq!(rig.h.sheets_fed(), 6);
+    assert_eq!(rig.hub.saving(), 2);
+    let outcome = script.await.unwrap().unwrap();
+    assert_eq!((outcome.pages, outcome.documents.len()), (6, 1));
+    let want = [("Scan 1", 2), ("Scan 2", 4), ("Scan 3", 6)].map(|(n, p)| (n.to_owned(), p));
+    assert_eq!(sizes(&out), want);
+    let mut told = Vec::new();
+    while let Ok(e) = events.try_recv() {
+        match e {
+            Event::ScanStarted { .. } => told.push("started".to_owned()),
+            Event::Saved(d) => told.push(d.name),
+            Event::ScanFinished {
+                pages, documents, ..
+            } => told.push(format!("{pages} pages, {documents} document")),
+            Event::Page { .. } | Event::ScanFailed { .. } => {}
+        }
+    }
+    assert_eq!(
+        told,
+        [
+            "started",
+            "started",
+            "started",
+            "Scan 1.pdf",
+            "2 pages, 1 document",
+            "Scan 2.pdf",
+            "4 pages, 1 document",
+            "Scan 3.pdf",
+            "6 pages, 1 document"
+        ]
+    );
+    let (core, dir) = rig.stop().await;
+    assert_eq!((core.held_pages(), core.rescue_info().pages), (0, 0));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_few_scans_wait_to_be_saved_and_a_stop_saves_them_all() {
+    let rig = start_slow("full", Duration::from_secs(5)).await;
+    let out = rig.dir.join("out");
+    // one is being saved, two wait, the fourth is scanned and waits for room
+    for n in 1..=4 {
+        rig.stack(n, n as usize).await;
+    }
+    rig.h.pages(5);
+    rig.h.button_after(Duration::ZERO);
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(files(&out, "pdf").is_empty(), "{}", rig.log());
+    assert_eq!(rig.log().matches("scan started").count(), 4);
+    assert_eq!(rig.hub.saving(), 3);
+    // the press is not forgotten
+    wait_log(&rig, "scan finished:", 5).await;
+    let (core, dir) = rig.stop().await;
+    let want: Vec<(String, usize)> = (1..=5).map(|n| (format!("Scan {n}"), 2 * n)).collect();
+    assert_eq!(sizes(&out), want);
+    assert_eq!((core.held_pages(), core.rescue_info().pages), (0, 0));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crash_while_scans_wait_to_be_saved_loses_none() {
+    let rig = start_slow("behind-crash", Duration::from_secs(20)).await;
+    rig.stack(1, 1).await;
+    rig.stack(2, 2).await;
+    let dir = rig.dir.clone();
+    let on_disk = || {
+        let all = std::fs::read_dir(dir.join(lectoscan_app::rescue::DIR)).unwrap();
+        let folder = all.flatten().next().unwrap().path();
+        files(&folder, "jpg").len()
+    };
+    assert_eq!(on_disk(), 6, "every page of both is on the disk");
+    assert_eq!(rig.core.held_pages(), 6);
+    rig.task.abort();
     let _ = std::fs::remove_dir_all(&dir);
 }
 

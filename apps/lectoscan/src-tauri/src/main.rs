@@ -400,6 +400,13 @@ struct AppState {
     /// The height the small window's page asked for to show everything, in logical pixels (see
     /// [`quick_fit`]); 0 for a new window.
     quick_content: AtomicU64,
+    /// Scans started with the Scan button, by paper or by shortcut: one saved behind (see
+    /// [`save_behind`]) shows what became of it only while no newer one took its place.
+    scans: AtomicU64,
+    /// Scans saved behind or waiting for it.
+    behind: AtomicU64,
+    /// "Quit" was chosen: what is being saved is finished, nothing new begins.
+    quitting: AtomicBool,
 }
 
 fn state_name(c: &Connection) -> &'static str {
@@ -546,7 +553,7 @@ fn refresh_tray_tip(app: &AppHandle) {
 fn set_saving(app: &AppHandle, saving: bool) {
     let st = app.state::<AppState>();
     let mut v = lock(&st.view).clone();
-    v.saving = saving;
+    v.saving = saving || st.behind.load(Ordering::SeqCst) > 0;
     *lock(&st.view) = v.clone();
     let _ = app.emit("scanner-state", v);
 }
@@ -896,6 +903,10 @@ async fn wait_first(app: &AppHandle, hotkey: bool) -> bool {
 /// pages until "Finish" (see [`collect_scan`]).
 async fn on_scan(app: &AppHandle, how: How) {
     let core = app.state::<AppState>().core.clone();
+    if app.state::<AppState>().quitting.load(Ordering::SeqCst) {
+        return;
+    }
+    let number = app.state::<AppState>().scans.fetch_add(1, Ordering::SeqCst) + 1;
     let source = match how {
         How::Paper => Source::Paper,
         How::Button | How::More(_) => Source::Button,
@@ -971,6 +982,13 @@ async fn on_scan(app: &AppHandle, how: How) {
         .as_ref()
         .map(|c| c.c.profile.clone());
     let documents = match continuous::next(open.as_deref(), &profile, pages) {
+        Next::Normal if saves_behind(&s, &profile, &result) => {
+            set_collect(app, None);
+            let work = save_behind(app, profile, gone, result, source, number);
+            core.while_watching(work).await;
+            // told when it is saved
+            return;
+        }
         Next::Normal => {
             set_collect(app, None);
             let shown = show_scan(app, result, s.after_button, &profile, gone);
@@ -999,6 +1017,64 @@ async fn on_scan(app: &AppHandle, how: How) {
     );
 }
 
+/// Whether a scan's pages are saved behind the next scan: the Scan button saves right away and
+/// nobody is asked anything, also not about printing.
+fn saves_behind(s: &Settings, profile: &Profile, result: &ScanResult) -> bool {
+    let prints = |p: &Profile| p.after_save == AfterSave::Print;
+    s.after_button == AfterButton::SaveDirectly
+        && result.error.is_none()
+        && !result.pages.is_empty()
+        && !prints(profile)
+        // each document of the automatic profile is saved with one of the others
+        && !(profile.automatic && s.profiles.iter().any(prints))
+}
+
+/// Saves a scan's pages with `profile` while the next stack is scanned already: in the order of
+/// the scans, returning as soon as there is room (see `Hub::behind`). Then the small window shows
+/// what became of it, unless a newer scan (`number`) has it: what was saved is then told by the
+/// notification and the list only, and pages that could not be saved go to the main window.
+async fn save_behind(
+    app: &AppHandle,
+    profile: Profile,
+    gone: bool,
+    result: ScanResult,
+    source: Source,
+    number: u64,
+) {
+    app.state::<AppState>()
+        .behind
+        .fetch_add(1, Ordering::SeqCst);
+    set_saving(app, true);
+    let hub = app.state::<automation::AutoState>().hub.clone();
+    let app = app.clone();
+    let work = move || async move {
+        let st = app.state::<AppState>();
+        let core = st.core.clone();
+        let pages = result.pages.len();
+        let (result, saved, documents) = save_direct(&app, &core, &profile, result).await;
+        st.behind.fetch_sub(1, Ordering::SeqCst);
+        set_saving(&app, false);
+        if st.scans.load(Ordering::SeqCst) == number {
+            show_quick_result(&app, quick_view(&core, result, &profile, gone, saved));
+        } else if !result.pages.is_empty() {
+            core.log()
+                .warn("a scan saved behind the next one failed: its pages go to the main window");
+            to_main(&app, result);
+            show_main(&app);
+        }
+        tell(
+            &app,
+            AutoEvent::ScanFinished {
+                profile: profile.name,
+                source,
+                pages,
+                documents,
+            },
+        );
+    };
+    hub.behind(work).await;
+}
+
 /// Shows a scan's pages where the Scan button setting says, or saves them right away; returns
 /// how many documents were saved.
 async fn show_scan(
@@ -1017,11 +1093,16 @@ async fn show_scan(
     let (result, saved, documents) =
         if after == AfterButton::SaveDirectly && result.error.is_none() && !result.pages.is_empty()
         {
-            save_direct(app, &core, profile, result).await
+            save_in_turn(app, &core, profile, result).await
         } else {
             (result, None, 0)
         };
-    let view = quick_view(&core, result, profile, gone, saved);
+    show_quick_result(app, quick_view(&core, result, profile, gone, saved));
+    documents
+}
+
+/// Shows a scan's pages, or what saving them did, in the small window.
+fn show_quick_result(app: &AppHandle, view: QuickView) {
     let quiet = quiet_saved(app, &view);
     // A second button scan while the small window is open: keep the earlier pages too.
     {
@@ -1042,7 +1123,6 @@ async fn show_scan(
     } else {
         show_quick(app);
     }
-    documents
 }
 
 /// Saved right away while no window is in view (the small one was closed during the scan, or
@@ -1054,6 +1134,18 @@ fn quiet_saved(app: &AppHandle, view: &QuickView) -> bool {
         // of a document that is nowhere yet the notification does not tell
         && view.saved.as_ref().is_some_and(|v| !v.print && !v.waiting)
         && !window_in_view(app)
+}
+
+/// [`save_direct`] once the scans before are saved (see [`save_behind`]).
+async fn save_in_turn(
+    app: &AppHandle,
+    core: &Core,
+    profile: &Profile,
+    result: ScanResult,
+) -> (ScanResult, Option<SavedView>, usize) {
+    let mut turn = app.state::<automation::AutoState>().hub.turn();
+    turn.come().await;
+    save_direct(app, core, profile, result).await
 }
 
 /// Saves a scan's pages at once with `profile` (the Scan button saves right away): blank back
@@ -1246,7 +1338,7 @@ async fn finish_direct(app: &AppHandle) {
     let (result, saved, _) = if result.pages.is_empty() {
         (result, None, 0)
     } else {
-        save_direct(app, &core, &profile, result).await
+        save_in_turn(app, &core, &profile, result).await
     };
     // what the profile does after saving ran in save_direct, once for the whole document
     let quiet = {
@@ -1384,7 +1476,8 @@ async fn on_paper(app: &AppHandle) {
 /// Keeps the connection up and watches the Scan button and the feeder.
 async fn watch(app: AppHandle) {
     let core = app.state::<AppState>().core.clone();
-    loop {
+    let quitting = || app.state::<AppState>().quitting.load(Ordering::SeqCst);
+    while !quitting() {
         let c = core.connect().await;
         // a scan started from elsewhere meanwhile (AirScan, a script) shows its own state
         while core.is_scanning() {
@@ -1400,7 +1493,7 @@ async fn watch(app: AppHandle) {
             tokio::time::sleep(Duration::from_secs(pause)).await;
             continue;
         }
-        loop {
+        while !quitting() {
             match core.poll().await {
                 Ok(Poll::Button) => on_scan(&app, How::Button).await,
                 Ok(Poll::Paper) => on_paper(&app).await,
@@ -3219,8 +3312,38 @@ fn dev_tray_texts(app: AppHandle) -> Result<Vec<String>, String> {
     Err("test scanner not active".into())
 }
 
-async fn quit(app: AppHandle) {
+/// Longest time quitting waits for scans that are still being saved. Their pages are on the disk
+/// and are offered at the next start, should it take longer.
+const QUIT_LIMIT: Duration = Duration::from_secs(180);
+
+/// Ends Lectoscan once the scans saved behind are saved; asked for again meanwhile, at once.
+/// `discard`: the user wants to lose the pages the windows still show.
+async fn quit(app: AppHandle, discard: bool) {
     let core = app.state::<AppState>().core.clone();
+    if app
+        .state::<AppState>()
+        .quitting
+        .swap(true, Ordering::SeqCst)
+    {
+        core.log().info("quit: asked for again, ending at once");
+        app.exit(0);
+        return;
+    }
+    let hub = app.state::<automation::AutoState>().hub.clone();
+    if hub.saving() > 0 {
+        core.log()
+            .info(format!("quit: {} scans are saved first", hub.saving()));
+    }
+    let saved = tokio::time::timeout(QUIT_LIMIT, hub.all_saved())
+        .await
+        .is_ok();
+    if !saved {
+        core.log()
+            .warn("quit: a scan is not saved yet, its pages are offered at the next start");
+    } else if discard {
+        // only now: before, pages still to be saved were among them
+        core.discard_all();
+    }
     airscan::stop(&app).await;
     automation::stop(&app).await;
     core.shutdown().await;
@@ -3273,9 +3396,8 @@ fn ask_quit(window: &tauri::Window, n: usize, scanning: bool) {
                     st.core
                         .log()
                         .info(format!("quit: {n} unsaved pages discarded"));
-                    st.core.discard_all();
                 }
-                tauri::async_runtime::spawn(quit(app.clone()));
+                tauri::async_runtime::spawn(quit(app.clone(), !scanning));
             }
         });
 }
@@ -3331,7 +3453,7 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
             }
             "quit" => {
                 let app = app.clone();
-                tauri::async_runtime::spawn(quit(app));
+                tauri::async_runtime::spawn(quit(app, false));
             }
             "recent-all" => show_recent(app),
             id => {
@@ -3529,6 +3651,9 @@ fn main() {
             quick_closing: AtomicBool::new(false),
             quick_windows: AtomicU64::new(0),
             quick_content: AtomicU64::new(0),
+            scans: AtomicU64::new(0),
+            behind: AtomicU64::new(0),
+            quitting: AtomicBool::new(false),
         })
         .register_uri_scheme_protocol("page", |ctx, req| {
             page_response(ctx.app_handle(), req.uri().path())
@@ -3557,7 +3682,7 @@ fn main() {
                 macos::set_menu(app.handle());
                 app.handle().on_menu_event(|app, ev| {
                     if ev.id().as_ref() == macos::QUIT_ID {
-                        tauri::async_runtime::spawn(quit(app.clone()));
+                        tauri::async_runtime::spawn(quit(app.clone(), false));
                     }
                 });
             }
@@ -3653,7 +3778,7 @@ fn main() {
                         // closing one would not show them any more
                         CloseAction::Hide => lock(&app.state::<AppState>().main).closed(),
                         CloseAction::Quit => {
-                            tauri::async_runtime::spawn(quit(app.clone()));
+                            tauri::async_runtime::spawn(quit(app.clone(), false));
                         }
                         CloseAction::Ask(n) => {
                             api.prevent_close();
@@ -3845,6 +3970,58 @@ mod tests {
             quick_place(700.0, 1.0, 32, -500, -1080, 1040),
             (700.0, Some(-772))
         );
+    }
+
+    #[test]
+    fn only_what_asks_nobody_is_saved_behind_the_next_scan() {
+        use super::{AfterButton, AfterSave, Profile, ScanResult, Settings, saves_behind};
+        let page = lectoscan_app::core::PageInfo {
+            id: 1,
+            sheet: 1,
+            side: "front",
+            width: 10,
+            height: 10,
+            rotate: 0,
+            blank: false,
+        };
+        let scan = ScanResult {
+            pages: vec![page],
+            error: None,
+            profile: "p".into(),
+        };
+        let plain = Profile::default();
+        let printing = Profile {
+            after_save: AfterSave::Print,
+            ..Profile::default()
+        };
+        let automatic = Profile {
+            automatic: true,
+            ..Profile::default()
+        };
+        let mut s = Settings {
+            after_button: AfterButton::SaveDirectly,
+            profiles: vec![plain.clone()],
+            ..Settings::default()
+        };
+        assert!(saves_behind(&s, &plain, &scan) && saves_behind(&s, &automatic, &scan));
+        // printing asks first
+        assert!(!saves_behind(&s, &printing, &scan));
+        s.profiles.push(printing);
+        assert!(!saves_behind(&s, &automatic, &scan));
+        // stopped early or empty: the window says so
+        let stopped = ScanResult {
+            error: Some("jam".into()),
+            ..scan.clone()
+        };
+        let empty = ScanResult {
+            pages: Vec::new(),
+            ..scan.clone()
+        };
+        assert!(!saves_behind(&s, &plain, &stopped) && !saves_behind(&s, &plain, &empty));
+        for shown in [AfterButton::SmallWindow, AfterButton::MainWindow] {
+            s.after_button = shown;
+            assert!(!saves_behind(&s, &plain, &scan));
+        }
     }
 
     #[test]

@@ -89,6 +89,23 @@ What to know:
   switch that turns every page by 180 degrees.
 - Pairing with the scanner is needed as for scanning over Wi-Fi. It does not work over USB.
 
+## Scanning the next stack at once
+
+When nobody is asked anything after a scan (the app with *Scan button: save right away*, the service, the
+web interface without *Check before saving*), text recognition and saving go on behind, and the next
+stack is scanned as soon as its paper is in and Scan is pressed. The pages are cut and turned before
+that, which mostly happens while the paper still runs.
+
+- One scan is saved while up to two more wait; with a third one waiting, scanning waits until there is room.
+- Documents are saved in the order they were scanned, so numbers and the receipts list count on as
+  before. A time in the file name is the time of saving.
+- Quitting the app or stopping the service saves what waits first; the app waits at most three minutes,
+  *Quit* a second time ends it at once. The pages are on the disk the whole time and are offered
+  (the service: saved) at the next start.
+- In the app the small window shows how the last of several scans ended. A scan that could not be saved
+  opens in the main window.
+- A profile that prints after saving is saved first, because Lectoscan asks before it prints.
+
 ## Separator sheets
 
 A PDF profile that splits *At separator sheets* starts a new document at

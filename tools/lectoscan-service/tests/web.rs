@@ -7,8 +7,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use lectoscan_app::core::{AppDirs, Core};
+use lectoscan_app::core::{AppDirs, Core, NewSecrets};
 use lectoscan_app::i18n::{Lang, t};
+use lectoscan_app::profiles::SaveTarget;
 use lectoscan_automation::Hub;
 use lectoscan_net::fake::{FakeHandle, FakeScanner};
 use lectoscan_service::config;
@@ -806,6 +807,50 @@ async fn s_profile(rig: &Rig) -> (String, String) {
     let p = rig.core.settings().profiles[0].clone();
     let name = p.folder.file_name().unwrap().to_string_lossy().into_owned();
     (p.id, name)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_browser_scans_the_next_stack_while_the_last_one_is_saved() {
+    let slow = Duration::from_secs(4);
+    let mut rig = start_core(empty("behind"), web::REVIEW_WAIT, |c| {
+        c.with_paperless_timeout(slow)
+    })
+    .await;
+    rig.sign_in().await;
+    rig.pair().await;
+    // a server that never answers: saving takes until Lectoscan gives up and takes the folder
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut p = rig.core.settings().profiles[0].clone();
+    p.paperless_url = format!("http://{}", server.local_addr().unwrap());
+    p.set_targets(vec![SaveTarget::Paperless]);
+    let id = p.id.clone();
+    let secrets = NewSecrets {
+        token: Some("made-up"),
+        ..NewSecrets::default()
+    };
+    rig.core.save_profile_all(p, &secrets).unwrap();
+    let scan = json!({"profile": id, "review": false});
+    assert_eq!(rig.post("/api/scan", &scan).await.status, 200);
+    let s = rig
+        .until("saved behind", |s| {
+            s["live"]["behind"] == 1 && s["live"]["running"] == false
+        })
+        .await;
+    assert_eq!(s["live"]["ended"], 0, "{s}");
+    rig.h.pages(1);
+    rig.until("paper", |s| s["paper"] == true).await;
+    assert_eq!(rig.post("/api/scan", &scan).await.status, 200);
+    let s = rig.until("both wait", |s| s["live"]["behind"] == 2).await;
+    assert_eq!(s["live"]["ended"], 0, "{s}");
+    let s = rig
+        .until("both are over", |s| {
+            s["live"]["ended"] == 2 && s["live"]["behind"] == 0
+        })
+        .await;
+    // how both ended is told together
+    assert_eq!(s["live"]["saved"].as_array().unwrap().len(), 2, "{s}");
+    assert_eq!(rig.core.held_pages(), 0);
+    rig.stop().await;
 }
 
 /// A PDF whose only page has no picture.

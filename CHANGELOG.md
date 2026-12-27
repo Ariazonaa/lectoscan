@@ -8,6 +8,7 @@ release notes, which the app also shows in its update note.
 ### New
 - Scanned pages survive a crash or a power cut: every page is on the disk as soon as it arrives, until it is saved or discarded. The app offers them again at the next start, the service saves them by itself and says so in the web interface. If the scan was cut short, both tell you that sheets may be missing.
 - Press Scan again while pages still arrive (iX1500, iX1300, iX500, iX100, iX110), or while a document is being saved (scanner on USB): the next stack is scanned as soon as the scanner is free. Without paper in the feeder nothing happens.
+- Scan the next stack while the last one is still being read and saved: with "save right away" in the app, and in the service. Up to two more scans wait, they are saved in the order they were scanned.
 
 - When Paperless-ngx, WebDAV, S3 or a folder on the NAS cannot be reached, Lectoscan keeps the finished file and sends it again by itself, also after a restart. What waits is listed under Recently saved and in the web interface, where you can try at once or discard it.
 - Split at separator sheets: the usual sheets of other programs work too, with a PATCHT barcode (as for Paperless-ngx) or the Patch T bars. A page with anything else on it is kept.

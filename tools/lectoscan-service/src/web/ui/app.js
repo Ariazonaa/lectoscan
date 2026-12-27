@@ -180,15 +180,16 @@ async function tick() {
       $('statusText').textContent = e.message;
     }
   }
-  timer = setTimeout(tick, st && st.live.running ? 400 : 1500);
+  timer = setTimeout(tick, st && (st.live.running || st.live.behind) ? 400 : 1500);
 }
 document.addEventListener('visibilitychange', () => { if (st && !document.hidden) tick(); });
 
 function showState() {
   const live = st.live;
   const model = (st.model || 'ScanSnap').replace(/^ScanSnap /, '');
-  $('dot').className = live.running ? 'busy' : st.connected ? 'ok' : 'off';
+  $('dot').className = live.running || live.behind ? 'busy' : st.connected ? 'ok' : 'off';
   $('statusText').textContent = live.saving ? T('web.saving') : live.running ? T('web.model_scanning', { model })
+    : live.behind ? T('web.saving')
     : st.connected ? T('web.model_ready', { model }) : T('web.model_away');
   const go = $('scan');
   go.disabled = live.running || !st.connected || st.paper === false || st.draft !== null;

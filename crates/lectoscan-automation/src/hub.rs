@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use lectoscan_app::core::{
@@ -14,7 +15,11 @@ use lectoscan_app::i18n::t;
 use lectoscan_app::profiles::{Destination, Profile};
 use lectoscan_net::Trigger;
 use serde::Serialize;
-use tokio::sync::broadcast;
+use tokio::sync::{Semaphore, broadcast, oneshot};
+
+/// How many scans may wait to be saved behind the one that is being saved. Their pages are in
+/// memory; one more scan waits until there is room, as every scan did before.
+pub const MOST_WAITING: usize = 2;
 
 /// What started a scan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -304,6 +309,33 @@ pub fn connection_name(c: Option<&Connection>) -> &'static str {
     }
 }
 
+/// A place in the order in which scans are saved (see [`Hub::turn`]). The next one's comes when
+/// this is dropped.
+pub struct Turn {
+    before: Option<oneshot::Receiver<()>>,
+    _over: oneshot::Sender<()>,
+}
+
+impl Turn {
+    /// Waits until everything before it is saved.
+    pub async fn come(&mut self) {
+        if let Some(before) = &mut self.before {
+            // nothing is ever sent: its end is what counts
+            let _ = before.await;
+        }
+        self.before = None;
+    }
+}
+
+/// Counts a scan for [`Hub::is_scanning`].
+struct Scanning<'a>(&'a AtomicUsize);
+
+impl Drop for Scanning<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// The automation's link to the app's core. Share it as `Arc<Hub>`.
 pub struct Hub {
     core: Arc<Core>,
@@ -312,6 +344,11 @@ pub struct Hub {
     seen: Mutex<BTreeSet<u64>>,
     keep: Arc<dyn Keep>,
     rescued: Mutex<Rescued>,
+    /// Ends with the turn given last.
+    last_turn: Mutex<Option<oneshot::Receiver<()>>>,
+    /// Room for scans that are saved behind (see [`Hub::behind`]).
+    room: Arc<Semaphore>,
+    scanning: AtomicUsize,
 }
 
 /// Pages an earlier run had not saved.
@@ -335,7 +372,68 @@ impl Hub {
             seen: Mutex::new(seen),
             keep,
             rescued: Mutex::default(),
+            last_turn: Mutex::default(),
+            room: Arc::new(Semaphore::new(MOST_WAITING + 1)),
+            scanning: AtomicUsize::new(0),
         })
+    }
+
+    /// The next place in the order of saving. Take it when the scan is over: documents are saved
+    /// in the order they were scanned, whoever scanned them, so their numbers count on as if
+    /// each had been saved before the next was scanned.
+    pub fn turn(&self) -> Turn {
+        let (over, next) = oneshot::channel();
+        Turn {
+            before: lock(&self.last_turn).replace(next),
+            _over: over,
+        }
+    }
+
+    /// Does `work`, which saves a scan, in a task of its own when its turn comes; returns as soon
+    /// as there is room for it (see [`MOST_WAITING`]), so the next stack can be scanned. Only one
+    /// caller at a time per scan: a scan ends before the next one begins.
+    pub async fn behind<W>(self: &Arc<Self>, work: impl FnOnce() -> W)
+    where
+        W: Future<Output = ()> + Send + 'static,
+    {
+        let mut turn = self.turn();
+        let room = self.room.clone().acquire_owned().await;
+        let work = work();
+        tokio::spawn(async move {
+            let _room = room;
+            turn.come().await;
+            work.await;
+            drop(turn);
+        });
+    }
+
+    /// Saves a scan as [`save_scan`](Self::save_scan) does, but behind (see
+    /// [`behind`](Self::behind)). One without pages is only told, at once.
+    pub async fn save_behind(self: &Arc<Self>, result: ScanResult, source: Source) {
+        if result.pages.is_empty() {
+            self.save_scan(result, source).await;
+            return;
+        }
+        let hub = self.clone();
+        self.behind(move || async move {
+            hub.save_now(result, None, None, source, None).await;
+        })
+        .await;
+    }
+
+    /// How many scans are saved behind or wait for it.
+    pub fn saving(&self) -> usize {
+        (MOST_WAITING + 1).saturating_sub(self.room.available_permits())
+    }
+
+    /// Waits until everything that is saved behind is saved.
+    pub async fn all_saved(&self) {
+        let _ = self.room.acquire_many(MOST_WAITING as u32 + 1).await;
+    }
+
+    /// Whether a scan that came through the hub runs, its pages being prepared included.
+    pub fn is_scanning(&self) -> bool {
+        self.scanning.load(Ordering::SeqCst) > 0
     }
 
     /// What became of the pages an earlier run had not saved, until somebody has read it.
@@ -463,6 +561,8 @@ impl Hub {
     /// but keeps the pages (held by the core) instead of saving them: for "Continue scanning",
     /// where several scans become one document. Hand them to [`save_scan`](Self::save_scan).
     pub async fn scan_only(&self, job: Job, source: Source) -> Result<ScanResult, Refused> {
+        self.scanning.fetch_add(1, Ordering::SeqCst);
+        let _scanning = Scanning(&self.scanning);
         let events = self.events.clone();
         let core = self.core.clone();
         // the profile is known once the scanner is reached (the button follows the panel)
@@ -526,8 +626,27 @@ impl Hub {
     /// clockwise turn; `None`: all but the blank ones the profile leaves out) under `name`
     /// (`None`: as the profile's pattern says). The pages of `result` not in `order` are
     /// forgotten. Pages that could be saved nowhere go to `left`, still held by the core; without
-    /// it they wait on the disk for the next start (see [`Core::leave_for_rescue`]).
+    /// it they wait on the disk for the next start (see [`Core::leave_for_rescue`]). Waits for its
+    /// turn (see [`turn`](Self::turn)).
     pub async fn save_pages(
+        &self,
+        result: ScanResult,
+        order: Option<Vec<(u64, u16)>>,
+        name: Option<&str>,
+        source: Source,
+        left: Option<Left<'_>>,
+    ) -> Outcome {
+        // nothing to save: told at once
+        let mut turn = (!result.pages.is_empty()).then(|| self.turn());
+        if let Some(t) = &mut turn {
+            t.come().await;
+        }
+        let outcome = self.save_now(result, order, name, source, left).await;
+        drop(turn);
+        outcome
+    }
+
+    async fn save_now(
         &self,
         result: ScanResult,
         order: Option<Vec<(u64, u16)>>,
