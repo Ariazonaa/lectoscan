@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; media-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#2f6bff">
+  <title>ScanSnap iX500 without ScanSnap Home | Lectoscan</title>
+  <meta name="description" content="Use a ScanSnap iX500 over Wi-Fi on Windows, macOS 15 and later, Linux or Docker with free, open-source Lectoscan. Scan to searchable PDFs.">
+  <link rel="canonical" href="https://lectoscan.com/scansnap-ix500.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Lectoscan">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:title" content="ScanSnap iX500 without ScanSnap Home | Lectoscan">
+  <meta property="og:description" content="Use a ScanSnap iX500 over Wi-Fi on Windows, macOS 15 and later, Linux or Docker with free, open-source Lectoscan. Scan to searchable PDFs.">
+  <meta property="og:url" content="https://lectoscan.com/scansnap-ix500.html">
+  <meta property="og:image" content="https://lectoscan.com/og/scansnap-ix500.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Lectoscan: ScanSnap iX500 without ScanSnap Home">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="ScanSnap iX500 without ScanSnap Home | Lectoscan">
+  <meta name="twitter:description" content="Use a ScanSnap iX500 over Wi-Fi on Windows, macOS 15 and later, Linux or Docker with free, open-source Lectoscan. Scan to searchable PDFs.">
+  <meta name="twitter:image" content="https://lectoscan.com/og/scansnap-ix500.png">
+  <meta name="twitter:image:alt" content="Lectoscan: ScanSnap iX500 without ScanSnap Home">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="./"><img src="wordmark.svg" width="916" height="192" alt="Lectoscan home"></a>
+      <nav aria-label="Main">
+        <a href="guide.html">Guide</a>
+        <a href="models.html">Models</a>
+        <a href="help.html">Help</a>
+        <a href="changelog.html">Changelog</a>
+        <a href="about.html">About</a>
+      </nav>
+      <a class="button" href="/#download"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg> Download</a>
+    </div>
+  </header>
+  <main id="main" class="wrap">
+    <div class="intro">
+      <h1>ScanSnap iX500 without ScanSnap Home</h1>
+      <p class="lead">Lectoscan scans with the iX500 over Wi-Fi on Windows, macOS and Linux, or as a service in Docker. Users have tested it with all of them.</p>
+    </div>
+    <div class="reading">
+      <nav class="toc" aria-label="On this page">
+        <strong>On this page</strong>
+        <a href="#connect">Connect the scanner</a>
+        <a href="#scan">Scan</a>
+        <a href="#mac">macOS 15 and later</a>
+        <a href="#docker">Without a computer running</a>
+        <a href="#tested">What has been tested</a>
+      </nav>
+      <article class="article">
+        <h2 id="connect">Connect the scanner</h2>
+        <ol>
+          <li>The iX500 must be in your Wi-Fi already. It only knows 2.4 GHz.</li>
+          <li><a href="/#download">Install Lectoscan</a> on a computer in the same network.</li>
+          <li>Quit ScanSnap Home if it is running. The iX500 talks to one program at a time.</li>
+          <li>Open Lectoscan and click <strong>Pair with the scanner</strong>.</li>
+        </ol>
+        <p>Lectoscan signs in with the scanner’s Wi-Fi password. From the factory it is the last four digits of the serial number, and Lectoscan tries that by itself. If you changed it, you are asked for it.</p>
+        <p>Scanner not found or busy? See <a href="/help.html#network">network</a> and <a href="/help.html#busy">busy scanner</a>.</p>
+        <h2 id="scan">Scan</h2>
+        <p>Put paper in and press the <strong>Scan</strong> button on the scanner, or start the scan in the app. Lectoscan saves a searchable PDF, cropped, straightened and without blank backs. In a <a href="/guide.html#profiles">profile</a> you choose 150, 200, 300 or 600 dpi, the colours and the folder.</p>
+        <h2 id="mac">macOS 15 and later</h2>
+        <p>ScanSnap Home no longer supports the iX500 <a href="https://scansnap-faq.pfu.ricoh.com/hc/en-us/articles/20365645950233-macOS-Discontinued-Models">from macOS 15 Sequoia on</a>. Lectoscan needs macOS 12 or later. A user scans with an iX500 on macOS 26 and 27. <a href="/scansnap-mac.html#install">Install the Mac app</a>.</p>
+        <h2 id="docker">Without a computer running</h2>
+        <p>The service runs on a NAS or a Raspberry Pi. You press Scan and the PDF lands in a folder or in <a href="/scansnap-paperless-ngx.html">Paperless-ngx</a>. <a href="/scansnap-raspberry-pi.html">Set up the service</a>.</p>
+        <h2 id="tested">What has been tested</h2>
+        <ul>
+          <li>Works: the Scan button, both sides, gray, 300 and 600 dpi, Paperless-ngx and Home Assistant.</li>
+          <li>Not tried yet: 150 dpi, the USB cable and the double feed warning. Compare the page count with your originals.</li>
+        </ul>
+        <p>If you try one of these, please <a href="/contact.html#reports">report how it went</a>.</p>
+      </article>
+    </div>
+  </main>
+  <footer>
+    <div class="wrap">
+      <div class="bar">
+        <a class="brand" href="./"><img src="wordmark.svg" width="916" height="192" alt="Lectoscan home"></a>
+        <nav aria-label="Footer">
+          <a href="scansnap-ix1600-linux.html">iX1600 on Linux</a>
+          <a href="guide.html#headless">Headless service</a>
+          <a href="https://github.com/Ariazonaa/lectoscan">GitHub</a>
+          <a href="contact.html#security">Security</a>
+          <a href="contact.html">Contact</a>
+        </nav>
+      </div>
+      <p><a href="/about.html#history">Formerly Onyxscan</a>. MIT or Apache-2.0. Lectoscan is independent of Fujitsu, PFU and Ricoh. ScanSnap is a trademark of PFU.</p>
+    </div>
+  </footer>
+</body>
+</html>
