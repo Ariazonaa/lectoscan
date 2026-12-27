@@ -190,6 +190,10 @@ function showState() {
     : !st.connected ? st.text || T('common.searching')
       : st.paper === false ? T('web.insert_paper') : to;
   $('toPair').hidden = st.paired || st.connected;
+  const r = st.rescued;
+  $('rescued').hidden = !r.saved && !r.left;
+  $('rescued').firstChild.textContent = [r.saved ? T('web.rescued', { n: r.saved }) : '',
+    r.left ? T('web.rescue_left', { n: r.left }) : ''].join(' ').trim();
   if (seen !== null && live.ended !== seen && !live.running) {
     if (live.error) note('note', live.error, true);
     else if (live.saved.length) note('note', T('web.saved', { name: live.saved.join(', ') }));
@@ -467,6 +471,10 @@ function resetDrop() {
   $('draftDrop').textContent = T('web.review_drop');
 }
 // the first click asks, the second throws the pages away
+act($('rescuedOk'), 'note', async () => {
+  await api('POST', 'rescued');
+  st.rescued = { saved: 0, left: 0 };
+});
 act($('draftDrop'), 'note', async () => {
   if (!$('draftDrop').dataset.sure) {
     $('draftDrop').dataset.sure = '1';

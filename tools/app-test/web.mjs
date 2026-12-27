@@ -52,14 +52,23 @@ const scanned = join(dir, 'Letter.pdf');
   await p.pdf({ path: scanned, format: 'A4', pageRanges: '1' });
 }
 
-const service = spawn(resolve(program), ['--config', dir, '--scans', join(dir, 'scans'), 'run', '--escl', 'off'], {
-  env: {
-    ...process.env, LECTOSCAN_FAKE: '1', LECTOSCAN_FAKE_PAPER: '2', LECTOSCAN_FAKE_IMAGES: images, LECTOSCAN_WEB: 'on', LECTOSCAN_WEB_PORT: String(PORT),
-  },
-});
 let log = '';
-service.stdout.on('data', (d) => { log += d; });
-service.stderr.on('data', (d) => { log += d; });
+function start() {
+  const s = spawn(resolve(program), ['--config', dir, '--scans', join(dir, 'scans'), 'run', '--escl', 'off'], {
+    env: {
+      ...process.env, LECTOSCAN_FAKE: '1', LECTOSCAN_FAKE_PAPER: '2', LECTOSCAN_FAKE_IMAGES: images, LECTOSCAN_WEB: 'on', LECTOSCAN_WEB_PORT: String(PORT),
+    },
+  });
+  s.stdout.on('data', (d) => { log += d; });
+  s.stderr.on('data', (d) => { log += d; });
+  return s;
+}
+async function kill(s) {
+  const gone = new Promise((r) => { s.once('exit', r); });
+  s.kill('SIGKILL');
+  await gone;
+}
+let service = start();
 
 try {
   let code;
@@ -182,6 +191,33 @@ try {
   await p.click('#nav [data-go=settings]');
   await look('settings');
 
+  // the power goes while pages wait to be looked at: they are saved at the next start
+  await p.click('#nav [data-go=scan]');
+  await p.waitForFunction(() => !document.getElementById('scan').disabled);
+  const saved = await p.locator('.doc').count();
+  if (!await p.isChecked('#review')) await p.check('#review');
+  await press('#scan');
+  await p.waitForSelector('#draft:not([hidden])');
+  await kill(service);
+  service = start();
+  for (let i = 0; i < 60; i++) {
+    await wait(250);
+    if (await p.goto(`http://127.0.0.1:${PORT}/`).then(() => true, () => false)) break;
+  }
+  await wait(500);
+  if (await p.locator('#v-login').isVisible()) {
+    await p.fill('#v-login input[type=password]', 'made-up-word');
+    await p.keyboard.press('Enter');
+  }
+  await p.waitForSelector('#rescued:not([hidden])', { timeout: 60000 });
+  const told = await p.locator('#rescued p').textContent();
+  check(/Pages saved now: [1-9]/.test(told), `after a crash: ${told}`);
+  await p.waitForFunction((n) => document.querySelectorAll('.doc').length === n + 1, saved);
+  check(true, 'the scan is among the saved documents');
+  await look('after a crash');
+  await press('#rescuedOk');
+  await p.waitForSelector('#rescued', { state: 'hidden' });
+
   // every language: its texts, and everything fits on a phone
   const languages = await p.locator('#sLang option').evaluateAll((l) => l.map((o) => o.value));
   for (const lang of languages) {
@@ -204,9 +240,7 @@ try {
   check(false, String(e.message).slice(0, 800));
 } finally {
   await browser?.close();
-  const gone = new Promise((r) => { service.once('exit', r); });
-  service.kill();
-  await gone;
+  await kill(service);
   rmSync(dir, { recursive: true, force: true });
 }
 console.log(failed ? `${failed} failed` : 'all ok');

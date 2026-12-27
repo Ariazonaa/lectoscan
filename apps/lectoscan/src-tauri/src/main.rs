@@ -20,6 +20,7 @@ mod notify;
 mod page_edit;
 mod pdf_text;
 mod raw_scans;
+mod rescue;
 mod review;
 mod text_models;
 #[cfg(target_os = "linux")]
@@ -3214,6 +3215,8 @@ async fn quit(app: AppHandle) {
     airscan::stop(&app).await;
     automation::stop(&app).await;
     core.shutdown().await;
+    // pages not saved are offered at the next start, those taken out are not
+    core.discard(&lock(&app.state::<AppState>().main).removed());
     app.exit(0);
 }
 
@@ -3257,9 +3260,12 @@ fn ask_quit(window: &tauri::Window, n: usize, scanning: bool) {
             let st = app.state::<AppState>();
             st.asking_quit.store(false, Ordering::SeqCst);
             if quit_anyway {
-                st.core
-                    .log()
-                    .info(format!("quit: {n} unsaved pages discarded"));
+                if !scanning {
+                    st.core
+                        .log()
+                        .info(format!("quit: {n} unsaved pages discarded"));
+                    st.core.discard_all();
+                }
                 tauri::async_runtime::spawn(quit(app.clone()));
             }
         });
@@ -3458,14 +3464,19 @@ fn main() {
             Some(store) => core.with_secret_store(store),
             None => core,
         };
-        let core = core.with_raw_scans().with_text_models();
+        let core = core.with_raw_scans().with_rescue().with_text_models();
         match dev::scansnap_profiles_file() {
             Some(file) => Arc::new(core.with_scansnap_file(file)),
             None => Arc::new(core),
         }
     };
     #[cfg(not(feature = "fake"))]
-    let core = Arc::new(Core::new(dirs).with_raw_scans().with_text_models());
+    let core = Arc::new(
+        Core::new(dirs)
+            .with_raw_scans()
+            .with_rescue()
+            .with_text_models(),
+    );
     diag::install_panic_hook(core.log().clone());
     texts::set_language(core.settings().language.resolve());
     builder
@@ -3726,6 +3737,9 @@ fn main() {
             raw_scans::recent_again,
             raw_scans::raw_scans_info,
             raw_scans::raw_scans_delete,
+            rescue::rescue_info,
+            rescue::rescue_open,
+            rescue::rescue_drop,
             text_models::text_models_info,
             text_models::text_models_fetch,
             text_models::text_models_remove,

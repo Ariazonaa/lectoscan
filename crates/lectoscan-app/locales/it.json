@@ -820,7 +820,9 @@
 
   "quit.unsaved_one": "C’è 1 pagina scansionata non ancora salvata. Uscire comunque?",
   "quit.unsaved_many": "Ci sono {n} pagine scansionate non ancora salvate. Uscire comunque?",
-  "quit.scanning": "È in corso una scansione. Se esci ora, le sue pagine andranno perse. Uscire comunque?",
+  "rescue.text": "Lectoscan si è chiuso prima di salvare tutto. Pagine non salvate: {n}, scansionate il {when}.",
+  "rescue.open": "Apri",
+  "quit.scanning": "È in corso una scansione. Al prossimo avvio Lectoscan proporrà le pagine già arrivate. Uscire comunque?",
   "quit.quit": "Esci",
   "quit.back": "Indietro",
 
@@ -1104,6 +1106,8 @@
   "web.model_away": "Nessuno scanner connesso",
   "web.saved_to": "Salva in {folder}",
   "web.insert_paper": "Inserisci la carta, poi puoi scansionare.",
+  "web.rescued": "Lectoscan si è chiuso prima di salvare tutto. Pagine salvate ora: {n}.",
+  "web.rescue_left": "Pagine non salvate: {n}. Si trovano nella cartella “rescue” della cartella di configurazione.",
   "web.saved": "Salvato: {name}",
   "web.find": "Cerca nei nomi dei file",
   "web.find_none": "Nessun file con questo nome",

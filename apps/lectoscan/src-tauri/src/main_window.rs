@@ -96,6 +96,13 @@ impl MainState {
         waiting + shown
     }
 
+    /// The pages the user took out of the document; the window holds them for "Undo".
+    pub fn removed(&self) -> Vec<u64> {
+        let list = self.doc.as_ref().and_then(|d| d.get("dropped"));
+        let list = list.and_then(Value::as_array).into_iter().flatten();
+        list.filter_map(Value::as_u64).collect()
+    }
+
     /// The window is gone: from now on everything waits again.
     pub fn closed(&mut self) {
         self.ready = false;

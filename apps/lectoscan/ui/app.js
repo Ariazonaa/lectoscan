@@ -43,6 +43,7 @@ const ui = {
   restore: null,      // picked backup waiting for confirmation: { path, info }
   update: { current: '', version: null, notes: null }, // from update_known / update-available
   updateLater: '',    // version the user put off in this window
+  rescue: null,     // pages not saved when Lectoscan ended: { pages, scanned, busy, sure }
   glassLater: false, // the hint about the glass was put off until it is clean again
   rollerLater: false, // the roller set reminder was put off in this window
   updateNotes: false, // release notes shown
@@ -1688,6 +1689,7 @@ function renderDevice() {
   $('devConn').textContent = on ? T('settings.device.wifi') : T('settings.device.wifi_off');
   if (!(d && d.glass_dirty)) ui.glassLater = false;
   $('glassBar').hidden = !(d && d.glass_dirty) || ui.glassLater;
+  renderRescue();
   const total = d && typeof d.pages_total === 'number' ? d.pages_total : null;
   $('devPages').textContent = total === null ? unknown : fmtCount(total);
   $('devRoller').hidden = total === null;
@@ -2010,6 +2012,34 @@ async function rawInfo(cmd) {
   } catch (e) {
     note(errText(e), true);
   }
+}
+
+// Pages that were not saved when Lectoscan ended, offered while the window is free. Throwing them
+// away takes a second click.
+function renderRescue() {
+  const r = ui.rescue;
+  $('rescueBar').hidden = !(r && r.pages) || ui.pages.length > 0 || ui.busy || ui.saving || ui.conn.scanning;
+  if ($('rescueBar').hidden) return;
+  $('rescueText').textContent = T('rescue.text', { n: r.pages, when: savedAt(r.scanned) });
+  $('rescueOpen').textContent = r.busy ? T('recent.again_busy') : T('rescue.open');
+  $('rescueDrop').textContent = r.sure ? T('web.review_drop_sure') : T('quick.discard');
+  $('rescueOpen').disabled = $('rescueDrop').disabled = !!r.busy;
+}
+
+async function rescue(cmd) {
+  const r = ui.rescue;
+  if (cmd === 'rescue_drop' && !r.sure) { r.sure = true; renderRescue(); return; }
+  r.busy = true;
+  renderRescue();
+  try {
+    // opened pages arrive as 'pages-added'
+    await invoke(cmd);
+    ui.rescue = await invoke('rescue_info');
+  } catch (e) {
+    r.busy = false;
+    ui.banner = errText(e);
+  }
+  render();
 }
 
 // "Work on it again": the document's original scans as pages of the main window
@@ -3857,6 +3887,8 @@ function wire() {
     }
     render();
   };
+  $('rescueOpen').onclick = () => rescue('rescue_open');
+  $('rescueDrop').onclick = () => rescue('rescue_drop');
   $('glassLater').onclick = () => { ui.glassLater = true; render(); };
   $('rollerLater').onclick = () => { ui.rollerLater = true; render(); };
   $('updateNow').onclick = updateCheckNow;
@@ -4261,6 +4293,8 @@ async function start() {
   for (const r of waiting.pages) { if (ui.view !== 'main') ui.view = 'main'; addPages(r); }
   if (waiting.start_scan) { ui.view = 'main'; doScan(); }
   else if (waiting.show_recent) openRecent();
+  ui.rescue = await invoke('rescue_info');
+  render();
 }
 
 start();

@@ -16,7 +16,7 @@ use lectoscan_app::core::{Connection, Core, Poll, Saved, ScanResult};
 use lectoscan_app::diag::folder_name;
 use lectoscan_app::feeder::{self, Collecting};
 use lectoscan_app::profiles::{Destination, Profile};
-use lectoscan_automation::hub::{KeepFuture, Kept};
+use lectoscan_automation::hub::{KeepFuture, Kept, Rescued};
 use lectoscan_automation::{Hub, Job, Keep, Source};
 use tokio::sync::watch;
 
@@ -59,8 +59,50 @@ async fn pause(stop: &mut watch::Receiver<bool>, d: Duration) -> bool {
 
 /// Runs until `stop` turns true, then closes the session. A stop never cuts a scan or its saving
 /// short: they finish first (the pages would be lost otherwise). Waiting for the scanner or for
-/// the button ends at once. Scans go through `hub`, which tells the API and MQTT.
-pub async fn run(hub: &Hub, mut stop: watch::Receiver<bool>, opts: &Options) {
+/// the button ends at once. Scans go through `hub`, which tells the API and MQTT. Meanwhile saves
+/// what an earlier run had not (see [`rescue`]).
+pub async fn run(hub: &Hub, stop: watch::Receiver<bool>, opts: &Options) {
+    tokio::join!(rescue(hub, stop.clone()), scans(hub, stop, opts));
+    hub.core()
+        .log()
+        .info("service: stopping, closing the session");
+    hub.core().shutdown().await;
+}
+
+/// Saves the scans that were not saved when the service ended before (a crash, a power cut), each
+/// with its profile as if it came now, also those somebody wanted to look at first.
+async fn rescue(hub: &Hub, stop: watch::Receiver<bool>) {
+    let core = hub.core();
+    let mut r = Rescued::default();
+    while !stopped(&stop) {
+        let c = core.clone();
+        let next = tokio::task::spawn_blocking(move || c.rescue_next()).await;
+        let Ok(Some(scan)) = next else { break };
+        let ids: Vec<u64> = scan.pages.iter().map(|p| p.id).collect();
+        let o = hub.save_scan(scan, Source::Rescue).await;
+        // what could not be saved waits on the disk again
+        if o.documents.is_empty() {
+            r.left += ids.len();
+        } else {
+            r.saved += ids.len();
+        }
+        hub.set_rescued(r);
+    }
+    core.rescue_done();
+    let left = core.rescue_info().pages;
+    if left > 0 && !stopped(&stop) {
+        r.left += left;
+        hub.set_rescued(r);
+        core.log().error(format!(
+            "service: {left} pages of an earlier run stay in the folder \"{}\": Lectoscan ended \
+             each time it saved them",
+            lectoscan_app::rescue::DIR
+        ));
+    }
+}
+
+/// The loop for the scanner.
+async fn scans(hub: &Hub, mut stop: watch::Receiver<bool>, opts: &Options) {
     let core = hub.core();
     note_asking(core);
     let mut held: Option<Held> = None;
@@ -107,8 +149,6 @@ pub async fn run(hub: &Hub, mut stop: watch::Receiver<bool>, opts: &Options) {
             .info("service: stopping, saving the document collected so far");
         finish(hub, h).await;
     }
-    core.log().info("service: stopping, closing the session");
-    core.shutdown().await;
 }
 
 /// A document collected with "Continue scanning", waiting for more paper.

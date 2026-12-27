@@ -54,8 +54,10 @@ use crate::{s3, webdav};
 mod edit;
 mod follow;
 mod raw_scans;
+mod rescue;
 mod review;
 mod scanner_folders;
+pub use rescue::RescueInfo;
 pub use scanner_folders::{FolderView, ScannerFolders};
 mod text_models;
 pub use edit::{Frame, FrameView, MAX_FILE_MB};
@@ -420,6 +422,9 @@ struct StoredPage {
     scanner: Option<&'static Model>,
     /// What the review needs: corrections, a business card read, another text language, hints.
     review: review::Review,
+    /// The scanned pages it was made from, on the disk until it is discarded (see
+    /// [`crate::rescue`]).
+    kept: Vec<crate::rescue::Key>,
 }
 
 /// A page as the scanner sent it, kept so it can be prepared again another way.
@@ -451,6 +456,8 @@ struct StoredScan {
     card: Option<lectoscan_doc::card::Card>,
     /// Hints about it.
     marks: Vec<PageMark>,
+    /// Its files (see [`StoredPage::kept`]).
+    kept: Vec<crate::rescue::Key>,
 }
 
 /// How a scan was started: for the scanner (see [`Trigger`]) and the log.
@@ -551,6 +558,11 @@ pub struct Core {
     /// The raw scans kept of them; `None` where the user cannot choose that (see
     /// [`Core::with_raw_scans`]).
     raw_scans: Option<Arc<crate::raw_scans::RawScans>>,
+    /// The scanned pages on the disk until they are saved; `None` where nobody would open them
+    /// again (see [`Core::with_rescue`]).
+    rescue: Option<Arc<crate::rescue::Rescue>>,
+    /// Scans written there in this run.
+    rescue_scans: AtomicU64,
     /// The PaddleOCR models' folder (desktop app only).
     text_models: Option<crate::text_models::TextModels>,
     /// Finished PDFs that get their text.
@@ -1150,6 +1162,8 @@ impl Core {
             paperless_timeout: paperless::UPLOAD_TIMEOUT,
             history: Arc::new(Mutex::new(History::load(&dirs.base))),
             raw_scans: None,
+            rescue: None,
+            rescue_scans: AtomicU64::new(0),
             text_models: None,
             pdf_text: Default::default(),
             fetching_models: AtomicBool::new(false),
@@ -2799,8 +2813,12 @@ impl Core {
             })
         };
         let mut arrived = 0usize;
+        let mut keeper = self.keeper(&s, settings.dpi, session.model());
         let outcome = session
             .scan_each(settings, trigger, |page| {
+                if let Some(k) = &mut keeper {
+                    k.page(&page);
+                }
                 // a send fails only when the workers are gone; the scan then brings nothing
                 let page = ToPrepare {
                     page,
@@ -2883,6 +2901,10 @@ impl Core {
                 Vec::new()
             }
         };
+        let kept = match keeper {
+            Some(k) => k.done().await,
+            None => Default::default(),
+        };
         if arrived > 0 {
             self.log.info(format!(
                 "pages ready {:.1} s after the last sheet ({threads} side by side)",
@@ -2899,54 +2921,7 @@ impl Core {
         let error = error
             .or_else(|| (!short.is_empty()).then(|| tf("scan.cut_off", &[("sheets", &short)])));
         self.watch_glass(&s, &prepared);
-        if prep.mode == lectoscan_doc::tone::Mode::Auto && !prepared.is_empty() {
-            self.log.info(tone_summary(&prepared));
-        }
-        let turns = final_turns(&prepared);
-        let hints = page_hints(&prepared, &turns, &prep);
-        let marks = if prep.separators {
-            let seen: Vec<ScanPage> = prepared
-                .iter()
-                .map(|p| ScanPage {
-                    sheet: p.page.sheet,
-                    blank: p.blank,
-                    codes: p.codes.clone(),
-                })
-                .collect();
-            let marks = split::find_separators(&seen);
-            self.log.info(separator_summary(&seen, &marks));
-            marks
-        } else {
-            vec![Mark::Doc { nr: 0, name: None }; prepared.len()]
-        };
-        let pages = prepared
-            .into_iter()
-            .zip(turns)
-            .zip(hints)
-            .zip(marks)
-            .filter_map(|(((p, turn), hints), mark)| match mark {
-                // the separator sheet is never saved
-                Mark::Separator => None,
-                Mark::Doc { nr, name } => Some(StoredScan {
-                    page: p.page,
-                    turn,
-                    blank: p.blank,
-                    fields: p.fields,
-                    ccitt: p.ccitt,
-                    part: nr,
-                    part_name: name.map(Arc::from),
-                    kind: p.kind,
-                    raw: p.raw.map(|jpeg| Raw {
-                        jpeg: jpeg.into(),
-                        made_with: prep.page_options(),
-                        frame: None,
-                    }),
-                    card: p.card,
-                    marks: hints,
-                }),
-            })
-            .collect();
-        let pages = self.store(pages, settings.dpi);
+        let pages = self.hold_scan(prepared, &prep, settings.dpi, kept);
         if automatic && let Some(auto) = s.active() {
             // the kinds only: the profiles' names are the user's own
             let ids: Vec<u64> = save_order(&pages, auto.drop_blank)
@@ -3002,6 +2977,77 @@ impl Core {
         }
     }
 
+    /// Holds the prepared pages of a scan: turned as the scan as a whole says, without separator
+    /// sheets, each with its file in `kept`.
+    fn hold_scan(
+        &self,
+        prepared: Vec<Prepared>,
+        prep: &Prep,
+        dpi: u16,
+        mut kept: rescue::Kept,
+    ) -> Vec<PageInfo> {
+        if prep.mode == lectoscan_doc::tone::Mode::Auto && !prepared.is_empty() {
+            self.log.info(tone_summary(&prepared));
+        }
+        let turns = final_turns(&prepared);
+        let hints = page_hints(&prepared, &turns, prep);
+        let marks = if prep.separators {
+            let seen: Vec<ScanPage> = prepared
+                .iter()
+                .map(|p| ScanPage {
+                    sheet: p.page.sheet,
+                    blank: p.blank,
+                    codes: p.codes.clone(),
+                })
+                .collect();
+            let marks = split::find_separators(&seen);
+            self.log.info(separator_summary(&seen, &marks));
+            marks
+        } else {
+            vec![Mark::Doc { nr: 0, name: None }; prepared.len()]
+        };
+        // a separator sheet stays on the disk with the page after it: opened again, the stack is
+        // split as it was
+        let mut separators = Vec::new();
+        let mut pages: Vec<StoredScan> = prepared
+            .into_iter()
+            .zip(turns)
+            .zip(hints)
+            .zip(marks)
+            .filter_map(|(((p, turn), hints), mark)| {
+                separators.extend(kept.remove(&(p.page.sheet, p.page.side == Side::Back)));
+                // the separator sheet is never saved
+                let Mark::Doc { nr, name } = mark else {
+                    return None;
+                };
+                Some(StoredScan {
+                    kept: std::mem::take(&mut separators),
+                    page: p.page,
+                    turn,
+                    blank: p.blank,
+                    fields: p.fields,
+                    ccitt: p.ccitt,
+                    part: nr,
+                    part_name: name.map(Arc::from),
+                    kind: p.kind,
+                    raw: p.raw.map(|jpeg| Raw {
+                        jpeg: jpeg.into(),
+                        made_with: prep.page_options(),
+                        frame: None,
+                    }),
+                    card: p.card,
+                    marks: hints,
+                })
+            })
+            .collect();
+        // separator sheets at the end of the stack
+        match pages.last_mut() {
+            Some(last) => last.kept.append(&mut separators),
+            None => self.forget_files(separators),
+        }
+        self.store(pages, dpi)
+    }
+
     fn store(&self, pages: Vec<StoredScan>, dpi: u16) -> Vec<PageInfo> {
         let scan = self.scans.fetch_add(1, Ordering::SeqCst) + 1;
         let scanned = now_local();
@@ -3026,6 +3072,7 @@ impl Core {
                     raw,
                     card,
                     marks,
+                    kept,
                 } = kept;
                 current = match part {
                     0 => current,
@@ -3070,6 +3117,7 @@ impl Core {
                             marks,
                             ..Default::default()
                         },
+                        kept,
                     },
                 );
                 info
@@ -3144,12 +3192,10 @@ impl Core {
         }
     }
 
-    /// Forgets pages (after saving or discarding).
+    /// Forgets pages (after saving or discarding), also on the disk.
     pub fn discard(&self, ids: &[u64]) {
-        let mut map = self.pages.lock().unwrap_or_else(|p| p.into_inner());
-        for id in ids {
-            map.remove(id);
-        }
+        let files = self.let_go(ids);
+        self.forget_files(files);
     }
 
     /// How many scanned pages are held (not yet discarded), for tests and diagnostics.

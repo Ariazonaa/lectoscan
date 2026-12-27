@@ -355,3 +355,44 @@ async fn more_pages_scanned_into_the_window_continue_the_document() {
     assert_eq!(core.part_sizes(&all), [3, 1]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_split_stack_that_was_not_saved_is_split_again_after_a_crash() {
+    let (core, _h, dir) = setup("crash", Split::Separator, 2).await;
+    drop(core);
+    let start = async || {
+        let (ep, h) = FakeScanner::start().await;
+        let dirs = AppDirs { base: dir.clone() };
+        (Core::with_endpoint(dirs, ep).with_rescue(), h)
+    };
+    let (core, h) = start().await;
+    let order = scan(
+        &core,
+        &h,
+        vec![
+            (side(true), side(false)),
+            (code_side("LECTOSCAN-SPLIT:Belege"), side(false)),
+            (side(true), side(true)),
+            (side(false), side(false)),
+        ],
+    )
+    .await;
+    assert_eq!(core.part_sizes(&ids(&order)), [1, 2]);
+    drop(core);
+
+    let (core, _h) = start().await;
+    let r = core.rescue_open();
+    let order = save_order(&r.pages, true);
+    assert_eq!(core.part_sizes(&ids(&order)), [1, 2]);
+    core.save_parts(&order, None).await.unwrap();
+    assert_eq!(
+        pdfs(&dir.join("out")),
+        [("Belege.pdf".to_owned(), 2), ("Scan 1.pdf".to_owned(), 1)]
+    );
+    // the separator sheets go with the pages
+    core.discard(&r.pages.iter().map(|p| p.id).collect::<Vec<_>>());
+    drop(core);
+    let (core, _h) = start().await;
+    assert_eq!(core.rescue_info().pages, 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}

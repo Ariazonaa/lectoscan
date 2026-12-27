@@ -22,6 +22,16 @@ use tokio::task::JoinHandle;
 
 const PASSWORD: &str = "made-up-word";
 
+const IDENTITY: &str = r#"{
+  "host_id": "1122334455667788",
+  "host_mac": "020000000001",
+  "host_port": 55265,
+  "json_calls": [
+    {"sub": "0x0410", "request": {"current_user_id": "user-1"}},
+    {"sub": "0x0610", "request": {"prof_id": "prof-1"}}
+  ]
+}"#;
+
 struct Parts(Mutex<(String, bool)>);
 
 impl Host for Parts {
@@ -77,9 +87,17 @@ async fn start(name: &str) -> Rig {
 }
 
 async fn start_with(name: &str, wait: Duration) -> Rig {
+    start_in(empty(name), wait).await
+}
+
+fn empty(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("lectoscan-web-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+async fn start_in(dir: PathBuf, wait: Duration) -> Rig {
     let scans = dir.join("scans");
     let mut s = config::first_settings(&scans, Lang::En);
     for p in &mut s.profiles {
@@ -92,7 +110,8 @@ async fn start_with(name: &str, wait: Duration) -> Rig {
     let (ep, h) = FakeScanner::start().await;
     let core = Arc::new(
         Core::with_endpoint(AppDirs { base: dir.clone() }, ep)
-            .with_secret_store(config::new_store()),
+            .with_secret_store(config::new_store())
+            .with_rescue(),
     );
     let fallback = Fallback {
         folder: config::fallback_folder(&dir),
@@ -745,5 +764,37 @@ async fn a_finished_pdf_gets_its_text_in_the_browser() {
     let r = rig.send("POST", "/api/ocr", &origin, "no pdf").await;
     assert_eq!(r.status, 422);
     assert_eq!(r.json()["error"], t("pdf_text.error.no_pdf"));
+    rig.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scan_the_service_did_not_get_to_save_is_saved_at_the_next_start() {
+    let dir = empty("crash");
+    let (ep, h) = FakeScanner::start().await;
+    let page = image::RgbImage::from_pixel(600, 800, image::Rgb([240; 3]));
+    h.images(
+        vec![lectoscan_doc::page::encode_rgb(&page, 90).unwrap()],
+        600,
+        800,
+    );
+    h.pages(2);
+    let dirs = AppDirs { base: dir.clone() };
+    let core = Core::with_endpoint(dirs, ep).with_rescue();
+    std::fs::write(dir.join("identity.json"), IDENTITY).unwrap();
+    core.connect().await;
+    let n = core.scan(lectoscan_net::Trigger::Pc).await.pages.len();
+    assert!(n > 0);
+    // the power goes: nobody saved or discarded them
+    drop(core);
+    std::fs::remove_file(dir.join("identity.json")).unwrap();
+
+    let mut rig = start_in(dir, web::REVIEW_WAIT).await;
+    rig.sign_in().await;
+    let s = rig.until("saved", |s| s["rescued"]["saved"] == n).await;
+    assert_eq!(s["rescued"]["left"], 0);
+    assert_eq!((pdfs(&rig).len(), rig.core.held_pages()), (1, 0));
+    assert_eq!(rig.post("/api/rescued", &json!({})).await.status, 200);
+    let s = rig.get("/api/state").await.json();
+    assert_eq!(s["rescued"]["saved"], 0, "read");
     rig.stop().await;
 }

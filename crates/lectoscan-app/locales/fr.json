@@ -820,7 +820,9 @@
 
   "quit.unsaved_one": "1 page numérisée n’est pas encore enregistrée. Quitter quand même ?",
   "quit.unsaved_many": "{n} pages numérisées ne sont pas encore enregistrées. Quitter quand même ?",
-  "quit.scanning": "Une numérisation est en cours. Si vous quittez maintenant, ses pages seront perdues. Quitter quand même ?",
+  "rescue.text": "Lectoscan s’est arrêté avant d’avoir tout enregistré. Pages non enregistrées : {n}, numérisées le {when}.",
+  "rescue.open": "Ouvrir",
+  "quit.scanning": "Une numérisation est en cours. Lectoscan proposera les pages déjà reçues au prochain démarrage. Quitter quand même ?",
   "quit.quit": "Quitter",
   "quit.back": "Retour",
 
@@ -1104,6 +1106,8 @@
   "web.model_away": "Aucun scanner connecté",
   "web.saved_to": "Enregistre dans {folder}",
   "web.insert_paper": "Insérez du papier pour pouvoir numériser.",
+  "web.rescued": "Lectoscan s’est arrêté avant d’avoir tout enregistré. Pages enregistrées maintenant : {n}.",
+  "web.rescue_left": "Pages non enregistrées : {n}. Elles se trouvent dans le dossier « rescue » du dossier de configuration.",
   "web.saved": "Enregistré : {name}",
   "web.find": "Rechercher un nom de fichier",
   "web.find_none": "Aucun fichier de ce nom",

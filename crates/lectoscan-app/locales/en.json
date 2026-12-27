@@ -820,7 +820,9 @@
 
   "quit.unsaved_one": "There is 1 scanned page that is not saved yet. Quit anyway?",
   "quit.unsaved_many": "There are {n} scanned pages that are not saved yet. Quit anyway?",
-  "quit.scanning": "A scan is running. Quitting now loses its pages. Quit anyway?",
+  "rescue.text": "Lectoscan ended before everything was saved. Pages not saved: {n}, scanned {when}.",
+  "rescue.open": "Open",
+  "quit.scanning": "A scan is running. Lectoscan offers the pages that have arrived at the next start. Quit anyway?",
   "quit.quit": "Quit",
   "quit.back": "Back",
 
@@ -1104,6 +1106,8 @@
   "web.model_away": "No scanner connected",
   "web.saved_to": "Saves to {folder}",
   "web.insert_paper": "Insert paper, then you can scan.",
+  "web.rescued": "Lectoscan ended before everything was saved. Pages saved now: {n}.",
+  "web.rescue_left": "Pages not saved: {n}. They are in the folder “rescue” in the configuration folder.",
   "web.saved": "Saved: {name}",
   "web.find": "Search file names",
   "web.find_none": "No file with this name",

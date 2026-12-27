@@ -287,7 +287,7 @@ fn gone_is_fine(r: std::io::Result<()>) -> std::io::Result<()> {
 
 /// Creates the folder, on Linux and macOS readable for the user only (on Windows the app folder
 /// is already).
-fn create_private(dir: &Path) -> std::io::Result<()> {
+pub(crate) fn create_private(dir: &Path) -> std::io::Result<()> {
     let mut b = std::fs::DirBuilder::new();
     b.recursive(true);
     #[cfg(unix)]

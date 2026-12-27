@@ -32,6 +32,8 @@ pub enum Source {
     App,
     /// The service's web interface.
     Web,
+    /// Pages that were not saved yet when the service ended, saved at its next start.
+    Rescue,
 }
 
 /// A saved document as the API and MQTT tell it: never its text, never the file's content.
@@ -302,6 +304,16 @@ pub struct Hub {
     /// The ids in the list of recently saved documents already told.
     seen: Mutex<BTreeSet<u64>>,
     keep: Arc<dyn Keep>,
+    rescued: Mutex<Rescued>,
+}
+
+/// Pages an earlier run had not saved.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Rescued {
+    /// Saved at this start.
+    pub saved: usize,
+    /// Kept on the disk: they could not be saved, or Lectoscan crashed with them.
+    pub left: usize,
 }
 
 impl Hub {
@@ -313,7 +325,17 @@ impl Hub {
             events: broadcast::channel(256).0,
             seen: Mutex::new(seen),
             keep,
+            rescued: Mutex::default(),
         })
+    }
+
+    /// What became of the pages an earlier run had not saved, until somebody has read it.
+    pub fn rescued(&self) -> Rescued {
+        *self.rescued.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub fn set_rescued(&self, r: Rescued) {
+        *self.rescued.lock().unwrap_or_else(|p| p.into_inner()) = r;
     }
 
     /// Lets the core tell the hub about every document saved (see [`history_changed`]). The
@@ -495,7 +517,7 @@ impl Hub {
     /// clockwise turn; `None`: all but the blank ones the profile leaves out) under `name`
     /// (`None`: as the profile's pattern says). The pages of `result` not in `order` are
     /// forgotten. Pages that could be saved nowhere go to `left`, still held by the core; without
-    /// it they are dropped.
+    /// it they wait on the disk for the next start (see [`Core::leave_for_rescue`]).
     pub async fn save_pages(
         &self,
         result: ScanResult,
@@ -592,7 +614,7 @@ impl Hub {
                         again.error = None;
                         left(again);
                     }
-                    None => core.discard(&kept.left),
+                    None => core.leave_for_rescue(&kept.left),
                 }
             }
         }

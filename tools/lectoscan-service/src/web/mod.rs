@@ -559,6 +559,10 @@ impl Site {
                 self.scan(f)
             }
             ("POST", "/api/ocr") => self.pdf_text(req).await,
+            ("POST", "/api/rescued") => {
+                self.hub.set_rescued(Default::default());
+                json(&json!({}))
+            }
             ("GET", "/api/draft") => self.draft(),
             ("POST", "/api/draft") => {
                 let leaves: Vec<Leaf> = body(req).await?;
@@ -756,6 +760,7 @@ impl Site {
             "last": status.last_scan.map(|d| d.id),
             "live": live,
             "draft": draft,
+            "rescued": self.hub.rescued(),
         })
     }
 

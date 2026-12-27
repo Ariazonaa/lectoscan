@@ -3,6 +3,11 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
+## Unreleased
+
+### New
+- Scanned pages survive a crash or a power cut: every page is on the disk as soon as it arrives, until it is saved or discarded. The app offers them again at the next start, the service saves them by itself and says so in the web interface.
+
 ## 0.8.0
 
 ### New

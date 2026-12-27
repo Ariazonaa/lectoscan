@@ -50,6 +50,12 @@
             <span style="flex:1 1 300px" data-i18n="glass.dirty"></span>
             <button type="button" class="pill plain" id="glassLater" data-i18n="update.later"></button>
           </div>
+          <!-- pages scanned but not saved when Lectoscan ended -->
+          <div class="remind" id="rescueBar" role="status" hidden>
+            <span id="rescueText" style="flex:1 1 300px"></span>
+            <button type="button" class="pill light" id="rescueOpen"></button>
+            <button type="button" class="pill plain" id="rescueDrop"></button>
+          </div>
           <!-- continue scanning: the pages wait for more paper; Finish saves them -->
           <div class="remind collect" id="collectBar" role="status" hidden>
             <span data-i18n="collect.hint"></span>

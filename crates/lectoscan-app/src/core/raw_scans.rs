@@ -229,6 +229,7 @@ impl Core {
                 }),
                 card: p.card,
                 marks,
+                kept: Vec::new(),
             })
             .collect();
         let infos = self.store(pages, dpi);

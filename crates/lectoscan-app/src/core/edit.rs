@@ -292,6 +292,7 @@ impl Core {
             height: made.height,
             raw: Some(made.raw),
             review: a.review.without_marks(),
+            kept: [a.kept, b.kept].concat(),
             ..a
         };
         Ok(self.hold(page, made.blank))
@@ -418,6 +419,7 @@ impl Core {
                     scanned,
                     scanner: None,
                     review: Default::default(),
+                    kept: Vec::new(),
                 };
                 self.hold(page, m.blank)
             })

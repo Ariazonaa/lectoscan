@@ -97,7 +97,8 @@ the app and saved right away with the profile chosen on the panel, into the prof
 mounted network share works), to Paperless-ngx, to a WebDAV server or to S3 storage. It reconnects on its own, logs to standard output
 (the journal, `docker logs`) with the same redacted log as the app, and a stop lets a running scan
 finish first. A scan that cannot be saved where its profile says goes into `unsaved` in the
-configuration folder.
+configuration folder. Pages not saved yet are in `rescue` there: after a crash or a power cut the next
+start saves them with their profile. When it crashes three times over them, they stay in that folder.
 
 ```
 lectoscan-service --config /var/lib/lectoscan import backup.json --folder /srv/scans
