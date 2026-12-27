@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use image::{Rgb, RgbImage, imageops};
 use lectoscan_doc::page::{Options, decode, prepare, to_gray};
-use lectoscan_doc::{blank, clean, crop, deskew, holes, kind, mrc, qr, streaks, tone};
+use lectoscan_doc::{blank, clean, crop, deskew, holes, kind, mrc, patch, qr, streaks, tone};
 
 /// The text drawing of the test page generator (bundled Go fonts), shared rather than copied.
 #[allow(dead_code)]
@@ -111,6 +111,7 @@ fn no_step_gets_much_slower() {
             tone::decode_g4(&g4, page.width(), page.height()).unwrap()
         ),
         step!("QR codes", 0.4, qr::codes_in(&gray, DPI)),
+        step!("patch codes", 0.4, patch::is_separator(&gray, DPI)),
         step!(
             "small PDF",
             3.0,

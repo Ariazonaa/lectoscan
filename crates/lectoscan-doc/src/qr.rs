@@ -22,6 +22,15 @@ pub fn read_codes(jpeg: &[u8], dpi: u16) -> Result<Vec<String>, PageError> {
     Ok(codes_in(&img, dpi))
 }
 
+/// What a page says as a separator sheet: the texts of its QR codes (see [`read_codes`]), and
+/// whether it is a separator sheet of another program (see [`crate::patch`]).
+pub fn read_separator(jpeg: &[u8], dpi: u16) -> Result<(Vec<String>, bool), PageError> {
+    let img = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
+        .map_err(|e| PageError::Decode(e.to_string()))?
+        .to_luma8();
+    Ok((codes_in(&img, dpi), crate::patch::is_separator(&img, dpi)))
+}
+
 /// Like [`read_codes`] on a grey image.
 pub fn codes_in(img: &GrayImage, dpi: u16) -> Vec<String> {
     let factor = shrink_factor(img.width(), img.height(), dpi);
@@ -52,7 +61,7 @@ fn shrink_factor(width: u32, height: u32, dpi: u16) -> u32 {
 
 /// `img` with each `factor` x `factor` block averaged into one pixel (the edge blocks that do
 /// not fill a whole block are left out).
-fn shrink(img: &GrayImage, factor: u32) -> GrayImage {
+pub(crate) fn shrink(img: &GrayImage, factor: u32) -> GrayImage {
     if factor <= 1 {
         return img.clone();
     }

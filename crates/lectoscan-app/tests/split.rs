@@ -76,7 +76,24 @@ fn code_side(text: &str) -> Vec<u8> {
     }))
 }
 
-/// Feeds the sheets (front, back) once and scans them; returns the pages kept for saving with
+/// A sheet side with a PATCHT barcode (Code 128) as Paperless-ngx's separator sheets have it, and
+/// with `text` lines of print below it.
+fn patch_side(text: bool) -> Vec<u8> {
+    let bars = "2112143131211113232133111313212311132133111131412331112";
+    // edges in pixels, 6 for a module: half a millimetre
+    let mut edges = vec![280];
+    for n in bars.chars().filter_map(|c| c.to_digit(10)) {
+        edges.push(edges[edges.len() - 1] + 6 * n);
+    }
+    jpeg(&image::GrayImage::from_fn(W, H, |x, y| {
+        let bar = (500..660).contains(&y) && edges.partition_point(|e| *e <= x) % 2 == 1;
+        let print = text && (200..1000).contains(&x) && y > 900 && y < 1500 && (y / 18) % 3 == 0;
+        let shade = 240 + ((x / 40 + y / 60) % 9) as u8;
+        image::Luma([if bar || print { 30 } else { shade }])
+    }))
+}
+
+/// Feeds the sheets (front, back) once and scans them;/// Feeds the sheets (front, back) once and scans them; returns the pages kept for saving with
 /// blank pages left out, as the windows save them.
 async fn scan(core: &Core, h: &FakeHandle, sheets: Vec<(Vec<u8>, Vec<u8>)>) -> Vec<(u64, u16)> {
     h.pages(sheets.len() as u32);
@@ -394,5 +411,37 @@ async fn a_split_stack_that_was_not_saved_is_split_again_after_a_crash() {
     drop(core);
     let (core, _h) = start().await;
     assert_eq!(core.rescue_info().pages, 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn sheets_of_other_programs_separate_and_a_page_with_content_is_never_lost() {
+    let (core, h, dir) = setup("patch", Split::Separator, 2).await;
+    let order = scan(
+        &core,
+        &h,
+        vec![
+            (side(true), side(false)),
+            (patch_side(false), side(false)),
+            (side(true), side(false)),
+            // the code stands on a page somebody wants to read
+            (patch_side(true), side(false)),
+            // its back is an old letter
+            (patch_side(false), side(true)),
+            (side(true), side(false)),
+        ],
+    )
+    .await;
+    assert_eq!(core.part_sizes(&ids(&order)), [1, 2, 2]);
+    let saved = core.save_parts(&order, None).await.unwrap();
+    assert_eq!(saved.parts.len(), 3);
+    let log = core.log().lines().join("\n");
+    assert!(log.contains("2 with PATCHT or Patch T"), "{log}");
+    // a profile that does not split at them does not look for them
+    let mut p = core.settings().active().cloned().unwrap();
+    p.split = Split::Off;
+    core.save_profile(p).unwrap();
+    let order = scan(&core, &h, vec![(patch_side(false), side(false))]).await;
+    assert_eq!(order.len(), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }

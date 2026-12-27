@@ -3089,6 +3089,7 @@ impl Core {
                     sheet: p.page.sheet,
                     blank: p.blank,
                     codes: p.codes.clone(),
+                    patch: p.patch,
                 })
                 .collect();
             let marks = split::find_separators(&seen);
@@ -6286,7 +6287,7 @@ struct Prep {
     /// With `doc_text`: every page is read like the first, as each may start a document of
     /// its own (the profile splits).
     every_text: bool,
-    /// Look for QR codes, for separator sheets (see [`crate::split`]).
+    /// Look for separator sheets (see [`crate::split`]).
     separators: bool,
     /// For telling dates far in the future apart.
     today: (i32, u8, u8),
@@ -6431,6 +6432,8 @@ struct Prepared {
     text_read: Option<Duration>,
     /// The texts of the QR codes on it, when looked for.
     codes: Vec<String>,
+    /// It is a separator sheet of another program, when looked for.
+    patch: bool,
     /// What a document starting with it is (automatic profile; not for blank pages).
     kind: Option<DocKind>,
     /// The page as scanned, to prepare it again for another profile (automatic profile) or to
@@ -6567,10 +6570,10 @@ fn prepare(job: ToPrepare, first: bool) -> Prepared {
         })
     });
     // a code that cannot be read is no separator: the page stays a page
-    let codes = if opt.separators {
-        lectoscan_doc::qr::read_codes(&p.jpeg, opt.dpi).unwrap_or_default()
+    let (codes, patch) = if opt.separators {
+        lectoscan_doc::qr::read_separator(&p.jpeg, opt.dpi).unwrap_or_default()
     } else {
-        Vec::new()
+        Default::default()
     };
     Prepared {
         page: p,
@@ -6581,6 +6584,7 @@ fn prepare(job: ToPrepare, first: bool) -> Prepared {
         fields,
         text_read,
         codes,
+        patch,
         kind,
         raw,
         card,
@@ -6632,6 +6636,7 @@ fn prepare_all(
                                 fields: None,
                                 text_read: None,
                                 codes: Vec::new(),
+                                patch: false,
                                 kind: None,
                                 raw: None,
                                 card: None,
@@ -6960,12 +6965,14 @@ fn tone_summary(pages: &[Prepared]) -> String {
 /// document (never the names, which can name people) and how many documents there are.
 fn separator_summary(pages: &[ScanPage], marks: &[Mark]) -> String {
     let mut sheets: Vec<u32> = Vec::new();
-    let mut named = 0;
+    let (mut named, mut foreign) = (0, 0);
     let mut docs: Vec<u32> = Vec::new();
     for (p, mark) in pages.iter().zip(marks) {
         match mark {
             Mark::Separator if sheets.last() != Some(&p.sheet) => {
                 sheets.push(p.sheet);
+                let patch = pages.iter().any(|q| q.sheet == p.sheet && q.patch);
+                foreign += usize::from(patch);
                 named += usize::from(
                     pages
                         .iter()
@@ -6983,8 +6990,13 @@ fn separator_summary(pages: &[ScanPage], marks: &[Mark]) -> String {
         }
     }
     format!(
-        "separator sheets: {}, {named} of them naming the next document; {} documents",
+        "separator sheets: {}, {named} of them naming the next document{}; {} documents",
         sheets.len(),
+        if foreign > 0 {
+            format!(", {foreign} with PATCHT or Patch T")
+        } else {
+            String::new()
+        },
         docs.len()
     )
 }
@@ -7051,6 +7063,7 @@ mod tests {
             fields: None,
             text_read: None,
             codes: Vec::new(),
+            patch: false,
             kind: None,
             raw: None,
             card: None,

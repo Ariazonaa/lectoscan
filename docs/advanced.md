@@ -89,6 +89,22 @@ What to know:
   switch that turns every page by 180 degrees.
 - Pairing with the scanner is needed as for scanning over Wi-Fi. It does not work over USB.
 
+## Separator sheets
+
+A PDF profile that splits *At separator sheets* starts a new document at
+
+- a sheet that is blank on both sides,
+- Lectoscan's own sheet with a QR code ([separator-sheet.pdf](separator-sheet.pdf), or *Print
+  separator sheet* in the profile), which can also name the next document,
+- the usual sheets of other programs: a barcode that says `PATCHT` (Code 128 or Code 39, as for
+  Paperless-ngx) or the Patch T bars (four bars, at least 4 cm long, in their real size).
+
+The sheet may lie in the feeder in any direction, a little askew, at 150 to 600 dpi, in colour or grey.
+It is not saved. Sheets of other programs are taken for one only when nearly nothing else is on the
+page: a title and a line or two are fine, a letter with a `PATCHT` label on it stays a page and does not
+split. If the back of such a sheet is printed, the back is kept as the first page of the next document.
+Patch codes other than Patch T do nothing; patch 3, which is Patch T turned round, counts as well.
+
 ## When a server or the NAS is away
 
 When Paperless-ngx, a WebDAV server, S3 storage or a folder does not take a document, Lectoscan keeps

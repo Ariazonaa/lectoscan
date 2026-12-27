@@ -297,7 +297,7 @@
   "profiles.split_pages_label": "Pages per document",
   "profiles.split_pages_range": "Pages per document: please enter a number from 1 to {max}",
   "profiles.split_hint": "One stack becomes several PDFs. Each document gets its own name from the pattern.",
-  "profiles.split_separator_hint": "A sheet that is blank on both sides, or a separator sheet with a QR code, starts a new document. The separator sheet itself is not saved. If the QR code has a name after \"LECTOSCAN-SPLIT:\", the next document gets that name.",
+  "profiles.split_separator_hint": "A sheet that is blank on both sides, or a separator sheet with a QR code, starts a new document. Separator sheets of other programs with a PATCHT barcode or Patch T work too. The separator sheet itself is not saved. If the QR code has a name after \"LECTOSCAN-SPLIT:\", the next document gets that name.",
   "profiles.split_print": "Print separator sheet",
   "profiles.webdav_url": "WebDAV address",
   "profiles.webdav_url_placeholder": "https://cloud.example/remote.php/dav/files/name",

@@ -4,7 +4,9 @@
 //! A separator sheet is a sheet blank on both sides (front only when the profile scans the front
 //! only), or one with the separator QR code on either side. It is found while the pages are
 //! prepared, before blank pages are left out: a blank back side of a printed sheet is never a
-//! separator. The separator sheet itself is never saved.
+//! separator. The separator sheet itself is never saved. The usual sheets of other programs count
+//! too (a PATCHT barcode, Patch T bars, see [`lectoscan_doc::patch`]); of these only the page with
+//! the mark goes, a back side with something on it stays.
 //!
 //! The QR code must start with [`SEPARATOR_CODE`]: other QR codes, such as the payment code
 //! (GiroCode) on many invoices, never split a stack or drop a page. After the marker, separated
@@ -77,6 +79,8 @@ pub struct ScanPage {
     pub blank: bool,
     /// The texts of the QR codes on it.
     pub codes: Vec<String>,
+    /// It is a separator sheet of another program.
+    pub patch: bool,
 }
 
 /// Where a page of a scan belongs.
@@ -121,7 +125,14 @@ pub fn find_separators(pages: &[ScanPage]) -> Vec<Mark> {
             }
         })
         .collect();
-    if separators.iter().all(Option::is_some) {
+    // a sheet of another program separates with one side; what is on the other one is kept
+    let other = |r: &std::ops::Range<usize>| pages[r.clone()].iter().any(|p| p.patch);
+    let left = |i: usize| !pages[i].patch && !pages[i].blank;
+    if sheets
+        .iter()
+        .zip(&separators)
+        .all(|(r, s)| s.is_some() || other(r) && !r.clone().any(left))
+    {
         return vec![Mark::Doc { nr: 0, name: None }; pages.len()];
     }
     let mut marks = Vec::with_capacity(pages.len());
@@ -139,6 +150,24 @@ pub fn find_separators(pages: &[ScanPage]) -> Vec<Mark> {
                     name = given;
                 }
                 marks.extend(range.clone().map(|_| Mark::Separator));
+            }
+            None if other(range) => {
+                if has_pages {
+                    nr += 1;
+                    name = None;
+                }
+                has_pages = false;
+                for i in range.clone() {
+                    has_pages |= left(i);
+                    marks.push(if left(i) {
+                        Mark::Doc {
+                            nr,
+                            name: name.clone(),
+                        }
+                    } else {
+                        Mark::Separator
+                    });
+                }
             }
             None => {
                 has_pages = true;
@@ -215,7 +244,62 @@ mod tests {
             sheet,
             blank,
             codes: codes.iter().map(|c| (*c).to_owned()).collect(),
+            patch: false,
         }
+    }
+
+    #[test]
+    fn a_sheet_of_another_program_separates_but_takes_no_content_with_it() {
+        let patch = |sheet| ScanPage {
+            patch: true,
+            ..page(sheet, false, &[])
+        };
+        // letter, separator (its back blank), invoice, separator printed on the back of an old
+        // letter, invoice
+        let pages = [
+            page(1, false, &[]),
+            page(1, true, &[]),
+            patch(2),
+            page(2, true, &[]),
+            page(3, false, &[]),
+            page(3, false, &[]),
+            patch(4),
+            page(4, false, &[]),
+            page(5, false, &[]),
+        ];
+        assert_eq!(
+            find_separators(&pages),
+            [
+                doc(0, None),
+                doc(0, None),
+                Mark::Separator,
+                Mark::Separator,
+                doc(1, None),
+                doc(1, None),
+                Mark::Separator,
+                doc(2, None),
+                doc(2, None),
+            ]
+        );
+        // two in a row, after one of ours that names the next document
+        let pages = [
+            page(1, false, &["LECTOSCAN-SPLIT:Post"]),
+            patch(2),
+            page(3, false, &[]),
+        ];
+        assert_eq!(
+            find_separators(&pages),
+            [Mark::Separator, Mark::Separator, doc(1, Some("Post"))]
+        );
+        // nothing else in the feeder: kept, there was a reason to scan them
+        assert_eq!(
+            find_separators(&[patch(1), page(1, true, &[]), page(2, true, &[])]),
+            vec![doc(0, None); 3]
+        );
+        assert_eq!(
+            find_separators(&[patch(1), page(1, false, &[])]),
+            [Mark::Separator, doc(1, None)]
+        );
     }
 
     fn doc(nr: u32, name: Option<&str>) -> Mark {

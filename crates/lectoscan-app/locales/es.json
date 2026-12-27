@@ -297,7 +297,7 @@
   "profiles.split_pages_label": "Páginas por documento",
   "profiles.split_pages_range": "Páginas por documento: introduzca un número del 1 al {max}",
   "profiles.split_hint": "De una pila salen varios PDF. Cada documento recibe su propio nombre según el patrón.",
-  "profiles.split_separator_hint": "Una hoja en blanco por ambas caras o una hoja separadora con código QR inicia un documento nuevo. La hoja separadora no se guarda. Si el código QR contiene un nombre después de «LECTOSCAN-SPLIT:», el siguiente documento recibe ese nombre.",
+  "profiles.split_separator_hint": "Una hoja en blanco por ambas caras o una hoja separadora con código QR inicia un documento nuevo. También sirven las hojas de otros programas con código de barras PATCHT o Patch T. La hoja separadora no se guarda. Si el código QR contiene un nombre después de «LECTOSCAN-SPLIT:», el siguiente documento recibe ese nombre.",
   "profiles.split_print": "Imprimir hoja separadora",
   "profiles.webdav_url": "Dirección WebDAV",
   "profiles.webdav_url_placeholder": "https://cloud.example/remote.php/dav/files/nombre",

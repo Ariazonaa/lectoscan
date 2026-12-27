@@ -297,7 +297,7 @@
   "profiles.split_pages_label": "Seiten pro Dokument",
   "profiles.split_pages_range": "Seiten pro Dokument: bitte eine Zahl von 1 bis {max}",
   "profiles.split_hint": "Ein Stapel wird zu mehreren PDFs. Jedes Dokument bekommt seinen eigenen Namen nach dem Muster.",
-  "profiles.split_separator_hint": "Ein Blatt, das auf beiden Seiten leer ist, oder ein Trennblatt mit QR-Code beginnt ein neues Dokument. Das Trennblatt selbst wird nicht gespeichert. Steht im QR-Code nach „LECTOSCAN-SPLIT:“ ein Name, heißt das nächste Dokument so.",
+  "profiles.split_separator_hint": "Ein Blatt, das auf beiden Seiten leer ist, oder ein Trennblatt mit QR-Code beginnt ein neues Dokument. Trennblätter anderer Programme mit PATCHT-Strichcode oder Patch T gehen auch. Das Trennblatt selbst wird nicht gespeichert. Steht im QR-Code nach „LECTOSCAN-SPLIT:“ ein Name, heißt das nächste Dokument so.",
   "profiles.split_print": "Trennblatt drucken",
   "profiles.webdav_url": "WebDAV-Adresse",
   "profiles.webdav_url_placeholder": "https://cloud.example/remote.php/dav/files/name",
