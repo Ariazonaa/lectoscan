@@ -5739,6 +5739,28 @@ fn write_jpegs_as(
         .collect()
 }
 
+/// Whether `e` says that the server of a network folder does not answer.
+fn server_gone(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind;
+    // EHOSTDOWN, which has no kind of its own (the number means a full disk on Windows)
+    let down = if cfg!(target_os = "linux") {
+        Some(112)
+    } else if cfg!(target_os = "macos") {
+        Some(64)
+    } else {
+        None
+    };
+    matches!(
+        e.kind(),
+        ErrorKind::HostUnreachable
+            | ErrorKind::NetworkUnreachable
+            | ErrorKind::NetworkDown
+            | ErrorKind::NotConnected
+            | ErrorKind::TimedOut
+            | ErrorKind::StaleNetworkFileHandle
+    ) || down.is_some() && e.raw_os_error() == down
+}
+
 /// A plain message for a failed save into `folder`.
 pub(crate) fn save_error(folder: &Path, e: &std::io::Error) -> String {
     use std::io::ErrorKind;
@@ -5746,10 +5768,14 @@ pub(crate) fn save_error(folder: &Path, e: &std::io::Error) -> String {
     let f = f.as_str();
     match e.kind() {
         ErrorKind::NotFound => tf("error.folder_unreachable", &[("folder", f)]),
+        _ if server_gone(e) => tf("error.folder_unreachable", &[("folder", f)]),
         ErrorKind::PermissionDenied => tf("error.folder_no_rights", &[("folder", f)]),
         // 183 ERROR_ALREADY_EXISTS / 267 ERROR_DIRECTORY: a file is in the way of the folder
         _ if matches!(e.raw_os_error(), Some(183 | 267))
-            || e.kind() == ErrorKind::NotADirectory =>
+            || matches!(
+                e.kind(),
+                ErrorKind::NotADirectory | ErrorKind::AlreadyExists
+            ) =>
         {
             tf("error.folder_blocked", &[("folder", f)])
         }
@@ -7131,6 +7157,10 @@ mod tests {
         let f = Path::new(r"Z:\Scans");
         let m = save_error(f, &Error::from(ErrorKind::NotFound));
         assert_eq!(m, r"Ordner Z:\Scans nicht erreichbar (Laufwerk getrennt?)");
+        let m = save_error(f, &Error::from(ErrorKind::HostUnreachable));
+        assert_eq!(m, r"Ordner Z:\Scans nicht erreichbar (Laufwerk getrennt?)");
+        #[cfg(target_os = "linux")]
+        assert_eq!(save_error(f, &Error::from_raw_os_error(112)), m);
         let m = save_error(f, &Error::from(ErrorKind::PermissionDenied));
         assert_eq!(m, r"Keine Schreibrechte im Ordner Z:\Scans");
         let m = save_error(f, &Error::from_raw_os_error(183));

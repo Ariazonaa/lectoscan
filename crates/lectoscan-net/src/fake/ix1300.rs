@@ -200,7 +200,7 @@ pub(super) async fn scan_conn(mut s: TcpStream, st: Shared) {
         let cdb_len = (word(32) as usize).min(16);
         let in_len = word(36) as usize;
         let cdb = head[48..48 + cdb_len].to_vec();
-        let answer = {
+        let (answer, delay) = {
             let mut g = lock(&st);
             let mut f = head.to_vec();
             f.extend_from_slice(&out);
@@ -208,11 +208,15 @@ pub(super) async fn scan_conn(mut s: TcpStream, st: Shared) {
             if cdb.first() == Some(&0xD4) {
                 g.mode_block = Some(out.clone());
             }
-            scsi(&mut g, &cdb, in_len)
+            let delay = g.feed_delay.filter(|_| cdb.first() == Some(&0xE0));
+            (scsi(&mut g, &cdb, in_len), delay)
         };
         let Some((status, data)) = answer else {
             return; // the connection closes
         };
+        if let Some(d) = delay {
+            tokio::time::sleep(d).await;
+        }
         if s.write_all(&reply_frame(status, &data)).await.is_err() {
             return;
         }

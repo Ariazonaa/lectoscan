@@ -426,7 +426,7 @@ pub fn move_to(files: &[PathBuf], folder: &Path) -> Result<Vec<PathBuf>, String>
             ));
         }
     }
-    std::fs::create_dir_all(folder).map_err(|e| crate::core::save_error(folder, &e))?;
+    crate::files::make_folder(folder).map_err(|e| crate::core::save_error(folder, &e))?;
     let mut done: Vec<(&PathBuf, &PathBuf)> = Vec::new();
     for (from, to) in files.iter().zip(&targets) {
         if let Err(e) = move_file(from, to) {

@@ -498,6 +498,15 @@ fn not_a_device(stem: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// Creates `dir` if needed. Of a network folder whose server is gone the system says "File exists"
+/// when asked to create it; this says what is wrong instead.
+pub fn make_folder(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir).map_err(|e| match std::fs::metadata(dir) {
+        Err(why) if e.kind() == std::io::ErrorKind::AlreadyExists => why,
+        _ => e,
+    })
+}
+
 /// Writes `data` to `<dir>/<stem>.<ext>` if no such file exists yet (`Ok(None)` if one does);
 /// creates `dir` if needed. A failed write removes the partial file. A stem that would name a
 /// Windows device gets a `_` (see [`not_a_device`]).
@@ -507,7 +516,7 @@ pub fn write_new(
     ext: &str,
     data: &[u8],
 ) -> std::io::Result<Option<PathBuf>> {
-    std::fs::create_dir_all(dir)?;
+    make_folder(dir)?;
     let path = dir.join(format!("{}.{ext}", not_a_device(stem)));
     match std::fs::OpenOptions::new()
         .write(true)
@@ -612,6 +621,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_is_gone_is_not_said_to_exist() {
+        // a link to nowhere: there, but not usable, as a network folder without its server
+        let dir = tmp("gone");
+        let link = dir.join("nas");
+        std::os::unix::fs::symlink(dir.join("nowhere"), &link).unwrap();
+        let e = write_new(&link, "Scan", "pdf", b"x").unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
+        // a file in its place still counts as that
+        std::fs::write(dir.join("file"), b"x").unwrap();
+        let e = make_folder(&dir.join("file")).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

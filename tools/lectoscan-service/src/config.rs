@@ -528,6 +528,10 @@ pub fn check_profiles(s: &Settings, store: &dyn SecretStore) -> Report {
         // fails), then the profile's other folders
         let mut folders: Vec<&Path> = vec![p.folder.as_path()];
         folders.extend(p.target_folders().into_iter().filter(|f| *f != p.folder));
+        if p.automatic {
+            // it saves each document as another profile says
+            folders.clear();
+        }
         for (i, folder) in folders.into_iter().enumerate() {
             if !folder.is_absolute() {
                 r.errors.push(format!(
@@ -819,12 +823,16 @@ mod tests {
         p.paperless_url = "http://192.0.2.10:8000".into();
         p.destination = Destination::Both;
         p.folder = std::env::temp_dir().join("lectoscan-service-no-such-folder");
-        let s = settings(vec![p]);
+        let mut s = settings(vec![p]);
         let store = MemoryStore::default();
         store.set(Kind::PaperlessToken, "p1", "t").unwrap();
         let r = check_profiles(&s, &store);
         assert!(r.errors.is_empty(), "{:?}", r.errors);
         assert_eq!(r.warnings.len(), 2, "{:?}", r.warnings);
+        // the automatic profile saves nothing into a folder of its own
+        s.profiles[0].automatic = true;
+        let r = check_profiles(&s, &store);
+        assert_eq!(r.warnings.len(), 1, "{:?}", r.warnings);
     }
 
     #[test]

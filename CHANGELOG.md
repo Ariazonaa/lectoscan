@@ -13,6 +13,9 @@ release notes, which the app also shows in its update note.
 - Web interface: when the browser translates the page, the name Lectoscan stays as it is.
 - Clearer French, Spanish and Italian texts.
 
+### Fixed
+- Service on Linux: when the NAS does not answer, the log says so instead of "File exists".
+
 ## 0.8.0
 
 ### New

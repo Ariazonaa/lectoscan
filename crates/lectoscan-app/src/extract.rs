@@ -321,7 +321,7 @@ pub fn add_receipt(folder: &Path, file: &str, r: &Receipt, lang: Lang) -> std::i
         update_list(csv, values)?
     };
     let out = format!("\u{feff}{body}");
-    std::fs::create_dir_all(folder)?;
+    crate::files::make_folder(folder)?;
     replace_list(&path, out.as_bytes())?;
     Ok(path)
 }
