@@ -5,7 +5,8 @@
     mac: /_universal\.dmg$/i,
     deb: /\.deb$/i,
     rpm: /\.rpm$/i,
-    appimage: /\.AppImage$/i
+    appimage: /\.AppImage$/i,
+    flatpak: /\.flatpak$/i
   };
   const lang = document.documentElement.lang;
   const german = lang === "de";
