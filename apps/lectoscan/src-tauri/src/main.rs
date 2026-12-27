@@ -1051,10 +1051,14 @@ async fn save_behind(
         let st = app.state::<AppState>();
         let core = st.core.clone();
         let pages = result.pages.len();
+        let counted = Behind(&app);
         let (result, saved, documents) = save_direct(&app, &core, &profile, result).await;
-        st.behind.fetch_sub(1, Ordering::SeqCst);
-        set_saving(&app, false);
-        if st.scans.load(Ordering::SeqCst) == number {
+        drop(counted);
+        if st.quitting.load(Ordering::SeqCst) && !result.pages.is_empty() {
+            // no window any more: "Quit" throws away only what the user was asked about
+            let ids: Vec<u64> = result.pages.iter().map(|p| p.id).collect();
+            core.leave_for_rescue(&ids);
+        } else if st.scans.load(Ordering::SeqCst) == number {
             show_quick_result(&app, quick_view(&core, result, &profile, gone, saved));
         } else if !result.pages.is_empty() {
             core.log()
@@ -1073,6 +1077,17 @@ async fn save_behind(
         );
     };
     hub.behind(work).await;
+}
+
+/// Counts a scan that is saved behind until it is over, however that ends.
+struct Behind<'a>(&'a AppHandle);
+
+impl Drop for Behind<'_> {
+    fn drop(&mut self) {
+        let st = self.0.state::<AppState>();
+        st.behind.fetch_sub(1, Ordering::SeqCst);
+        set_saving(self.0, false);
+    }
 }
 
 /// Shows a scan's pages where the Scan button setting says, or saves them right away; returns
@@ -3392,12 +3407,14 @@ fn ask_quit(window: &tauri::Window, n: usize, scanning: bool) {
             let st = app.state::<AppState>();
             st.asking_quit.store(false, Ordering::SeqCst);
             if quit_anyway {
-                if !scanning {
+                // pages that came while the question was open are offered at the next start
+                let discard = !scanning && unsaved_pages(&app) <= n;
+                if discard {
                     st.core
                         .log()
                         .info(format!("quit: {n} unsaved pages discarded"));
                 }
-                tauri::async_runtime::spawn(quit(app.clone(), !scanning));
+                tauri::async_runtime::spawn(quit(app.clone(), discard));
             }
         });
 }
