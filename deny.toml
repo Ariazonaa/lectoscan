@@ -10,7 +10,12 @@ all-features = true
 # vulnerabilities always fail; unmaintained crates only count for our own direct dependencies,
 # deep in the Tauri stack we cannot replace them
 unmaintained = "workspace"
-ignore = []
+ignore = [
+    # zbus 5 (Linux only): another program can cut us off from D-Bus. We only use the session bus,
+    # so it has to run as the same user already; no data is exposed. Fixed in zbus 6.9.0, but
+    # tauri-plugin-single-instance and keyring still need zbus 5. Remove this once both moved on.
+    { id = "RUSTSEC-2026-0724", reason = "session bus only, no fixed zbus 5, see above" },
+]
 
 [licenses]
 # Permissive licences in use. No GPL, LGPL or AGPL: such crates must not be added.
