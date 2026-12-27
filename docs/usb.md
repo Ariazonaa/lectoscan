@@ -31,7 +31,7 @@ does not find the scanner any more after that, until you remove the driver in th
 
 ## macOS
 
-Nobody has tried this with a real scanner yet. It needs no driver. If the Mac asks whether the accessory may
+Tested with an iX1600 on macOS 27. It needs no driver. If the Mac asks whether the accessory may
 connect, allow it. Quit ScanSnap Home or ScanSnap Manager first, they keep the scanner for themselves.
 
 ## Linux: access to the scanner
