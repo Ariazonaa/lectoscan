@@ -335,3 +335,28 @@ async fn the_double_feed_switch_leaves_the_ix1500_mode_block_as_it_is() {
         ScanSettings::DEFAULT.mode_block_for(&IX1500).to_vec()
     );
 }
+
+#[tokio::test]
+async fn a_double_feed_is_told_by_the_status_and_stops_the_scan() {
+    let (_ep, h, mut s) = open().await;
+    h.pages(3);
+    h.overlap_after(2);
+    let e = s
+        .scan(ScanSettings::DEFAULT, Trigger::Pc)
+        .await
+        .unwrap_err();
+    let Error::Partial { pages, cause } = e else {
+        panic!("expected Partial, got {e:?}");
+    };
+    assert_eq!(pages.len(), 4, "the sheet that was read stays");
+    assert!(matches!(*cause, Error::Overlap { code: 0x55 }), "{cause:?}");
+    assert_eq!(h.sheets_fed(), 2, "the third sheet waits in the feeder");
+    // the next scan is not stopped by the flag
+    assert_eq!(
+        s.scan(ScanSettings::DEFAULT, Trigger::Pc)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+}

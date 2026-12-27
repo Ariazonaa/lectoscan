@@ -241,7 +241,9 @@ pub const IX1500: Model = Model {
     network_folder: false,
     // scanner.py Scanner.scan: one image info per sheet, for the side read last
     info_per_side: false,
-    status_after_sheet: false,
+    // a double feed shows only there: byte 6 bit 0, code 0x55, as on the iX1600 (six of them
+    // captured by an owner, scansnack issue 24)
+    status_after_sheet: true,
     blocks: Blocks::Ix1500,
     // protocol-ix1500.md "Scan sequence": scan area 0x28D0 x 0x44DC
     scan_height: 0x44DC,

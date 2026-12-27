@@ -131,6 +131,11 @@ host-started scans did; Lectoscan solved this (C2 byte 14).
   the panel stop waiting?), both sides, whether the pages come upright, gray and 150/600 dpi, several
   profiles on the panel, and a second scan right after the first. The diagnostics file tells the
   model and whether the button notice port was free (ScanSnap Home must be quit: it holds the port).
+- Double feed: only in the status, as on the iX1600: `C2` after each sheet, byte 6 bit 0, error code 0x55
+  in byte 7; ScanSnap Home answers with `EE` and `D8` and holds the batch until the user answers on the
+  panel or in its window. The sense data say nothing. Source: an owner's captures of six double feeds,
+  scansnack issue 24 and pull request 26 (2026-11-20). Lectoscan asks for the status after each sheet and
+  stops; continuing the same batch from the panel is not built. Crumpled sheets can set the flag too.
 
 ### iX2500: supported since 0.1.3, tested by a user
 
