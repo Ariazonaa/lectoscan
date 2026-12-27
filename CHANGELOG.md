@@ -3,12 +3,12 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
-## Unreleased
+## 0.8.0
 
 ### New
 - Make a finished PDF searchable, from any program: in the app under Recently saved, in the web interface on the scan page (choose a file or drop it there). The original stays as it is, the text goes into a new file. So far only the API could do it.
 - ScanSnap S1500, S510 and S500 (also the M models) over USB. Tested by a user on an S1500 and an S500M: scanning from the app, the Scan button and both sides.
-- macOS: scanning over a USB cable, without a driver. Tested on an iX1600 with the Scan button.
+- macOS: scanning over a USB cable, without a driver. Tested on an iX1600: scanning from the app, the Scan button, and plugging the cable back in.
 - Windows: a ScanSnap on USB also works with the WinUSB driver, for scanners Windows has no driver for.
 
 ### Fixed
