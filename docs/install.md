@@ -14,7 +14,7 @@ updates are signed: Lectoscan won't install an update whose signature doesn't ma
 
 ## macOS
 
-`Lectoscan_<version>_universal.dmg` runs on Apple Silicon and Intel, from macOS 12. It scans over Wi-Fi.
+`Lectoscan_<version>_universal.dmg` runs on Apple Silicon and Intel, from macOS 12. It scans over Wi-Fi or a [USB cable](usb.md).
 Text recognition is built into macOS.
 
 ### "Lectoscan" Not Opened on a Mac

@@ -10,7 +10,7 @@ Lectoscan is a free, open-source scanner app for Fujitsu and Ricoh ScanSnap scan
 Press Scan on the scanner and the pages are saved on your PC as a searchable PDF, cropped, straightened and
 without blank backs. No account, no cloud.
 
-Windows and Linux: Wi-Fi and USB. macOS: Wi-Fi only, new and not tested much yet.
+Windows, macOS and Linux, over Wi-Fi or a USB cable. The Mac app is new and not tested much yet.
 
 **[Download](https://github.com/Ariazonaa/lectoscan/releases/latest)** · [Website and guide](https://lectoscan.com/) · [Questions and ideas](https://github.com/Ariazonaa/lectoscan/discussions)
 
@@ -27,13 +27,15 @@ Windows and Linux: Wi-Fi and USB. macOS: Wi-Fi only, new and not tested much yet
 | ScanSnap iX500 | Supported | Yes, except 150 dpi |
 | ScanSnap iX100, iX110 | Supported | Not yet, [reports welcome](https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml) |
 | ScanSnap iX1400 | Supported, USB only | Not yet, [reports welcome](https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml) |
+| ScanSnap S1500, S500M | Supported, USB only | Yes, on Windows |
+| ScanSnap S1500M, S500, S510, S510M | Supported, USB only | Not yet, [reports welcome](https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml) |
 | iX2400, S1300i, S1100i, SV600 (USB only) | Later | |
 
-The iX1600, iX2500, iX1300 and iX500 were tested on real scanners. Support for the others is built from protocol notes
+The iX1600, iX2500, iX1300, iX500, S1500 and S500M were tested on real scanners. Support for the others is built from protocol notes
 and tested against a simulated scanner. If you have one of them, please report how it went, good or bad.
 More about each model: [docs/scanners-scansnap-wifi.md](docs/scanners-scansnap-wifi.md).
 
-USB is tested on the iX1600. It should also work with the iX1500, iX1400, iX1300, iX500 and iX100:
+USB is tested on the iX1600, S1500 and S500M. It should also work with the iX1500, iX1400, iX1300, iX500 and iX100:
 [docs/usb.md](docs/usb.md). On Linux, scanners of other makers that SANE knows
 [work too](docs/advanced.md#scanners-of-other-makers-linux).
 

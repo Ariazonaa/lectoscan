@@ -7,13 +7,13 @@
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#2f6bff">
   <title>ScanSnap Wi-Fi Compatibility and Hardware Tests | Lectoscan</title>
-  <meta name="description" content="See which ScanSnap models Lectoscan can use over Wi-Fi. The iX1600, iX2500, iX1300 and iX500 have been tested on hardware. Check setup limits for each model.">
+  <meta name="description" content="See which ScanSnap models Lectoscan can use over Wi-Fi or USB. The iX1600, iX2500, iX1300, iX500, S1500 and S500M have been tested. Check setup limits for each model.">
   <link rel="canonical" href="https://lectoscan.com/models.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Lectoscan">
   <meta property="og:locale" content="en_US">
   <meta property="og:title" content="ScanSnap Wi-Fi Compatibility and Hardware Tests | Lectoscan">
-  <meta property="og:description" content="See which ScanSnap models Lectoscan can use over Wi-Fi. The iX1600, iX2500, iX1300 and iX500 have been tested on hardware. Check setup limits for each model.">
+  <meta property="og:description" content="See which ScanSnap models Lectoscan can use over Wi-Fi or USB. The iX1600, iX2500, iX1300, iX500, S1500 and S500M have been tested. Check setup limits for each model.">
   <meta property="og:url" content="https://lectoscan.com/models.html">
   <meta property="og:image" content="https://lectoscan.com/og/models.png">
   <meta property="og:image:width" content="1200">
@@ -21,7 +21,7 @@
   <meta property="og:image:alt" content="Lectoscan: Supported scanners">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="ScanSnap Wi-Fi Compatibility and Hardware Tests | Lectoscan">
-  <meta name="twitter:description" content="See which ScanSnap models Lectoscan can use over Wi-Fi. The iX1600, iX2500, iX1300 and iX500 have been tested on hardware. Check setup limits for each model.">
+  <meta name="twitter:description" content="See which ScanSnap models Lectoscan can use over Wi-Fi or USB. The iX1600, iX2500, iX1300, iX500, S1500 and S500M have been tested. Check setup limits for each model.">
   <meta name="twitter:image" content="https://lectoscan.com/og/models.png">
   <meta name="twitter:image:alt" content="Lectoscan: Supported scanners">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -70,7 +70,13 @@
         <tr><th scope="row">iX500</th><td class="tested">Tested</td><td>VENS</td><td>Tested by a user with the Docker service: Scan button, both sides, gray, 600 dpi, Paperless-ngx and Home Assistant. 150 dpi is not tested yet. Asks for the scanner's Wi-Fi password if it is not the factory one.</td></tr>
         <tr><th scope="row">iX100</th><td>Not tested yet</td><td>VENS</td><td>One side, one sheet at a time, 300 dpi. The code uses the protocol documented by scansnack. Tests use a simulated scanner.</td></tr>
         <tr><th scope="row">iX110</th><td>Not tested yet</td><td>VENS</td><td>Taken to work like the iX100, which it is with USB-C. Tests use a simulated scanner.</td></tr>
-        <tr><th scope="row">iX1400</th><td>Not tested yet</td><td>USB</td><td>USB only, on Windows and Linux. Tests use a simulated scanner.</td></tr>
+        <tr><th scope="row">iX1400</th><td>Not tested yet</td><td>USB</td><td>USB only. Tests use a simulated scanner.</td></tr>
+        <tr><th scope="row">S1500</th><td class="tested">Tested</td><td>USB</td><td>Tested by a user on Windows with the WinUSB driver: scanning from the app, Scan button, both sides. USB only.</td></tr>
+        <tr><th scope="row">S500M</th><td class="tested">Tested</td><td>USB</td><td>Tested by a user on Windows with the WinUSB driver: scanning from the app, Scan button, both sides. USB only.</td></tr>
+        <tr><th scope="row">S1500M</th><td>Not tested yet</td><td>USB</td><td>USB only. Taken to work like the S1500. Nobody has tried it yet.</td></tr>
+        <tr><th scope="row">S500</th><td>Not tested yet</td><td>USB</td><td>USB only. Taken to work like the S500M. Nobody has tried it yet.</td></tr>
+        <tr><th scope="row">S510</th><td>Not tested yet</td><td>USB</td><td>USB only. Taken to work like the S500M. Nobody has tried it yet.</td></tr>
+        <tr><th scope="row">S510M</th><td>Not tested yet</td><td>USB</td><td>USB only. Taken to work like the S500M. Nobody has tried it yet.</td></tr>
         <tr><th scope="row">iX2400</th><td>Not supported</td><td>USB</td><td>USB connection required.</td></tr>
         <tr><th scope="row">S1300i</th><td>Not supported</td><td>USB</td><td>USB connection required.</td></tr>
         <tr><th scope="row">S1100i</th><td>Not supported</td><td>USB</td><td>USB connection required.</td></tr>
@@ -89,8 +95,8 @@
     </section>
     <section class="band split">
       <h2 id="usb">Can I use a USB cable?</h2>
-      <div><p>Yes, on Windows and Linux. Plug the scanner in and scan, there is nothing to pair. On an iX1600, switch Wi-Fi off on the scanner first.</p>
-        <p>It has been tried on an iX1600. The iX1500, iX1400, iX1300, iX500 and iX100 should work too, but nobody has tried them over USB yet.</p>
+      <div><p>Yes, on Windows, macOS and Linux. Plug the scanner in and scan, there is nothing to pair. On an iX1600, switch Wi-Fi off on the scanner first.</p>
+        <p>It has been tried on an iX1600, an S1500 and an S500M. For the last two see <a href="/scansnap-s1500-windows.html">ScanSnap S1500 on Windows</a>. The iX1500, iX1400, iX1300, iX500 and iX100 should work too, but nobody has tried them over USB yet.</p>
         <p>On Linux the scanner needs a udev rule. The .deb and .rpm install it. <a href="https://github.com/Ariazonaa/lectoscan/blob/main/docs/usb.md">USB on Linux and in Docker</a></p></div>
     </section>
     <section class="band split">

@@ -49,7 +49,47 @@
     "status": "supported",
     "tested": false,
     "dialect": "USB",
-    "note": "USB only, on Windows and Linux. Tests use a simulated scanner."
+    "note": "USB only. Tests use a simulated scanner."
+  },
+  {
+    "model": "S1500",
+    "status": "supported",
+    "dialect": "USB",
+    "note": "Tested by a user on Windows with the WinUSB driver: scanning from the app, Scan button, both sides. USB only."
+  },
+  {
+    "model": "S500M",
+    "status": "supported",
+    "dialect": "USB",
+    "note": "Tested by a user on Windows with the WinUSB driver: scanning from the app, Scan button, both sides. USB only."
+  },
+  {
+    "model": "S1500M",
+    "status": "supported",
+    "tested": false,
+    "dialect": "USB",
+    "note": "USB only. Taken to work like the S1500. Nobody has tried it yet."
+  },
+  {
+    "model": "S500",
+    "status": "supported",
+    "tested": false,
+    "dialect": "USB",
+    "note": "USB only. Taken to work like the S500M. Nobody has tried it yet."
+  },
+  {
+    "model": "S510",
+    "status": "supported",
+    "tested": false,
+    "dialect": "USB",
+    "note": "USB only. Taken to work like the S500M. Nobody has tried it yet."
+  },
+  {
+    "model": "S510M",
+    "status": "supported",
+    "tested": false,
+    "dialect": "USB",
+    "note": "USB only. Taken to work like the S500M. Nobody has tried it yet."
   },
   {
     "model": "iX2400",

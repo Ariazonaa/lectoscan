@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; media-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#2f6bff">
+  <title>ScanSnap S1500 on Windows without ScanSnap Manager | Lectoscan</title>
+  <meta name="description" content="Use a ScanSnap S1500 or S500M on Windows with free, open-source Lectoscan: install the WinUSB driver, plug in the USB cable and scan to searchable PDFs.">
+  <link rel="canonical" href="https://lectoscan.com/scansnap-s1500-windows.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Lectoscan">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:title" content="ScanSnap S1500 on Windows without ScanSnap Manager | Lectoscan">
+  <meta property="og:description" content="Use a ScanSnap S1500 or S500M on Windows with free, open-source Lectoscan: install the WinUSB driver, plug in the USB cable and scan to searchable PDFs.">
+  <meta property="og:url" content="https://lectoscan.com/scansnap-s1500-windows.html">
+  <meta property="og:image" content="https://lectoscan.com/og/scansnap-s1500-windows.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Lectoscan: ScanSnap S1500 on Windows">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="ScanSnap S1500 on Windows without ScanSnap Manager | Lectoscan">
+  <meta name="twitter:description" content="Use a ScanSnap S1500 or S500M on Windows with free, open-source Lectoscan: install the WinUSB driver, plug in the USB cable and scan to searchable PDFs.">
+  <meta name="twitter:image" content="https://lectoscan.com/og/scansnap-s1500-windows.png">
+  <meta name="twitter:image:alt" content="Lectoscan: ScanSnap S1500 on Windows">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="./"><img src="wordmark.svg" width="916" height="192" alt="Lectoscan home"></a>
+      <nav aria-label="Main">
+        <a href="guide.html">Guide</a>
+        <a href="models.html">Models</a>
+        <a href="help.html">Help</a>
+        <a href="changelog.html">Changelog</a>
+        <a href="about.html">About</a>
+      </nav>
+      <a class="button" href="/#download"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg> Download</a>
+    </div>
+  </header>
+  <main id="main" class="wrap">
+    <div class="intro">
+      <h1>ScanSnap S1500 on Windows</h1>
+      <p class="lead">Lectoscan scans with the S1500 over its USB cable, without ScanSnap Manager. A user has tested an S1500 and an S500M: scanning from the app, the Scan button and both sides of the paper.</p>
+    </div>
+    <div class="reading">
+      <nav class="toc" aria-label="On this page">
+        <strong>On this page</strong>
+        <a href="#driver">Install the driver</a>
+        <a href="#scan">Scan</a>
+        <a href="#models">Other old models</a>
+        <a href="#back">Go back to ScanSnap Manager</a>
+      </nav>
+      <article class="article">
+        <h2 id="driver">Install the WinUSB driver</h2>
+        <p>Windows may find no driver for the S1500. In that case, use Zadig, a free tool:</p>
+        <ol>
+          <li>Plug in the scanner and open its cover, so that it is on.</li>
+          <li>Download <a href="https://zadig.akeo.ie/">Zadig</a> and start it.</li>
+          <li>Choose the ScanSnap in the list. If it is missing, turn on <strong>Options &gt; List All Devices</strong>. Check the name: the driver replaces the one of the device you choose.</li>
+          <li>Choose <strong>WinUSB</strong> and click <strong>Install Driver</strong>.</li>
+        </ol>
+        <p>After that ScanSnap Manager does not find the scanner any more. You can <a href="#back">undo this</a>.</p>
+        <h2 id="scan">Scan</h2>
+        <ol>
+          <li><a href="/#win">Install Lectoscan</a>, version 0.8.0 or newer. If Windows warns you, see <a href="/help.html#windows">the first start on Windows</a>.</li>
+          <li>Start it. The scanner shows up by itself, there is nothing to pair.</li>
+          <li>Put paper in and press the <strong>Scan</strong> button on the scanner, or start the scan in the app.</li>
+        </ol>
+        <p>Lectoscan saves a searchable PDF, cropped, straightened and without blank backs. In a <a href="/guide.html#profiles">profile</a> you choose the resolution, the colours and the folder.</p>
+        <h2 id="models">S1500M, S500 and S510</h2>
+        <p>The S1500M, S500, S510 and S510M should work the same way, but nobody has tried them yet. If you have one, please <a href="/contact.html#reports">report how it went</a>.</p>
+        <p>On Linux and macOS no WinUSB driver is needed. Linux needs a <a href="https://github.com/Ariazonaa/lectoscan/blob/main/docs/usb.md">udev rule</a>. The old S models have not been tried there yet.</p>
+        <h2 id="back">Go back to ScanSnap Manager</h2>
+        <p>Open the Device Manager, right-click the scanner and choose <strong>Uninstall device</strong>. Tick the box that removes the driver. Unplug the scanner and plug it in again.</p>
+      </article>
+    </div>
+  </main>
+  <footer>
+    <div class="wrap">
+      <div class="bar">
+        <a class="brand" href="./"><img src="wordmark.svg" width="916" height="192" alt="Lectoscan home"></a>
+        <nav aria-label="Footer">
+          <a href="scansnap-ix1600-linux.html">iX1600 on Linux</a>
+          <a href="guide.html#headless">Headless service</a>
+          <a href="https://github.com/Ariazonaa/lectoscan">GitHub</a>
+          <a href="contact.html#security">Security</a>
+          <a href="contact.html">Contact</a>
+        </nav>
+      </div>
+      <p><a href="/about.html#history">Formerly Onyxscan</a>. MIT or Apache-2.0. Lectoscan is independent of Fujitsu, PFU and Ricoh. ScanSnap is a trademark of PFU.</p>
+    </div>
+  </footer>
+</body>
+</html>
