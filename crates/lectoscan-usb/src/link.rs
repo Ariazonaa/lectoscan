@@ -17,8 +17,8 @@ pub use crate::sane::SaneLink;
 use crate::sane::StopOnDrop;
 use crate::{End, UsbScanner};
 
-/// Whether Lectoscan looks for scanners on USB on this system: macOS is untested.
-pub const SUPPORTED: bool = cfg!(any(target_os = "linux", windows));
+/// Whether Lectoscan looks for scanners on USB on this system (macOS: not tried on a real one yet).
+pub const SUPPORTED: bool = cfg!(any(target_os = "linux", target_os = "macos", windows));
 
 /// Pause between two looks at the status: over USB a press of the Scan button may show in one
 /// answer only.

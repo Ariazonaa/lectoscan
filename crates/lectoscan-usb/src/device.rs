@@ -1,7 +1,7 @@
 //! The USB device: finding it, and its two bulk endpoints.
 
 use std::io;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use lectoscan_proto::classic::{UsbModel, usb_model};
 use nusb::transfer::{Buffer, Bulk, In, Out, TransferError};
@@ -11,6 +11,9 @@ use crate::wire::Pipe;
 
 const OUT: u8 = 0x02;
 const IN: u8 = 0x81;
+
+/// How long the interface may take to show up once the scanner is configured.
+const INTERFACE: Duration = Duration::from_secs(2);
 
 /// A known scanner on a USB port.
 #[derive(Debug, Clone)]
@@ -43,6 +46,28 @@ pub fn find_with_winusb() -> io::Result<Vec<Found>> {
     Ok(found)
 }
 
+/// The configuration to set on a scanner that has none: macOS configures only devices it has a
+/// driver for.
+fn missing_configuration(active: Option<u8>, mut known: impl Iterator<Item = u8>) -> Option<u8> {
+    match active {
+        Some(_) => None,
+        None => known.next(),
+    }
+}
+
+/// Repeats `take` for up to `limit` while what it takes is not there yet.
+fn once_there<T>(limit: Duration, mut take: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let start = Instant::now();
+    loop {
+        match take() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound && start.elapsed() < limit => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            done => return done,
+        }
+    }
+}
+
 /// The connection to a scanner; the interface is free again when it is dropped.
 pub struct UsbPipe {
     out: Endpoint<Bulk, Out>,
@@ -55,7 +80,19 @@ impl UsbPipe {
     /// another driver than WinUSB.
     pub fn open(found: &Found) -> io::Result<UsbPipe> {
         let device = found.device.open().wait()?;
-        let interface = device.claim_interface(0).wait()?;
+        let active = device.active_configuration().ok();
+        let missing = missing_configuration(
+            active.map(|c| c.configuration_value()),
+            device.configurations().map(|c| c.configuration_value()),
+        );
+        let wait = match missing {
+            Some(c) => {
+                device.set_configuration(c).wait()?;
+                INTERFACE
+            }
+            None => Duration::ZERO,
+        };
+        let interface = once_there(wait, || Ok(device.claim_interface(0).wait()?))?;
         Ok(UsbPipe {
             out: interface.endpoint::<Bulk, Out>(OUT)?,
             input: interface.endpoint::<Bulk, In>(IN)?,
@@ -91,5 +128,53 @@ impl Pipe for UsbPipe {
         let mut data = done.buffer.into_vec();
         data.truncate(done.actual_len);
         Ok(data)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_scanner_the_system_left_unconfigured_gets_its_first_configuration() {
+        assert_eq!(missing_configuration(None, [1, 2].into_iter()), Some(1));
+        // set up already, or nothing to choose from: hands off
+        assert_eq!(missing_configuration(Some(1), [1, 2].into_iter()), None);
+        assert_eq!(missing_configuration(None, [].into_iter()), None);
+    }
+
+    #[test]
+    fn an_interface_that_shows_up_late_is_waited_for() {
+        let mut looks = 0;
+        let got = once_there(Duration::from_secs(5), || {
+            looks += 1;
+            match looks {
+                3 => Ok("interface"),
+                _ => Err(io::ErrorKind::NotFound.into()),
+            }
+        });
+        assert_eq!(got.unwrap(), "interface");
+        assert_eq!(looks, 3);
+    }
+
+    #[test]
+    fn other_errors_and_a_missing_interface_end_the_wait() {
+        let mut looks = 0;
+        let busy = once_there(Duration::from_secs(5), || -> io::Result<()> {
+            looks += 1;
+            Err(io::ErrorKind::ResourceBusy.into())
+        });
+        assert_eq!(busy.unwrap_err().kind(), io::ErrorKind::ResourceBusy);
+        assert_eq!(looks, 1);
+        let never = once_there(Duration::ZERO, || -> io::Result<()> {
+            Err(io::ErrorKind::NotFound.into())
+        });
+        assert_eq!(never.unwrap_err().kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn usb_is_looked_at_on_every_desktop_system() {
+        let desktop = cfg!(any(windows, target_os = "linux", target_os = "macos"));
+        assert_eq!(crate::link::SUPPORTED, desktop);
     }
 }

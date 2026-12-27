@@ -1,6 +1,6 @@
 # ScanSnap over USB
 
-The app, `lectoscan-service` and the `lectoscan` command can scan over a USB cable on Windows and Linux. Plug the scanner in and scan.
+The app, `lectoscan-service` and the `lectoscan` command can scan over a USB cable on Windows, Linux and macOS. Plug the scanner in and scan.
 There is nothing to pair.
 
 | Model | State |
@@ -27,6 +27,11 @@ lets two programs talk to the scanner at once, and their commands would mix.
 For the old S models Windows 11 may find no driver. Then put WinUSB on the scanner with
 [Zadig](https://zadig.akeo.ie/): choose the ScanSnap there, WinUSB, then **Install Driver**. ScanSnap Manager
 does not find the scanner any more after that, until you remove the driver in the Device Manager.
+
+## macOS
+
+Nobody has tried this with a real scanner yet. It needs no driver. If the Mac asks whether the accessory may
+connect, allow it. Quit ScanSnap Home or ScanSnap Manager first, they keep the scanner for themselves.
 
 ## Linux: access to the scanner
 

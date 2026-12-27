@@ -34,7 +34,7 @@ impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Problem::None => f.write_str(
-                "no scanner on USB: plugged in and switched on? (USB works on Windows and Linux)",
+                "no scanner on USB: plugged in and switched on? (USB works on Windows, Linux and macOS)",
             ),
             Problem::WifiOn => f.write_str(
                 "the scanner's Wi-Fi is on, so it does not scan over USB: switch Wi-Fi off on the scanner, or pair and scan over Wi-Fi",

@@ -1,23 +1,33 @@
-# A Windows installer from the current main, for someone who tries a scanner nobody here has. By hand
-# only. It becomes a pre-release: not "latest", not offered as an update. Made with the workflow's own
-# token it starts no other workflow (Docker image, website).
-name: Test build for Windows
+# The app for Windows or macOS from the current main, for someone who tries a scanner nobody here has.
+# By hand only. If asked to, it becomes a pre-release: not "latest", not offered as an update. Made with
+# the workflow's own token that starts no other workflow (Docker image, website). Otherwise the file
+# stays with the run.
+name: Test build
 on:
   workflow_dispatch:
     inputs:
       name:
         description: "Short name, such as s1500-1"
         required: true
+      system:
+        description: "For which system"
+        type: choice
+        options: [windows, macos]
+        default: windows
+      publish:
+        description: "Make it a pre-release"
+        type: boolean
+        default: false
       notes:
-        description: "What to try"
-        required: true
+        description: "What to try (for the pre-release)"
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
-  windows:
-    runs-on: windows-latest
+  build:
+    runs-on: ${{ inputs.system }}-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,27 +42,35 @@ jobs:
         working-directory: apps/lectoscan
         env:
           NAME: ${{ inputs.name }}
+          SYSTEM: ${{ inputs.system }}
         run: |
           [[ "$NAME" =~ ^[a-z0-9-]+$ ]] || { echo "::error::only a-z, 0-9 and - in the name"; exit 1; }
           npm ci --no-audit --no-fund
-          npx tauri build --bundles nsis
           mkdir -p ../../out
-          cp ../../target/release/bundle/nsis/*-setup.exe "../../out/Lectoscan-test-$NAME-x64-setup.exe"
+          if [ "$SYSTEM" = macos ]; then
+            rustup target add aarch64-apple-darwin x86_64-apple-darwin
+            npx tauri build --target universal-apple-darwin --bundles app,dmg
+            cp ../../target/universal-apple-darwin/release/bundle/dmg/*.dmg "../../out/Lectoscan-test-$NAME-universal.dmg"
+          else
+            npx tauri build --bundles nsis
+            cp ../../target/release/bundle/nsis/*-setup.exe "../../out/Lectoscan-test-$NAME-x64-setup.exe"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows
-          path: out/*.exe
+          name: app
+          path: out/*
           if-no-files-found: error
 
   release:
-    needs: windows
+    needs: build
+    if: inputs.publish
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: windows
+          name: app
           path: out
       - name: Pre-release
         env:
@@ -61,5 +79,5 @@ jobs:
           NAME: ${{ inputs.name }}
           NOTES: ${{ inputs.notes }}
         run: |
-          gh release create "test-$NAME" out/*.exe --prerelease --latest=false \
+          gh release create "test-$NAME" out/* --prerelease --latest=false \
             --target "$GITHUB_SHA" --title "Test build $NAME" --notes "$NOTES"

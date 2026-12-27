@@ -6,7 +6,8 @@ release notes, which the app also shows in its update note.
 ## Unreleased
 
 ### New
-- ScanSnap S1500, S510 and S500 (also the M models) over USB, on Windows and Linux. Built from protocol notes, not tried on a real one yet.
+- ScanSnap S1500, S510 and S500 (also the M models) over USB. Built from protocol notes, not tried on a real one yet.
+- macOS: scanning over a USB cable, without a driver. Not tried on a real scanner yet.
 - Windows: a ScanSnap on USB also works with the WinUSB driver, for scanners Windows has no driver for.
 
 ## 0.7.0
