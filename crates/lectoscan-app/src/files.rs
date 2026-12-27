@@ -507,9 +507,26 @@ pub fn make_folder(dir: &Path) -> std::io::Result<()> {
     })
 }
 
+/// Waits until `file`, new in `dir`, is on the disk. Some network drives cannot tell.
+fn to_disk(file: &std::fs::File, dir: &Path) -> std::io::Result<()> {
+    use std::io::ErrorKind::{InvalidInput, Unsupported};
+    match file.sync_all() {
+        Err(e) if !matches!(e.kind(), InvalidInput | Unsupported) => return Err(e),
+        _ => {}
+    }
+    // its name is in the folder, which is written apart (Windows does both)
+    if cfg!(unix)
+        && let Ok(d) = std::fs::File::open(dir)
+    {
+        let _ = d.sync_all();
+    }
+    Ok(())
+}
+
 /// Writes `data` to `<dir>/<stem>.<ext>` if no such file exists yet (`Ok(None)` if one does);
-/// creates `dir` if needed. A failed write removes the partial file. A stem that would name a
-/// Windows device gets a `_` (see [`not_a_device`]).
+/// creates `dir` if needed. A failed write removes the partial file. The file is on the disk when
+/// this returns: the scanned pages may be forgotten then. A stem that would name a Windows device
+/// gets a `_` (see [`not_a_device`]).
 pub fn write_new(
     dir: &Path,
     stem: &str,
@@ -523,14 +540,16 @@ pub fn write_new(
         .create_new(true)
         .open(&path)
     {
-        Ok(mut f) => match std::io::Write::write_all(&mut f, data) {
-            Ok(()) => Ok(Some(path)),
-            Err(e) => {
-                drop(f);
-                let _ = std::fs::remove_file(&path);
-                Err(e)
+        Ok(mut f) => {
+            match std::io::Write::write_all(&mut f, data).and_then(|()| to_disk(&f, dir)) {
+                Ok(()) => Ok(Some(path)),
+                Err(e) => {
+                    drop(f);
+                    let _ = std::fs::remove_file(&path);
+                    Err(e)
+                }
             }
-        },
+        }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
         Err(e) => Err(e),
     }
