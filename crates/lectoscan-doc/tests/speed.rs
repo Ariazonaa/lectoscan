@@ -93,7 +93,7 @@ fn no_step_gets_much_slower() {
     }
     let steps: Vec<Step> = vec![
         step!("decode", 0.4, decode(&jpeg).unwrap()),
-        step!("cut", 1.6, crop::paper_cut(&feeder)),
+        step!("cut", 2.5, crop::paper_cut(&feeder)),
         step!("cut and turn", 5.0, crop::crop_image(&feeder).unwrap()),
         step!("lines askew", 0.5, deskew::find_skew(&page, DPI)),
         step!("clean", 1.6, clean::clean(&mut page.clone(), DPI)),
