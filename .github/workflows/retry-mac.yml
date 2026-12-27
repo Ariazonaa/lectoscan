@@ -1,0 +1,27 @@
+# GitHub often has no Mac free and cancels the job after 15 minutes. This starts it again, up to six
+# attempts in all; see tools/ci/retry-mac.sh for when it does.
+name: Retry Mac
+
+on:
+  workflow_run:
+    workflows: [CI, Release, macOS, Test build]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    # never for pull requests: their code is not ours
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.event != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash tools/ci/retry-mac.sh "$RUN"
+        env:
+          RUN: ${{ github.event.workflow_run.id }}
+          GH_TOKEN: ${{ github.token }}
