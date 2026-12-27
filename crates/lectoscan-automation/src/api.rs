@@ -6,6 +6,7 @@
 //! - `GET /api/v1/profiles`: the profiles
 //! - `POST /api/v1/scan` with `{"profile": "<name or id>"}` (empty or none: the active one):
 //!   scans and saves as the panel's Scan button does; answers when the documents are saved
+//! - `POST /api/v1/ocr` with a PDF: gives it back searchable
 //! - `GET /api/v1/recent`: the recently saved documents
 //! - `GET /api/v1/events`: server-sent events (`scan_started`, `page`, `saved`, `scan_failed`,
 //!   `scan_finished`)
@@ -13,7 +14,6 @@
 use std::convert::Infallible;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
@@ -31,17 +31,13 @@ use tokio::net::TcpListener;
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::{JoinHandle, JoinSet};
 
+use lectoscan_app::pdf_text::{self, MAX_PDF, PDF_WAIT};
 use lectoscan_doc::pdf_ocr::PdfOcrError;
 
 use crate::hub::{Event, Hub, Job, Refused, Source};
 
 /// Largest request body read (a scan request is a few bytes).
 const MAX_BODY: usize = 4 * 1024;
-/// Largest PDF read for its text, and how long a client may take to send it.
-const MAX_PDF: usize = 200 << 20;
-const PDF_WAIT: Duration = Duration::from_secs(300);
-/// PDFs taken at a time: one is read, the others wait.
-const MAX_PDFS: usize = 4;
 /// Longest wait for a client's request header or body.
 const CLIENT_WAIT: Duration = Duration::from_secs(10);
 /// Connections served at once (event streams included); more wait until one ends.
@@ -108,8 +104,6 @@ pub async fn start(hub: Arc<Hub>, cfg: &Config) -> Result<Running, String> {
     let site = Arc::new(Site {
         hub,
         token: token.clone(),
-        reading: Arc::default(),
-        waiting: tokio::sync::Semaphore::new(MAX_PDFS),
         refused: Mutex::new(None),
     });
     let (stop, rx) = watch::channel(false);
@@ -254,22 +248,9 @@ fn ocr_languages(query: &str) -> Result<Option<Vec<String>>, String> {
     }
 }
 
-/// Stops the reading of a PDF when it is dropped.
-struct Stop(Arc<AtomicBool>);
-
-impl Drop for Stop {
-    fn drop(&mut self) {
-        self.0.store(true, Ordering::Relaxed);
-    }
-}
-
 struct Site {
     hub: Arc<Hub>,
     token: Arc<Mutex<String>>,
-    /// Held while a PDF is read: one at a time, more wait.
-    reading: Arc<tokio::sync::Mutex<()>>,
-    /// Places for the PDF being read and those that wait.
-    waiting: tokio::sync::Semaphore,
     /// When a refused request was logged last.
     refused: Mutex<Option<Instant>>,
 }
@@ -345,35 +326,24 @@ impl Site {
         };
         // waits before the file is taken, so that only one is in memory; few may wait, or they
         // would take all connections
-        let Ok(_place) = self.waiting.try_acquire() else {
+        let Some(turn) = self.hub.core().pdf_text().turn().await else {
             let mut r = error(StatusCode::SERVICE_UNAVAILABLE, "busy with other PDFs");
             r.headers_mut()
                 .insert(RETRY_AFTER, HeaderValue::from_static("30"));
             return r;
         };
-        let turn = self.reading.clone().lock_owned().await;
         let pdf = match body(req, MAX_PDF, PDF_WAIT).await {
             Ok(b) => b,
             Err(r) => return r,
         };
         let started = Instant::now();
-        // dropped with this answer when the client hangs up or the service stops
-        let stop = Stop(Arc::default());
-        let stopped = stop.0.clone();
-        let job = tokio::task::spawn_blocking(move || {
-            let _turn = turn;
-            lectoscan_doc::pdf_ocr::make_searchable(&pdf, languages.as_deref(), &stopped)
-        });
         let log = self.hub.core().log();
-        match job.await {
-            Ok(Ok(d)) => {
-                let left = d.pages - d.read - d.had_text;
+        // dropped with this answer when the client hangs up or the service stops
+        match turn.read(pdf, languages).await {
+            Ok(d) => {
                 log.info(format!(
-                    "API: PDF with {} pages: {} read in {:.1} s, {} had text, {left} left alone",
-                    d.pages,
-                    d.read,
-                    started.elapsed().as_secs_f32(),
-                    d.had_text,
+                    "API: {}",
+                    pdf_text::log_line(&d, started.elapsed())
                 ));
                 let mut r = reply(StatusCode::OK, full(d.pdf), "application/pdf");
                 for (name, n) in [
@@ -385,7 +355,7 @@ impl Site {
                 }
                 r
             }
-            Ok(Err(e)) => {
+            Err(e) => {
                 log.warn(format!("API: PDF not read: {e}"));
                 let status = match e {
                     PdfOcrError::NoTextRecognition => StatusCode::SERVICE_UNAVAILABLE,
@@ -393,7 +363,6 @@ impl Site {
                 };
                 error(status, &e.to_string())
             }
-            Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
         }
     }
 

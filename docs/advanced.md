@@ -360,7 +360,8 @@ Only names, page counts, times and profiles go out, never a document's text or a
   service's machine `lectoscan-service scan --profile Documents` and `lectoscan-service status` do
   the same from a shell script or a cron job. The desktop app has the API only (no command line).
 - **Text for finished PDFs**: `POST /api/v1/ocr` takes a scanned PDF from any program and gives it back
-  searchable.
+  searchable. The app has it under **Recently saved > Make a PDF searchable**, the web interface on its
+  first page.
 
   ```
   curl -H "Authorization: Bearer $TOKEN" --data-binary @scan.pdf -o searchable.pdf \

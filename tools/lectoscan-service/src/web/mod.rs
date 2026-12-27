@@ -17,7 +17,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Bytes, Incoming};
@@ -28,6 +28,7 @@ use lectoscan_app::core::{Connection, Core, NewSecrets};
 use lectoscan_app::diag::Secret;
 use lectoscan_app::history::Entry;
 use lectoscan_app::i18n::{self, Lang, t};
+use lectoscan_app::pdf_text::{self, MAX_PDF, PDF_WAIT};
 use lectoscan_app::profiles::{Destination, Profile};
 use lectoscan_app::settings::{Language, Settings};
 use lectoscan_app::split::clean_name;
@@ -459,14 +460,23 @@ enum Lang2 {
     It,
 }
 
+/// Reads a body of at most `most` bytes that comes within `wait`.
+async fn bytes(
+    req: Request<Incoming>,
+    most: usize,
+    wait: Duration,
+) -> Result<Bytes, (StatusCode, String)> {
+    let read = Limited::new(req.into_body(), most).collect();
+    match tokio::time::timeout(wait, read).await {
+        Ok(Ok(b)) => Ok(b.to_bytes()),
+        Ok(Err(_)) => Err((StatusCode::PAYLOAD_TOO_LARGE, "too large".into())),
+        Err(_) => Err((StatusCode::REQUEST_TIMEOUT, "too slow".into())),
+    }
+}
+
 /// Reads a JSON body.
 async fn body<T: DeserializeOwned>(req: Request<Incoming>) -> Result<T, (StatusCode, String)> {
-    let read = Limited::new(req.into_body(), MAX_BODY).collect();
-    let bytes = match tokio::time::timeout(CLIENT_WAIT, read).await {
-        Ok(Ok(b)) => b.to_bytes(),
-        Ok(Err(_)) => return Err((StatusCode::PAYLOAD_TOO_LARGE, "too large".into())),
-        Err(_) => return Err((StatusCode::REQUEST_TIMEOUT, "too slow".into())),
-    };
+    let bytes = bytes(req, MAX_BODY, CLIENT_WAIT).await?;
     serde_json::from_slice(&bytes).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))
 }
 
@@ -548,6 +558,7 @@ impl Site {
                 let f: ScanForm = body(req).await?;
                 self.scan(f)
             }
+            ("POST", "/api/ocr") => self.pdf_text(req).await,
             ("GET", "/api/draft") => self.draft(),
             ("POST", "/api/draft") => {
                 let leaves: Vec<Leaf> = body(req).await?;
@@ -690,6 +701,42 @@ impl Site {
             Ok(()) => i18n::set_language(lang),
             Err(e) => self.core().log().warn(format!("web interface: {e}")),
         }
+    }
+
+    /// Gives a PDF back with its text (see [`lectoscan_app::pdf_text`]); the headers say how many
+    /// pages it has, had text and got some. Leaving the page stops it.
+    async fn pdf_text(&self, req: Request<Incoming>) -> Reply {
+        let core = self.core();
+        // one is read at a time, the others wait before their file is taken
+        let turn = core.pdf_text().turn().await;
+        let turn = turn.ok_or_else(|| (StatusCode::CONFLICT, t("pdf_text.error.busy")))?;
+        let pdf = bytes(req, MAX_PDF, PDF_WAIT).await.map_err(|(s, why)| {
+            let too_large = s == StatusCode::PAYLOAD_TOO_LARGE;
+            (
+                s,
+                if too_large {
+                    t("pdf_text.error.too_large")
+                } else {
+                    why
+                },
+            )
+        })?;
+        let started = Instant::now();
+        let d = turn.read(pdf, None).await.map_err(|e| {
+            core.log().warn(format!("web interface: PDF not read: {e}"));
+            refused(pdf_text::message(e))
+        })?;
+        let line = pdf_text::log_line(&d, started.elapsed());
+        core.log().info(format!("web interface: {line}"));
+        let mut r = reply(StatusCode::OK, d.pdf, "application/pdf");
+        for (name, n) in [
+            ("lectoscan-pages", d.pages),
+            ("lectoscan-pages-with-text", d.had_text),
+            ("lectoscan-pages-added", d.added),
+        ] {
+            r.headers_mut().insert(name, HeaderValue::from(n));
+        }
+        Ok(r)
     }
 
     fn state(&self) -> Value {

@@ -17,6 +17,7 @@ pub mod legacy;
 pub mod messages;
 pub mod panel;
 pub mod paperless;
+pub mod pdf_text;
 pub mod profiles;
 pub mod raw_scans;
 pub mod scanner_folders;

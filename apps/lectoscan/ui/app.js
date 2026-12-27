@@ -3544,6 +3544,70 @@ function moveTargets(e) {
   return out;
 }
 
+// ---- text for finished PDFs of any program ----
+
+// what is said about the files: { text, path, bad }; the last one is read while `busy`
+const pdfText = { rows: [], busy: false, stop: false };
+
+function renderPdfText() {
+  $('pdfText').textContent = T(pdfText.busy ? 'common.cancel' : 'pdf_text.button');
+  $('pdfTextList').replaceChildren(...pdfText.rows.map((r) => {
+    const row = document.createElement('div');
+    row.className = 'rrow';
+    const text = document.createElement('div');
+    text.className = 'rinfo' + (r.bad ? ' err' : '');
+    text.textContent = r.text;
+    row.append(text);
+    if (r.path) {
+      const box = document.createElement('div');
+      box.className = 'ractions';
+      for (const [key, cmd] of [['common.open', 'open_file'], ['recent.show_folder', 'pdf_text_show']]) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'pill ghost';
+        b.textContent = T(key);
+        b.onclick = () => invoke(cmd, { path: r.path });
+        box.append(b);
+      }
+      row.append(box);
+    }
+    return row;
+  }));
+}
+
+async function makeSearchable() {
+  if (pdfText.busy) {
+    pdfText.stop = true;
+    invoke('pdf_text_stop');
+    return;
+  }
+  let files;
+  try {
+    files = await invoke('pdf_text_pick', { paths: window.__lectoTestPaths || null });
+  } catch (e) {
+    pdfText.rows = [{ text: errText(e), bad: true }];
+    renderPdfText();
+    return;
+  }
+  if (!files || !files.length) return;
+  Object.assign(pdfText, { rows: [], busy: true, stop: false });
+  for (const path of files) {
+    pdfText.rows.push({ text: T('pdf_text.reading', { name: path.split(/[\\/]/).pop() }) });
+    renderPdfText();
+    let row;
+    try {
+      const done = await invoke('pdf_text_read', { path });
+      row = { text: done.text, path: done.path };
+    } catch (e) {
+      row = { text: errText(e), bad: true };
+    }
+    pdfText.rows.splice(-1, 1, row);
+    if (pdfText.stop) break;
+  }
+  pdfText.busy = false;
+  renderPdfText();
+}
+
 async function openRecent() {
   ui.view = 'recent';
   ui.recentEdit = null;
@@ -3839,6 +3903,7 @@ function wire() {
   $('dropBlank').onchange = () => saveSettings({ drop_blank: $('dropBlank').checked });
   $('viewPage').onclick = () => openViewer(ui.sel);
   $('frame').ondblclick = () => openViewer(ui.sel);
+  $('pdfText').onclick = makeSearchable;
   $('addPages').onclick = addFiles;
   $('addFirst').onclick = addFiles;
   $('joinSide').onclick = () => joinPages(true);

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use lectoscan_app::core::{AppDirs, Core};
-use lectoscan_app::i18n::Lang;
+use lectoscan_app::i18n::{Lang, t};
 use lectoscan_automation::Hub;
 use lectoscan_net::fake::{FakeHandle, FakeScanner};
 use lectoscan_service::config;
@@ -715,5 +715,35 @@ async fn pages_that_cannot_be_saved_wait_on_and_keep_their_turns_and_name() {
     let text = String::from_utf8_lossy(&file);
     assert_eq!(text.matches("/Rotate 90").count(), leaves.len());
     assert_eq!(rig.core.held_pages(), 0);
+    rig.stop().await;
+}
+
+/// A PDF whose only page has no picture.
+const BLANK_PDF: &str = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type \
+    /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R \
+    /MediaBox [0 0 100 100] >>\nendobj\nxref\n0 4\n0000000000 65535 f \n0000000009 \
+    00000 n \n0000000058 00000 n \n0000000115 00000 n \ntrailer\n<< /Size 4 /Root 1 0 \
+    R >>\nstartxref\n186\n%%EOF\n";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finished_pdf_gets_its_text_in_the_browser() {
+    let mut rig = start("pdf-text").await;
+    let origin = format!("Origin: http://127.0.0.1:{}\r\n", rig.web.port);
+    let r = rig.send("POST", "/api/ocr", &origin, BLANK_PDF).await;
+    assert_eq!(r.status, 401, "only for those signed in");
+    rig.sign_in().await;
+    let other = "Origin: http://example.com\r\n";
+    let r = rig.send("POST", "/api/ocr", other, BLANK_PDF).await;
+    assert_eq!(r.status, 403, "not from another site");
+
+    let r = rig.send("POST", "/api/ocr", &origin, BLANK_PDF).await;
+    assert_eq!((r.status, r.body.as_slice()), (200, BLANK_PDF.as_bytes()));
+    assert_eq!(r.header("content-type"), Some("application/pdf"));
+    assert_eq!(r.header("lectoscan-pages"), Some("1"));
+    assert_eq!(r.header("lectoscan-pages-added"), Some("0"));
+
+    let r = rig.send("POST", "/api/ocr", &origin, "no pdf").await;
+    assert_eq!(r.status, 422);
+    assert_eq!(r.json()["error"], t("pdf_text.error.no_pdf"));
     rig.stop().await;
 }

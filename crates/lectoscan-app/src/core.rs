@@ -553,6 +553,8 @@ pub struct Core {
     raw_scans: Option<Arc<crate::raw_scans::RawScans>>,
     /// The PaddleOCR models' folder (desktop app only).
     text_models: Option<crate::text_models::TextModels>,
+    /// Finished PDFs that get their text.
+    pdf_text: crate::pdf_text::PdfText,
     /// They are being fetched.
     fetching_models: AtomicBool,
     /// Held while a receipts list is read and written back: one change at a time.
@@ -1149,6 +1151,7 @@ impl Core {
             history: Arc::new(Mutex::new(History::load(&dirs.base))),
             raw_scans: None,
             text_models: None,
+            pdf_text: Default::default(),
             fetching_models: AtomicBool::new(false),
             receipts_lock: Mutex::new(()),
             history_listener: Mutex::new(None),
@@ -1256,6 +1259,11 @@ impl Core {
     pub fn with_panel_delay(mut self, d: Duration) -> Core {
         self.panel_delay = d;
         self
+    }
+
+    /// Text for finished PDFs.
+    pub fn pdf_text(&self) -> &crate::pdf_text::PdfText {
+        &self.pdf_text
     }
 
     /// The app's log (see [`crate::diag`]).

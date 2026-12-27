@@ -18,6 +18,7 @@ mod macos;
 mod main_window;
 mod notify;
 mod page_edit;
+mod pdf_text;
 mod raw_scans;
 mod review;
 mod text_models;
@@ -3750,6 +3751,10 @@ fn main() {
             page_edit::page_move,
             page_edit::pick_page_files,
             page_edit::pages_add,
+            pdf_text::pdf_text_pick,
+            pdf_text::pdf_text_read,
+            pdf_text::pdf_text_stop,
+            pdf_text::pdf_text_show,
             review::review_get,
             review::review_set,
             review::review_preview,

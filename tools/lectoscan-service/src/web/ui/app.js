@@ -231,6 +231,78 @@ act($('scan'), 'note', async () => {
   await tick();
 });
 
+// ---- text for finished PDFs ----
+
+let reading = null; // stops the PDF being read
+
+$('pdfPick').addEventListener('click', () => { if (reading) reading.abort(); else $('pdfFiles').click(); });
+$('pdfFiles').addEventListener('change', () => {
+  const files = [...$('pdfFiles').files];
+  $('pdfFiles').value = ''; // the same file can be chosen again
+  makeSearchable(files);
+});
+
+// a PDF dropped anywhere on the page with the scans; elsewhere the browser must not open it instead
+const holdsFiles = (e) => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+document.addEventListener('dragover', (e) => {
+  if (!holdsFiles(e)) return;
+  e.preventDefault();
+  $('pdfText').classList.toggle('over', view === 'scan' && !reading);
+});
+document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('pdfText').classList.remove('over'); });
+document.addEventListener('drop', (e) => {
+  if (!holdsFiles(e)) return;
+  e.preventDefault();
+  $('pdfText').classList.remove('over');
+  if (view === 'scan' && !draft) makeSearchable([...e.dataTransfer.files]);
+});
+
+async function makeSearchable(files) {
+  if (reading || !files.length) return;
+  const stop = reading = new AbortController();
+  $('pdfPick').textContent = T('common.cancel');
+  const told = [];
+  let bad = false;
+  for (const f of files) {
+    note('pdfNote', [...told, T('pdf_text.reading', { name: f.name })].join('\n'), bad);
+    try {
+      told.push(await searchable(f, stop.signal));
+    } catch (e) {
+      bad = true;
+      told.push(stop.signal.aborted ? T('pdf_text.stopped') : f.name + ': ' + e.message);
+      if (stop.signal.aborted || !st) break;
+    }
+  }
+  reading = null;
+  $('pdfPick').textContent = T('pdf_text.button');
+  note('pdfNote', told.join('\n'), bad);
+}
+
+// has the service read the file and saves what comes back; says how it went
+async function searchable(file, signal) {
+  let r;
+  try {
+    r = await fetch('/api/ocr', { method: 'POST', headers: { 'Content-Type': 'application/pdf' }, body: file, signal });
+  } catch {
+    throw new Error(T('web.offline'));
+  }
+  if (!r.ok) {
+    const data = await r.json().catch(() => ({}));
+    if (r.status === 401) await begin();
+    throw new Error(data.error || String(r.status));
+  }
+  const count = (name) => Number(r.headers.get('lectoscan-pages' + name));
+  const name = file.name;
+  const [pages, had, n] = [count(''), count('-with-text'), count('-added')];
+  if (!n) return T(had && had === pages ? 'pdf_text.had_text' : 'pdf_text.none', { name });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(await r.blob());
+  a.download = name.replace(/\.pdf$/i, '') + T('pdf_text.suffix') + '.pdf';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  return T('pdf_text.done', { name, n, pages });
+}
+
 // ---- looking at the pages before they are saved ----
 
 // each browser remembers whether it wants to look

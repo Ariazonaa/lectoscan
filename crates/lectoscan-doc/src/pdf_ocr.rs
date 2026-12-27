@@ -63,6 +63,8 @@ pub struct Searchable {
     pub read: usize,
     /// Pages left alone because they have text already.
     pub had_text: usize,
+    /// Pages that got text.
+    pub added: usize,
 }
 
 /// A page's picture read: the clockwise turn it was read in and its lines; `None` without text
@@ -152,6 +154,7 @@ fn searchable(
         pages: pages.len(),
         read: 0,
         had_text: 0,
+        added: 0,
     };
     let mut codes = pdf::Codes::default();
     let mut layers: Vec<Layer> = Vec::new();
@@ -213,6 +216,7 @@ fn searchable(
             }
         }
     }
+    done.added = layers.len();
     done.pdf = if layers.is_empty() {
         bytes.to_vec()
     } else {

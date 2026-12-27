@@ -9,7 +9,7 @@
 // Needs Playwright (`npm i --no-save playwright` in this folder). Exit code 1 when a check fails.
 
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright';
@@ -41,6 +41,15 @@ let browser = await chromium.launch();
     await p.setContent(`<body style="margin:80px;font:24px sans-serif;background:#fff"><h1>Sample letter, page ${side}</h1>${'<p>Dear reader, this page is made up for a test.</p>'.repeat(12)}`);
     await p.screenshot({ path: join(images, `${side}.jpg`), type: 'jpeg' });
   }
+}
+
+// a letter as another program scans it: a PDF with a picture and no text
+const scanned = join(dir, 'Letter.pdf');
+{
+  const p = await browser.newPage();
+  const jpeg = readFileSync(join(images, '1.jpg')).toString('base64');
+  await p.setContent(`<body style="margin:0"><img style="width:100%" src="data:image/jpeg;base64,${jpeg}">`);
+  await p.pdf({ path: scanned, format: 'A4', pageRanges: '1' });
 }
 
 const service = spawn(resolve(program), ['--config', dir, '--scans', join(dir, 'scans'), 'run', '--escl', 'off'], {
@@ -122,6 +131,32 @@ try {
   await wait(400);
   const beside = await p.evaluate(() => document.activeElement.closest('#pick, #scan') !== null);
   check(beside, `after saving Scan or the profile has the focus: ${await focus()}`);
+
+  // a finished PDF gets its text and comes back; a second time there is nothing to add
+  const said = async (file) => {
+    await p.setInputFiles('#pdfFiles', file);
+    await p.waitForFunction(() => document.getElementById('pdfPick').textContent === strings['pdf_text.button'] && document.getElementById('pdfNote').textContent);
+    return p.locator('#pdfNote').textContent();
+  };
+  const coming = p.waitForEvent('download', { timeout: 60000 }).catch(() => null);
+  p.setDefaultTimeout(60000);
+  const first = await said(scanned);
+  if (first.includes('No text recognition')) {
+    console.log('skip the text of a finished PDF: no text recognition here');
+  } else {
+    check(first === 'Letter.pdf: text added on 1 of 1 pages', `a finished PDF gets its text: ${first}`);
+    const got = await coming;
+    check(got?.suggestedFilename() === 'Letter (searchable).pdf', `and is downloaded: ${got?.suggestedFilename()}`);
+    const again = join(dir, 'again.pdf');
+    await got.saveAs(again);
+    check(readFileSync(again).subarray(0, readFileSync(scanned).length).equals(readFileSync(scanned)), 'the original is in it unchanged');
+    const second = await said(again);
+    check(second === 'again.pdf: has text already', `the new file has its text: ${second}`);
+  }
+  const wrong = await said({ name: 'note.pdf', mimeType: 'application/pdf', buffer: Buffer.from('no pdf') });
+  check(wrong === 'note.pdf: This is no PDF file', `another file is refused: ${wrong}`);
+  p.setDefaultTimeout(15000);
+  await look('text for a PDF');
 
   await press('.doc button');
   await p.waitForSelector('#viewer:not([hidden])');
