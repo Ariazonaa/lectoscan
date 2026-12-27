@@ -972,6 +972,14 @@ impl Session {
         Ok(Session { inner })
     }
 
+    /// The fields an iX2500 answered with when none of them was its firmware version, for the log.
+    pub fn unnamed_firmware(&self) -> Option<&str> {
+        match &self.inner {
+            Inner::Ix2500(s) => s.unnamed(),
+            _ => None,
+        }
+    }
+
     /// How an iX500, iX100 or iX110 was registered, one line for the log (`None` for the other
     /// models).
     pub fn registration_note(&self) -> Option<String> {
@@ -1038,7 +1046,7 @@ impl Session {
     pub fn device(&self) -> Option<&Inquiry> {
         match &self.inner {
             Inner::Ssnr(s) => s.device(),
-            Inner::Ix2500(s) => s.device(),
+            Inner::Ix2500(s) => Some(s.device()),
             Inner::Ix500(s) => s.device(),
             Inner::Ix1300(s) => s.device(),
         }

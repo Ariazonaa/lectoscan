@@ -216,7 +216,7 @@ pub const IX1600: Model = Model {
     counters: true,
 };
 
-/// The ScanSnap iX1500, from scansnack's write-up and code (untested with Lectoscan).
+/// The ScanSnap iX1500, from scansnack's write-up and code (tested by a user on firmware `0Y00`).
 pub const IX1500: Model = Model {
     name: "ScanSnap iX1500",
     short: "iX1500",
@@ -263,7 +263,7 @@ pub const IX1500: Model = Model {
     counters: false,
 };
 
-/// The ScanSnap iX2500, from snapctl's protocol description (untested with Lectoscan). The fields
+/// The ScanSnap iX2500, from snapctl's protocol description (tested by a user on firmware `0Y00`). The fields
 /// of the `ssNR` tunnel (connect, pairing, blocks, heights, keep-alive) do not apply to it: its
 /// sessions, pairing and scans run through [`crate::ix2500`].
 pub const IX2500: Model = Model {
@@ -273,7 +273,7 @@ pub const IX2500: Model = Model {
     dialect: Dialect::Ssnr,
     // protocol.md sections 1 and 3: HTTPS on 443 only, 53218/53219 refuse connections
     api: Api::Https,
-    tested: false,
+    tested: true,
     connect: Connect::Ix1600,
     pairing: Pairing::Ix1600,
     json_length: JsonLength::PlusHeader,
@@ -358,7 +358,7 @@ pub const IX1300: Model = Model {
 };
 
 /// The ScanSnap iX500, from scansnack's write-up (`docs/protocol-ix500.md`, commit `cf3464f`)
-/// and code (untested with Lectoscan). The fields of the `ssNR` tunnel (connect, pairing, JSON,
+/// and code (tested by a user on firmware `0Y00`). The fields of the `ssNR` tunnel (connect, pairing, JSON,
 /// VPD, blocks) do not apply: sessions and scans run through `lectoscan_net`'s `ix500` module
 /// with the blocks of [`crate::ix500`].
 pub const IX500: Model = Model {
@@ -640,7 +640,7 @@ mod tests {
         assert_eq!(IX2500.api, Api::Https);
         assert_eq!(
             (IX2500.tested, IX2500.counters, IX2500.panel_choice),
-            (false, false, false)
+            (true, false, false)
         );
         assert_eq!(IX2500.max_dpi(), 400);
         assert_eq!(IX2500.button, ButtonSignal::Status);

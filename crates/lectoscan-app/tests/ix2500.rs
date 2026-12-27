@@ -86,7 +86,7 @@ async fn pairing_asks_the_panel_and_then_the_scanner_is_connected() {
         webview: None,
     });
     assert!(
-        text.contains("ScanSnap iX2500 (ssNR search, HTTPS API with a pinned key, support new"),
+        text.contains("ScanSnap iX2500 (ssNR search, HTTPS API with a pinned key, tested on"),
         "{text}"
     );
     // the approved key never reaches the diagnostics
@@ -99,6 +99,36 @@ async fn pairing_asks_the_panel_and_then_the_scanner_is_connected() {
         h.ix2500_profiles("AAAABBBBCCCCDDDDEEEEFFFF00001111")
             .is_some()
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_scanner_that_names_no_model_is_still_an_ix2500() {
+    let (core, h, dir) = setup("names").await;
+    let serial = "iX2500-TEST000002";
+    h.ix2500_names(serde_json::json!({"parsed": {
+        "firm_version": {"main": "0Y00"}, "system": {"scanner_name": serial}}}));
+    core.pair().await.unwrap();
+    assert_eq!(core.connect().await, Connection::Connected);
+    let d = core.device().expect("the firmware is known");
+    assert_eq!(
+        (d.product.as_str(), d.revision.as_str()),
+        ("ScanSnap iX2500", "0Y00")
+    );
+
+    // no firmware either: the log names the fields that came, never what is in them
+    let _ = std::fs::remove_dir_all(&dir);
+    let (core, h, dir) = setup("fields").await;
+    h.ix2500_names(serde_json::json!({"parsed": {
+        "firm_version": {"odd": "12"}, "system": {"scanner_name": serial}}}));
+    core.pair().await.unwrap();
+    assert_eq!(core.connect().await, Connection::Connected);
+    let text = core.diagnostics(&Environment {
+        os: "Testsystem".into(),
+        webview: None,
+    });
+    assert!(text.contains("parsed.firm_version.odd"), "{text}");
+    assert!(!text.contains("TEST000002"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

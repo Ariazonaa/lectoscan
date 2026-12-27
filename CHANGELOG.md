@@ -11,6 +11,9 @@ release notes, which the app also shows in its update note.
 - macOS: scanning over a USB cable, without a driver. Not tried on a real scanner yet.
 - Windows: a ScanSnap on USB also works with the WinUSB driver, for scanners Windows has no driver for.
 
+### Fixed
+- iX2500: Lectoscan did not show its firmware version. A user has now tested this model: pairing, scanning, the Scan button and both sides work.
+
 ## 0.7.0
 
 ### New

@@ -298,6 +298,8 @@ impl Api {
 /// What `device-info` says and which key the scanner showed while it said it.
 struct Identified {
     names: DeviceNames,
+    /// The fields the names were looked for in.
+    fields: String,
     serial: String,
     cert: Vec<u8>,
     pin: Pin,
@@ -323,8 +325,8 @@ async fn identify(ep: &Endpoint, serial_hint: Option<String>) -> Result<Identifi
         .ok_or_else(|| Error::Protocol("the scanner presented no certificate".into()))?;
     let pin = tls::pin_of(&cert)
         .ok_or_else(|| Error::Protocol("the scanner's certificate is unreadable".into()))?;
-    let names = Api::json(reply)
-        .map(|v| api::device_names(&v))
+    let (names, fields) = Api::json(reply)
+        .map(|v| (api::device_names(&v), api::field_names(&v)))
         .unwrap_or_default();
     let serial = names
         .serial()
@@ -333,6 +335,7 @@ async fn identify(ep: &Endpoint, serial_hint: Option<String>) -> Result<Identifi
         .ok_or_else(|| Error::Protocol("the scanner names no serial number".into()))?;
     Ok(Identified {
         names,
+        fields,
         serial,
         cert,
         pin,
@@ -641,7 +644,9 @@ pub(crate) struct Ix2500 {
     id: Identity,
     key: String,
     lid: [u8; 16],
-    device: Option<Inquiry>,
+    device: Inquiry,
+    /// The fields of the reply that named no firmware.
+    unnamed: Option<String>,
     /// The Scan button bits of the last status read; `None` before the first (the baseline).
     button: Option<bool>,
     /// The last status read and when.
@@ -692,11 +697,14 @@ impl Ix2500 {
             return Err(e);
         }
         let n = &who.names;
-        let device = (!n.product.is_empty()).then(|| Inquiry {
-            vendor: n.vendor.clone(),
-            product: n.product.clone(),
+        // only an iX2500 speaks this API, also when it does not say so
+        let or = |s: &str, other: &str| if s.is_empty() { other } else { s }.to_owned();
+        let device = Inquiry {
+            vendor: or(&n.vendor, "RICOH"),
+            product: or(&n.product, IX2500.name),
             revision: n.firmware.clone(),
-        });
+        };
+        let unnamed = n.firmware.is_empty().then(|| who.fields.clone());
         Ok(Ix2500 {
             _keep_alive: keep_alive(api.clone()),
             api,
@@ -705,13 +713,18 @@ impl Ix2500 {
             key,
             lid,
             device,
+            unnamed,
             button: None,
             last: None,
         })
     }
 
-    pub(crate) fn device(&self) -> Option<&Inquiry> {
-        self.device.as_ref()
+    pub(crate) fn device(&self) -> &Inquiry {
+        &self.device
+    }
+
+    pub(crate) fn unnamed(&self) -> Option<&str> {
+        self.unnamed.as_deref()
     }
 
     /// A session-bound call; a session the scanner dropped (401) is opened again once.

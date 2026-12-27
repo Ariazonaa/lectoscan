@@ -722,7 +722,8 @@ impl DeviceNames {
 }
 
 /// Reads the names of a `device-info` reply; missing fields stay empty. Field names inside
-/// `parsed.inquiry` are not described in detail, so the usual spellings are tried.
+/// `parsed.inquiry` are not described in detail, so the usual spellings are tried, then the shape
+/// of the text (an iX2500 on `0Y00` did not use the expected ones).
 pub fn device_names(v: &Value) -> DeviceNames {
     let parsed = v.get("parsed").unwrap_or(&Value::Null);
     let text = |o: &Value, keys: &[&str]| {
@@ -735,16 +736,70 @@ pub fn device_names(v: &Value) -> DeviceNames {
     let firm = parsed.get("firm_version").unwrap_or(&Value::Null);
     let system = parsed.get("system").unwrap_or(&Value::Null);
     let revision = text(inquiry, &["revision", "product_revision", "revision_level"]);
-    let main = text(firm, &["main_version"]);
+    let firmware = [text(firm, &["main_version"]), revision]
+        .into_iter()
+        .find(|s| !s.is_empty())
+        .or_else(|| text_like(firm, &is_firmware))
+        .or_else(|| text_like(inquiry, &is_firmware))
+        .unwrap_or_default();
+    let mut product = text(
+        inquiry,
+        &["product", "product_identification", "product_id"],
+    );
+    if product.is_empty() {
+        product = text_like(inquiry, &|s| s.starts_with("ScanSnap ")).unwrap_or_default();
+    }
     DeviceNames {
         vendor: text(inquiry, &["vendor", "vendor_identification", "vendor_id"]),
-        product: text(
-            inquiry,
-            &["product", "product_identification", "product_id"],
-        ),
-        firmware: if main.is_empty() { revision } else { main },
+        product,
+        firmware,
         scanner_name: text(system, &["scanner_name"]),
     }
+}
+
+/// The first text anywhere in `v` that `fits`.
+fn text_like(v: &Value, fits: &dyn Fn(&str) -> bool) -> Option<String> {
+    match v {
+        Value::String(s) if fits(s.trim()) => Some(printable(s.trim())),
+        Value::Array(a) => a.iter().find_map(|v| text_like(v, fits)),
+        Value::Object(o) => o.values().find_map(|v| text_like(v, fits)),
+        _ => None,
+    }
+}
+
+/// A firmware version as ScanSnaps write it: `0W00`, `0Y00`.
+fn is_firmware(s: &str) -> bool {
+    matches!(s.as_bytes(), [a, b, c, d]
+        if a.is_ascii_digit() && b.is_ascii_uppercase() && c.is_ascii_digit() && d.is_ascii_digit())
+}
+
+/// The field names of a reply, sorted, without their values: they tell what to read when a name
+/// was not where it is expected.
+pub fn field_names(v: &Value) -> String {
+    fn walk(v: &Value, at: &str, out: &mut Vec<String>) {
+        let Value::Object(o) = v else {
+            out.push(at.to_owned());
+            return;
+        };
+        for (k, v) in o {
+            let k = printable(k);
+            walk(
+                v,
+                &if at.is_empty() {
+                    k
+                } else {
+                    format!("{at}.{k}")
+                },
+                out,
+            );
+        }
+    }
+    let mut out = Vec::new();
+    if v.is_object() {
+        walk(v, "", &mut out);
+    }
+    out.sort();
+    out.join(", ")
 }
 
 /// Printable ASCII only: names reach the window, the log and the terminal.
@@ -1211,6 +1266,36 @@ mod tests {
         );
         assert_eq!(n.serial(), Some("TEST000002"));
         assert_eq!(device_names(&json!({})).serial(), None);
+    }
+
+    #[test]
+    fn names_under_other_fields_are_found_by_their_shape() {
+        let v = json!({"parsed": {
+            "inquiry": {"maker": "RICOH", "unit": {"name": "ScanSnap iX2500"}},
+            "firm_version": {"main": "0Y00", "sub": "12"},
+            "system": {"scanner_name": "iX2500-TEST000002"}}});
+        let n = device_names(&v);
+        assert_eq!(
+            (n.product.as_str(), n.firmware.as_str()),
+            ("ScanSnap iX2500", "0Y00")
+        );
+        // the version as plain text
+        let n = device_names(&json!({"parsed": {"firm_version": "0Y00"}}));
+        assert_eq!((n.product.as_str(), n.firmware.as_str()), ("", "0Y00"));
+        // nothing that looks like one: no guess
+        let n = device_names(&json!({"parsed": {"firm_version": {"sub": "12"}}}));
+        assert_eq!(n.firmware, "");
+    }
+
+    #[test]
+    fn the_fields_of_a_reply_are_listed_without_their_values() {
+        let v = json!({"parsed": {"system": {"scanner_name": "iX2500-TEST000002"},
+            "inquiry": {"maker": "RICOH", "ids": [1, 2]}}});
+        assert_eq!(
+            field_names(&v),
+            "parsed.inquiry.ids, parsed.inquiry.maker, parsed.system.scanner_name"
+        );
+        assert_eq!(field_names(&json!({})), "");
     }
 
     #[test]

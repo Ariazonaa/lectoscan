@@ -54,6 +54,8 @@ pub enum FakeApproval {
 
 /// The iX2500 part of the fake's state.
 pub(super) struct V2 {
+    /// What `device-info` answers instead of the usual names.
+    names: Option<Value>,
     cert: usize,
     approval: FakeApproval,
     polls: u32,
@@ -90,6 +92,7 @@ pub(super) struct V2 {
 impl V2 {
     pub(super) fn new() -> V2 {
         V2 {
+            names: None,
             cert: 0,
             approval: FakeApproval::After(2),
             polls: 0,
@@ -339,6 +342,9 @@ fn answer(st: &Shared, req: &Req) -> Answer {
     }
     let lid = session.clone().unwrap_or_default();
     match (req.method.as_str(), rel.as_str()) {
+        ("GET", "device-info") if g.v2.names.is_some() => {
+            ok(g.v2.names.clone().unwrap_or_default())
+        }
         ("GET", "device-info") => ok(json!({"parsed": {
             "inquiry": {"vendor": "RICOH", "product": "ScanSnap iX2500", "revision": "0W00"},
             "firm_version": {"main_version": "0W00"},
@@ -636,6 +642,10 @@ impl FakeHandle {
     /// reset or replaced scanner would present another key.
     pub fn ix2500_certificate(&self, n: usize) {
         lock(&self.state).v2.cert = n.min(1);
+    }
+    /// iX2500: `device-info` answers this from now on.
+    pub fn ix2500_names(&self, reply: Value) {
+        lock(&self.state).v2.names = Some(reply);
     }
     /// iX2500: how the touch panel answers the next pairing request.
     pub fn ix2500_approval(&self, a: FakeApproval) {

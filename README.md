@@ -22,14 +22,14 @@ Windows and Linux: Wi-Fi and USB. macOS: Wi-Fi only, new and not tested much yet
 | --- | --- | --- |
 | ScanSnap iX1600 | Supported | Yes |
 | ScanSnap iX1500 | Supported | Not yet, [reports welcome](https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml) |
-| ScanSnap iX2500 | Supported | Not yet, [reports welcome](https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml) |
+| ScanSnap iX2500 | Supported | Yes, without profiles on its display |
 | ScanSnap iX1300 | Supported | Yes |
 | ScanSnap iX500 | Supported | Yes, except 150 dpi |
 | ScanSnap iX100, iX110 | Supported | Not yet, [reports welcome](https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml) |
 | ScanSnap iX1400 | Supported, USB only | Not yet, [reports welcome](https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml) |
 | iX2400, S1300i, S1100i, SV600 (USB only) | Later | |
 
-The iX1600, iX1300 and iX500 were tested on real scanners. Support for the others is built from protocol notes
+The iX1600, iX2500, iX1300 and iX500 were tested on real scanners. Support for the others is built from protocol notes
 and tested against a simulated scanner. If you have one of them, please report how it went, good or bad.
 More about each model: [docs/scanners-scansnap-wifi.md](docs/scanners-scansnap-wifi.md).
 

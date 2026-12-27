@@ -15,9 +15,8 @@
   {
     "model": "iX2500",
     "status": "supported",
-    "tested": false,
     "dialect": "ssNR, HTTPS",
-    "note": "The code uses the protocol documented by snapctl. Tests use a simulated scanner."
+    "note": "Tested by a user with the Docker service on a Raspberry Pi: pairing, Scan button, both sides. The profiles do not show on the touch panel yet. 400 dpi at most."
   },
   {
     "model": "iX1300",

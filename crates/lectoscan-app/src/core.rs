@@ -2385,6 +2385,11 @@ impl Core {
         } else {
             self.log.info("session opened (the scanner named no model)");
         }
+        if let Some(fields) = s.unnamed_firmware() {
+            self.log.info(format!(
+                "no firmware version in the scanner's answer: {fields}"
+            ));
+        }
         let model = s.model();
         if !model.tested {
             self.log.info(format!(

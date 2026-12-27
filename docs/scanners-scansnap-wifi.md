@@ -25,7 +25,7 @@ Numbers in square brackets point to the [References](#references).
 | --- | --- | --- | --- | --- | --- | --- |
 | iX1600 | yes, 802.11a/b/g/n/ac [8] | ScanSnap Home | yes, 4.3", user list + profiles | `ssNR` | Lectoscan; panelbeater #23 [4] | supported |
 | iX1500 | yes, 802.11a/b/g/n/ac [9] | ScanSnap Home | yes, 4.3", user list + profiles | `ssNR` [1] | scansnack [1], panelbeater [4] | **high** |
-| iX2500 | yes, 802.11a/b/g/n/ac/ax, WPA3, "TLS 1.3" [10] | ScanSnap Home | yes, 5", same user selection as iX1500/iX1600 [11] | `ssNR` search, then a JSON API over HTTPS [35] | snapctl [35] | supported since 0.1.3, untested |
+| iX2500 | yes, 802.11a/b/g/n/ac/ax, WPA3, "TLS 1.3" [10] | ScanSnap Home | yes, 5", same user selection as iX1500/iX1600 [11] | `ssNR` search, then a JSON API over HTTPS [35] | snapctl [35] | supported since 0.1.3, tested by a user |
 | iX1300 | yes, 802.11a/b/g/n/ac [12] | ScanSnap Home (earlier also ScanSnap Manager [14]) | no, one Scan button | `VENS`, newer layout [5] | ix1300-wifi [5], scansnap-vens [6], panelbeater fork [7] | supported since 0.1.3, untested |
 | iX500 | yes, 802.11b/g/n, 2.4 GHz only [13] | ScanSnap Home now; ScanSnap Manager + ScanSnap Connect Application before [15][16] | no, one Scan button | `VENS`, older layout [2] | scansnack [2], bramheerink/scansnap [17], AirScap [18], Open ScanSnap [36] | supported since 0.1.3, untested |
 | iX100 / iX110 | yes, 802.11b/g/n, 2.4 GHz [19][20] | ScanSnap Home (earlier ScanSnap Manager [14]) | no, one Scan button; battery, simplex, manual feed | `VENS`, with password [3] | scansnack PR #31 (open) [3], hgjazhgj driver [21] | supported since 0.1.3 (iX110 by guess), untested |
@@ -132,7 +132,12 @@ host-started scans did; Lectoscan solved this (C2 byte 14).
   profiles on the panel, and a second scan right after the first. The diagnostics file tells the
   model and whether the button notice port was free (ScanSnap Home must be quit: it holds the port).
 
-### iX2500: supported since 0.1.3, untested on a real device
+### iX2500: supported since 0.1.3, tested by a user
+
+- Report of 2026-12-27 (0.7.0, Docker on a Raspberry Pi 4, firmware `0Y00`): search, approval on the panel, a
+  scan from the PC, the Scan button, both sides and orientation work. The panel shows the one profile
+  "Lectoscan" and no progress during a scan. `device-info` did not name model and firmware in the
+  fields Lectoscan read; it now looks for them by their shape and logs the field names if that fails.
 
 - 2025 model; Wi-Fi 802.11a/b/g/n/ac/ax on 2.4 and 5 GHz, WPA3, vendor states "TLS 1.3" support; 5"
   touch panel; ScanSnap Home; Direct Connect Mode added by firmware in October 2025 [10] (**doc**).
@@ -149,7 +154,7 @@ host-started scans did; Lectoscan solved this (C2 byte 14).
   structures of the USB protocol as JSON arrays, `begin`, then page metadata and JPEGs per image
   block, and a cleanup. The hardware status is the 48-byte GET HW STATUS block, in the layout the
   iX1600's `C2` status has.
-- **Built (2026-12-20), untested on a real device:** `lectoscan_proto::model::IX2500`
+- **Built (2026-12-20):** `lectoscan_proto::model::IX2500`
   (`Api::Https`), the request bodies, task, replies and profile archive in
   `lectoscan_proto::ix2500`, sessions, pairing and scans in `lectoscan_net::ix2500`. Every fact is
   marked with its section in snapctl's document.
