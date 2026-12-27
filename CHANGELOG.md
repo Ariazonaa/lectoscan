@@ -11,6 +11,7 @@ release notes, which the app also shows in its update note.
 
 ### Better
 - Web interface: when the browser translates the page, the name Lectoscan stays as it is.
+- Clearer French, Spanish and Italian texts.
 
 ## 0.8.0
 
