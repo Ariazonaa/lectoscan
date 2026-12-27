@@ -15,6 +15,7 @@ pub mod i18n;
 pub mod launch_agent;
 pub mod legacy;
 pub mod messages;
+pub mod outbox;
 pub mod panel;
 pub mod paperless;
 pub mod pdf_text;

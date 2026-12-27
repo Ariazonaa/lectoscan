@@ -349,6 +349,21 @@ fn is_pdf(p: &Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
 }
 
+/// The content `data` of `file` to be saved as `name`.
+fn download(file: &Path, name: &str, data: Vec<u8>) -> Reply {
+    let kind = if is_pdf(file) {
+        "application/pdf"
+    } else {
+        "image/jpeg"
+    };
+    let mut r = reply(StatusCode::OK, data, kind);
+    r.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&attachment(name)).map_err(broken)?,
+    );
+    Ok(r)
+}
+
 /// Page `page` (from 0) of `e` as a JPEG for the preview; `None` when there is none to show.
 fn preview(e: &Entry, page: usize) -> Option<Vec<u8>> {
     let first = e.files.first()?;
@@ -563,6 +578,27 @@ impl Site {
                 self.hub.set_rescued(Default::default());
                 json(&json!({}))
             }
+            ("POST", p) if p.starts_with("/api/unsent/") => {
+                match core.unsent_now(&p["/api/unsent/".len()..]) {
+                    true => json(&json!({})),
+                    false => Err((StatusCode::NOT_FOUND, t("unsent.gone"))),
+                }
+            }
+            ("DELETE", p) if p.starts_with("/api/unsent/") => {
+                match core.unsent_drop(&p["/api/unsent/".len()..]) {
+                    true => json(&json!({})),
+                    false => Err((StatusCode::NOT_FOUND, t("unsent.gone"))),
+                }
+            }
+            ("GET", p) if p.starts_with("/api/unsent/") => {
+                // only a file that waits, never a path from the browser
+                let gone = || (StatusCode::NOT_FOUND, t("unsent.gone"));
+                let (file, name) = core
+                    .unsent_file(&p["/api/unsent/".len()..])
+                    .ok_or_else(gone)?;
+                let data = tokio::fs::read(&file).await.map_err(|_| gone())?;
+                download(&file, &name, data)
+            }
             ("GET", "/api/draft") => self.draft(),
             ("POST", "/api/draft") => {
                 let leaves: Vec<Leaf> = body(req).await?;
@@ -761,6 +797,7 @@ impl Site {
             "live": live,
             "draft": draft,
             "rescued": self.hub.rescued(),
+            "unsent": core.unsent(),
         })
     }
 
@@ -928,18 +965,8 @@ impl Site {
             "file" => {
                 let file = e.files.get(n).ok_or_else(missing)?;
                 let data = tokio::fs::read(file).await.map_err(|_| missing())?;
-                let kind = if is_pdf(file) {
-                    "application/pdf"
-                } else {
-                    "image/jpeg"
-                };
-                let mut r = reply(StatusCode::OK, data, kind);
                 let name = file.file_name().unwrap_or_default().to_string_lossy();
-                r.headers_mut().insert(
-                    header::CONTENT_DISPOSITION,
-                    HeaderValue::from_str(&attachment(&name)).map_err(broken)?,
-                );
-                Ok(r)
+                download(file, &name, data)
             }
             _ => Err(missing()),
         }

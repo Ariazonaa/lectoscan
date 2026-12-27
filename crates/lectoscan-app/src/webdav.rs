@@ -68,6 +68,27 @@ pub enum Error {
     Other(String),
 }
 
+impl Error {
+    /// See [`paperless::Error::temporary`]; a full server may have room again later.
+    pub fn temporary(&self) -> bool {
+        match self {
+            Error::Timeout
+            | Error::Connect(_)
+            | Error::Server(_)
+            | Error::Full
+            | Error::Other(_) => true,
+            // also locked: somebody else is writing there
+            Error::Status(code) => matches!(code, 408 | 423 | 425 | 429),
+            _ => false,
+        }
+    }
+
+    /// Whether the server did not answer at all.
+    pub fn away(&self) -> bool {
+        matches!(self, Error::Timeout | Error::Connect(_))
+    }
+}
+
 /// The shared address and connection errors. The others are Paperless-ngx's own and never come
 /// from the shared parts.
 impl From<paperless::Error> for Error {
@@ -278,6 +299,46 @@ impl Server {
         ext: &str,
         data: &[u8],
     ) -> Result<String, Error> {
+        self.put(folder, stem, ext, data, None).await
+    }
+
+    /// Like [`upload`](Self::upload) for a file that was tried before: one of its names with
+    /// exactly this content is taken for it, for an earlier try may have arrived although its
+    /// answer did not. Not one of `others`, which are other files of the same document.
+    pub async fn upload_again(
+        &self,
+        folder: &[String],
+        stem: &str,
+        ext: &str,
+        data: &[u8],
+        others: &[String],
+    ) -> Result<String, Error> {
+        self.put(folder, stem, ext, data, Some(others)).await
+    }
+
+    /// Whether the file at `url` is exactly `data`; `false` when it may not be read.
+    async fn same(&self, url: Url, data: &[u8]) -> Result<bool, Error> {
+        let resp = self
+            .client
+            .get(url)
+            .basic_auth(&self.user, Some(&self.password))
+            .send()
+            .await
+            .map_err(paperless::request_error)?;
+        if !resp.status().is_success() {
+            return Ok(false);
+        }
+        Ok(paperless::same_content(resp, data).await?)
+    }
+
+    async fn put(
+        &self,
+        folder: &[String],
+        stem: &str,
+        ext: &str,
+        data: &[u8],
+        again: Option<&[String]>,
+    ) -> Result<String, Error> {
         let dir: Vec<&str> = folder.iter().map(String::as_str).collect();
         self.make_folder(&dir).await?;
         let kind = if ext == "pdf" {
@@ -295,6 +356,12 @@ impl Server {
             let url = self.at(&parts, false);
             // asked first: not every server heeds If-None-Match
             if self.exists(url.clone()).await? {
+                let place = parts.join("/");
+                if again.is_some_and(|others| !others.contains(&place))
+                    && self.same(url, data).await?
+                {
+                    return Ok(place);
+                }
                 continue;
             }
             let req = self

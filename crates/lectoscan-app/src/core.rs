@@ -53,10 +53,12 @@ use crate::{s3, webdav};
 
 mod edit;
 mod follow;
+mod outbox;
 mod raw_scans;
 mod rescue;
 mod review;
 mod scanner_folders;
+pub use outbox::Unsent;
 pub use rescue::RescueInfo;
 pub use scanner_folders::{FolderView, ScannerFolders};
 mod text_models;
@@ -566,6 +568,9 @@ pub struct Core {
     rescue: Option<Arc<crate::rescue::Rescue>>,
     /// Scans written there in this run.
     rescue_scans: AtomicU64,
+    /// The finished documents a place has not taken yet; `None` where nobody sends them (see
+    /// [`Core::with_outbox`]).
+    outbox: Option<outbox::Sender>,
     /// The PaddleOCR models' folder (desktop app only).
     text_models: Option<crate::text_models::TextModels>,
     /// Finished PDFs that get their text.
@@ -596,6 +601,8 @@ struct Written {
     name: String,
     /// The PDF's text layer was read (text recognition on and there).
     text: bool,
+    /// What did not arrive everywhere (see [`Core::keep_undelivered`]).
+    undelivered: Option<outbox::Undelivered>,
 }
 
 /// What saving a scan split into several documents did (see [`Core::save_parts_as`]).
@@ -757,6 +764,13 @@ pub struct Saved {
     /// The receipts list and the contact, for when the document is renamed or moved later.
     #[serde(skip)]
     pub extras: history::Extras,
+    /// How many places that did not take it get it later: Lectoscan keeps it and tries again by
+    /// itself…
+    pub waiting: usize,
+    /// …and how many only after the user has put something right.
+    pub asks: usize,
+    /// No place took it so far; it is only kept by Lectoscan, for the places above.
+    pub nowhere: bool,
 }
 
 impl Saved {
@@ -781,13 +795,19 @@ impl Saved {
             .map(|e| {
                 if under_title {
                     tf("save.target_failed_shown", &[("error", e)])
+                } else if self.nowhere {
+                    tf("save.nowhere", &[("error", e)])
                 } else {
                     tf("save.target_failed", &[("error", e)])
                 }
             })
             .collect();
         if let Some(e) = &self.paperless_error {
-            parts.push(tf("paperless.kept_local", &[("error", e)]));
+            parts.push(if self.nowhere {
+                tf("paperless.not_sent", &[("error", e)])
+            } else {
+                tf("paperless.kept_local", &[("error", e)])
+            });
         } else if let Some(task) = &self.paperless_task {
             let mut text = tf("paperless.sent", &[("task", task)]);
             if !self.paperless_missing.is_empty() {
@@ -824,6 +844,12 @@ impl Saved {
             });
         } else if !self.s3.is_empty() {
             parts.push(tf("s3.sent", &[("file", &self.s3.join(", "))]));
+        }
+        if self.waiting > 0 {
+            parts.push(t("unsent.again"));
+        }
+        if self.asks > 0 {
+            parts.push(t("unsent.asks"));
         }
         parts.extend(self.extract_notes.iter().cloned());
         (!parts.is_empty()).then(|| parts.join(" "))
@@ -936,6 +962,8 @@ struct Target {
     metadata: bool,
     /// How the pages go into the PDF: file size and high compression.
     compression: lectoscan_doc::mrc::Compression,
+    /// What a place does not take is kept for it (see [`Core::with_outbox`]).
+    keep: bool,
 }
 
 impl Target {
@@ -1001,6 +1029,7 @@ impl Target {
             card_vcard: p.card_vcard,
             metadata: p.pdf_metadata,
             compression: p.compression(),
+            keep: true,
             prep: None,
         }
     }
@@ -1168,6 +1197,7 @@ impl Core {
             raw_scans: None,
             rescue: None,
             rescue_scans: AtomicU64::new(0),
+            outbox: None,
             text_models: None,
             pdf_text: Default::default(),
             fetching_models: AtomicBool::new(false),
@@ -1635,7 +1665,8 @@ impl Core {
                 .set(Kind::S3Secret, &p.id, secret)
                 .map_err(|e| tf("error.password_store", &[("error", &e)]))?;
         }
-        self.change(|s| {
+        let id = p.id.clone();
+        let done = self.change(|s| {
             match s.profiles.iter_mut().find(|q| q.id == p.id) {
                 Some(q) => {
                     // the panel ID stays the profile's own, whatever the window sends, and so
@@ -1650,7 +1681,9 @@ impl Core {
                 s.select(&p.id);
             }
             Ok(())
-        })
+        })?;
+        self.unsent_profile(&id);
+        Ok(done)
     }
 
     /// Deletes the profile `id`; the last one is never deleted. When the active one goes, the
@@ -1855,12 +1888,13 @@ impl Core {
     }
 
     /// Uploads `files` (name without extension, and data) to the WebDAV server of `target`;
-    /// returns where they lie there.
+    /// returns where they lie there. `again`: they were tried before.
     async fn send_to_webdav(
         &self,
         target: &Target,
         ext: &str,
         files: &[(&str, &[u8])],
+        again: bool,
     ) -> Result<Vec<String>, webdav::Error> {
         let password = self
             .stored_secret(Kind::WebdavPassword, &target.profile)
@@ -1882,7 +1916,12 @@ impl Core {
         )?;
         let mut done = Vec::with_capacity(files.len());
         for (name, data) in files {
-            done.push(server.upload(&folder, name, ext, data).await?);
+            let place = if again {
+                server.upload_again(&folder, name, ext, data, &done).await?
+            } else {
+                server.upload(&folder, name, ext, data).await?
+            };
+            done.push(place);
         }
         Ok(done)
     }
@@ -1933,13 +1972,14 @@ impl Core {
     }
 
     /// Uploads `files` (name without extension, and data) to the S3 storage `place` of
-    /// `target`; returns where they lie in the bucket.
+    /// `target`; returns where they lie in the bucket. `again`: they were tried before.
     async fn send_to_s3(
         &self,
         target: &Target,
         place: &s3::Place,
         ext: &str,
         files: &[(&str, &[u8])],
+        again: bool,
     ) -> Result<Vec<String>, s3::Error> {
         let secret = self
             .stored_secret(Kind::S3Secret, &target.profile)
@@ -1950,19 +1990,26 @@ impl Core {
         let bucket = s3::Bucket::new(place, &secret, self.paperless_timeout)?;
         let mut done = Vec::with_capacity(files.len());
         for (name, data) in files {
-            done.push(bucket.upload(name, ext, data).await?);
+            let key = if again {
+                bucket.upload_again(name, ext, data, &done).await?
+            } else {
+                bucket.upload(name, ext, data).await?
+            };
+            done.push(key);
         }
         Ok(done)
     }
 
     /// Sends the PDF `pdf` named `name` (without `.pdf`) to the Paperless-ngx of `target`,
-    /// titled with the name, created on `date` (the document's own date, when read).
+    /// titled with the name, created on `date` (the document's own date, when read). `again`: it
+    /// was tried before; one that is there already counts as sent, without a task.
     async fn send_to_paperless(
         &self,
         target: &Target,
         name: &str,
         pdf: &[u8],
         date: Option<(i32, u8, u8)>,
+        again: bool,
     ) -> Result<paperless::Sent, paperless::Error> {
         let token = self
             .stored_secret(Kind::PaperlessToken, &target.profile)
@@ -1971,6 +2018,9 @@ impl Core {
             .ok_or(paperless::Error::NoToken)?;
         self.protect_paperless(&target.paperless_url, &token);
         let server = paperless::Server::new(&target.paperless_url, &token, self.paperless_timeout)?;
+        if again && server.has(name, pdf).await? {
+            return Ok(paperless::Sent::default());
+        }
         let file_name = format!("{name}.pdf");
         server
             .upload(&paperless::Upload {
@@ -3530,6 +3580,21 @@ impl Core {
             .await
     }
 
+    /// Like [`save_parts_as`](Self::save_parts_as) for a place that takes what the others did not:
+    /// when it fails too, the document is not kept for it (see [`with_outbox`](Self::with_outbox)).
+    pub async fn save_parts_instead(
+        &self,
+        order: &[(u64, u16)],
+        name: Option<&str>,
+        p: &Profile,
+    ) -> Result<SavedParts, String> {
+        let target = Target {
+            keep: false,
+            ..Target::of(p)
+        };
+        self.save_parts_into(order, name, &p.folder, target).await
+    }
+
     /// The targets to tick before saving with the profile `p` when it asks after the scan: its
     /// own targets, then the further folders of the settings, then folders chosen with it
     /// before; each once. Ticked as chosen last with `p`, else its own targets. Paperless-ngx
@@ -3847,12 +3912,22 @@ impl Core {
                 files,
                 name,
                 text,
+                undelivered,
             }) => {
                 let what = what(text);
                 saved.files.clone_from(&files);
                 saved.pages = order.len();
                 saved.profile.clone_from(&target.profile);
                 let id = self.remember_saved(&saved, files, name, order.len(), &target);
+                if let Some(u) = undelivered {
+                    let error = u.error.clone();
+                    self.keep_undelivered(&mut saved, u, id, &target).await;
+                    if saved.nowhere && saved.waiting + saved.asks == 0 {
+                        // the pages stay for another try
+                        self.log.error(format!("saving {what} failed: {error}"));
+                        return Err(error);
+                    }
+                }
                 if let Some(task) = &saved.paperless_task {
                     // the task id is redacted like every id; it still tells two uploads apart
                     let mut left_out = String::new();
@@ -3995,16 +4070,33 @@ impl Core {
                 .await
                 .map_err(|e| tf("error.pdf_failed", &[("error", &e.to_string())]))??;
                 self.note_text_run(ocr, run);
-                let mut saved = self
+                let (mut saved, faults, error) = self
                     .deliver_pdf(folder, &name, &bytes, target, doc.date)
-                    .await?;
-                self.extract(&mut saved, target, &texts, &shown);
+                    .await;
+                let undelivered = (!faults.is_empty()).then(|| outbox::Undelivered {
+                    ext: "pdf",
+                    stems: vec![name.clone()],
+                    files: vec![bytes],
+                    pattern: saved
+                        .nowhere
+                        .then(|| with_doc_parts(&target.name_pattern, &doc)),
+                    created: doc.date,
+                    beside: self.beside(&saved, target, &faults, &texts, &shown),
+                    faults,
+                    error,
+                    title: name.clone(),
+                    pages: order.len(),
+                });
+                if !saved.nowhere {
+                    self.extract(&mut saved, target, &texts, &shown);
+                }
                 let files = saved.path.iter().cloned().collect();
                 Ok(Written {
                     saved,
                     files,
                     name,
                     text: ocr && run.read > 0,
+                    undelivered,
                 })
             }
             // every folder gets the pages under the main folder's names; a folder that fails
@@ -4012,7 +4104,7 @@ impl Core {
             Format::Jpeg => {
                 let extracts = target.extracts();
                 let log = self.log.clone();
-                let (files, texts) = tokio::task::spawn_blocking(move || {
+                let (jpegs, texts) = tokio::task::spawn_blocking(move || {
                     let files = build_jpegs(&pages)?;
                     let texts = if extracts {
                         read_texts(&pages, &log).0
@@ -4026,12 +4118,13 @@ impl Core {
                 let pattern = with_doc_parts(&target.name_pattern, &doc);
                 let mut by_folder: Vec<Vec<PathBuf>> = Vec::new();
                 let mut failed: Vec<String> = Vec::new();
+                let mut faults: Vec<outbox::Fault> = Vec::new();
                 let mut stems: Option<Vec<String>> = None;
                 for (i, dir) in target.folders(folder).iter().enumerate() {
                     let result = match &stems {
-                        Some(stems) => write_jpegs_as(dir, stems, &files),
-                        None if i == 0 => write_jpegs_numbered(dir, &pattern, &name, &files),
-                        None => write_jpegs_as(dir, &numbered_stems(&name, files.len()), &files),
+                        Some(stems) => write_jpegs_as(dir, stems, &jpegs),
+                        None if i == 0 => write_jpegs_numbered(dir, &pattern, &name, &jpegs),
+                        None => write_jpegs_as(dir, &numbered_stems(&name, jpegs.len()), &jpegs),
                     };
                     match result {
                         Ok(paths) => {
@@ -4051,7 +4144,9 @@ impl Core {
                                 "writing the JPEG files into folder \"{}\" failed",
                                 folder_name(dir)
                             ));
-                            failed.push(e);
+                            let e = outbox::Fault::folder(dir, &e);
+                            failed.push(e.shown.clone());
+                            faults.push(e);
                         }
                     }
                 }
@@ -4063,29 +4158,31 @@ impl Core {
                     // under the names the files have in the folder
                     let names = stems
                         .clone()
-                        .unwrap_or_else(|| numbered_stems(&name, files.len()));
+                        .unwrap_or_else(|| numbered_stems(&name, jpegs.len()));
                     let list: Vec<(&str, &[u8])> = names
                         .iter()
                         .map(String::as_str)
-                        .zip(files.iter().map(|f| f.as_slice()))
+                        .zip(jpegs.iter().map(|f| f.as_slice()))
                         .collect();
                     if target.webdav {
-                        match self.send_to_webdav(target, "jpg", &list).await {
+                        match self.send_to_webdav(target, "jpg", &list, false).await {
                             Ok(files) => uploaded = files,
                             Err(e) => {
                                 self.log
                                     .warn(format!("uploading to the WebDAV server failed: {e}"));
                                 webdav_error = Some(webdav::error_message(&e));
+                                faults.push(outbox::Fault::webdav(&e));
                             }
                         }
                     }
                     if let Some(place) = &target.s3 {
-                        match self.send_to_s3(target, place, "jpg", &list).await {
+                        match self.send_to_s3(target, place, "jpg", &list, false).await {
                             Ok(files) => in_s3 = files,
                             Err(e) => {
                                 self.log
                                     .warn(format!("uploading to the S3 storage failed: {e}"));
                                 s3_error = Some(s3::error_message(&e));
+                                faults.push(outbox::Fault::s3(&e));
                             }
                         }
                     }
@@ -4094,13 +4191,15 @@ impl Core {
                         && by_folder.is_empty()
                         && failed.is_empty()
                     {
-                        match write_jpegs_numbered(folder, &pattern, &name, &files) {
+                        match write_jpegs_numbered(folder, &pattern, &name, &jpegs) {
                             Ok(paths) => by_folder.push(paths),
-                            Err(e) => failed.push(e),
+                            Err(e) => failed.push(save_error(folder, &e)),
                         }
                     }
                 }
-                if by_folder.is_empty() && uploaded.is_empty() && in_s3.is_empty() {
+                let nowhere = by_folder.is_empty() && uploaded.is_empty() && in_s3.is_empty();
+                let mut error = String::new();
+                if nowhere {
                     let folder_error = failed.join("; ");
                     let refused: Vec<String> = [
                         ("webdav.not_sent", &webdav_error),
@@ -4109,16 +4208,17 @@ impl Core {
                     .into_iter()
                     .filter_map(|(key, e)| e.as_ref().map(|e| tf(key, &[("error", e)])))
                     .collect();
-                    if refused.is_empty() {
-                        return Err(folder_error);
-                    }
-                    return Err(tf(
-                        "save.not_sent_not_saved",
-                        &[
-                            ("error", &refused.join(" ")),
-                            ("folder_error", &folder_error),
-                        ],
-                    ));
+                    error = if refused.is_empty() {
+                        folder_error
+                    } else {
+                        tf(
+                            "save.not_sent_not_saved",
+                            &[
+                                ("error", &refused.join(" ")),
+                                ("folder_error", &folder_error),
+                            ],
+                        )
+                    };
                 }
                 let mut by_folder = by_folder.into_iter();
                 let files = by_folder.next().unwrap_or_default();
@@ -4130,14 +4230,30 @@ impl Core {
                     webdav_error,
                     s3: in_s3,
                     s3_error,
+                    nowhere,
                     ..Saved::default()
                 };
-                self.extract(&mut saved, target, &texts, &shown);
+                let undelivered = (!faults.is_empty()).then(|| outbox::Undelivered {
+                    ext: "jpg",
+                    stems: stems.unwrap_or_else(|| numbered_stems(&name, jpegs.len())),
+                    beside: self.beside(&saved, target, &faults, &texts, &shown),
+                    files: jpegs,
+                    pattern: nowhere.then_some(pattern),
+                    created: None,
+                    faults,
+                    error,
+                    title: name.clone(),
+                    pages: order.len(),
+                });
+                if !nowhere {
+                    self.extract(&mut saved, target, &texts, &shown);
+                }
                 Ok(Written {
                     saved,
                     files,
                     name,
                     text: false,
+                    undelivered,
                 })
             }
         }
@@ -4170,10 +4286,7 @@ impl Core {
         let (file, stem) = (file.to_string_lossy(), stem.to_string_lossy());
         let lang = i18n::language();
         if target.receipt_csv {
-            let t = now_local();
-            let mut r = lectoscan_doc::receipt::read(texts, (t.year(), t.month().into(), t.day()));
-            // the date, shop and total as the review showed them
-            shown.receipt(&mut r);
+            let r = read_receipt(texts, shown);
             let list = extract::receipts_file(lang);
             saved.extras.list = Some(folder.join(&list));
             saved.extras.row = extract::list_name(&folder.join(&list), &path);
@@ -4224,8 +4337,7 @@ impl Core {
             }
         }
         if target.card_vcard {
-            let mut card = lectoscan_doc::card::read(texts);
-            shown.card(&mut card);
+            let card = read_card(texts, shown);
             if card.is_empty() {
                 self.log
                     .info("business card: no contact details recognised");
@@ -4265,7 +4377,8 @@ impl Core {
     /// own date when it was read), the WebDAV server and the S3 storage. A target that fails does not stop the others: the document
     /// counts as saved when one took it, and [`Saved::target_errors`]
     /// names the folders that failed. When an upload fails and no folder is a target, the PDF
-    /// goes into `folder` and the reason is kept; only when nothing took it is it an error (the pages stay for another try).
+    /// goes into `folder` and the reason is kept. Returns also the targets that failed, and when
+    /// nothing took it ([`Saved::nowhere`]) what to say if it is not kept either.
     async fn deliver_pdf(
         &self,
         folder: &Path,
@@ -4273,8 +4386,9 @@ impl Core {
         bytes: &[u8],
         target: &Target,
         date: Option<(i32, u8, u8)>,
-    ) -> Result<Saved, String> {
+    ) -> (Saved, Vec<outbox::Fault>, String) {
         let mut saved = Saved::default();
+        let mut faults: Vec<outbox::Fault> = Vec::new();
         let mut written: Vec<PathBuf> = Vec::new();
         let folders = target.folders(folder);
         for dir in &folders {
@@ -4287,14 +4401,19 @@ impl Core {
                             folder_name(dir)
                         ));
                     }
-                    saved.target_errors.push(save_error(dir, &e));
+                    let e = outbox::Fault::folder(dir, &e);
+                    saved.target_errors.push(e.shown.clone());
+                    faults.push(e);
                 }
             }
         }
         // why each server that should have taken the PDF did not (for the user)
         let mut refused: Vec<String> = Vec::new();
         if target.sends() {
-            match self.send_to_paperless(target, name, bytes, date).await {
+            match self
+                .send_to_paperless(target, name, bytes, date, false)
+                .await
+            {
                 Ok(sent) => {
                     saved.paperless_task = Some(sent.task);
                     saved.paperless_missing = sent.missing;
@@ -4305,25 +4424,30 @@ impl Core {
                         .warn(format!("sending to Paperless-ngx failed: {e}"));
                     let reason = paperless::error_message(&e);
                     refused.push(tf("paperless.not_sent", &[("error", &reason)]));
+                    faults.push(outbox::Fault::paperless(&e));
                     saved.paperless_error = Some(reason);
                 }
             }
         }
         if target.webdav {
-            match self.send_to_webdav(target, "pdf", &[(name, bytes)]).await {
+            match self
+                .send_to_webdav(target, "pdf", &[(name, bytes)], false)
+                .await
+            {
                 Ok(files) => saved.webdav = files,
                 Err(e) => {
                     self.log
                         .warn(format!("uploading to the WebDAV server failed: {e}"));
                     let reason = webdav::error_message(&e);
                     refused.push(tf("webdav.not_sent", &[("error", &reason)]));
+                    faults.push(outbox::Fault::webdav(&e));
                     saved.webdav_error = Some(reason);
                 }
             }
         }
         if let Some(place) = &target.s3 {
             match self
-                .send_to_s3(target, place, "pdf", &[(name, bytes)])
+                .send_to_s3(target, place, "pdf", &[(name, bytes)], false)
                 .await
             {
                 Ok(files) => saved.s3 = files,
@@ -4332,6 +4456,7 @@ impl Core {
                         .warn(format!("uploading to the S3 storage failed: {e}"));
                     let reason = s3::error_message(&e);
                     refused.push(tf("s3.not_sent", &[("error", &reason)]));
+                    faults.push(outbox::Fault::s3(&e));
                     saved.s3_error = Some(reason);
                 }
             }
@@ -4351,23 +4476,25 @@ impl Core {
             && saved.webdav.is_empty()
             && saved.s3.is_empty()
         {
+            saved.nowhere = true;
             let folder_error = saved.target_errors.join("; ");
             if refused.is_empty() {
-                return Err(folder_error);
+                return (saved, faults, folder_error);
             }
             self.log.error("no place took the PDF");
-            return Err(tf(
+            let error = tf(
                 "save.not_sent_not_saved",
                 &[
                     ("error", &refused.join(" ")),
                     ("folder_error", &folder_error),
                 ],
-            ));
+            );
+            return (saved, faults, error);
         }
         let mut written = written.into_iter();
         saved.path = written.next();
         saved.copies = written.collect();
-        Ok(saved)
+        (saved, faults, String::new())
     }
 
     /// Puts `folder` first in the list of recently used folders (at most five, no duplicates).
@@ -5434,6 +5561,7 @@ impl Core {
                     .len()
                     .to_string(),
             ),
+            ("Not sent yet", self.unsent_counts()),
         ];
         let mut settings = vec![
             format!(
@@ -5696,7 +5824,7 @@ fn write_jpegs_numbered(
     pattern: &str,
     name: &str,
     files: &[Vec<u8>],
-) -> Result<Vec<PathBuf>, String> {
+) -> std::io::Result<Vec<PathBuf>> {
     let numbered = (files.len() > 1)
         .then(|| NumberedName::parse(pattern, name))
         .flatten();
@@ -5708,13 +5836,11 @@ fn write_jpegs_numbered(
     for bytes in files {
         let path = loop {
             if nr >= numbered.number().saturating_add(10_000) {
-                return Err(t("error.too_many_files"));
+                return Err(std::io::Error::other(t("error.too_many_files")));
             }
             let stem = numbered.with(nr);
             nr += 1;
-            if let Some(path) =
-                write_new(folder, &stem, "jpg", bytes).map_err(|e| save_error(folder, &e))?
-            {
+            if let Some(path) = write_new(folder, &stem, "jpg", bytes)? {
                 break path;
             }
         };
@@ -5729,13 +5855,11 @@ fn write_jpegs_as(
     folder: &Path,
     stems: &[String],
     files: &[Vec<u8>],
-) -> Result<Vec<PathBuf>, String> {
+) -> std::io::Result<Vec<PathBuf>> {
     stems
         .iter()
         .zip(files)
-        .map(|(stem, bytes)| {
-            write_unique(folder, stem, "jpg", bytes).map_err(|e| save_error(folder, &e))
-        })
+        .map(|(stem, bytes)| write_unique(folder, stem, "jpg", bytes))
         .collect()
 }
 
@@ -5788,6 +5912,21 @@ pub(crate) fn save_error(folder: &Path, e: &std::io::Error) -> String {
             tf("error.save_failed", &[("folder", f), ("error", &text)])
         }
     }
+}
+
+/// The receipt on `texts` (one per page), with the date, shop and total as the review `shown` it.
+fn read_receipt(texts: &[Vec<TextLine>], shown: &review::Shown) -> lectoscan_doc::receipt::Receipt {
+    let t = now_local();
+    let mut r = lectoscan_doc::receipt::read(texts, (t.year(), t.month().into(), t.day()));
+    shown.receipt(&mut r);
+    r
+}
+
+/// The business card on `texts`, as the review `shown` it.
+fn read_card(texts: &[Vec<TextLine>], shown: &review::Shown) -> lectoscan_doc::card::Card {
+    let mut card = lectoscan_doc::card::read(texts);
+    shown.card(&mut card);
+    card
 }
 
 /// The PDF password stored in `store` for the profile `id` (named `name`), or why there is none.

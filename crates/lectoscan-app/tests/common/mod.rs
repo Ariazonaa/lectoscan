@@ -29,6 +29,8 @@ impl Request {
 pub enum Reply {
     /// Status, extra headers and a JSON body.
     Json(u16, Vec<(&'static str, &'static str)>, String),
+    /// Status and a file.
+    Bytes(u16, Vec<u8>),
     /// Reads the request and never answers.
     Hang,
 }
@@ -69,6 +71,14 @@ fn serve(mut conn: TcpStream, log: &Mutex<Vec<Request>>, answer: &dyn Fn(&Reques
     log.lock().unwrap().push(req.clone());
     match answer(&req) {
         Reply::Hang => std::thread::sleep(Duration::from_secs(10)),
+        Reply::Bytes(status, body) => {
+            let head = format!(
+                "HTTP/1.1 {status} X\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = conn.write_all(head.as_bytes());
+            let _ = conn.write_all(&body);
+        }
         Reply::Json(status, headers, body) => {
             let mut head = format!(
                 "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",

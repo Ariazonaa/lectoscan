@@ -98,6 +98,10 @@ fn empty(name: &str) -> PathBuf {
 }
 
 async fn start_in(dir: PathBuf, wait: Duration) -> Rig {
+    start_core(dir, wait, |core| core).await
+}
+
+async fn start_core(dir: PathBuf, wait: Duration, more: impl FnOnce(Core) -> Core) -> Rig {
     let scans = dir.join("scans");
     let mut s = config::first_settings(&scans, Lang::En);
     for p in &mut s.profiles {
@@ -108,11 +112,10 @@ async fn start_in(dir: PathBuf, wait: Duration) -> Rig {
     }
     s.save(&dir).unwrap();
     let (ep, h) = FakeScanner::start().await;
-    let core = Arc::new(
-        Core::with_endpoint(AppDirs { base: dir.clone() }, ep)
-            .with_secret_store(config::new_store())
-            .with_rescue(),
-    );
+    let core = Core::with_endpoint(AppDirs { base: dir.clone() }, ep)
+        .with_secret_store(config::new_store())
+        .with_rescue();
+    let core = Arc::new(more(core));
     let fallback = Fallback {
         folder: config::fallback_folder(&dir),
     };
@@ -735,6 +738,74 @@ async fn pages_that_cannot_be_saved_wait_on_and_keep_their_turns_and_name() {
     assert_eq!(text.matches("/Rotate 90").count(), leaves.len());
     assert_eq!(rig.core.held_pages(), 0);
     rig.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_document_that_waits_for_a_place_is_shown_tried_and_thrown_away() {
+    let mut rig = start_core(empty("outbox"), web::REVIEW_WAIT, |c| c.with_outbox(true)).await;
+    rig.sign_in().await;
+    rig.pair().await;
+    let s = rig.get("/api/state").await.json();
+    assert_eq!(s["unsent"], json!([]));
+    let (scans, fallback) = (rig.dir.join("scans"), config::fallback_folder(&rig.dir));
+    let profile = s_profile(&rig).await;
+    let folder = scans.join(&profile.1);
+    std::fs::create_dir_all(&scans).unwrap();
+    block(&folder);
+    block(&fallback);
+    let scan = json!({"profile": profile.0, "review": false});
+    for n in 1..=2 {
+        assert_eq!(rig.post("/api/scan", &scan).await.status, 200);
+        let s = rig
+            .until("waits", |s| {
+                s["live"]["running"] == false && s["unsent"].as_array().unwrap().len() == n
+            })
+            .await;
+        let why = s["live"]["error"].as_str().unwrap_or_default();
+        // another test may switch the language meanwhile
+        let told = |l| why.contains(&lectoscan_app::i18n::text(l, "unsent.again"));
+        assert!(Lang::ALL.into_iter().any(told), "{s}");
+        assert_eq!(s["unsent"][0]["reason"], s["unsent"][n - 1]["reason"]);
+        rig.h.pages(1);
+        rig.until("paper", |s| s["paper"] == true).await;
+    }
+    assert_eq!(rig.core.held_pages(), 0, "the documents are safe");
+    let s = rig.get("/api/state").await.json();
+    let id = |i: usize| format!("/api/unsent/{}", s["unsent"][i]["id"].as_str().unwrap());
+    let file = rig.get(&id(0)).await;
+    assert_eq!(file.header("content-type"), Some("application/pdf"));
+    assert!(file.body.starts_with(b"%PDF"));
+    // only for this page, and only what waits
+    assert_eq!(
+        rig.send("DELETE", &id(0), "Origin: http://x\r\n", "")
+            .await
+            .status,
+        403
+    );
+    for path in [
+        "/api/unsent/1-1",
+        "/api/unsent/../secrets.json",
+        "/api/unsent/",
+    ] {
+        assert_eq!(rig.get(path).await.status, 404, "{path}");
+    }
+    let origin = format!("Origin: http://127.0.0.1:{}\r\n", rig.web.port);
+    assert_eq!(rig.send("DELETE", &id(0), &origin, "").await.status, 200);
+    assert_eq!(rig.send("DELETE", &id(0), &origin, "").await.status, 404);
+    std::fs::remove_file(&folder).unwrap();
+    assert_eq!(rig.post(&id(1), &json!({})).await.status, 200);
+    rig.until("sent", |s| s["unsent"] == json!([])).await;
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+    let docs = rig.get("/api/documents").await.json();
+    assert_eq!(docs.as_array().unwrap().len(), 1, "{docs}");
+    rig.stop().await;
+}
+
+/// The first profile's id and its folder below the scans folder.
+async fn s_profile(rig: &Rig) -> (String, String) {
+    let p = rig.core.settings().profiles[0].clone();
+    let name = p.folder.file_name().unwrap().to_string_lossy().into_owned();
+    (p.id, name)
 }
 
 /// A PDF whose only page has no picture.

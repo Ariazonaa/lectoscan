@@ -21,6 +21,8 @@ let pairStep = '';
 let draft = null; // the scan waiting to be looked at
 let draftSeen = null; // its version as last loaded
 let large = 0; // the page shown large
+let sureToDrop = ''; // the waiting document whose Discard was clicked once
+let shownWaiting = ''; // the waiting documents as last shown
 
 function T(key, args) {
   let s = strings[key] || key;
@@ -208,6 +210,7 @@ function showState() {
   const told = [r.saved ? T('web.rescued', { n: r.saved }) : '', r.left ? T('web.rescue_left', { n: r.left }) : '',
     r.cut ? T('rescue.cut') : ''].filter(Boolean).join(' ').trim();
   if ($('rescued').firstChild.textContent !== told) say($('rescued').firstChild, told);
+  showWaiting();
   if (seen !== null && live.ended !== seen && !live.running) {
     if (live.error) note('note', live.error, true);
     else if (live.saved.length) note('note', T('web.saved', { name: live.saved.join(', ') }));
@@ -500,6 +503,53 @@ act($('draftDrop'), 'note', async () => {
   await api('DELETE', `draft?version=${draft.version}`);
   await tick();
 });
+
+// ---- documents a server or the NAS did not take yet ----
+
+function showWaiting() {
+  const list = st.unsent;
+  const now = JSON.stringify([list, sureToDrop, lang]);
+  if (now === shownWaiting) return;
+  shownWaiting = now;
+  $('unsent').hidden = !list.length;
+  const at = document.activeElement.dataset.key;
+  $('unsentList').replaceChildren(...list.map((u) => {
+    const row = el('div', 'doc');
+    const what = el('div');
+    what.append(el('div', 'strong', u.name + (u.files > 1 ? ', ' + T('recent.files', { n: u.files }) : '')),
+      el('div', 'soft', T('unsent.to', { target: u.folder || u.target }) + ' \u00b7 ' + when(u.time)),
+      el('div', 'bad', u.reason),
+      el('div', 'soft', u.sending ? T('unsent.sending') : u.next === null ? T('unsent.user') : T('unsent.next', { when: when(u.next) })));
+    const buttons = el('div');
+    const add = (key, label, f, off) => {
+      const b = button(label, () => {});
+      b.dataset.key = key + u.id;
+      b.disabled = off;
+      act(b, 'note', f);
+      buttons.append(b);
+      return b;
+    };
+    add('now', T('unsent.now'), async () => { await api('POST', 'unsent/' + u.id); await tick(); }, u.sending);
+    add('file', T('web.download'), async () => {
+      const a = el('a');
+      a.href = '/api/unsent/' + u.id;
+      a.download = '';
+      a.click();
+    }, false);
+    add('drop', sureToDrop === u.id ? T('web.review_drop_sure') : T('web.review_drop'), async () => {
+      if (sureToDrop !== u.id) {
+        sureToDrop = u.id;
+        return;
+      }
+      sureToDrop = '';
+      await api('DELETE', 'unsent/' + u.id);
+      await tick();
+    }, u.sending).classList.add('bad');
+    row.append(what, buttons);
+    return row;
+  }));
+  if (at) document.querySelector(`#unsentList [data-key="${at}"]:not(:disabled)`)?.focus();
+}
 
 // ---- recently saved ----
 

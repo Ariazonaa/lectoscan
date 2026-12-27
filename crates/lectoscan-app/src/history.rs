@@ -181,6 +181,13 @@ impl History {
         }
     }
 
+    /// Changes entry `id` with `f` when it is the one of `time`: a number may be given again
+    /// after the newest entry was taken out. `false` if it is gone.
+    pub fn arrived(&mut self, id: u64, time: i64, f: impl FnOnce(&mut Entry)) -> bool {
+        let entry = self.entries.iter_mut().find(|e| e.id == id);
+        entry.filter(|e| e.time == time).map(f).is_some()
+    }
+
     /// The files of entry `id` were renamed or moved to `files`; its `extras` as they were
     /// before, to follow (see [`Extras`]).
     pub fn set_files(&mut self, id: u64, files: Vec<PathBuf>, extras: Extras) -> bool {

@@ -188,7 +188,7 @@ rustls-platform-verifier 0.7; tested against Paperless-ngx in a throwaway contai
   upload. Answers are read as JSON only; anything else is "not Paperless-ngx".
 - **Never losing a scan**: the PDF is built first. "Paperless" uploads it and writes it into the
   profile's folder only when the upload fails; "Both" writes the folder copy first. When the
-  folder fails too, saving fails and the pages stay in the window. A Paperless-ngx task id shows
+  folder fails too, the PDF is kept to be sent again (see below). A Paperless-ngx task id shows
   only that the upload was accepted; consumption can still fail on the server (then it shows in
   Paperless-ngx's own task list).
 - **Names**: correspondent, document type and tags are looked up by name (`name__iexact`) and sent
@@ -200,6 +200,17 @@ rustls-platform-verifier 0.7; tested against Paperless-ngx in a throwaway contai
 - Residual: the token has the rights of its Paperless-ngx user; a dedicated user that may only
   add documents limits what a leaked token can do (worth a line in the guide later). Plain
   `http://` exposes the token to anyone on the path; it is the user's explicit choice.
+
+## Documents kept to be sent again
+
+- **Where**: `outbox` in the app folder (on Linux and macOS readable by its owner only), the finished
+  file with a note: place, profile id, names, tags, the reason. No password and no token; they are read
+  from the credential store for each try. Not in a backup; the log and the diagnostics only count them.
+- **Which server**: the profile's address together with the profile's secret of that moment, so a token
+  never goes to a server it was not typed for.
+- **Web interface**: a waiting file can be downloaded, tried and discarded only when signed in; the
+  browser names an entry, never a path.
+- Residual: a document that waits for years stays there for years, until it arrives or is discarded.
 
 ## WebDAV upload
 
@@ -217,7 +228,7 @@ Reviewed 2026-12-23 on branch `webdav` (tested against Nextcloud 35.0.4 in a thr
 - **Staying below the address**: the folder's parts and the file name are added as single,
   percent-encoded path segments; `.` and `..` are refused.
 - **Never losing a scan**: when uploading fails and no folder is a target, the file goes into the
-  main folder; when that fails too, the pages stay in the window. After a timeout the server may
+  main folder; when that fails too, it is kept to be sent again (see above). After a timeout the server may
   hold an incomplete file next to the complete one here.
 - Residual: the password has the rights of its user; an app password can be withdrawn on its own.
 

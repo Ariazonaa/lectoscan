@@ -102,6 +102,8 @@ listens on 127.0.0.1 only and announces nothing while the test scanner is on.
 deleting) and *Work on it again* in the recently saved list; nothing is scanned or deleted.
 `mock/rescue.mjs` checks the notice about pages that were not saved when Lectoscan ended: opening them
 and throwing them away. `mock/pdf-text.mjs` checks making a finished PDF searchable.
+`mock/unsent.mjs` checks the list of documents a server or the NAS did not take yet, and what the
+windows say after saving such a one.
 `mock/webdav.mjs` checks a WebDAV server among a profile's targets (adding, what is missing, testing
 the connection, saving, the password never shown again); nothing is sent anywhere.
 `mock/scanner-folders.mjs` checks the card *Save without a computer* (hidden for other scanners, what is

@@ -175,6 +175,12 @@
     <header class="pagehead"><h1 data-i18n="recent.title"></h1><button type="button" class="outline" id="pdfText" data-i18n="pdf_text.button" data-i18n-title="pdf_text.hint"></button></header>
     <div class="pagebody">
     <div class="rlist pdftext" id="pdfTextList" role="status"></div>
+    <!-- finished documents a server or the NAS did not take yet -->
+    <section class="rlist unsent" id="unsentBox" aria-labelledby="unsentTitle" hidden>
+      <h2 id="unsentTitle" data-i18n="unsent.title"></h2>
+      <p class="hint" data-i18n="unsent.text"></p>
+      <div class="rlist" id="unsentList"></div>
+    </section>
     <div class="msg recentempty" id="recentEmpty" hidden>
       <div class="big" data-i18n="recent.empty"></div>
       <div class="sub" data-i18n="recent.empty_text"></div>

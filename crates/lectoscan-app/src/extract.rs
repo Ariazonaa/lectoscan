@@ -303,8 +303,12 @@ fn update_list(csv: &str, mut values: Vec<String>) -> std::io::Result<String> {
 /// to a temporary file first, so the list is never left half written; fails when the list is
 /// open in a program that locks it.
 pub fn add_receipt(folder: &Path, file: &str, r: &Receipt, lang: Lang) -> std::io::Result<PathBuf> {
+    add_row(folder, row(file, r, lang), lang)
+}
+
+/// [`add_receipt`] with the line's `values` as [`row`] gives them.
+pub fn add_row(folder: &Path, values: Vec<String>, lang: Lang) -> std::io::Result<PathBuf> {
     let path = folder.join(receipts_file(lang));
-    let values = row(file, r, lang);
     let old = match std::fs::read(&path) {
         Ok(bytes) => decode(bytes),
         Err(e) if e.kind() == ErrorKind::NotFound => String::new(),

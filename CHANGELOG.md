@@ -9,6 +9,8 @@ release notes, which the app also shows in its update note.
 - Scanned pages survive a crash or a power cut: every page is on the disk as soon as it arrives, until it is saved or discarded. The app offers them again at the next start, the service saves them by itself and says so in the web interface. If the scan was cut short, both tell you that sheets may be missing.
 - Press Scan again while pages still arrive (iX1500, iX1300, iX500, iX100, iX110), or while a document is being saved (scanner on USB): the next stack is scanned as soon as the scanner is free. Without paper in the feeder nothing happens.
 
+- When Paperless-ngx, WebDAV, S3 or a folder on the NAS cannot be reached, Lectoscan keeps the finished file and sends it again by itself, also after a restart. What waits is listed under Recently saved and in the web interface, where you can try at once or discard it.
+
 ### Better
 - Web interface: when the browser translates the page, the name Lectoscan stays as it is.
 - Clearer French, Spanish and Italian texts.

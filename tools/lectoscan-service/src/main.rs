@@ -231,7 +231,10 @@ fn build_core(dir: &Path, ep: Option<Endpoint>, store: Arc<MemoryStore>) -> Core
         Some(ep) => Core::with_endpoint(dirs, ep),
         None => Core::new(dirs),
     };
-    let core = core.with_secret_store(store).with_rescue();
+    let core = core
+        .with_secret_store(store)
+        .with_rescue()
+        .with_outbox(true);
     i18n::set_language(core.settings().language.resolve());
     core
 }

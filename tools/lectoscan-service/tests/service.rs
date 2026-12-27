@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use lectoscan_app::core::{AppDirs, Core};
 use lectoscan_app::secrets::MemoryStore;
-use lectoscan_automation::Hub;
+use lectoscan_automation::{Event, Hub};
 use lectoscan_net::fake::{FakeHandle, FakeModel, FakeScanner};
 use lectoscan_service::service::{self, Fallback, Options};
 use serde_json::json;
@@ -87,11 +87,14 @@ struct Rig {
 
 /// The service loop on `dir` against a fresh test scanner.
 async fn start(dir: PathBuf) -> Rig {
+    start_with(dir, |core| core).await
+}
+
+async fn start_with(dir: PathBuf, more: impl FnOnce(Core) -> Core) -> Rig {
     let (ep, h) = FakeScanner::start().await;
-    let core = Arc::new(
-        Core::with_endpoint(AppDirs { base: dir.clone() }, ep)
-            .with_secret_store(Arc::new(MemoryStore::default())),
-    );
+    let core = Core::with_endpoint(AppDirs { base: dir.clone() }, ep)
+        .with_secret_store(Arc::new(MemoryStore::default()));
+    let core = Arc::new(more(core));
     let (stop, rx) = watch::channel(false);
     let opts = quick();
     let hub = Hub::new(
@@ -216,6 +219,51 @@ async fn a_folder_that_cannot_be_written_sends_the_scan_to_the_fallback_folder()
     );
     let (core, dir) = rig.stop().await;
     assert_eq!(core.held_pages(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_nas_that_is_away_gets_the_scan_later_besides_the_copy_in_unsaved() {
+    let dir = config("outbox");
+    let nas = dir.join("out");
+    std::fs::write(&nas, b"away").unwrap();
+    let rig = start_with(dir, |c| c.with_rescue().with_outbox(true)).await;
+    let mut events = rig.hub.subscribe();
+    rig.h.pages(1);
+    rig.h.button_after(Duration::ZERO);
+    let unsaved = rig.dir.join("unsaved");
+    assert_eq!(wait_for_pdfs(&unsaved, 1).await.len(), 1, "{}", rig.log());
+    wait_log(&rig, "not sent yet: the document is kept", 1).await;
+    let waits = rig.core.unsent();
+    assert_eq!(waits.len(), 1);
+    // the fallback folder's own trouble is not kept for it: both fail now
+    let mut told = Vec::new();
+    while !matches!(told.last(), Some(Event::ScanFinished { .. })) {
+        told.push(events.recv().await.unwrap());
+    }
+    let failed = told.iter().any(|e| matches!(e, Event::ScanFailed { .. }));
+    assert!(failed, "told as before: {told:?}");
+    let saved = |e: &&Event| matches!(e, Event::Saved(_));
+    assert_eq!(told.iter().filter(saved).count(), 1);
+    assert_eq!(rig.core.held_pages(), 0);
+
+    std::fs::remove_dir_all(&unsaved).unwrap();
+    std::fs::write(&unsaved, b"away too").unwrap();
+    rig.h.pages(1);
+    rig.h.button_after(Duration::ZERO);
+    wait_log(&rig, "not sent yet: the document is kept", 2).await;
+    wait_log(&rig, "the fallback folder failed too", 1).await;
+    assert_eq!(rig.core.unsent().len(), 2);
+
+    // the NAS is back
+    std::fs::remove_file(&nas).unwrap();
+    for u in rig.core.unsent() {
+        rig.core.unsent_now(&u.id);
+    }
+    assert_eq!(wait_for_pdfs(&nas, 2).await.len(), 2, "{}", rig.log());
+    let (core, dir) = rig.stop().await;
+    assert!(core.unsent().is_empty());
+    assert_eq!((core.held_pages(), core.rescue_info().pages), (0, 0));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

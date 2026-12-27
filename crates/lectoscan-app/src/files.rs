@@ -428,12 +428,7 @@ pub fn numbered_stems(name: &str, count: usize) -> Vec<String> {
 /// Writes `data` to `<dir>/<stem>.<ext>`, or `<stem>-2.<ext>`, `-3`, … if that exists; creates
 /// `dir` if needed. Never overwrites; a failed write removes the partial file.
 pub fn write_unique(dir: &Path, stem: &str, ext: &str, data: &[u8]) -> std::io::Result<PathBuf> {
-    for n in 1..1000 {
-        let stem = if n == 1 {
-            stem.to_owned()
-        } else {
-            format!("{stem}-{n}")
-        };
+    for stem in unique_stems(stem) {
         if let Some(path) = write_new(dir, &stem, ext, data)? {
             return Ok(path);
         }
@@ -441,6 +436,63 @@ pub fn write_unique(dir: &Path, stem: &str, ext: &str, data: &[u8]) -> std::io::
     Err(std::io::Error::other(crate::i18n::t(
         "error.too_many_files",
     )))
+}
+
+/// Puts `data` into `dir` under the first of `stems` that is free, like [`write_unique`], for a
+/// file that was tried before: a file there with exactly this content is taken for it, and one
+/// that is only its beginning (the drive went away while it was written) is replaced. Never one of
+/// `others`, which are other files of the same document.
+pub fn write_again(
+    dir: &Path,
+    stems: impl IntoIterator<Item = String>,
+    ext: &str,
+    data: &[u8],
+    others: &[PathBuf],
+) -> std::io::Result<PathBuf> {
+    for stem in stems {
+        if let Some(path) = write_new(dir, &stem, ext, data)? {
+            return Ok(path);
+        }
+        let path = dir.join(format!("{}.{ext}", not_a_device(&stem)));
+        if others.contains(&path) {
+            continue;
+        }
+        let len = std::fs::metadata(&path).map_or(u64::MAX, |m| m.len());
+        // a few bytes could be the beginning of anything
+        if len > data.len() as u64 || len < (data.len() as u64).min(LEAST_BEGINNING) {
+            continue;
+        }
+        // one that cannot be read is somebody else's
+        let Ok(there) = std::fs::read(&path) else {
+            continue;
+        };
+        if there == data {
+            return Ok(path);
+        }
+        if data.starts_with(&there) {
+            std::fs::remove_file(&path)?;
+            if let Some(path) = write_new(dir, &stem, ext, data)? {
+                return Ok(path);
+            }
+        }
+    }
+    Err(std::io::Error::other(crate::i18n::t(
+        "error.too_many_files",
+    )))
+}
+
+/// See [`write_again`].
+const LEAST_BEGINNING: u64 = 4096;
+
+/// The names [`write_unique`] tries for `stem`.
+pub fn unique_stems(stem: &str) -> impl Iterator<Item = String> + '_ {
+    (1..1000).map(move |n| {
+        if n == 1 {
+            stem.to_owned()
+        } else {
+            format!("{stem}-{n}")
+        }
+    })
 }
 
 /// Device names Windows reserves in every folder (compared without case).
@@ -868,6 +920,33 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(std::fs::read(&a).unwrap(), b"one");
         assert_eq!(std::fs::read(&b).unwrap(), b"two");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_tried_again_is_found_instead_of_written_twice() {
+        let dir = tmp("again");
+        let data = vec![7u8; 9000];
+        let again = |data: &[u8], others: &[std::path::PathBuf]| {
+            write_again(&dir, unique_stems("x"), "pdf", data, others).unwrap()
+        };
+        let other = write_unique(&dir, "x", "pdf", b"another document").unwrap();
+        let first = again(&data, &[]);
+        assert_eq!(first, dir.join("x-2.pdf"), "never over another file");
+        assert_eq!(again(&data, &[]), first, "arrived already");
+        // two pages that look the same are two files
+        assert_eq!(
+            again(&data, std::slice::from_ref(&first)),
+            dir.join("x-3.pdf")
+        );
+        // cut short by a drive that went away: finished under its name
+        std::fs::write(&first, &data[..5000]).unwrap();
+        assert_eq!(again(&data, &[]), first);
+        assert_eq!(std::fs::read(&first).unwrap(), data);
+        // a tiny file is no proof
+        std::fs::write(&first, &data[..10]).unwrap();
+        assert_eq!(again(&data, &[]), dir.join("x-3.pdf"));
+        assert_eq!(std::fs::read(&other).unwrap(), b"another document");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

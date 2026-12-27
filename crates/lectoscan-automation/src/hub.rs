@@ -256,6 +256,13 @@ pub trait Keep: Send + Sync {
         name: Option<&'a str>,
         profile: &'a Profile,
     ) -> KeepFuture<'a>;
+
+    /// Whether [`keep`](Self::keep) is asked too for pages no place took but which the core keeps
+    /// as a finished document to send again (see `Core::with_outbox`): the service puts a copy
+    /// into its fallback folder, as it does without that. They are safe either way.
+    fn also_waiting(&self) -> bool {
+        false
+    }
 }
 
 /// Forgets unsaved pages (tests).
@@ -563,16 +570,51 @@ impl Hub {
         }
         // blank back sides stay out and the stack is split as the profile says, as in the windows
         let order = order.unwrap_or_else(|| save_order(&result.pages, profile.drop_blank));
+        // the pages of documents that are nowhere yet, but kept to be sent again
+        let mut waiting: Vec<u64> = Vec::new();
         let (done, save_error): (Vec<u64>, Option<String>) =
             match core.save_parts_as(&order, name, &profile).await {
                 Ok(saved) => {
-                    outcome
-                        .documents
-                        .extend(saved.parts.iter().map(SavedDoc::from));
-                    (saved.done, saved.error)
+                    let mut error = None;
+                    let mut at = 0;
+                    for part in &saved.parts {
+                        // `done` has the pages document by document
+                        let pages = saved.done.get(at..at + part.pages).unwrap_or_default();
+                        at += part.pages;
+                        if part.nowhere {
+                            waiting.extend(pages);
+                            error = error.or_else(|| part.note());
+                        } else {
+                            outcome.documents.push(SavedDoc::from(part));
+                        }
+                    }
+                    (saved.done, saved.error.or(error))
                 }
                 Err(e) => (Vec::new(), Some(e)),
             };
+        // in the order and with the turns they were to be saved with
+        let some = |ids: &[u64]| ScanResult {
+            pages: order
+                .iter()
+                .filter(|(id, _)| ids.contains(id))
+                .filter_map(|(id, turn)| {
+                    let p = result.pages.iter().find(|p| p.id == *id)?;
+                    Some(PageInfo {
+                        rotate: *turn,
+                        ..p.clone()
+                    })
+                })
+                .collect(),
+            error: save_error.clone(),
+            profile: result.profile.clone(),
+        };
+        if !waiting.is_empty() && self.keep.also_waiting() {
+            // what this does not take either is not lost
+            let kept = self.keep.keep(core, some(&waiting), name, &profile).await;
+            outcome
+                .documents
+                .extend(kept.saved.iter().map(SavedDoc::from));
+        }
         let unsaved: Vec<u64> = order
             .iter()
             .map(|(id, _)| *id)
@@ -587,23 +629,7 @@ impl Hub {
             .collect();
         core.discard(&forget);
         if !unsaved.is_empty() {
-            // in the order and with the turns they were to be saved with
-            let pages: Vec<PageInfo> = order
-                .iter()
-                .filter(|(id, _)| unsaved.contains(id))
-                .filter_map(|(id, turn)| {
-                    let p = result.pages.iter().find(|p| p.id == *id)?;
-                    Some(PageInfo {
-                        rotate: *turn,
-                        ..p.clone()
-                    })
-                })
-                .collect();
-            let rest = ScanResult {
-                pages,
-                error: save_error.clone(),
-                profile: result.profile.clone(),
-            };
+            let rest = some(&unsaved);
             let mut again = rest.clone();
             let kept = self.keep.keep(core, rest, name, &profile).await;
             outcome

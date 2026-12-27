@@ -60,9 +60,14 @@ async fn pause(stop: &mut watch::Receiver<bool>, d: Duration) -> bool {
 /// Runs until `stop` turns true, then closes the session. A stop never cuts a scan or its saving
 /// short: they finish first (the pages would be lost otherwise). Waiting for the scanner or for
 /// the button ends at once. Scans go through `hub`, which tells the API and MQTT. Meanwhile saves
-/// what an earlier run had not (see [`rescue`]).
+/// what an earlier run had not (see [`rescue`]) and sends again what a place did not take (see
+/// [`Core::send_unsent`]); what is left of that waits on the disk for the next start.
 pub async fn run(hub: &Hub, stop: watch::Receiver<bool>, opts: &Options) {
-    tokio::join!(rescue(hub, stop.clone()), scans(hub, stop, opts));
+    let work = async { tokio::join!(rescue(hub, stop.clone()), scans(hub, stop.clone(), opts)) };
+    tokio::select! {
+        _ = work => {}
+        () = hub.core().send_unsent() => {}
+    }
     hub.core()
         .log()
         .info("service: stopping, closing the session");
@@ -305,6 +310,10 @@ impl Keep for Fallback {
             Kept { saved, left }
         })
     }
+
+    fn also_waiting(&self) -> bool {
+        true
+    }
 }
 
 /// Saves `order` into `folder` with `profile`'s format and naming; the documents and their pages.
@@ -326,7 +335,7 @@ async fn save_fallback(
     there.folder = folder.to_path_buf();
     there.destination = Destination::Folder;
     core.log().protect_path(folder);
-    match core.save_parts_as(order, name, &there).await {
+    match core.save_parts_instead(order, name, &there).await {
         Ok(done) if done.error.is_none() => (done.parts, done.done),
         Ok(done) => {
             core.log().error(format!(

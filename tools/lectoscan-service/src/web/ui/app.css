@@ -77,6 +77,8 @@ label.c { display: flex; align-items: center; gap: 12px; min-height: 44px; curso
 #hint { font-size: 15px; min-height: 46px; }
 #tokens button { padding: 0 13px; font-size: 14px; }
 #recent, #viewer { display: grid; gap: 14px; }
+#unsent { display: grid; gap: 8px; }
+.doc .bad { font-size: 14px; color: var(--bad); overflow-wrap: anywhere; }
 .doc { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 13px 0; border-top: 1px solid var(--line); }
 .doc > div:first-child { flex: 1 1 250px; }
 .doc .strong { overflow-wrap: anywhere; }

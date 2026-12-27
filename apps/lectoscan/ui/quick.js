@@ -102,7 +102,7 @@ function showDone(saved, note) {
   $('done').hidden = false;
   $('head').textContent = 'Lectoscan';
   const copies = saved.copies || [];
-  $('doneTitle').textContent = saved.missed ? T('saved.partly_title') : saved.failed ? T('saved.not_sent_title')
+  $('doneTitle').textContent = saved.waiting ? T('saved.waiting_title') : saved.missed ? T('saved.partly_title') : saved.failed ? T('saved.not_sent_title')
     : saved.sent ? T('saved.paperless_title')
     : saved.uploaded ? T('saved.webdav_title')
     : several ? T('saved.documents', { n: saved.documents }) : T('saved.title');

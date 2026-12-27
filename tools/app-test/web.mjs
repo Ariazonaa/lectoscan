@@ -9,7 +9,7 @@
 // Needs Playwright (`npm i --no-save playwright` in this folder). Exit code 1 when a check fails.
 
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright';
@@ -238,6 +238,42 @@ try {
   await press('#rescuedOk');
   await p.waitForSelector('#rescued', { state: 'hidden' });
 
+  // the NAS is away: the scan is in `unsaved`, and waits until the folder is back
+  const scans = join(dir, 'scans');
+  const away = () => { renameSync(scans, `${scans}-away`); writeFileSync(scans, 'away'); };
+  const back = () => { rmSync(scans); renameSync(`${scans}-away`, scans); };
+  const count = (folder) => readdirSync(folder, { recursive: true }).filter((n) => n.endsWith('.pdf')).length;
+  const scanAway = async (n) => {
+    await p.waitForFunction(() => !document.getElementById('scan').disabled);
+    await press('#scan');
+    await p.waitForFunction((k) => document.querySelectorAll('#unsentList .doc').length === k, n);
+    await p.waitForFunction(() => document.getElementById('note').textContent);
+  };
+  if (await p.isChecked('#review')) await p.uncheck('#review');
+  away();
+  await scanAway(1);
+  check(count(join(dir, 'unsaved')) === 1, 'the NAS is away: the scan is in the folder unsaved');
+  const said2 = await p.locator('#note').textContent();
+  check(/^Not saved yet: .*tries again by itself/.test(said2), `and the page says that it is tried again: ${said2}`);
+  await look('a document waits');
+  const [kept] = await Promise.all([p.waitForEvent('download'), press('#unsentList [data-key^=file]')]);
+  check(/\.pdf$/.test(kept.suggestedFilename()), `it can be downloaded: ${kept.suggestedFilename()}`);
+  back();
+  const before = count(scans);
+  await press('#unsentList [data-key^=now]');
+  await p.waitForSelector('#unsent', { state: 'hidden' });
+  check(count(scans) === before + 1, 'Try now: the folder has it');
+  away();
+  await scanAway(1);
+  await press('#unsentList [data-key^=drop]');
+  await p.waitForFunction(() => /Really/.test(document.querySelector('#unsentList [data-key^=drop]').textContent));
+  await wait(300);
+  check(await p.locator('#unsentList .doc').count() === 1 && (await focus()).includes('drop'), `one click throws nothing away: ${await focus()}`);
+  await p.keyboard.press('Enter');
+  await p.waitForSelector('#unsent', { state: 'hidden' });
+  check(true, 'the second one does');
+  await scanAway(1);
+
   // every language: its texts, and everything fits on a phone
   const languages = await p.locator('#sLang option').evaluateAll((l) => l.map((o) => o.value));
   for (const lang of languages) {
@@ -255,6 +291,7 @@ try {
       check(wide <= 0, `${lang}: ${view} fits a phone (${wide} px too wide)`);
     }
   }
+  back();
   check(!errors.length, `no errors in the scripts ${errors.join('; ')}`);
 } catch (e) {
   check(false, String(e.message).slice(0, 800));

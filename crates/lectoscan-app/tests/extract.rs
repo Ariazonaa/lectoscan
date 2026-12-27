@@ -153,6 +153,44 @@ async fn a_business_card_becomes_a_vcard_next_to_its_jpegs() {
 }
 
 #[tokio::test]
+async fn the_line_and_the_contact_come_with_a_document_that_arrives_later() {
+    let pages = pages();
+    let (core, h, dir) = setup("later", "{haendler} {betrag}").await;
+    let core = Arc::into_inner(core).unwrap().with_outbox(false);
+    let out = dir.join("out");
+    // the NAS is away
+    std::fs::write(&out, b"away").unwrap();
+    let ids = scan_sheet(&core, &h, &pages[4], &pages[5]).await;
+    let p = profile(&core, |p| p.receipt_csv = true);
+    let saved = core.save_as(&[(ids[0], 0)], None, &p).await.unwrap();
+    assert!(saved.nowhere && saved.extract_notes.is_empty());
+    let ids = scan_sheet(&core, &h, &pages[6], &pages[7]).await;
+    let p = profile(&core, |p| p.card_vcard = true);
+    let order: Vec<(u64, u16)> = ids.iter().map(|id| (*id, 0)).collect();
+    core.save_as(&order, Some("Karte"), &p).await.unwrap();
+    std::fs::remove_file(&out).unwrap();
+    for u in core.unsent() {
+        core.unsent_now(&u.id);
+    }
+    core.unsent_round().await;
+    let list = std::fs::read_to_string(out.join("belege.csv")).unwrap();
+    let line = list.lines().nth(1).unwrap();
+    assert!(
+        line.starts_with(
+            "Bäckerei Musterkorn 18,50.pdf;2026-12-12;08:42;Bäckerei Musterkorn;18,50;EUR;EC;"
+        ),
+        "{line}"
+    );
+    let vcf = std::fs::read_to_string(out.join("Karte.vcf")).unwrap();
+    assert!(vcf.contains("FN:Lena Beispiel\r\n"), "{vcf}");
+    // both follow when the document is renamed later
+    let id = core.recent()[0].entry.id;
+    core.recent_rename(id, "Lena").unwrap();
+    assert!(out.join("Lena.vcf").exists() && !out.join("Karte.vcf").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn each_receipt_of_a_split_stack_gets_its_own_name_and_line() {
     let pages = pages();
     let (core, h, dir) = setup("split", "{haendler} {betrag}").await;

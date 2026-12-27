@@ -89,6 +89,29 @@ What to know:
   switch that turns every page by 180 degrees.
 - Pairing with the scanner is needed as for scanning over Wi-Fi. It does not work over USB.
 
+## When a server or the NAS is away
+
+When Paperless-ngx, a WebDAV server, S3 storage or a folder does not take a document, Lectoscan keeps
+the finished file in `outbox` in its app folder (the service: the configuration folder) and tries
+again by itself: after about 1, 5, 15 and 60 minutes, then every hour, and once at every start. You
+still get the message and the copy you got before (in the profile's folder, with the service in
+`unsaved`); that copy stays when the document has arrived.
+
+- What waits is listed in the app above *Recently saved* and in the web interface on the scan page,
+  with the reason and the time of the next try. *Try now* tries at once, *Discard* gives it up.
+- With a wrong password or token, missing rights, a deleted profile or a file the server refuses,
+  trying alone does not help: such a document waits until you save the profile again, choose *Try now*
+  or restart Lectoscan. If a folder is the only place and refuses for good, the app says so at once
+  and the pages stay in the window.
+- A server gets the document with the address and sign-in details the profile has then.
+- No file is replaced. A name from the pattern counts its number on, another one gets `-2`.
+- Before every new try Lectoscan looks whether an earlier one arrived after all, so a lost answer or a
+  crash makes no second copy. Only Paperless-ngx can get a file twice, while it still reads the
+  first one; it refuses the second one itself unless you allow duplicates there.
+- The action after saving (open, e-mail, print) does not run for a document that arrives later. The
+  line in the receipts list and the contact are written then.
+- Once a document is only in `outbox`, Lectoscan's list is the place to open it.
+
 ## Headless (Raspberry Pi, NAS, Docker)
 
 `lectoscan-service` (built from `tools/lectoscan-service`) runs Lectoscan without a window on Linux
@@ -99,6 +122,8 @@ mounted network share works), to Paperless-ngx, to a WebDAV server or to S3 stor
 finish first. A scan that cannot be saved where its profile says goes into `unsaved` in the
 configuration folder. Pages not saved yet are in `rescue` there: after a crash or a power cut the next
 start saves them with their profile, and says so when the scan was cut short and sheets may be missing. When it crashes three times over them, they stay in that folder.
+A place that did not take a scan gets it later, see
+[When a server or the NAS is away](#when-a-server-or-the-nas-is-away).
 
 ```
 lectoscan-service --config /var/lib/lectoscan import backup.json --folder /srv/scans

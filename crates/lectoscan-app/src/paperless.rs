@@ -70,6 +70,24 @@ pub enum Error {
     Other(String),
 }
 
+impl Error {
+    /// Whether the same request may work later without anybody changing anything: no connection,
+    /// no answer, a fault of the server. A token that is refused stays refused.
+    pub fn temporary(&self) -> bool {
+        match self {
+            Error::Timeout | Error::Connect(_) | Error::Server(_) | Error::Other(_) => true,
+            // too slow, too early, too many requests
+            Error::Status(code) => matches!(code, 408 | 425 | 429),
+            _ => false,
+        }
+    }
+
+    /// Whether the server did not answer at all.
+    pub fn away(&self) -> bool {
+        matches!(self, Error::Timeout | Error::Connect(_))
+    }
+}
+
 /// The message for `e` in the active language.
 pub fn error_message(e: &Error) -> String {
     match e {
@@ -319,6 +337,41 @@ impl Server {
             .and_then(Value::as_u64))
     }
 
+    /// Whether Paperless-ngx has exactly `pdf` already under `title`: an earlier upload may have
+    /// arrived although its answer did not. What cannot be found out counts as no; then
+    /// Paperless-ngx's own check for duplicates is left.
+    pub async fn has(&self, title: &str, pdf: &[u8]) -> Result<bool, Error> {
+        let known = |r: Result<bool, Error>| match r {
+            Err(e) if !e.temporary() => Ok(false),
+            other => other,
+        };
+        known(self.look_for(title, pdf).await)
+    }
+
+    async fn look_for(&self, title: &str, pdf: &[u8]) -> Result<bool, Error> {
+        let mut url = self.api("api/documents/");
+        url.query_pairs_mut()
+            .append_pair("title__iexact", title)
+            .append_pair("ordering", "-added")
+            .append_pair("page_size", "10");
+        let body = Self::json(self.send(self.client.get(url)).await?).await?;
+        let results = body.get("results").and_then(Value::as_array);
+        for r in results.ok_or(Error::NotPaperless)? {
+            let named = r.get("title").and_then(Value::as_str);
+            let (Some(id), true) = (
+                r.get("id").and_then(Value::as_u64),
+                named.is_some_and(|n| n.to_lowercase() == title.to_lowercase()),
+            ) else {
+                continue;
+            };
+            let url = self.api(&format!("api/documents/{id}/download/?original=true"));
+            if same_content(self.send(self.client.get(url)).await?, pdf).await? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Uploads `doc`; returns the task id and the names that were left out.
     pub async fn upload(&self, doc: &Upload<'_>) -> Result<Sent, Error> {
         let mut fields: Vec<(&str, String)> = vec![("title", doc.title.to_owned())];
@@ -373,6 +426,24 @@ impl Server {
             not_allowed,
         })
     }
+}
+
+/// Whether the answer's body is exactly `data`; one of another length is not read.
+pub(crate) async fn same_content(mut resp: Response, data: &[u8]) -> Result<bool, Error> {
+    if resp
+        .content_length()
+        .is_some_and(|n| n != data.len() as u64)
+    {
+        return Ok(false);
+    }
+    let mut at = 0;
+    while let Some(part) = resp.chunk().await.map_err(request_error)? {
+        if data.get(at..at + part.len()) != Some(&part[..]) {
+            return Ok(false);
+        }
+        at += part.len();
+    }
+    Ok(at == data.len())
 }
 
 /// The error a status stands for; `None` for success.

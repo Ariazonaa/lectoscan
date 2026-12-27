@@ -25,6 +25,7 @@ mod review;
 mod text_models;
 #[cfg(target_os = "linux")]
 mod tray_host;
+mod unsent;
 mod updater;
 #[cfg(windows)]
 mod webview_check;
@@ -199,6 +200,9 @@ struct SavedView {
     profile: String,
     /// Its profile prints after saving: the window asks first (see [`after_saved`]).
     print: bool,
+    /// No place took it so far (of a split scan: at least one document): Lectoscan keeps it and
+    /// sends it later (see [`unsent`]).
+    waiting: bool,
 }
 
 impl From<&SavedParts> for SavedView {
@@ -252,6 +256,7 @@ impl From<&SavedParts> for SavedView {
                 .map(|p| p.profile.clone())
                 .unwrap_or_default(),
             print: false,
+            waiting: s.parts.iter().any(|p| p.nowhere),
         }
     }
 }
@@ -1046,7 +1051,8 @@ async fn show_scan(
 fn quiet_saved(app: &AppHandle, view: &QuickView) -> bool {
     app.state::<AppState>().core.settings().notify_saved
         && view.result.error.is_none()
-        && view.saved.as_ref().is_some_and(|v| !v.print)
+        // of a document that is nowhere yet the notification does not tell
+        && view.saved.as_ref().is_some_and(|v| !v.print && !v.waiting)
         && !window_in_view(app)
 }
 
@@ -1064,7 +1070,9 @@ async fn save_direct(
     set_saving(app, true);
     let saved_to = core.save_parts_as(&order, None, profile).await;
     set_saving(app, false);
-    let documents = saved_to.as_ref().map_or(0, |done| done.parts.len());
+    let documents = saved_to
+        .as_ref()
+        .map_or(0, |done| done.parts.iter().filter(|p| !p.nowhere).count());
     let mut saved = None;
     match saved_to {
         Ok(done) if done.error.is_none() => {
@@ -3465,7 +3473,11 @@ fn main() {
             Some(store) => core.with_secret_store(store),
             None => core,
         };
-        let core = core.with_raw_scans().with_rescue().with_text_models();
+        let core = core
+            .with_raw_scans()
+            .with_rescue()
+            .with_outbox(false)
+            .with_text_models();
         match dev::scansnap_profiles_file() {
             Some(file) => Arc::new(core.with_scansnap_file(file)),
             None => Arc::new(core),
@@ -3476,6 +3488,7 @@ fn main() {
         Core::new(dirs)
             .with_raw_scans()
             .with_rescue()
+            .with_outbox(false)
             .with_text_models(),
     );
     diag::install_panic_hook(core.log().clone());
@@ -3600,6 +3613,8 @@ fn main() {
             }
             tauri::async_runtime::spawn(watch(app.handle().clone()));
             tauri::async_runtime::spawn(raw_scans::tidy(core.clone()));
+            let sender = core.clone();
+            tauri::async_runtime::spawn(async move { sender.send_unsent().await });
             tauri::async_runtime::spawn(collect_timer(app.handle().clone()));
             #[cfg(feature = "fake")]
             dev::spawn_control(app.handle().clone());
@@ -3741,6 +3756,10 @@ fn main() {
             rescue::rescue_info,
             rescue::rescue_open,
             rescue::rescue_drop,
+            unsent::unsent_list,
+            unsent::unsent_now,
+            unsent::unsent_drop,
+            unsent::unsent_open,
             text_models::text_models_info,
             text_models::text_models_fetch,
             text_models::text_models_remove,

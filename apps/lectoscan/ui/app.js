@@ -43,6 +43,9 @@ const ui = {
   restore: null,      // picked backup waiting for confirmation: { path, info }
   update: { current: '', version: null, notes: null }, // from update_known / update-available
   updateLater: '',    // version the user put off in this window
+  unsent: [],       // finished documents a place did not take yet
+  unsentSure: '',   // the one whose Discard was clicked once
+  unsentError: null, // { id, text }
   rescue: null,     // pages not saved when Lectoscan ended: { pages, scanned, cut, busy, sure }
   glassLater: false, // the hint about the glass was put off until it is clean again
   rollerLater: false, // the roller set reminder was put off in this window
@@ -547,7 +550,7 @@ function render() {
     const r = ui.saved;
     const several = r.documents > 1;
     const copies = r.copies || [];
-    $('savedTitle').textContent = r.missed ? T('saved.partly_title') : r.failed ? T('saved.not_sent_title')
+    $('savedTitle').textContent = r.waiting ? T('saved.waiting_title') : r.missed ? T('saved.partly_title') : r.failed ? T('saved.not_sent_title')
       : r.sent ? T('saved.paperless_title')
       : r.uploaded ? T('saved.webdav_title')
       : several ? T('saved.documents', { n: r.documents }) : T('saved.title');
@@ -3646,6 +3649,94 @@ async function openRecent() {
   await loadRecent();
 }
 
+// Documents a server or the NAS did not take yet: they are sent again by themselves. The list
+// hangs above the recently saved ones, and the button in the sidebar counts them.
+async function loadUnsent() {
+  try {
+    ui.unsent = await invoke('unsent_list') || [];
+  } catch (e) {
+    ui.unsent = [];
+  }
+  if (!ui.unsent.some((u) => u.id === ui.unsentSure)) ui.unsentSure = '';
+  renderUnsent();
+}
+
+function renderUnsent() {
+  const list = ui.unsent;
+  const at = document.activeElement && document.activeElement.dataset.unsent;
+  $('toRecent').textContent = T('recent.title') + (list.length ? ` (${list.length})` : '');
+  $('unsentBox').hidden = !list.length;
+  $('unsentList').replaceChildren(...list.map(unsentRow));
+  $('recentEmpty').hidden = list.length > 0 || (ui.recent || []).length > 0;
+  if (at) {
+    const again = [...$('unsentList').querySelectorAll('button')].find((b) => b.dataset.unsent === at && !b.disabled);
+    if (again) again.focus();
+  }
+}
+
+async function unsentCall(cmd, id) {
+  if (cmd === 'unsent_drop' && ui.unsentSure !== id) { ui.unsentSure = id; renderUnsent(); return; }
+  ui.unsentError = null;
+  ui.unsentSure = '';
+  try {
+    await invoke(cmd, { id });
+  } catch (err) {
+    ui.unsentError = { id, text: errText(err) };
+  }
+  await loadUnsent();
+}
+
+function unsentRow(u) {
+  const row = document.createElement('div');
+  row.className = 'rrow';
+  const info = document.createElement('div');
+  info.className = 'rinfo';
+  const name = document.createElement('span');
+  name.className = 'rname';
+  name.textContent = name.title = u.name;
+  if (u.files > 1) {
+    const m = document.createElement('span');
+    m.className = 'tag';
+    m.textContent = T('recent.files', { n: u.files });
+    name.append(m);
+  }
+  info.append(name);
+  const line = (text, cls, title) => {
+    const l = document.createElement('small');
+    l.textContent = text;
+    l.title = title || text;
+    if (cls) l.className = cls;
+    info.append(l);
+  };
+  line(T('unsent.to', { target: u.target }) + ' \u00b7 ' + savedAt(u.time) + ' \u00b7 ' + plural(u.pages), '', u.folder);
+  line(u.reason, 'why');
+  line(u.sending ? T('unsent.sending') : u.next === null ? T('unsent.user') : T('unsent.next', { when: savedAt(u.next) }));
+  const actions = document.createElement('div');
+  actions.className = 'ractions';
+  const button = (text, cmd, disabled) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'pill ghost';
+    b.textContent = text;
+    b.dataset.unsent = cmd + u.id;
+    b.disabled = !!disabled;
+    b.onclick = () => unsentCall(cmd, u.id);
+    actions.append(b);
+  };
+  button(T('unsent.now'), 'unsent_now', u.sending);
+  button(T('common.open'), 'unsent_open');
+  button(ui.unsentSure === u.id ? T('web.review_drop_sure') : T('quick.discard'), 'unsent_drop', u.sending);
+  row.append(info, actions);
+  if (ui.unsentError && ui.unsentError.id === u.id) {
+    const err = document.createElement('div');
+    err.className = 'err';
+    err.setAttribute('role', 'alert');
+    err.textContent = ui.unsentError.text;
+    row.append(err);
+  }
+  return row;
+}
+
 async function loadRecent() {
   try {
     ui.recent = await invoke('recent_list');
@@ -3659,7 +3750,7 @@ async function loadRecent() {
 
 function renderRecent() {
   const list = ui.recent || [];
-  $('recentEmpty').hidden = list.length > 0;
+  $('recentEmpty').hidden = list.length > 0 || ui.unsent.length > 0;
   const box = $('recentList');
   // typing in the edit box goes on after the list was drawn again (e.g. a scan saved meanwhile)
   const typing = document.activeElement && box.contains(document.activeElement)
@@ -4284,7 +4375,7 @@ async function start() {
   });
   await listen('update-progress', (e) => { ui.updateProgress = e.payload; render(); });
   // a document saved, renamed, moved or taken off the list (from any window or the tray)
-  await listen('history-changed', () => { if (ui.view === 'recent') loadRecent(); });
+  await listen('history-changed', () => { loadUnsent(); if (ui.view === 'recent') loadRecent(); });
   await listen('show-recent', openRecent);
   // an action after saving that ran by itself failed (e.g. no mail program)
   await listen('after-failed', (e) => { if (ui.after && ui.saved) ui.after.fail(e.payload); });
@@ -4294,6 +4385,7 @@ async function start() {
   if (waiting.start_scan) { ui.view = 'main'; doScan(); }
   else if (waiting.show_recent) openRecent();
   ui.rescue = await invoke('rescue_info');
+  await loadUnsent();
   render();
 }
 

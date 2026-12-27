@@ -73,6 +73,22 @@ pub enum Error {
     Server(webdav::Error),
 }
 
+impl Error {
+    /// See [`paperless::Error::temporary`]; a clock that is wrong is set in the end.
+    pub fn temporary(&self) -> bool {
+        match self {
+            Error::Clock => true,
+            Error::Server(e) => e.temporary(),
+            _ => false,
+        }
+    }
+
+    /// Whether the service did not answer at all.
+    pub fn away(&self) -> bool {
+        matches!(self, Error::Server(e) if e.away())
+    }
+}
+
 impl From<webdav::Error> for Error {
     fn from(e: webdav::Error) -> Error {
         Error::Server(e)
@@ -393,6 +409,28 @@ impl Bucket {
     /// Puts `data` as `<stem>.<ext>` into the folder, under the next free name when that one is
     /// taken. Returns the file's place in the bucket (`Scans/Brief.pdf`).
     pub async fn upload(&self, stem: &str, ext: &str, data: &[u8]) -> Result<String, Error> {
+        self.put(stem, ext, data, None).await
+    }
+
+    /// Like [`upload`](Self::upload) for a file that was tried before (see
+    /// [`webdav::Server::upload_again`]).
+    pub async fn upload_again(
+        &self,
+        stem: &str,
+        ext: &str,
+        data: &[u8],
+        others: &[String],
+    ) -> Result<String, Error> {
+        self.put(stem, ext, data, Some(others)).await
+    }
+
+    async fn put(
+        &self,
+        stem: &str,
+        ext: &str,
+        data: &[u8],
+        again: Option<&[String]>,
+    ) -> Result<String, Error> {
         let kind = if ext == "pdf" {
             "application/pdf"
         } else {
@@ -413,6 +451,12 @@ impl Bucket {
             let path = format!("{}/{}", self.path, parts.join("/"));
             // asked first: not every service heeds If-None-Match
             if self.exists(&path).await? {
+                if again.is_some_and(|others| !others.contains(&key)) {
+                    let there = self.send(Method::GET, &path, "", None, &[]).await?;
+                    if there.status().is_success() && paperless::same_content(there, data).await? {
+                        return Ok(key);
+                    }
+                }
                 continue;
             }
             let only_new = [(CONTENT_TYPE, kind), (IF_NONE_MATCH, "*")];
