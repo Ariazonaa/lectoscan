@@ -7,7 +7,8 @@ There is nothing to pair.
 |---|---|
 | iX1600 | Tried on a real scanner |
 | iX1500, iX1400, iX1300, iX500, iX100 | Should work, nobody has tried it yet |
-| S1500, S1500M, S510, S510M, S500, S500M | Should work, nobody has tried it yet |
+| S1500, S500M | Tried on real scanners, on Windows with the WinUSB driver |
+| S1500M, S500, S510, S510M | Should work, nobody has tried it yet |
 
 **On an iX1600, switch Wi-Fi off on the scanner.** It refuses to scan over USB while Wi-Fi is on. If Wi-Fi
 is on and this computer is paired, Lectoscan scans over Wi-Fi.

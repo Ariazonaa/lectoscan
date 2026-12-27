@@ -508,6 +508,7 @@ static ON_USB: [Model; 9] = [
     // never had Wi-Fi
     Model {
         name: "ScanSnap S1500",
+        tested: true,
         short: "S1500",
         ..on_usb(IX500)
     },
@@ -519,6 +520,7 @@ static ON_USB: [Model; 9] = [
     },
     Model {
         name: "ScanSnap S500",
+        tested: true,
         short: "S500",
         double_feed_switch: false,
         ..on_usb(IX500)
@@ -710,6 +712,13 @@ mod tests {
         assert_eq!(IX1600.button, ButtonSignal::Status);
         assert_eq!(IX1500.button, ButtonSignal::Udp);
         assert_eq!((IX1600.tested, IX1500.tested), (true, false));
+        // over USB: what somebody has scanned with
+        let tried: Vec<&str> = ON_USB
+            .iter()
+            .filter(|m| m.tested)
+            .map(|m| m.short)
+            .collect();
+        assert_eq!(tried, ["iX1600", "S1500", "S500"]);
     }
 
     #[test]
