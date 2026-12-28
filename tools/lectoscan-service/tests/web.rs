@@ -759,7 +759,10 @@ async fn a_document_that_waits_for_a_place_is_shown_tried_and_thrown_away() {
         assert_eq!(rig.post("/api/scan", &scan).await.status, 200);
         let s = rig
             .until("waits", |s| {
-                s["live"]["running"] == false && s["unsent"].as_array().unwrap().len() == n
+                // told a moment after it is kept, when the saving behind is over
+                s["live"]["running"] == false
+                    && s["live"]["behind"] == 0
+                    && s["unsent"].as_array().unwrap().len() == n
             })
             .await;
         let why = s["live"]["error"].as_str().unwrap_or_default();
