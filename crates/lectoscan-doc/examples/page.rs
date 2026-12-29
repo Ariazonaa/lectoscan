@@ -38,6 +38,7 @@ fn main() {
                 sharpen: false,
                 enhance_photo: false,
                 photo_cut: false,
+                find_pale: false,
             },
         );
         let ms = t.elapsed().as_millis();
@@ -69,6 +70,7 @@ fn main() {
                 sharpen: false,
                 enhance_photo: false,
                 photo_cut: false,
+                find_pale: false,
             },
         )
         .expect("grey");

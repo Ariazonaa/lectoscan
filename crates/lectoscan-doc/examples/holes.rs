@@ -47,6 +47,7 @@ fn document(dpi: u16, holes: bool) -> Options {
         sharpen: false,
         enhance_photo: false,
         photo_cut: false,
+        find_pale: false,
         quality: Default::default(),
     }
 }

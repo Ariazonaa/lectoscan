@@ -75,6 +75,7 @@ fn no_step_gets_much_slower() {
         mode: tone::Mode::Auto,
         enhance_photo: false,
         photo_cut: false,
+        find_pale: false,
         quality: mrc::Quality::Normal,
     };
 

@@ -7308,6 +7308,7 @@ mod tests {
                     quality: Default::default(),
                     enhance_photo: false,
                     photo_cut: false,
+                    find_pale: false,
                 };
                 let plain = crate::page::prepare(&sticky_note(0.8, rgb, false).1, opt).unwrap();
                 assert!(plain.blank, "{rgb:?} crop {crop}: {plain:?}");
@@ -7379,6 +7380,7 @@ mod tests {
                 quality: Default::default(),
                 enhance_photo: false,
                 photo_cut: false,
+                find_pale: false,
             };
             let page = crate::page::prepare(&j, opt).unwrap();
             assert_eq!(page.blank, !print, "{print}: {page:?}");

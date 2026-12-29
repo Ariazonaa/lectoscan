@@ -48,6 +48,10 @@ const MARK: f32 = 50.0;
 /// print reaches 180–220, mid-grey print (grey value 110) about 140; creases on crumpled paper
 /// stayed below 115, shine-through below 50. Lighter grey print alone is not seen.
 const DARK: f32 = 135.0;
+/// Pale grey print (grey value 205) is this much darker than the paper…
+const PALE: f32 = 25.0;
+/// …and a short line of it covers this much.
+const MIN_PALE_MM2: f32 = 3.0;
 /// Marks at least this long…
 const LINE_MM: f32 = 15.0;
 /// …and thinner than this on average are lines (paper edges, long creases), not content. A
@@ -173,12 +177,20 @@ pub struct Ink {
     pub dark: f32,
     /// Marks at the paper's edge that are not content: punch holes, bars printed at the edge.
     pub edge: f32,
+    /// Everything at least [`PALE`] darker than the paper, whatever it is.
+    pub pale: f32,
 }
 
 impl Ink {
     /// Whether the page counts as blank.
     pub fn is_blank(&self) -> bool {
         self.content + self.dark < MAX_INK_MM2
+    }
+
+    /// Whether a blank page may still have pale print, which looks no different from print
+    /// shining through: only reading it tells (see [`crate::orient::pale_text`]).
+    pub fn may_be_pale_text(&self) -> bool {
+        self.pale >= MIN_PALE_MM2
     }
 }
 
@@ -204,6 +216,7 @@ pub fn ink(img: &RgbImage, dpi: u16) -> Ink {
             faint: 0.0,
             dark: 0.0,
             edge: 0.0,
+            pale: 0.0,
         };
     }
     let small = shrink(img, f, w, h);
@@ -223,12 +236,18 @@ pub fn ink(img: &RgbImage, dpi: u16) -> Ink {
         faint: 0.0,
         dark: 0.0,
         edge: 0.0,
+        pale: 0.0,
     };
     let dark_px = (border..h.saturating_sub(border))
         .flat_map(|y| (border..w.saturating_sub(border)).map(move |x| y * w + x))
         .filter(|&i| paper[i] < DARK_PAPER)
         .count();
     out.dark = dark_px as f32 / mm2;
+    let pale_px = (border..h.saturating_sub(border))
+        .flat_map(|y| (border..w.saturating_sub(border)).map(move |x| y * w + x))
+        .filter(|&i| diff[i] >= PALE)
+        .count();
+    out.pale = pale_px as f32 / mm2;
     let all = marks(&diff, w, h);
     let mut kinds: Vec<Option<Kind>> = all
         .iter()

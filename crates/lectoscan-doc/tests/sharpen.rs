@@ -171,6 +171,7 @@ fn options(dpi: u16, sharpen: bool) -> Options {
         sharpen,
         enhance_photo: false,
         photo_cut: false,
+        find_pale: false,
         quality: Default::default(),
     }
 }

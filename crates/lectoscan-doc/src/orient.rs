@@ -58,7 +58,7 @@ pub struct Reading {
 /// comes without a second reading. When the turn is known without reading the page
 /// (Tesseract's own orientation detection), the page is read once more only with `text`.
 pub fn upright_reading(jpeg: &[u8], dpi: u16, text: bool) -> Result<Reading, OrientError> {
-    let reading = by_text(jpeg, dpi, text);
+    let reading = decode(jpeg).and_then(|img| by_text(img, dpi, text));
     #[cfg(feature = "faces")]
     if !matches!(&reading, Ok(r) if r.turn.is_some())
         && let Ok(img) = crate::page::decode(jpeg)
@@ -74,8 +74,37 @@ pub fn upright_reading(jpeg: &[u8], dpi: u16, text: bool) -> Result<Reading, Ori
     reading
 }
 
-fn by_text(jpeg: &[u8], dpi: u16, text: bool) -> Result<Reading, OrientError> {
-    let img = decode(jpeg)?;
+/// The text of a page without dark marks, if there is some to read: pale print, which looks no
+/// different from the front shining through. That is mirrored and reads as garbage, so most of
+/// what is read has to look like real words. `None` without text or text recognition.
+pub fn pale_text(img: GrayImage, dpi: u16) -> Option<Reading> {
+    let r = by_text(img, dpi, true).ok()?;
+    let words: Vec<String> = r
+        .lines
+        .iter()
+        .flatten()
+        .flat_map(|l| l.words.iter().map(|w| w.text.clone()))
+        .collect();
+    are_words(&words).then_some(r)
+}
+
+/// See [`pale_text`]: at least [`PALE_LETTERS`] letters in words written like real ones, which are
+/// at least half of what was read.
+fn are_words(words: &[String]) -> bool {
+    let real = |w: &&String| {
+        let core = w.trim_matches(|c: char| !c.is_alphanumeric());
+        core.chars().count() >= 4 && core.chars().all(char::is_alphabetic) && plausible_chars(w) > 0
+    };
+    let long = words.iter().filter(|w| w.chars().count() >= 4).count();
+    let good: Vec<&String> = words.iter().filter(real).collect();
+    let letters: usize = good.iter().map(|w| w.chars().count()).sum();
+    letters >= PALE_LETTERS && good.len() * 2 >= long
+}
+
+/// Two or three words.
+const PALE_LETTERS: usize = 12;
+
+fn by_text(img: GrayImage, dpi: u16, text: bool) -> Result<Reading, OrientError> {
     #[cfg(target_os = "macos")]
     {
         // Vision reads every turn alike: the direction of its lines tells the turn
@@ -211,6 +240,21 @@ mod tests {
 
     fn words(w: &[&str]) -> Vec<String> {
         w.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn pale_words_count_and_mirrored_ones_do_not() {
+        let are = |t: &str| super::are_words(&t.split(' ').map(String::from).collect::<Vec<_>>());
+        assert!(are("Allgemeine Geschäftsbedingungen"));
+        assert!(are(
+            "I. Geltungsbereich und Vertragsschluss für alle Leistungen"
+        ));
+        // as read from print shining through
+        assert!(!are(
+            "r19prwenib9deflÉrb?9D 9ni9ff19pJJA r19erllJTei9_1 9JJß aauJrbaapE1fi9V"
+        ));
+        assert!(!are("liji bruj 9]Jß"));
+        assert!(!are("Seite 2"));
     }
 
     #[test]

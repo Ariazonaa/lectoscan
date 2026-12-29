@@ -260,6 +260,7 @@ impl Core {
                 sharpen: false,
                 enhance_photo: false,
                 photo_cut: false,
+                find_pale: false,
                 quality: Default::default(),
             },
             |r| r.made_with,
@@ -272,6 +273,7 @@ impl Core {
             sharpen: false,
             enhance_photo: false,
             photo_cut: false,
+            find_pale: false,
             ..base
         };
         let made = made_from(joined, opt, None)?;
@@ -335,6 +337,7 @@ impl Core {
             sharpen: s.active().is_some_and(|p| p.sharpen_text),
             enhance_photo: s.active().is_some_and(Profile::enhances_photos),
             photo_cut: false,
+            find_pale: s.drop_blank,
             quality: s
                 .active()
                 .map_or_else(Default::default, |p| p.file_size.quality()),

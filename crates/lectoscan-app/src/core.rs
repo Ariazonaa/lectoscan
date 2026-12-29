@@ -6293,6 +6293,7 @@ struct Prep {
     enhance_photo: bool,
     /// With `crop`: cut photos at their edges, without a margin.
     photo_cut: bool,
+    find_pale: bool,
     /// JPEG quality of pages encoded again.
     quality: lectoscan_doc::mrc::Quality,
     /// Find the turn that makes the page readable.
@@ -6345,6 +6346,7 @@ impl Prep {
             sharpen: s.active().is_some_and(|p| p.sharpen_text),
             enhance_photo: s.active().is_some_and(Profile::enhances_photos),
             photo_cut: s.active().is_some_and(Profile::is_photo),
+            find_pale: s.drop_blank || automatic,
             quality: s
                 .active()
                 .map_or_else(Default::default, |p| p.file_size.quality()),
@@ -6374,6 +6376,7 @@ impl Prep {
             sharpen: self.sharpen,
             enhance_photo: self.enhance_photo,
             photo_cut: self.photo_cut,
+            find_pale: self.find_pale,
             quality: self.quality,
         }
     }
@@ -6400,6 +6403,7 @@ fn prep_of(p: &Profile, dpi: u16) -> lectoscan_doc::page::Options {
         sharpen: p.sharpen_text,
         enhance_photo: p.enhances_photos(),
         photo_cut: p.is_photo(),
+        find_pale: p.drop_blank || p.automatic,
         quality: p.file_size.quality(),
     }
 }
@@ -7116,6 +7120,7 @@ mod tests {
             sharpen: false,
             enhance_photo: false,
             photo_cut: false,
+            find_pale: false,
             quality: Default::default(),
             orient: true,
             doc_text: false,

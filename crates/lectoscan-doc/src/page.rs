@@ -58,6 +58,9 @@ pub struct Options {
     /// With `crop`: cut a photo at its edges, without the feeder a cut keeps around documents
     /// (see [`crate::crop::crop_photo`]).
     pub photo_cut: bool,
+    /// Read a page that looks blank when it may have pale print (see [`crate::orient::pale_text`]):
+    /// with words on it, it is not blank. For profiles that leave blank pages out.
+    pub find_pale: bool,
     /// The JPEG quality of a page that is encoded again (see [`Quality::colour_quality`] and
     /// [`Quality::gray_quality`]).
     pub quality: Quality,
@@ -260,8 +263,16 @@ fn finish(
     if holes > 0 {
         changed = true;
     }
-    let blank = is_blank_page(&img, opt);
-    if opt.clean && crate::clean::clean(&mut img, opt.dpi) {
+    let (mut blank, mut pale) = (is_blank_page(&img, opt), false);
+    if blank
+        && opt.find_pale
+        && crate::blank::ink(&img, opt.dpi).may_be_pale_text()
+        && crate::orient::pale_text(to_gray(&img), opt.dpi).is_some()
+    {
+        (blank, pale) = (false, true);
+    }
+    // cleaning takes such print for the other side shining through
+    if opt.clean && !pale && crate::clean::clean(&mut img, opt.dpi) {
         changed = true;
     }
     let mut askew = false;
@@ -478,6 +489,7 @@ mod tests {
             sharpen: false,
             enhance_photo: false,
             photo_cut: false,
+            find_pale: false,
         };
         let p = prepare(&c, opt).unwrap();
         assert_eq!(
@@ -517,6 +529,7 @@ mod tests {
             sharpen: false,
             enhance_photo: false,
             photo_cut: false,
+            find_pale: false,
         };
         let p = prepare(&jpeg(&img), opt).unwrap();
         let out = p.jpeg.expect("a new JPEG");
@@ -543,6 +556,7 @@ mod tests {
                 sharpen: false,
                 enhance_photo: false,
                 photo_cut: false,
+                find_pale: false,
             },
         )
         .unwrap();
@@ -580,6 +594,7 @@ mod tests {
                 sharpen: false,
                 enhance_photo: false,
                 photo_cut: false,
+                find_pale: false,
             },
         )
         .unwrap();
@@ -621,6 +636,7 @@ mod tests {
             sharpen: false,
             enhance_photo: false,
             photo_cut: false,
+            find_pale: false,
         };
         let kept = prepare(&jpeg(&img), opt).unwrap();
         assert_eq!(kept.jpeg, None);
@@ -682,6 +698,7 @@ mod tests {
             sharpen: false,
             enhance_photo: false,
             photo_cut: false,
+            find_pale: false,
         };
         assert_eq!(prepare(&scan, opt).unwrap().jpeg, None);
         let enhanced = prepare(
@@ -689,6 +706,7 @@ mod tests {
             Options {
                 enhance_photo: true,
                 photo_cut: false,
+                find_pale: false,
                 ..opt
             },
         )
@@ -707,6 +725,7 @@ mod tests {
             Options {
                 enhance_photo: true,
                 photo_cut: false,
+                find_pale: false,
                 ..opt
             },
         )

@@ -67,6 +67,7 @@ fn scanned(width: u32, height: u32, mode: Mode, colour: bool, picture: bool) -> 
         sharpen: false,
         enhance_photo: false,
         photo_cut: false,
+        find_pale: false,
     };
     prepare(&jpeg, opt).expect("prepare")
 }

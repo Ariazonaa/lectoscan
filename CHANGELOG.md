@@ -10,6 +10,9 @@ release notes, which the app also shows in its update note.
 - Web interface: choose several documents, download them as one ZIP or delete them.
 - App: "Delete" under "Recently saved" moves a document to the recycle bin.
 
+### Fixed
+- Back sides with nothing but pale grey print, such as small print, are no longer left out as blank.
+
 ## 0.9.0
 
 ### New
