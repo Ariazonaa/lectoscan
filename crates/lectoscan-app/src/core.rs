@@ -507,6 +507,8 @@ pub struct Core {
     session: tokio::sync::Mutex<Option<Link>>,
     /// The USB ports looked at before the network; `None`: Wi-Fi only.
     usb: Option<Arc<dyn Port>>,
+    /// Address and serial number (or model, see [`who`]) of the scanners the last search found.
+    found: Mutex<Vec<(Ipv4Addr, String)>>,
     /// The scanner is used over USB (its model there), or was last.
     usb_model: Mutex<Option<&'static Model>>,
     /// The two identities in the last backup preview. Neither goes to the window.
@@ -884,6 +886,13 @@ fn search_due(last: Option<Instant>, now: Instant) -> bool {
     last.is_none_or(|t| now.saturating_duration_since(t) >= SEARCH_EVERY)
 }
 
+/// What a scanner on the network is told by again: its serial number, or its model where it does
+/// not say one.
+fn who(f: &lectoscan_net::Found) -> Option<String> {
+    let model = || f.reply.known_model().map(|m| m.short.to_owned());
+    f.reply.serial().or_else(model)
+}
+
 /// The model kept in `model.json` by an earlier run, if it names a known one.
 fn remembered_model(dirs: &AppDirs) -> Option<&'static Model> {
     let text = std::fs::read_to_string(dirs.model()).ok()?;
@@ -1165,6 +1174,7 @@ impl Core {
             // a scanner set by hand is that one, whatever is plugged in
             usb: (usb::SUPPORTED && fixed.is_none())
                 .then(|| Arc::new(usb::System) as Arc<dyn Port>),
+            found: Mutex::default(),
             usb_model: Mutex::new(None),
             fixed,
             settings: Arc::new(Mutex::new(settings)),
@@ -1259,7 +1269,7 @@ impl Core {
         let Some(port) = &self.usb else { return false };
         match self.use_scanner() {
             UseScanner::First => port.present(),
-            UseScanner::Wifi => false,
+            UseScanner::Wifi(_) => false,
             UseScanner::Usb(name) => port.names().contains(&name.as_str()),
         }
     }
@@ -1277,16 +1287,24 @@ impl Core {
     }
 
     /// Uses another ScanSnap (see [`UseScanner`]); the next connect goes there. With `ip` the
-    /// one at this address of the Wi-Fi.
+    /// one at this address of the Wi-Fi, which the last [`search_all`](Self::search_all) found.
     pub async fn choose_scanner(&self, choice: &str, ip: Option<Ipv4Addr>) -> Result<(), String> {
         if self.is_scanning() {
             return Err(t("error.scan_running"));
         }
         let mut s = self.settings();
-        s.use_scanner = match UseScanner::of(choice) {
-            UseScanner::First => String::new(),
+        s.use_scanner = match (UseScanner::of(choice), ip) {
+            (UseScanner::First, _) => String::new(),
+            // this one and no other, also when it gets another address
+            (UseScanner::Wifi(_), Some(ip)) => {
+                let found = self.found.lock().unwrap_or_else(|p| p.into_inner());
+                let who = found.iter().find(|f| f.0 == ip).map(|f| f.1.clone());
+                format!("wifi:{}", who.unwrap_or_else(|| ip.to_string()))
+            }
             _ => choice.to_owned(),
         };
+        // another maker's scanner would go first
+        s.sane = None;
         self.set_settings(s)?;
         if let Some(ip) = ip.filter(|ip| self.scanner_ip() != Some(*ip)) {
             // another scanner may be another model
@@ -2187,7 +2205,10 @@ impl Core {
                 Endpoint::scanner(Ipv4Addr::LOCALHOST).discovery_port,
             ),
         };
-        lectoscan_net::find_scanners(&targets, SEARCH_WAIT).await
+        let found = lectoscan_net::find_scanners(&targets, SEARCH_WAIT).await;
+        let known = found.iter().filter_map(|f| Some((f.ip, who(f)?)));
+        *self.found.lock().unwrap_or_else(|p| p.into_inner()) = known.collect();
+        found
     }
 
     /// Searches scanners Lectoscan can connect to (`ssNR` ScanSnaps) on the local network.
@@ -2200,6 +2221,35 @@ impl Core {
             .collect()
     }
 
+    /// The scanners [`search`](Self::search) finds, or only the one that was chosen.
+    async fn search_chosen(&self) -> Vec<Ipv4Addr> {
+        let UseScanner::Wifi(Some(chosen)) = self.use_scanner() else {
+            return self.search().await;
+        };
+        let all = self.search_all().await.into_iter();
+        all.filter(|f| f.supported() && who(f).as_ref() == Some(&chosen))
+            .map(|f| f.ip)
+            .collect()
+    }
+
+    /// The address the user typed (`None`: search). Another one than before is another scanner:
+    /// the one chosen no longer counts.
+    pub fn set_address(&self, ip: Option<Ipv4Addr>) -> Result<(), String> {
+        if ip == self.scanner_ip() {
+            return Ok(());
+        }
+        let Some(ip) = ip else {
+            self.clear_scanner_ip();
+            return Ok(());
+        };
+        let mut s = self.settings();
+        if matches!(UseScanner::of(&s.use_scanner), UseScanner::Wifi(Some(_))) {
+            s.use_scanner = "wifi".into();
+            self.set_settings(s)?;
+        }
+        self.set_scanner_ip(ip)
+    }
+
     /// The address to use and whether it came from memory (then a failure may search again).
     async fn resolve(&self) -> Option<(Ipv4Addr, bool)> {
         if let Some(ep) = &self.fixed {
@@ -2208,7 +2258,7 @@ impl Core {
         if let Some(ip) = self.scanner_ip() {
             return Some((ip, true));
         }
-        self.search().await.first().map(|ip| (*ip, false))
+        self.search_chosen().await.first().map(|ip| (*ip, false))
     }
 
     /// Opens a session into `slot` unless one is open.
@@ -2223,7 +2273,7 @@ impl Core {
             return self.open_sane(slot, &chosen).await;
         }
         let usb = match self.use_scanner() {
-            UseScanner::Wifi => None,
+            UseScanner::Wifi(_) => None,
             UseScanner::First => self.open_usb(slot, None).await,
             UseScanner::Usb(name) => {
                 return match self.open_usb(slot, Some(name.clone())).await {
@@ -2331,7 +2381,7 @@ impl Core {
                 return Connection::NotFound;
             }
             *self.last_search.lock().unwrap_or_else(|p| p.into_inner()) = Some(now);
-            let Some(new_ip) = self.search().await.into_iter().find(|f| *f != ip) else {
+            let Some(new_ip) = self.search_chosen().await.into_iter().find(|f| *f != ip) else {
                 return Connection::NotFound;
             };
             return match self.open_session(self.endpoint(new_ip), &id).await {
@@ -2342,7 +2392,7 @@ impl Core {
         let opened = match self.open_session(self.endpoint(ip), &id).await {
             Err(Error::Unreachable(_) | Error::Timeout(_)) if from_memory => {
                 // The remembered address may be stale: search once.
-                match self.search().await.into_iter().find(|f| *f != ip) {
+                match self.search_chosen().await.into_iter().find(|f| *f != ip) {
                     Some(new_ip) => self
                         .open_session(self.endpoint(new_ip), &id)
                         .await
@@ -4610,6 +4660,7 @@ impl Core {
             webdav: saved.webdav.first().cloned(),
             s3: saved.s3.first().cloned(),
             extras: Some(saved.extras.clone()),
+            replaced: false,
         };
         Some(self.change_history(|h| h.add(entry)))
     }
@@ -6418,7 +6469,12 @@ impl Prep {
             sharpen: s.active().is_some_and(|p| p.sharpen_text),
             enhance_photo: s.active().is_some_and(Profile::enhances_photos),
             photo_cut: s.active().is_some_and(Profile::is_photo),
-            find_pale: s.drop_blank || automatic,
+            // the main window can switch to a profile that leaves blank pages out, and a sheet that
+            // looks blank separates
+            find_pale: automatic
+                || splits == Split::Separator
+                || s.drop_blank
+                || s.profiles.iter().any(|p| p.drop_blank),
             quality: s
                 .active()
                 .map_or_else(Default::default, |p| p.file_size.quality()),
@@ -6478,7 +6534,7 @@ fn prep_of(p: &Profile, dpi: u16) -> lectoscan_doc::page::Options {
         sharpen: p.sharpen_text,
         enhance_photo: p.enhances_photos(),
         photo_cut: p.is_photo(),
-        find_pale: p.drop_blank || p.automatic,
+        find_pale: p.drop_blank || p.automatic || p.splits() == Split::Separator,
         quality: p.file_size.quality(),
     }
 }

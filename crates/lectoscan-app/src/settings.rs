@@ -330,18 +330,19 @@ pub enum SanePaper {
 pub enum UseScanner {
     /// The first one found, on USB before Wi-Fi.
     First,
-    /// The one on Wi-Fi, whatever is plugged in.
-    Wifi,
+    /// The one on Wi-Fi, whatever is plugged in; with its serial number (or model) only that one.
+    Wifi(Option<String>),
     /// The one with this name on USB, never another one.
     Usb(String),
 }
 
 impl UseScanner {
-    /// `""`, `"wifi"` or `"usb:<name>"`; anything else counts as empty.
+    /// `""`, `"wifi"`, `"wifi:<serial number>"` or `"usb:<name>"`; anything else counts as empty.
     pub fn of(text: &str) -> UseScanner {
         match text.split_once(':') {
             Some(("usb", name)) if !name.is_empty() => UseScanner::Usb(name.to_owned()),
-            None if text == "wifi" => UseScanner::Wifi,
+            Some(("wifi", who)) if !who.is_empty() => UseScanner::Wifi(Some(who.to_owned())),
+            None if text == "wifi" => UseScanner::Wifi(None),
             _ => UseScanner::First,
         }
     }
@@ -663,6 +664,21 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_scanner_to_use_is_understood() {
+        let of = UseScanner::of;
+        assert_eq!(of(""), UseScanner::First);
+        assert_eq!(of("wifi"), UseScanner::Wifi(None));
+        assert_eq!(of("wifi:A1B2"), UseScanner::Wifi(Some("A1B2".into())));
+        assert_eq!(
+            of("usb:ScanSnap iX500"),
+            UseScanner::Usb("ScanSnap iX500".into())
+        );
+        for nonsense in ["wifi:", "usb:", "usb", "x:y"] {
+            assert_eq!(of(nonsense), UseScanner::First, "{nonsense}");
+        }
+    }
 
     #[test]
     fn defaults_are_sensible() {

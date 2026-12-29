@@ -1000,8 +1000,13 @@ impl Site {
         }
     }
 
-    /// `/api/documents/zip/<id>,<id>`: the files of these documents in one ZIP.
-    async fn zip(&self, ids: &str) -> Reply {
+    /// `/api/documents/zip/<id>,<id>`: the files of these documents in one ZIP. With `/check`
+    /// behind only whether there is one: a browser does not show why a download failed.
+    async fn zip(&self, path: &str) -> Reply {
+        let (ids, check) = match path.strip_suffix("/check") {
+            Some(ids) => (ids, true),
+            None => (path, false),
+        };
         let mut files = Vec::new();
         for id in ids.split(',') {
             let id = id.parse().map_err(|_| missing())?;
@@ -1015,6 +1020,9 @@ impl Site {
                 zip::Fault::Missing => missing(),
                 zip::Fault::TooBig => refused(t("web.zip_big")),
             })?;
+        if check {
+            return json(&json!({ "size": plan.size }));
+        }
         let mut r = reply(StatusCode::OK, Bytes::new(), "application/zip");
         r.headers_mut()
             .insert(header::CONTENT_LENGTH, HeaderValue::from(plan.size));
@@ -1200,10 +1208,7 @@ impl Site {
             if core.is_scanning() {
                 return Err((StatusCode::CONFLICT, t("error.scan_running")));
             }
-            match address {
-                Some(ip) => core.set_scanner_ip(ip).map_err(refused)?,
-                None => core.clear_scanner_ip(),
-            }
+            core.set_address(address).map_err(refused)?;
             // the service's loop connects to the new address
             core.shutdown().await;
         }

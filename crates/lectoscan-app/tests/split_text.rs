@@ -27,20 +27,24 @@ const H: u32 = 3508;
 
 /// An A4 page at 300 dpi: `head` lines from the top, body text, `foot` at the bottom.
 fn page(head: &[&str], body: usize, foot: &str) -> Vec<u8> {
+    printed(head, body, foot, [25; 3])
+}
+
+fn printed(head: &[&str], body: usize, foot: &str, ink: draw::Color) -> Vec<u8> {
     use draw::{Anchor, Canvas, Face, Fonts};
     let fonts = Fonts::load();
     let face = Face::new(&fonts.regular, 11.0 / 72.0 * 300.0);
     let mut c = Canvas::new(W, H, [246; 3]);
     let mut y = 250.0;
     let mut line = |text: &str| {
-        c.text(300.0, y, text, face, [25; 3], Anchor::LeftTop);
+        c.text(300.0, y, text, face, ink, Anchor::LeftTop);
         y += face.px * 1.6;
     };
     head.iter().for_each(|t| line(t));
     for _ in 0..body {
         line("Vielen Dank für Ihre Nachricht, die wir gerne beantworten möchten.");
     }
-    c.text(1100.0, 3250.0, foot, face, [25; 3], Anchor::LeftTop);
+    c.text(1100.0, 3250.0, foot, face, ink, Anchor::LeftTop);
     lectoscan_doc::page::encode_rgb(&c.img, 85).unwrap()
 }
 
@@ -139,5 +143,39 @@ async fn letters_are_told_apart_and_none_is_torn() {
     let log = std::fs::read_to_string(dir.join("logs/lectoscan.log")).unwrap();
     let told: Vec<&str> = log.lines().filter(|l| l.contains("split by")).collect();
     assert_eq!(counts(&dir.join("out")), [3, 1, 2], "{told:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sheet_with_pale_print_only_is_no_separator() {
+    if !lectoscan_doc::ocr::available() {
+        eprintln!("no text recognition: test skipped");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("lectoscan-split-pale-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("identity.json"), IDENTITY).unwrap();
+    let (ep, h) = FakeScanner::start().await;
+    let core = Core::with_endpoint(AppDirs { base: dir.clone() }, ep);
+    let mut p = core.settings().active().cloned().unwrap();
+    // every page is to be kept
+    p.drop_blank = false;
+    p.split = Split::Separator;
+    core.save_profile(p).unwrap();
+    let mut all = core.settings();
+    all.profiles.iter_mut().for_each(|p| p.drop_blank = false);
+    core.set_settings(all).unwrap();
+    h.pages(2);
+    let blank = page(&[], 0, "");
+    let pale = printed(&[], 9, "", [195; 3]);
+    h.images(vec![page(&[], 9, ""), blank.clone(), pale, blank], W, H);
+    core.connect().await;
+    let r = core.scan(Trigger::Pc).await;
+    assert_eq!(
+        (r.error, r.pages.len()),
+        (None, 4),
+        "nothing is thrown away"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

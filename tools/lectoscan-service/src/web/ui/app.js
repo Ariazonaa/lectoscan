@@ -629,11 +629,16 @@ $('pickAll').addEventListener('change', () => {
   for (const d of foundDocs()) chosen[$('pickAll').checked ? 'add' : 'delete'](d.id);
   showDocs();
 });
-$('pickedLoad').addEventListener('click', () => {
+act($('pickedLoad'), 'note', async () => {
   const list = foundDocs().filter((d) => chosen.has(d.id) && d.files);
-  if (list.length === 1) return download(list[0]);
+  if (list.length === 1) {
+    download(list[0]);
+    return;
+  }
+  const zip = 'documents/zip/' + list.map((d) => d.id).join(',');
+  await api('GET', zip + '/check');
   const a = el('a');
-  a.href = '/api/documents/zip/' + list.map((d) => d.id).join(',');
+  a.href = '/api/' + zip;
   a.download = '';
   a.click();
 });
@@ -912,6 +917,7 @@ function fillSettings(s) {
   if (s.use_scanner.startsWith('usb:') && !usb.includes(s.use_scanner.slice(4))) usb.push(s.use_scanner.slice(4));
   $('sUse').replaceChildren(new Option(T('settings.scanner.use_auto'), ''), new Option(T('settings.scanner.use_wifi'), 'wifi'),
     ...usb.map((model) => new Option(T('settings.scanner.use_usb', { model }), 'usb:' + model)));
+  if (s.use_scanner.startsWith('wifi:')) $('sUse').add(new Option(T('settings.scanner.use_found', { model: s.model || 'ScanSnap', ip: s.ip }), s.use_scanner));
   $('sUse').value = s.use_scanner;
   $('sUse').disabled = s.ip_fixed;
   $('sIp').value = s.ip;

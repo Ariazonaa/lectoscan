@@ -76,12 +76,31 @@ pub struct Entry {
     /// What else was written for it; `None` for a document saved before this was kept.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extras: Option<Extras>,
+    /// Its file was gone and a newer document has the name now: that one is no longer in `files`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub replaced: bool,
+}
+
+impl Entry {
+    /// Gives up the paths of `taken`: another document's files are there now.
+    fn give_up(&mut self, taken: &[PathBuf]) {
+        let before = self.files.len();
+        self.files.retain(|f| !taken.contains(f));
+        self.copies.retain(|f| !taken.contains(f));
+        self.replaced |= self.files.len() < before;
+    }
+
+    fn paths(&self) -> Vec<PathBuf> {
+        self.files.iter().chain(&self.copies).cloned().collect()
+    }
 }
 
 /// The list, newest first.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct History {
     entries: Vec<Entry>,
+    /// The last id given: none is given twice, a window may still show the entry that had it.
+    last: u64,
 }
 
 impl History {
@@ -92,13 +111,17 @@ impl History {
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
             .and_then(|mut v| match v.get_mut("entries").map(Value::take) {
-                Some(Value::Array(list)) => Some(list),
+                Some(Value::Array(list)) => Some((list, v["last"].as_u64().unwrap_or(0))),
                 _ => None,
             })
         else {
             return History::default();
         };
-        let mut h = History::default();
+        let (list, last) = list;
+        let mut h = History {
+            entries: Vec::new(),
+            last,
+        };
         for v in list {
             let Ok(mut e) = serde_json::from_value::<Entry>(v) else {
                 continue;
@@ -107,6 +130,7 @@ impl History {
                 && e.paperless_task.is_none()
                 && e.webdav.is_none()
                 && e.s3.is_none()
+                && !e.replaced
             {
                 // nothing to show or open
                 continue;
@@ -114,6 +138,11 @@ impl History {
             if e.id == 0 || h.entries.iter().any(|o| o.id == e.id) {
                 e.id = h.next_id();
             }
+            // as an older version kept them: the newest one has the file
+            for newer in &h.entries {
+                e.give_up(&newer.paths());
+            }
+            h.last = h.last.max(e.id);
             h.entries.push(e);
             if h.entries.len() == MAX_ENTRIES {
                 break;
@@ -128,6 +157,7 @@ impl History {
         std::fs::create_dir_all(dir)?;
         let json = serde_json::to_string_pretty(&serde_json::json!({
             "version": 1,
+            "last": self.last,
             "entries": self.entries,
         }))
         .map_err(std::io::Error::other)?;
@@ -146,12 +176,20 @@ impl History {
     }
 
     fn next_id(&self) -> u64 {
-        self.entries.iter().map(|e| e.id).max().unwrap_or(0) + 1
+        self.entries
+            .iter()
+            .map(|e| e.id)
+            .max()
+            .unwrap_or(0)
+            .max(self.last)
+            + 1
     }
 
     /// Puts `entry` first under a new id (returned); the oldest beyond [`MAX_ENTRIES`] go.
     pub fn add(&mut self, mut entry: Entry) -> u64 {
         entry.id = self.next_id();
+        self.last = entry.id;
+        self.taken(entry.id, &entry.paths());
         // a contact written anew under the name of one that is gone is this document's alone
         if let Some(vcard) = entry.extras.as_ref().and_then(|x| x.vcard.as_ref()) {
             for x in self.entries.iter_mut().filter_map(|e| e.extras.as_mut()) {
@@ -164,6 +202,13 @@ impl History {
         self.entries.insert(0, entry);
         self.entries.truncate(MAX_ENTRIES);
         id
+    }
+
+    /// `paths` are the files of the entry `id` now: another one that had them lost its own before.
+    fn taken(&mut self, id: u64, paths: &[PathBuf]) {
+        for e in self.entries.iter_mut().filter(|e| e.id != id) {
+            e.give_up(paths);
+        }
     }
 
     /// Takes the entry `id` out of the list (the files stay); `false` if there is none.
@@ -181,16 +226,23 @@ impl History {
         }
     }
 
-    /// Changes entry `id` with `f` when it is the one of `time`: a number may be given again
-    /// after the newest entry was taken out. `false` if it is gone.
+    /// Changes entry `id` with `f` when it is the one of `time` (an older version gave a number
+    /// again after the newest entry was taken out). `false` if it is gone.
     pub fn arrived(&mut self, id: u64, time: i64, f: impl FnOnce(&mut Entry)) -> bool {
         let entry = self.entries.iter_mut().find(|e| e.id == id);
-        entry.filter(|e| e.time == time).map(f).is_some()
+        let Some(e) = entry.filter(|e| e.time == time) else {
+            return false;
+        };
+        f(e);
+        let paths = e.paths();
+        self.taken(id, &paths);
+        true
     }
 
     /// The files of entry `id` were renamed or moved to `files`; its `extras` as they were
     /// before, to follow (see [`Extras`]).
     pub fn set_files(&mut self, id: u64, files: Vec<PathBuf>, extras: Extras) -> bool {
+        self.taken(id, &files);
         match self.entries.iter_mut().find(|e| e.id == id) {
             Some(e) => {
                 e.files = files;
@@ -205,7 +257,7 @@ impl History {
 /// Whether a file of the entry is gone: deleted, moved or renamed outside Lectoscan (or on a
 /// drive that is not connected). An entry sent to Paperless-ngx only has no file to miss.
 pub fn is_missing(e: &Entry) -> bool {
-    e.files.iter().any(|f| !f.is_file())
+    e.replaced || e.files.iter().any(|f| !f.is_file())
 }
 
 /// Deletes the files and copies of `e` with `remove`. One that is gone already is fine, but not
@@ -795,6 +847,52 @@ mod tests {
         assert!(!a.exists());
         assert_eq!(std::fs::read(&c).unwrap(), b"one");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deleting_an_old_entry_leaves_the_newer_document_of_that_name() {
+        let d = tmp("reused");
+        let (file, copy) = (d.join("Scan 1.pdf"), d.join("copy.pdf"));
+        std::fs::write(&file, "new").unwrap();
+        std::fs::write(&copy, "old").unwrap();
+        let mut h = History::default();
+        // moved away by hand, then the name was free for the next scan
+        let old = h.add(Entry {
+            copies: vec![copy.clone()],
+            ..entry(vec![file.clone()])
+        });
+        let new = h.add(entry(vec![file.clone()]));
+        let gone = h.get(old).unwrap();
+        assert!(is_missing(gone) && !is_missing(h.get(new).unwrap()));
+        let remove = |f: &Path| std::fs::remove_file(f).map_err(|e| e.to_string());
+        assert_eq!(delete(gone, remove), Ok(()));
+        assert!(file.is_file() && !copy.exists(), "only what is its own");
+
+        // the same for a list an older version wrote, and after renaming onto such a name
+        let mut both = History::default();
+        both.entries = vec![entry(vec![file.clone()]), entry(vec![file.clone()])];
+        both.save(&d).unwrap();
+        let read = History::load(&d);
+        let lost: Vec<bool> = read.entries().iter().map(|e| e.replaced).collect();
+        assert_eq!(lost, [false, true]);
+        read.save(&d).unwrap();
+        assert_eq!(History::load(&d), read, "kept, its raw scans may be left");
+        let other = h.add(entry(vec![d.join("b.pdf")]));
+        h.set_files(other, vec![file.clone()], Extras::default());
+        assert!(h.get(new).unwrap().replaced);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_id_is_never_given_twice() {
+        let d = tmp("ids");
+        let mut h = History::default();
+        let first = h.add(entry(vec![d.join("a.pdf")]));
+        h.remove(first);
+        h.save(&d).unwrap();
+        let mut h = History::load(&d);
+        assert!(h.add(entry(vec![d.join("b.pdf")])) > first);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

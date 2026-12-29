@@ -964,6 +964,15 @@ async fn several_documents_come_as_one_zip_and_can_be_deleted() {
         let r = rig.get(&format!("/api/documents/zip/{bad}")).await;
         assert_eq!(r.status, 404, "{bad}");
     }
+    let r = rig
+        .get(&format!("/api/documents/zip/{},{}/check", id(0), id(1)))
+        .await;
+    assert!(r.status == 200 && r.json()["size"].as_u64() > Some(0));
+    let r = rig.get("/api/documents/zip/999999/check").await;
+    assert!(
+        r.status == 404 && r.json()["error"].is_string(),
+        "said on the page"
+    );
 
     // another page cannot delete, nor can anyone who is not signed in
     let gone = format!("/api/documents/{}", id(0));

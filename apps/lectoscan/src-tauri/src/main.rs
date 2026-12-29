@@ -2283,15 +2283,14 @@ async fn sane_paper(st: State<'_, AppState>, paper: SanePaper) -> Result<(), Str
 /// Sets (or clears, when empty) the scanner address and reconnects.
 #[tauri::command]
 async fn set_scanner_ip(st: State<'_, AppState>, ip: String) -> Result<(), String> {
-    let ip = ip.trim();
-    if ip.is_empty() {
-        st.core.clear_scanner_ip();
-    } else {
-        let ip: Ipv4Addr = ip
-            .parse()
-            .map_err(|_| tf("error.not_ipv4", &[("ip", ip)]))?;
-        st.core.set_scanner_ip(ip)?;
-    }
+    let ip = match ip.trim() {
+        "" => None,
+        ip => Some(
+            ip.parse()
+                .map_err(|_| tf("error.not_ipv4", &[("ip", ip)]))?,
+        ),
+    };
+    st.core.set_address(ip)?;
     st.core.shutdown().await;
     Ok(())
 }

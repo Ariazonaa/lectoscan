@@ -2951,7 +2951,9 @@ function renderScannerUse() {
   if (found.length > 1) for (const f of found) list.push(['wifi ' + f.ip, T('settings.scanner.use_found', { model: f.model || 'ScanSnap', ip: f.ip })]);
   $('scannerUse').replaceChildren(...list.map(([value, text]) => new Option(text, value)));
   const at = 'wifi ' + $('ip').value;
-  $('scannerUse').value = v.chosen === 'wifi' && list.some(([value]) => value === at) ? at : v.chosen;
+  const listed = v.chosen.startsWith('wifi:') && list.some(([value]) => value === at);
+  if (v.chosen.startsWith('wifi:') && !listed) $('scannerUse').add(new Option(T('settings.scanner.use_found', { model: 'ScanSnap', ip: $('ip').value }), v.chosen));
+  $('scannerUse').value = listed ? at : v.chosen;
 }
 
 async function loadScannerUse() {
@@ -2970,6 +2972,7 @@ async function chooseScanner() {
   } catch (e) { $('testText').textContent = errText(e); }
   $('scannerUse').disabled = false;
   await loadScannerUse();
+  await loadSane();
   render();
 }
 

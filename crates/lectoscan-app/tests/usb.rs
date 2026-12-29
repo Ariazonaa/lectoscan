@@ -328,5 +328,13 @@ async fn the_chosen_scanner_is_used_and_no_other() {
     core.choose_scanner("wifi", Some(ip)).await.unwrap();
     assert_eq!(core.scanner_ip(), Some(ip));
     assert!(!dir.join("model.json").exists());
+    // typing another address means another scanner, the same one does not
+    let chosen = core.settings().use_scanner;
+    assert!(chosen.starts_with("wifi:"), "{chosen}");
+    core.set_address(Some(ip)).unwrap();
+    assert_eq!(core.settings().use_scanner, chosen);
+    core.set_address(Some("192.0.2.8".parse().unwrap()))
+        .unwrap();
+    assert_eq!(core.settings().use_scanner, "wifi");
     let _ = std::fs::remove_dir_all(dir);
 }

@@ -38,7 +38,7 @@ function mockInterface(init) {
     scanner_ip: () => state.ip,
     scanner_choice: () => ({ chosen: state.chosen, usb: ['ScanSnap iX1600'] }),
     choose_scanner: ({ choice, ip }) => {
-      state.chosen = choice;
+      state.chosen = ip ? 'wifi:TEST1234' : choice;
       if (ip) state.ip = ip;
       return { state: 'connected', text: '', scanning: false };
     },
