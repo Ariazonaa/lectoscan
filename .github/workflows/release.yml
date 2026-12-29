@@ -131,8 +131,9 @@ jobs:
   linux:
     needs: [version, licenses]
     runs-on: ubuntu-latest
-    # Debian 12: an older glibc, so the packages also run on newer distributions
-    container: debian:bookworm
+    # the oldest Ubuntu that is still supported: the AppImage brings some libraries along and takes
+    # others (glibc, HarfBuzz) from the system, which must not be older than here
+    container: ubuntu:22.04
     env:
       APPIMAGE_EXTRACT_AND_RUN: "1"
       RUSTUP_HOME: /opt/rustup
@@ -144,10 +145,14 @@ jobs:
           apt-get install -y --no-install-recommends \
             build-essential ca-certificates curl file git pkg-config \
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev \
-            nodejs npm rpm xdg-utils
+            rpm xdg-utils
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Ubuntu's own is too old for the Tauri CLI
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
       - name: Rust toolchain from rust-toolchain.toml
         run: |
           curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none

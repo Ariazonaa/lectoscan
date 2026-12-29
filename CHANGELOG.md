@@ -17,6 +17,7 @@ release notes, which the app also shows in its update note.
 - Clearer French, Spanish and Italian texts.
 
 ### Fixed
+- Linux: the AppImage starts on Ubuntu 22.04 and other systems of that age too.
 - iX1500: a double feed is noticed. The scan stops and says so, the pages read so far stay. Not tested on a real iX1500 yet.
 - Service on Linux: when the NAS does not answer, the log says so instead of "File exists".
 
