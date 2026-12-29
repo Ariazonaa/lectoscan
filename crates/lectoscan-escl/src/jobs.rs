@@ -2,9 +2,10 @@
 //! or as one PDF. Nothing is written to disk; the pages are forgotten once delivered, cancelled
 //! or left unfetched for [`IDLE`].
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
+use hyper::body::Bytes;
 use lectoscan_app::core::{Connection, Core, ScanValues, save_order};
 use lectoscan_app::diag::Log;
 use lectoscan_app::i18n::t;
@@ -44,10 +45,11 @@ struct Job {
     phase: Phase,
     /// The pages to hand out (id, clockwise turn), in order.
     order: Vec<(u64, u16)>,
-    /// JPEG: the next page of `order`; PDF: 1 once fetched.
+    /// JPEG: the next page of `order`; PDF: 1 once fetched. Moves on when a document was sent
+    /// whole (see [`Sent`]).
     next: usize,
     /// The PDF until it is fetched.
-    pdf: Option<Vec<u8>>,
+    pdf: Option<Bytes>,
     /// Every page the core holds for this job.
     held: Vec<u64>,
     /// What the feeder said when the scan brought nothing.
@@ -98,8 +100,8 @@ pub enum Busy {
 /// What fetching the next document gave.
 #[derive(Debug)]
 pub enum Next {
-    /// The next page's JPEG, or the PDF.
-    Document(Vec<u8>, DocFormat),
+    /// The next page's JPEG, or the PDF; [`Sent::whole`] once the client has it.
+    Document(Bytes, DocFormat, Sent),
     /// Nothing more: every document was fetched, or the job ended without any (HTTP 404).
     End,
     /// No such job (HTTP 404).
@@ -108,6 +110,23 @@ pub enum Next {
     NotYet,
     /// Building the page failed (HTTP 500).
     Failed(String),
+}
+
+/// A document on its way to the client. Only when it was sent whole it counts as fetched: after a
+/// connection that broke the client asks again and gets the same one.
+#[derive(Debug)]
+pub struct Sent {
+    jobs: Weak<Jobs>,
+    id: String,
+    index: usize,
+}
+
+impl Sent {
+    pub fn whole(self) {
+        if let Some(jobs) = self.jobs.upgrade() {
+            jobs.fetched(&self.id, self.index);
+        }
+    }
 }
 
 /// The feeder problem an error message of the core names.
@@ -309,7 +328,7 @@ impl Jobs {
                     self.end(job, Phase::Aborted);
                 }
                 Some(Ok(mut docs)) => {
-                    job.pdf = docs.pop();
+                    job.pdf = docs.pop().map(Bytes::from);
                     // the PDF holds them now
                     self.core.discard(&job.held);
                     job.phase = Phase::Ready;
@@ -327,7 +346,12 @@ impl Jobs {
     }
 
     /// The job's next document, waiting up to `wait` while it is still being scanned.
-    pub async fn next_document(&self, id: &str, wait: Duration) -> Next {
+    pub async fn next_document(self: &Arc<Self>, id: &str, wait: Duration) -> Next {
+        let sent = |index| Sent {
+            jobs: Arc::downgrade(self),
+            id: id.to_owned(),
+            index,
+        };
         let until = tokio::time::Instant::now() + wait;
         let mut rx = self.changed.subscribe();
         loop {
@@ -341,51 +365,35 @@ impl Jobs {
                 match (job.phase, job.req.format) {
                     (Phase::Scanning, _) => None,
                     (Phase::Ready, DocFormat::Pdf) => {
-                        let pdf = job.pdf.take();
-                        job.next = 1;
-                        self.end(job, Phase::Completed);
-                        drop(list);
-                        self.notify();
-                        return match pdf {
-                            Some(pdf) => {
-                                self.core.log().info("eSCL: PDF fetched");
-                                Next::Document(pdf, DocFormat::Pdf)
-                            }
+                        return match job.pdf.clone() {
+                            Some(pdf) => Next::Document(pdf, DocFormat::Pdf, sent(0)),
                             None => Next::End,
                         };
                     }
-                    (Phase::Ready, DocFormat::Jpeg) => {
-                        let page = job.order.get(job.next).copied();
-                        job.next += 1;
-                        if job.next == job.order.len() {
-                            // the last page: handed out below, the job is done
-                            job.phase = Phase::Completed;
-                            job.ended = Some(Instant::now());
-                            self.core
-                                .log()
-                                .info(format!("eSCL: all {} pages fetched", job.order.len()));
+                    (Phase::Ready, DocFormat::Jpeg) => match job.order.get(job.next).copied() {
+                        Some(p) => Some((p, job.next)),
+                        None => {
+                            self.end(job, Phase::Completed);
+                            return Next::End;
                         }
-                        match page {
-                            Some(p) => Some(p),
-                            None => {
-                                self.end(job, Phase::Completed);
-                                return Next::End;
-                            }
-                        }
-                    }
+                    },
                     _ => return Next::End,
                 }
             };
-            if let Some(p) = page {
+            if let Some((p, index)) = page {
                 let r = self.core.render(&[p], Format::Jpeg, false).await;
-                self.core.discard(&[p.0]);
-                self.notify();
                 return match r {
                     Ok(mut docs) if !docs.is_empty() => {
-                        Next::Document(docs.swap_remove(0), DocFormat::Jpeg)
+                        let jpeg = docs.swap_remove(0).into();
+                        Next::Document(jpeg, DocFormat::Jpeg, sent(index))
                     }
-                    Ok(_) => Next::Failed(t("error.page_gone")),
+                    // it will not get better: the client goes on with the next page
+                    Ok(_) => {
+                        self.fetched(id, index);
+                        Next::Failed(t("error.page_gone"))
+                    }
                     Err(e) => {
+                        self.fetched(id, index);
                         self.core
                             .log()
                             .error(format!("eSCL: building a page failed: {e}"));
@@ -397,6 +405,30 @@ impl Jobs {
                 return Next::NotYet;
             }
         }
+    }
+
+    /// Document `index` of the job `id` reached its client: the next one is its turn.
+    fn fetched(&self, id: &str, index: usize) {
+        let mut list = self.lock();
+        let Some(job) = list
+            .iter_mut()
+            .find(|j| j.id == id && j.phase == Phase::Ready && j.next == index)
+        else {
+            return;
+        };
+        job.touched = Instant::now();
+        job.next += 1;
+        if job.next < job.documents() {
+            self.core.discard(&[job.order[index].0]);
+        } else {
+            self.core.log().info(match job.req.format {
+                DocFormat::Pdf => "eSCL: PDF fetched".to_owned(),
+                DocFormat::Jpeg => format!("eSCL: all {} pages fetched", job.order.len()),
+            });
+            self.end(job, Phase::Completed);
+        }
+        drop(list);
+        self.notify();
     }
 
     /// Cancels the job `id`: a running scan still finishes (the scanner cannot be stopped

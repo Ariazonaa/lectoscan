@@ -535,6 +535,63 @@ async fn paper_put_in_while_the_scanner_is_left_alone_is_not_an_empty_feeder() {
     rig.stop().await;
 }
 
+/// Asks for `path` and goes away after the first bytes of the answer.
+async fn torn(port: u16, path: &str) {
+    let s = tokio::net::TcpSocket::new_v4().unwrap();
+    s.set_recv_buffer_size(8 * 1024).unwrap();
+    let mut s = s.connect(([127, 0, 0, 1], port).into()).await.unwrap();
+    let req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n");
+    s.write_all(req.as_bytes()).await.unwrap();
+    let mut some = [0; 1000];
+    s.read_exact(&mut some).await.unwrap();
+    assert!(some.starts_with(b"HTTP/1.1 200"));
+    // closed with bytes unread: the server is told at once
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_cut_off_on_its_way_is_sent_again() {
+    // noise: a JPEG larger than what a connection holds on its way
+    let (w, h) = (1600, 2200);
+    let noisy = |mut seed: u32| {
+        let img = image::RgbImage::from_fn(w, h, |_, _| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            image::Rgb([(seed >> 24) as u8, (seed >> 16) as u8, (seed >> 8) as u8])
+        });
+        let mut out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 95)
+            .encode_image(&img)
+            .unwrap();
+        out
+    };
+    for format in ["image/jpeg", "application/pdf"] {
+        let rig = start("torn").await;
+        rig.h.pages(2);
+        rig.h.images((1..=4).map(noisy).collect(), w, h);
+        let job = rig.job(&settings(format, "RGB24", false)).await;
+        let path = format!("{job}/NextDocument");
+        // wait for the scan
+        while !rig.status().await.contains("JobTransferring") {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        torn(rig.server.port, &path).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let docs = rig.fetch_all(&job).await;
+        let want = if format == "image/jpeg" { 2 } else { 1 };
+        assert_eq!(docs.len(), want, "{format}: nothing is missing");
+        assert!(docs[0].body.len() > 1_000_000, "{}", docs[0].body.len());
+        if want == 2 {
+            assert_ne!(docs[0].body, docs[1].body);
+        }
+        let st = rig.status().await;
+        assert!(
+            st.contains("<pwg:JobState>Completed</pwg:JobState>"),
+            "{st}"
+        );
+        assert_eq!(rig.core.held_pages(), 0, "and nothing is kept");
+        rig.stop().await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_empty_feeder_ends_the_job() {
     let rig = start("empty").await;

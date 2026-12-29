@@ -2368,6 +2368,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "if-addrs",
+ "image",
  "lectoscan-app",
  "lectoscan-net",
  "mdns-sd",

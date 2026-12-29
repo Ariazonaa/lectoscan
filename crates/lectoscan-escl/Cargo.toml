@@ -28,4 +28,5 @@ serde_json.workspace = true
 
 [dev-dependencies]
 lectoscan-net = { path = "../lectoscan-net", features = ["fake"] }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

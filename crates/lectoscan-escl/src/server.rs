@@ -4,11 +4,13 @@
 
 use std::convert::Infallible;
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
-use http_body_util::{BodyExt, Full, Limited};
-use hyper::body::{Bytes, Incoming};
+use http_body_util::{BodyExt, Limited};
+use hyper::body::{Bytes, Frame, Incoming, SizeHint};
 use hyper::header::{CONTENT_TYPE, HOST, LOCATION, ORIGIN, RETRY_AFTER};
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
@@ -16,7 +18,7 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
-use crate::jobs::{Busy, Jobs, Next};
+use crate::jobs::{Busy, Jobs, Next, Sent};
 use crate::xml::{self, Device, Refusal};
 
 /// Largest scan settings document read.
@@ -42,10 +44,52 @@ pub struct Site {
     pub long_poll: Duration,
 }
 
-type Body = Full<Bytes>;
+/// How much of an answer goes to the connection at once.
+const PIECE: usize = 32 * 1024;
+/// How much a connection may hold on its way: what is in there counts as sent.
+const ON_ITS_WAY: usize = 128 * 1024;
+
+/// An answer's body, sent in pieces so that a client that goes away in the middle is noticed.
+pub struct Body {
+    left: Bytes,
+    sent: Option<Sent>,
+}
+
+impl hyper::body::Body for Body {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+        if self.left.is_empty() {
+            return Poll::Ready(None);
+        }
+        let n = self.left.len().min(PIECE);
+        let piece = self.left.split_to(n);
+        if self.left.is_empty()
+            && let Some(sent) = self.sent.take()
+        {
+            sent.whole();
+        }
+        Poll::Ready(Some(Ok(Frame::data(piece))))
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.left.is_empty()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        SizeHint::with_exact(self.left.len() as u64)
+    }
+}
 
 fn reply(status: StatusCode, kind: Option<&str>, body: impl Into<Bytes>) -> Response<Body> {
-    let mut r = Response::new(Full::new(body.into()));
+    let mut r = Response::new(Body {
+        left: body.into(),
+        sent: None,
+    });
     *r.status_mut() = status;
     if let Some(kind) = kind
         && let Ok(v) = kind.parse()
@@ -211,8 +255,10 @@ impl Site {
             (method, p) => match job_path(p) {
                 Some((id, "NextDocument")) if method == Method::GET => {
                     match self.jobs.next_document(id, self.long_poll).await {
-                        Next::Document(bytes, format) => {
-                            reply(StatusCode::OK, Some(format.mime()), bytes)
+                        Next::Document(bytes, format, sent) => {
+                            let mut r = reply(StatusCode::OK, Some(format.mime()), bytes);
+                            r.body_mut().sent = Some(sent);
+                            r
                         }
                         Next::End | Next::Unknown => empty(StatusCode::NOT_FOUND),
                         Next::NotYet => busy(),
@@ -362,6 +408,7 @@ pub async fn serve(
                     drop(stream);
                     continue;
                 }
+                let _ = socket2::SockRef::from(&stream).set_send_buffer_size(ON_ITS_WAY);
                 let site = site.clone();
                 conns.spawn(async move {
                     let svc = hyper::service::service_fn(move |req| {
