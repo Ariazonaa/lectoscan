@@ -806,7 +806,12 @@ mod tests {
         Settings::default().save(&d).unwrap();
         let file = d.join("settings.json");
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
-        Settings::default().save(&d).unwrap();
+        // a change: the same settings again are not written
+        let changed = Settings {
+            dpi: 600,
+            ..Default::default()
+        };
+        changed.save(&d).unwrap();
         for f in ["settings.json", "settings.previous.json"] {
             let mode = std::fs::metadata(d.join(f)).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600, "{f}");
