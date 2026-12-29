@@ -10,8 +10,8 @@ use lectoscan_net::fake::ix2500::{CERTIFICATES, SERIAL};
 use lectoscan_net::fake::{FakeApproval, FakeHandle, FakeModel, FakeReply, FakeScanner};
 use lectoscan_net::ix2500::{self, local_id, pin_of};
 use lectoscan_net::{
-    Endpoint, Error, Identity, ScanSettings, Session, Trigger, Trust, find_scanners,
-    wait_for_button,
+    Endpoint, Error, Identity, NetworkFolder, PanelProfile, ScanSettings, Session, Trigger, Trust,
+    find_scanners, panel_prof_id, wait_for_button,
 };
 use lectoscan_proto::ix2500::{lower_hex, upper_hex};
 use lectoscan_proto::model::IX2500;
@@ -451,4 +451,126 @@ async fn an_ix1600_fake_still_answers_as_before() {
     let s = Session::open(ep, identity()).await.unwrap();
     assert_eq!(s.model().name, "ScanSnap iX1600");
     s.close().await.unwrap();
+}
+
+fn nas(name: &str) -> PanelProfile {
+    PanelProfile {
+        folder: Some(NetworkFolder {
+            server: "192.0.2.10".into(),
+            path: "/scans".into(),
+            user: "scanner".into(),
+            password: "secret".into(),
+            drop_blank: true,
+            turn: false,
+        }),
+        ..PanelProfile::new(
+            &panel_prof_id(&identity().prof_id, name),
+            name,
+            300,
+            true,
+            true,
+        )
+    }
+}
+
+fn uploaded(h: &FakeHandle) -> Vec<serde_json::Value> {
+    h.ix2500_profiles(&lid()).unwrap()["profiles"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn pairing_with_folders_puts_them_next_to_the_panel_profile() {
+    let (ep, h) = fake().await;
+    let (t, dir) = trust("pair-folders");
+    ix2500::pair_with_folders(ep, &identity(), &t, &[nas("NAS")])
+        .await
+        .unwrap();
+    let p = uploaded(&h);
+    assert_eq!(p.len(), 2, "{p:?}");
+    assert_eq!(p[0]["prof_type"], 0);
+    assert_eq!(p[0]["destination"], "Lectoscan");
+    assert_eq!(p[1]["prof_type"], 3);
+    assert_eq!(p[1]["prof_name"], "NAS");
+    assert_eq!(p[1]["user_id"], lid());
+    assert_eq!(p[1]["network_folder_info"]["host_id"], "1122334455667788");
+    // pairing without folders leaves this computer's profile alone again
+    ix2500::pair(ep, &identity(), &t).await.unwrap();
+    assert_eq!(uploaded(&h).len(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn folders_are_written_and_taken_away_again_without_the_panel() {
+    let (ep, h) = fake().await;
+    let (t, dir) = trust("write-folders");
+    // not paired yet: nothing is sent past the search, no prompt on the panel
+    assert!(matches!(
+        ix2500::write_folders(ep, &identity(), &t, &[nas("NAS")]).await,
+        Err(Error::NotPaired)
+    ));
+    assert_eq!(count(&h, "POST session/auth-info/ create"), 0);
+    assert!(h.ix2500_profiles(&lid()).is_none());
+
+    ix2500::pair(ep, &identity(), &t).await.unwrap();
+    let approvals = count(&h, "POST session/auth-info/ create");
+    ix2500::write_folders(ep, &identity(), &t, &[nas("NAS"), nas("Archiv")])
+        .await
+        .unwrap();
+    let p = uploaded(&h);
+    assert_eq!(p.len(), 3);
+    assert_eq!(p[0]["prof_type"], 0, "this computer's profile stays first");
+    assert_eq!(
+        (&p[1]["prof_name"], &p[2]["prof_name"]),
+        (&"NAS".into(), &"Archiv".into())
+    );
+    // a profile without a folder is no folder: left out
+    let plain = PanelProfile::new(
+        &panel_prof_id(&identity().prof_id, "pc"),
+        "PC",
+        300,
+        true,
+        true,
+    );
+    ix2500::write_folders(ep, &identity(), &t, &[plain, nas("NAS")])
+        .await
+        .unwrap();
+    assert_eq!(uploaded(&h).len(), 2);
+    ix2500::write_folders(ep, &identity(), &t, &[])
+        .await
+        .unwrap();
+    assert_eq!(uploaded(&h).len(), 1);
+    assert_eq!(count(&h, "POST session/auth-info/ create"), approvals);
+    assert_eq!(h.ix2500_lock(), None);
+    assert_eq!(
+        h.ix2500_calls().last().map(String::as_str),
+        Some("POST session/ delete")
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn folders_that_would_not_fit_are_not_sent() {
+    let (ep, h) = fake().await;
+    let (t, dir) = trust("full");
+    ix2500::pair(ep, &identity(), &t).await.unwrap();
+    // 99 of other computers and this computer's one: the scanner is full
+    h.ix2500_other_profiles(99);
+    let e = ix2500::write_folders(ep, &identity(), &t, &[nas("NAS")])
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("at most 100"), "{e}");
+    assert_eq!(uploaded(&h).len(), 1);
+    assert_eq!(h.ix2500_lock(), None);
+    // replacing a folder by another fits
+    h.ix2500_other_profiles(98);
+    ix2500::write_folders(ep, &identity(), &t, &[nas("NAS")])
+        .await
+        .unwrap();
+    ix2500::write_folders(ep, &identity(), &t, &[nas("Archiv")])
+        .await
+        .unwrap();
+    assert_eq!(uploaded(&h)[1]["prof_name"], "Archiv");
+    let _ = std::fs::remove_dir_all(dir);
 }

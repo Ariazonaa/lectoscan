@@ -1976,7 +1976,7 @@ function renderSettings() {
   renderRaw(s);
 }
 
-// ---------- shared folders the scanner saves to by itself (iX1600) ----------
+// ---------- shared folders the scanner saves to by itself (iX1600, iX2500) ----------
 
 async function refreshScanFolders() {
   try {

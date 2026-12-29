@@ -858,3 +858,75 @@ fn completions_come_for_every_shell_without_a_scanner() {
         );
     }
 }
+
+#[test]
+fn the_ix2500_gets_network_folders_from_panel_write() {
+    with_fake(1, |ep, h| {
+        h.model(lectoscan_net::fake::FakeModel::Ix2500);
+        h.ix2500_approval(lectoscan_net::fake::FakeApproval::After(1));
+        let dir = temp_dir("ix2500-folders");
+        let id = dir.join("identity.json");
+        std::fs::write(&id, IDENTITY).unwrap();
+        let out = dir.join("out");
+        let https = ep.https_port.to_string();
+        let o = run_with(&ep, &id, &out, &["--https-port", &https, "pair"]);
+        assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+        let lid = lectoscan_proto::ix2500::upper_hex(&lectoscan_net::ix2500::local_id(
+            &lectoscan_net::Identity::load(&id).unwrap(),
+        ));
+        let o = Command::new(env!("CARGO_BIN_EXE_lectoscan"))
+            .args(["--ip", "127.0.0.1"])
+            .args(["--discovery-port", &ep.discovery_port.to_string()])
+            .args(["--https-port", &https])
+            .arg("--identity")
+            .arg(&id)
+            .arg("--out")
+            .arg(&out)
+            .args(["panel", "write", "Lectoscan"])
+            .args(["--folder", "NAS:200:gray:front=//192.0.2.10/scans"])
+            .args(["--folder-user", "scanner"])
+            .env("LECTOSCAN_FOLDER_PASSWORD", "top-secret")
+            .output()
+            .unwrap();
+        let t = text(&o);
+        assert_eq!(o.status.code(), Some(0), "{t}");
+        assert!(
+            t.contains("the scanner saves by itself to //192.0.2.10/scans"),
+            "{t}"
+        );
+        assert!(!t.contains("top-secret"), "{t}");
+        let p = h.ix2500_profiles(&lid).unwrap();
+        let list = p["profiles"].as_array().unwrap();
+        assert_eq!(list.len(), 2, "{p}");
+        assert_eq!(list[1]["prof_name"], "NAS");
+        assert_eq!(list[1]["temporary_scan_info"]["resolution"], "fine");
+        // more than this computer's own profile cannot go on the iX2500's panel yet
+        let o = run_with(
+            &ep,
+            &id,
+            &out,
+            &[
+                "--https-port",
+                &https,
+                "panel",
+                "write",
+                "Lectoscan",
+                "Grau",
+            ],
+        );
+        assert_ne!(o.status.code(), Some(0));
+        assert!(
+            text(&o).contains("not supported on the ScanSnap iX2500"),
+            "{}",
+            text(&o)
+        );
+        assert_eq!(
+            h.ix2500_profiles(&lid).unwrap()["profiles"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    });
+}

@@ -5572,8 +5572,15 @@ impl Core {
             "pairing with the {}: confirm on the scanner's touch panel",
             model.name
         ));
-        let paired = lectoscan_net::ix2500::pair(self.endpoint(ip), id, &self.trust())
-            .await
+        // pairing replaces every profile of this computer: the folders go along
+        let folders = self.ix2500_folders(&self.settings(), &id.prof_id);
+        let paired = lectoscan_net::ix2500::pair_with_folders(
+            self.endpoint(ip),
+            id,
+            &self.trust(),
+            &folders,
+        )
+        .await
             .map_err(|e| {
                 if let Error::CertificateChanged { pinned, presented } = &e {
                     self.log.error(format!(
@@ -5592,6 +5599,13 @@ impl Core {
             },
             paired.spki_sha256
         ));
+        {
+            let mut p = self.panel_state();
+            p.changed = None;
+            p.failed = None;
+            p.folder_error = None;
+            p.shown = Some(folders);
+        }
         if self.fixed.is_none() {
             let _ = self.set_scanner_ip(ip);
         }
@@ -5902,10 +5916,11 @@ impl Core {
         if self.scanning.load(Ordering::SeqCst) {
             return PanelSync::Idle;
         }
+        if self.model().is_some_and(|m| m.api == Api::Https) {
+            return self.sync_panel_ix2500().await;
+        }
         if self.model().is_some_and(|m| m.api != Api::Ssnr) {
-            // the iX2500 lists Lectoscan by the one profile pairing installed; the app's
-            // profiles on its panel are not supported there yet; the iX1300, iX500, iX100 and
-            // iX110 have no panel
+            // the iX1300, iX500, iX100 and iX110 have no panel
             return PanelSync::Idle;
         }
         // cheap while nothing is to do: called between button polls
@@ -6027,6 +6042,82 @@ impl Core {
                 if let Error::FolderRefused(_) = e {
                     p.folder_error = Some(net_error(&e));
                 }
+                PanelSync::Failed(e.to_string())
+            }
+        }
+    }
+
+    /// The shared folders the iX2500 should save to by itself: those of
+    /// [`wanted_on_panel`](Self::wanted_on_panel) with a folder. The app's other profiles are not
+    /// put on its panel yet; Lectoscan stands there with the one profile pairing installed.
+    fn ix2500_folders(&self, s: &Settings, ident: &str) -> Vec<PanelProfile> {
+        self.wanted_on_panel(s, ident)
+            .into_iter()
+            .filter(|p| p.folder.is_some())
+            .collect()
+    }
+
+    /// [`sync_panel`](Self::sync_panel) for the iX2500: writes the shared folders when they
+    /// changed, and once after the start when there are any. The scanner replaces all profiles of
+    /// this computer at once, so this computer's own profile is written with them.
+    async fn sync_panel_ix2500(&self) -> PanelSync {
+        let Ok(id) = Identity::load(self.dirs.identity()) else {
+            return PanelSync::Idle;
+        };
+        let folders = self.ix2500_folders(&self.settings(), &id.prof_id);
+        {
+            let p = self.panel_state();
+            match p.changed {
+                Some(t) if t.elapsed() < self.panel_delay => return PanelSync::Waiting,
+                Some(_) => {}
+                None if p.shown.as_ref() == Some(&folders) => {
+                    return if folders.is_empty() {
+                        PanelSync::Idle
+                    } else {
+                        PanelSync::InSync
+                    };
+                }
+                // nothing written since the start, and nothing to write
+                None if p.shown.is_none() && folders.is_empty() => return PanelSync::Idle,
+                None if p.failed.as_ref() == Some(&folders) => return PanelSync::Idle,
+                None => {}
+            }
+        }
+        let Some(ip) = self.scanner_ip() else {
+            return PanelSync::Idle;
+        };
+        let mut slot = self.session.lock().await;
+        if self.scanning.load(Ordering::SeqCst) {
+            // a scan waits for the session: the change stays and is written afterwards
+            return PanelSync::Idle;
+        }
+        self.panel_state().changed = None;
+        // as pairing: no session of ours while the profiles are written
+        if let Some(open) = slot.take() {
+            let _ = tokio::time::timeout(CLOSE_LIMIT, open.close()).await;
+        }
+        let written =
+            lectoscan_net::ix2500::write_folders(self.endpoint(ip), &id, &self.trust(), &folders)
+                .await;
+        let mut p = self.panel_state();
+        match written {
+            Ok(()) => {
+                self.log.info(format!(
+                    "panel: {} network folders written to the iX2500",
+                    folders.len()
+                ));
+                p.failed = None;
+                p.folder_error = None;
+                p.shown = Some(folders);
+                PanelSync::Written
+            }
+            Err(e) => {
+                self.log
+                    .error(format!("panel: writing the network folders failed: {e}"));
+                if !folders.is_empty() {
+                    p.folder_error = Some(net_error(&e));
+                }
+                p.failed = Some(folders);
                 PanelSync::Failed(e.to_string())
             }
         }

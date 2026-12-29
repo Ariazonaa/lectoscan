@@ -9,6 +9,8 @@ use std::time::Duration;
 use image::{Rgb, RgbImage};
 use lectoscan_app::core::{AppDirs, Connection, Core, PanelSync};
 use lectoscan_app::diag::Environment;
+use lectoscan_app::scanner_folders::ScannerFolder;
+use lectoscan_app::secrets::MemoryStore;
 use lectoscan_net::Trigger;
 use lectoscan_net::fake::{FakeApproval, FakeHandle, FakeModel, FakeScanner};
 use lectoscan_proto::model::IX2500;
@@ -198,5 +200,135 @@ async fn another_computer_on_the_panel_and_a_denied_approval() {
     h.ix2500_approval(FakeApproval::Deny);
     let e = core.pair().await.unwrap_err();
     assert!(e.contains("abgelehnt"), "{e}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+const DELAY: Duration = Duration::from_millis(300);
+
+/// A paired, connected core with its own credential store and a short panel delay.
+async fn paired_with_store(
+    name: &str,
+) -> (Arc<Core>, FakeHandle, PathBuf, lectoscan_net::Endpoint) {
+    let dir = temp(name);
+    std::fs::write(dir.join("identity.json"), IDENTITY).unwrap();
+    std::fs::write(
+        dir.join("settings.json"),
+        r#"{"language": "de", "crop": false, "auto_rotate": false}"#,
+    )
+    .unwrap();
+    let (ep, h) = FakeScanner::start_as(FakeModel::Ix2500).await;
+    h.ix2500_approval(FakeApproval::After(1));
+    let core = Arc::new(
+        Core::with_endpoint(AppDirs { base: dir.clone() }, ep)
+            // never the credential store of the computer the tests run on
+            .with_secret_store(Arc::new(MemoryStore::default()))
+            .with_panel_delay(DELAY),
+    );
+    core.connect().await;
+    core.pair().await.unwrap();
+    assert_eq!(core.connect().await, Connection::Connected);
+    (core, h, dir, ep)
+}
+
+const LID: &str = "AAAABBBBCCCCDDDDEEEEFFFF00001111";
+
+fn on_scanner(h: &FakeHandle) -> Vec<(i64, String)> {
+    h.ix2500_profiles(LID).unwrap()["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            (
+                p["prof_type"].as_i64().unwrap(),
+                p["prof_name"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn nas_folder() -> ScannerFolder {
+    ScannerFolder {
+        name: "NAS".into(),
+        address: r"\\192.0.2.10\scans".into(),
+        user: "scanner".into(),
+        ..Default::default()
+    }
+}
+
+async fn settle(core: &Core) -> PanelSync {
+    tokio::time::sleep(DELAY + Duration::from_millis(50)).await;
+    core.sync_panel().await
+}
+
+#[tokio::test]
+async fn a_network_folder_reaches_the_ix2500_and_leaves_it_again() {
+    let (core, h, dir, _) = paired_with_store("folder").await;
+    assert!(core.scanner_folders().supported);
+    assert_eq!(core.sync_panel().await, PanelSync::Idle, "nothing to write");
+    assert_eq!(on_scanner(&h), [(0, "Lectoscan".to_owned())]);
+
+    let v = core
+        .save_scanner_folder(nas_folder(), Some("top-secret-1"))
+        .unwrap();
+    assert!(v.folders[0].has_password && !v.folders[0].on_panel);
+    assert_eq!(core.sync_panel().await, PanelSync::Waiting);
+    assert_eq!(settle(&core).await, PanelSync::Written);
+    assert_eq!(
+        on_scanner(&h),
+        [(0, "Lectoscan".to_owned()), (3, "NAS".to_owned())]
+    );
+    assert!(core.scanner_folders().folders[0].on_panel);
+    // written once: the next looks find nothing to do
+    assert_eq!(core.connect().await, Connection::Connected);
+    assert_eq!(core.sync_panel().await, PanelSync::InSync);
+    let applies = || {
+        h.ix2500_calls()
+            .iter()
+            .filter(|c| c.as_str() == "POST profiles/")
+            .count()
+    };
+    let before = applies();
+    assert_eq!(core.sync_panel().await, PanelSync::InSync);
+    assert_eq!(applies(), before);
+
+    // pairing again keeps the folder on the panel
+    core.pair().await.unwrap();
+    assert_eq!(on_scanner(&h).len(), 2);
+
+    // the password reaches neither a file of the app nor the diagnostics
+    let settings = std::fs::read_to_string(dir.join("settings.json")).unwrap();
+    assert!(!settings.contains("top-secret-1"));
+    let text = core.diagnostics(&Environment {
+        os: "Testsystem".into(),
+        webview: None,
+    });
+    assert!(!text.contains("top-secret-1"), "{text}");
+
+    let stored = core.settings().scanner_folders[0].clone();
+    core.delete_scanner_folder(&stored.id).unwrap();
+    assert_eq!(settle(&core).await, PanelSync::Written);
+    assert_eq!(on_scanner(&h), [(0, "Lectoscan".to_owned())]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn folders_already_set_are_put_on_the_ix2500_once_after_starting() {
+    let (core, h, dir, ep) = paired_with_store("start").await;
+    core.save_scanner_folder(nas_folder(), Some("pw")).unwrap();
+    assert_eq!(settle(&core).await, PanelSync::Written);
+    // the app starts again with the folder in its settings; the scanner lost it meanwhile
+    core.pair().await.unwrap();
+    let store = core.secret_store();
+    drop(core);
+    h.ix2500_forget_profiles(LID);
+    let core = Arc::new(
+        Core::with_endpoint(AppDirs { base: dir.clone() }, ep)
+            .with_secret_store(store)
+            .with_panel_delay(DELAY),
+    );
+    assert_eq!(core.connect().await, Connection::Connected);
+    assert_eq!(core.sync_panel().await, PanelSync::Written);
+    assert_eq!(on_scanner(&h).len(), 2);
+    assert_eq!(core.sync_panel().await, PanelSync::InSync);
     let _ = std::fs::remove_dir_all(&dir);
 }

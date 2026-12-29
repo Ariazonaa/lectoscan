@@ -1,6 +1,6 @@
-//! Shared folders the scanner saves to by itself (iX1600): a press on its panel scans into the
-//! folder while the computer is off. Lectoscan only writes them to the panel, next to its
-//! profiles; scans made this way have no text recognition and no names from their content.
+//! Shared folders the scanner saves to by itself (iX1600, iX2500): a press on its panel scans
+//! into the folder while the computer is off. Lectoscan only writes them to the panel, next to
+//! its profiles; scans made this way have no text recognition and no names from their content.
 
 use lectoscan_proto::network_folder::{AddressError, NetworkFolder, parse_address};
 use lectoscan_proto::users::{PanelProfile, panel_prof_id};

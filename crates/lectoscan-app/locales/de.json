@@ -1098,7 +1098,7 @@
   "net.status_code": "{text} (Fehlercode {code})",
   "net.protocol": "Protokollfehler: {detail}",
   "scanfolder.title": "Ohne Computer speichern",
-  "scanfolder.hint": "Der iX1600 kann Scans selbst in einem freigegebenen Ordner ablegen, zum Beispiel auf einem NAS. Der Computer darf dabei aus sein. Die Ordner stehen am Display hinter deinen Vorlagen.",
+  "scanfolder.hint": "Der iX1600 und der iX2500 können Scans selbst in einem freigegebenen Ordner ablegen, zum Beispiel auf einem NAS. Der Computer darf dabei aus sein. Die Ordner stehen am Display hinter deinen Vorlagen.",
   "scanfolder.limits": "Der Scanner speichert PDFs mit Datum im Namen. Texterkennung, Namen aus dem Inhalt und automatisches Drehen gibt es dabei nicht.",
   "scanfolder.warning": "Wichtig: Der Scanner schützt das Passwort nicht. Wer in deinem Netzwerk ist, kann es auslesen. Lege am NAS ein eigenes Konto an, das nur in diesen Ordner schreiben darf.",
   "scanfolder.add": "Ordner hinzufügen",

@@ -1098,7 +1098,7 @@
   "net.status_code": "{text} (error code {code})",
   "net.protocol": "Protocol error: {detail}",
   "scanfolder.title": "Save without a computer",
-  "scanfolder.hint": "The iX1600 can put scans into a shared folder by itself, for example on a NAS. The computer can be off. The folders come after your profiles on the display.",
+  "scanfolder.hint": "The iX1600 and iX2500 can put scans into a shared folder by themselves, for example on a NAS. The computer can be off. The folders come after your profiles on the display.",
   "scanfolder.limits": "The scanner saves PDFs named by date. There is no text recognition, no naming by content and no automatic turning.",
   "scanfolder.warning": "Important: the scanner does not protect the password. Anyone on your network can read it. Create a separate account on the NAS that can only write to this folder.",
   "scanfolder.add": "Add folder",
