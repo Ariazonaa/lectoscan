@@ -3,6 +3,12 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
+## Unreleased
+
+### Fixed
+- iX1500: setting it up works after ScanSnap Home has written its profiles to the scanner. The profiles that are there stay. Not tested with Lectoscan on a real iX1500 yet.
+- iX1500: short sheets, cards and receipts are cut out when the scanner fills the rest of the scan with grey. Not tested on a real iX1500 yet.
+
 ## 0.10.0
 
 ### New

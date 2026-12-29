@@ -211,3 +211,28 @@ async fn a_press_while_the_last_pages_arrive_scans_the_next_stack() {
     assert_eq!(core.poll().await, Ok(Poll::Idle));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn after_scansnap_home_wrote_the_list_it_is_set_up_and_scans() {
+    let (core, h, dir) = setup("no-users").await;
+    h.initial_list(serde_json::json!({"profiles": [
+        {"prof_id": "a1", "prof_name": "ScanSnap Home", "user_id": "ssh", "disp_order": 1,
+         "scan_info": [{"color_mode": "auto"}]},
+        {"prof_id": "a2", "prof_name": "Folder", "user_id": "ssh", "disp_order": 2,
+         "scan_info": [{"color_mode": "gray"}]}
+    ], "version": 1}));
+    let done = core.pair().await.unwrap();
+    assert!(done.profile_written, "nothing to choose on the panel");
+    assert_eq!(core.connect().await, Connection::Connected);
+    h.pages(1);
+    let r = core.scan(Trigger::Pc).await;
+    assert_eq!((r.error, r.pages.len()), (None, 2));
+    let names: Vec<String> = h.list()["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["prof_name"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(names[..2], ["ScanSnap Home", "Folder"], "still there");
+    let _ = std::fs::remove_dir_all(&dir);
+}

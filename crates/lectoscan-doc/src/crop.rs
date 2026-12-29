@@ -275,10 +275,139 @@ fn decode(jpeg: &[u8]) -> Result<RgbImage, CropError> {
         .map_err(|e| CropError::Decode(e.to_string()))
 }
 
+/// The grey an iX1500 fills the rest of the scan with behind a short sheet (seen by an owner,
+/// scansnack pull request 39): exactly this value, without the noise everything scanned has.
+const FILL: u8 = 128;
+/// A pixel of it may be off by this much after the JPEG…
+const FILL_OFF: u8 = 2;
+/// …and by this much in the rows next to the scanned part, which share its JPEG blocks: at most
+/// this many rows, nearly all of whose pixels are.
+const FILL_EDGE: (u8, u32, f32) = (12, 16, 0.9);
+/// Fewer millimetres of it are not looked at.
+const FILL_MM: f32 = 3.0;
+
+/// `rgb` without the grey fill at its ends (see [`FILL`]) and how many rows were taken off the
+/// top; `None` when it has none. The fill looks like one more edge across the whole scan, darker
+/// than the paper: with it no paper is found.
+pub(crate) fn without_fill(rgb: &RgbImage) -> Option<(RgbImage, u32)> {
+    let (w, h) = rgb.dimensions();
+    let near = |p: &Rgb<u8>, off: u8| p.0.iter().all(|c| c.abs_diff(FILL) <= off);
+    let row = |y: u32| (0..w).map(move |x| rgb.get_pixel(x, y));
+    let flat = |y: u32| row(y).all(|p| near(p, FILL_OFF));
+    let edge = |y: u32| {
+        let n = row(y).filter(|p| near(p, FILL_EDGE.0)).count();
+        n as f32 >= FILL_EDGE.2 * w as f32
+    };
+    let least = (FILL_MM * w as f32 / 221.0) as usize;
+    // how many rows of it there are, from one end inwards
+    let depth = |rows: &mut dyn Iterator<Item = u32>| -> u32 {
+        let rows: Vec<u32> = rows.collect();
+        let n = rows.iter().take_while(|y| flat(**y)).count();
+        if n < least.max(1) {
+            return 0;
+        }
+        let more = rows[n..].iter().take(FILL_EDGE.1 as usize);
+        (n + more.take_while(|y| edge(**y)).count()) as u32
+    };
+    let (top, end) = (depth(&mut (0..h)), depth(&mut (0..h).rev()));
+    // nothing but fill is no scan of a sheet
+    if top + end == 0 || top + end + least as u32 >= h {
+        return None;
+    }
+    let part = image::imageops::crop_imm(rgb, 0, top, w, h - top - end).to_image();
+    Some((part, top))
+}
+
+/// How the sheet's edge is told from a block of print (see [`only_print`]): the shadow along it is
+/// at least this many grey steps darker than the feeder…
+const EDGE_SHADOW: f32 = 6.0;
+/// …or what lies inside is not as light as the feeder, give or take this much…
+const AS_LIGHT: f32 = 8.0;
+/// …on more than this share of the edge.
+const GAPS: f32 = 0.2;
+
+/// Whether the edges of `p` may be those of a block of print on a sheet as light as the feeder,
+/// whose own edges do not show: no shadow lies along them, and on two sides or more there are gaps
+/// between what is dark inside. Cutting there would take the sheet's margin and could touch the
+/// print.
+fn only_print(rgb: &RgbImage, p: &Paper) -> bool {
+    let mm = rgb.width() as f32 / 221.0;
+    let (sin, cos) = p.angle.to_radians().sin_cos();
+    let at = |u: f32, v: f32| -> Option<f32> {
+        let (x, y) = (p.cx + u * cos - v * sin, p.cy + u * sin + v * cos);
+        if x < 0.0 || y < 0.0 {
+            return None;
+        }
+        let px = rgb.get_pixel_checked(x as u32, y as u32)?;
+        Some(f32::from(image::Pixel::to_luma(px)[0]))
+    };
+    // the grey values along side `k`, `off` millimetres outside its edge
+    let along = |k: usize, off: f32| -> Vec<f32> {
+        let (half, across) = (p.width / 2.0, p.height / 2.0);
+        let (length, out) = if k < 2 {
+            (across, half)
+        } else {
+            (half, across)
+        };
+        let out = (out + off * mm) * if k.is_multiple_of(2) { -1.0 } else { 1.0 };
+        let n = (length * 1.6) as i32;
+        let point = |i: i32| {
+            let t = i as f32 - length * 0.8;
+            if k < 2 { at(out, t) } else { at(t, out) }
+        };
+        (0..n).filter_map(point).collect()
+    };
+    let median = |mut v: Vec<f32>| -> Option<f32> {
+        v.sort_by(f32::total_cmp);
+        v.get(v.len() / 2).copied()
+    };
+    let Some(feeder) = median((0..4).flat_map(|k| along(k, 4.0)).collect()) else {
+        return false;
+    };
+    let shadow = (0..4).any(|k| {
+        let dark = |off| median(along(k, off)).is_some_and(|v| v <= feeder - EDGE_SHADOW);
+        dark(0.3) || dark(0.6)
+    });
+    let gaps = (0..4)
+        .filter(|k| {
+            let inside: Vec<f32> = [-0.6, -1.2, -1.8]
+                .iter()
+                .flat_map(|o| along(*k, *o))
+                .collect();
+            let light = inside
+                .iter()
+                .filter(|v| (**v - feeder).abs() < AS_LIGHT)
+                .count();
+            light as f32 > GAPS * inside.len() as f32
+        })
+        .count();
+    !shadow && gaps >= 2
+}
+
+/// The paper in a scan whose fill was taken off, unless it may be no more than the print on it.
+/// Other scanners' paper stands out from the feeder: there the check would only leave light sheets
+/// uncut.
+fn paper_before_fill(part: &RgbImage) -> Option<Paper> {
+    let (p, _) = locate_rgb(part)?;
+    (!only_print(part, &p)).then_some(p)
+}
+
+/// `p`, found in a scan without its first `top` rows, in the whole scan.
+fn lower(p: Paper, top: u32) -> Paper {
+    Paper {
+        cy: p.cy + top as f32,
+        ..p
+    }
+}
+
 /// Finds the paper in a scanned page; `None` if there are no clear paper edges or the paper
 /// already fills the page.
 pub fn find_paper(jpeg: &[u8]) -> Result<Option<Paper>, CropError> {
-    Ok(locate_rgb(&decode(jpeg)?).map(|(p, _)| p))
+    let rgb = decode(jpeg)?;
+    Ok(match without_fill(&rgb) {
+        Some((part, top)) => paper_before_fill(&part).map(|p| lower(p, top)),
+        None => locate_rgb(&rgb).map(|(p, _)| p),
+    })
 }
 
 /// The paper in a decoded scan: looked for in grey first, then (only where that finds nothing
@@ -485,6 +614,16 @@ pub fn crop_image(rgb: &RgbImage) -> Option<RgbImage> {
 
 /// [`crop_image`] and [`paper_cut`] in one: the cut-out and where it lay.
 fn crop_planned(rgb: &RgbImage) -> Option<(RgbImage, Paper)> {
+    if let Some((part, top)) = without_fill(rgb) {
+        paper_before_fill(&part)?;
+        let (out, p) = crop_scanned(&part)?;
+        return Some((out, lower(p, top)));
+    }
+    crop_scanned(rgb)
+}
+
+/// [`crop_planned`] for a scan without fill.
+fn crop_scanned(rgb: &RgbImage) -> Option<(RgbImage, Paper)> {
     if let Some(found) = crate::carrier::cut(rgb) {
         return Some(found);
     }
@@ -520,7 +659,8 @@ pub enum Cropped {
     /// The paper cut out straight.
     Cut(RgbImage),
     /// The scan as large as it is, with the dark shadow line under the sheet's trailing edge
-    /// painted in the feeder's colour: the sheet runs off the scan's side.
+    /// painted in the feeder's colour: the sheet runs off the scan's side. Or the scan without the
+    /// grey the scanner filled its end with, where no sheet was found.
     Cleared(RgbImage),
     /// The scan stays as it is.
     Whole,
@@ -536,6 +676,11 @@ pub fn crop_or_clear(rgb: &RgbImage) -> Cropped {
 fn crop_or_clear_planned(rgb: &RgbImage) -> (Cropped, Option<Paper>) {
     if let Some((c, p)) = crop_planned(rgb) {
         return (Cropped::Cut(c), Some(p));
+    }
+    if let Some((part, _)) = without_fill(rgb) {
+        // a sheet as light as the feeder: at least the fill goes, and nothing of the sheet
+        let out = clear_end(&part).unwrap_or(part);
+        return (Cropped::Cleared(out), None);
     }
     match clear_end(rgb) {
         Some(out) => (Cropped::Cleared(out), None),
@@ -558,6 +703,16 @@ pub fn photo_cut(rgb: &RgbImage) -> Option<Paper> {
 }
 
 fn photo_planned(rgb: &RgbImage) -> Option<(RgbImage, Paper)> {
+    if let Some((part, top)) = without_fill(rgb) {
+        paper_before_fill(&part)?;
+        let (out, p) = photo_scanned(&part)?;
+        return Some((out, lower(p, top)));
+    }
+    photo_scanned(rgb)
+}
+
+/// [`photo_planned`] for a scan without fill.
+fn photo_scanned(rgb: &RgbImage) -> Option<(RgbImage, Paper)> {
     if let Some(found) = crate::carrier::cut(rgb) {
         return Some(found);
     }
@@ -795,6 +950,10 @@ fn paint_end(rgb: &mut RgbImage, beyond: &Beyond) {
 /// What [`crop_image`] cuts out of a decoded scan: the paper with its margin; `None` when the
 /// page stays as it is.
 pub fn paper_cut(rgb: &RgbImage) -> Option<Paper> {
+    if let Some((part, top)) = without_fill(rgb) {
+        paper_before_fill(&part)?;
+        return Some(lower(paper_cut(&part)?, top));
+    }
     if let Some(paper) = crate::carrier::paper(rgb) {
         return Some(paper);
     }

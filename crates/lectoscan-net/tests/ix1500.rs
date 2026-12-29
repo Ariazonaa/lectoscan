@@ -360,3 +360,51 @@ async fn a_double_feed_is_told_by_the_status_and_stops_the_scan() {
         2
     );
 }
+
+/// The list an iX1500 gives after ScanSnap Home wrote it: profiles, but no computers.
+fn without_computers() -> serde_json::Value {
+    json!({"profiles": [
+        {"prof_id": "a1", "prof_name": "ScanSnap Home", "user_id": "ssh", "disp_order": 1,
+         "scan_info": [{"color_mode": "auto"}]},
+        {"prof_id": "a2", "prof_name": "Folder", "user_id": "ssh", "disp_order": 2,
+         "scan_info": [{"color_mode": "gray"}]}
+    ], "version": 1})
+}
+
+#[tokio::test]
+async fn an_ix1500_that_names_no_computers_is_paired_and_keeps_its_profiles() {
+    let (ep, h) = FakeScanner::start_as(FakeModel::Ix1500).await;
+    h.initial_list(without_computers());
+    let mut backup = String::new();
+    let r = pair(ep, &identity(), |b| {
+        backup = b.to_owned();
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!((r.users, r.profiles, r.profile_written), (1, 3, true));
+    assert!(backup.contains("ScanSnap Home") && !backup.contains("conn_user"));
+    assert!(!h.pairing(), "the panel does not stay on \"Processing\"");
+    let list = h.list();
+    assert_eq!(list["version"], 1);
+    assert_eq!(list["conn_user"]["users"][0]["name"], "Lectoscan");
+    // from then on it is a list like any other
+    let again = pair(ep, &identity(), |_| Ok(())).await.unwrap();
+    assert_eq!((again.users, again.profiles), (1, 3));
+}
+
+#[tokio::test]
+async fn only_pairing_and_only_an_ix1500_makes_the_first_list() {
+    let profile = lectoscan_net::PanelProfile::new(&identity().prof_id, "P", 300, true, true);
+    let (ep, h) = FakeScanner::start_as(FakeModel::Ix1500).await;
+    h.initial_list(without_computers());
+    let e = lectoscan_net::write_profiles(ep, &identity(), &[profile], |_| Ok(())).await;
+    assert!(e.is_err(), "writing the panel's profiles is not pairing");
+    assert!(!h.control_cmds().contains(&(0x41, Some(0x0110))));
+
+    let (ep, h) = FakeScanner::start().await;
+    h.initial_list(without_computers());
+    let e = pair(ep, &identity(), |_| Ok(())).await;
+    assert!(e.is_err(), "never seen on an iX1600: nothing is written");
+    assert!(!h.control_cmds().contains(&(0x41, Some(0x0110))));
+}

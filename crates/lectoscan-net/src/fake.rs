@@ -772,7 +772,10 @@ fn selected(list: &Value) -> String {
 fn list_reply(g: &State) -> Value {
     let sel = selected(&g.list);
     let mut out = serde_json::Map::new();
-    out.insert("conn_user".into(), g.list["conn_user"].clone());
+    // an iX1500's list as ScanSnap Home wrote it names no computers
+    if !g.list["conn_user"].is_null() {
+        out.insert("conn_user".into(), g.list["conn_user"].clone());
+    }
     out.insert(
         "profiles".into(),
         g.profiles.get(&sel).cloned().unwrap_or(json!([])),
@@ -873,6 +876,9 @@ async fn list_call(st: &Shared, sub: u16, f: &[u8]) -> Option<Vec<u8>> {
                 // what the scanner shows afterwards
                 info["ip_address"] = json!("");
                 info["isRequestAuth"] = json!(0);
+            }
+            if g.list["conn_user"].is_null() {
+                g.list["conn_user"] = v["conn_user"].clone();
             }
             let sel = selected(&g.list);
             g.list["conn_user"]["users"] = v["conn_user"]["users"].clone();

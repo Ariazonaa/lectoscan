@@ -22,8 +22,8 @@ use lectoscan_proto::control::{
 use lectoscan_proto::model::{IX1600, JsonLength, Pairing};
 use lectoscan_proto::network_folder::folder_refused;
 use lectoscan_proto::users::{
-    ListError, OwnUser, PanelProfile, SelectedProfile, backup_text, build_list, build_panel_list,
-    build_renamed_list, parse_selected_profile, selected_host,
+    ListError, OwnUser, PanelProfile, SelectedProfile, backup_text, build_first_list, build_list,
+    build_panel_list, build_renamed_list, has_no_users, parse_selected_profile, selected_host,
 };
 use serde_json::Value;
 
@@ -154,7 +154,7 @@ pub async fn pair(
     on_backup: impl FnOnce(&str) -> Result<(), Error>,
 ) -> Result<PairReport, Error> {
     let build = |cur: &Value, me: &OwnUser| build_list(cur, me, None).map_err(Error::UserList);
-    write_list(ep, id, on_backup, &build, false).await
+    write_list(ep, id, on_backup, &build, false, true).await
 }
 
 /// Pairs like [`pair`], but when Lectoscan is the user selected on the panel its profiles become
@@ -173,7 +173,7 @@ pub async fn pair_with_profiles(
             build_list(cur, me, None).map_err(Error::UserList)
         }
     };
-    write_list(ep, id, on_backup, &build, has_folder(profiles)).await
+    write_list(ep, id, on_backup, &build, has_folder(profiles), true).await
 }
 
 /// Whether the scanner has to sign in to a shared folder while it takes `profiles`.
@@ -201,7 +201,7 @@ pub async fn write_profiles(
 ) -> Result<PairReport, Error> {
     let build =
         |cur: &Value, me: &OwnUser| build_panel_list(cur, me, profiles, None).map_err(list_error);
-    write_list(ep, id, on_backup, &build, has_folder(profiles)).await
+    write_list(ep, id, on_backup, &build, has_folder(profiles), false).await
 }
 
 /// Shows our user, paired under the app's old name Onyxscan, as Lectoscan on the scanner (see
@@ -214,7 +214,7 @@ pub async fn rename_user(
     on_backup: impl FnOnce(&str) -> Result<(), Error>,
 ) -> Result<PairReport, Error> {
     let build = |cur: &Value, me: &OwnUser| build_renamed_list(cur, me).map_err(Error::UserList);
-    write_list(ep, id, on_backup, &build, false).await
+    write_list(ep, id, on_backup, &build, false, false).await
 }
 
 /// The profile selected on the panel (0x0200), as ScanSnap Home reads it right after the panel's
@@ -245,13 +245,15 @@ pub async fn selected_profile(
 }
 
 /// Backup, dry run, pairing state, write, finish, read back: what [`pair`] and
-/// [`write_profiles`] share.
+/// [`write_profiles`] share. `first`: an iX1500 whose list names no computers gets one with ours
+/// (see [`build_first_list`]).
 async fn write_list(
     ep: Endpoint,
     id: &Identity,
     on_backup: impl FnOnce(&str) -> Result<(), Error>,
     build: Build<'_>,
     folders: bool,
+    first: bool,
 ) -> Result<PairReport, Error> {
     let host_ip = local_ip(&ep)?;
     let mac = id.host_mac;
@@ -273,6 +275,14 @@ async fn write_list(
         prof_id: &id.prof_id,
         host_ip,
     };
+    let first = first && model.pairing == Pairing::Ix1500;
+    let build = |cur: &Value, me: &OwnUser| {
+        if first && has_no_users(cur) {
+            build_first_list(cur, me).map_err(Error::UserList)
+        } else {
+            build(cur, me)
+        }
+    };
     build(&backup, &me)?;
     // a backup file must not hold the account of a shared folder
     let backup_json = backup_text(&backup_json, &backup, &id.prof_id);
@@ -283,7 +293,7 @@ async fn write_list(
     }
     let _ = ctl_within(&ep, mac, CMD_HELLO, &[], HELLO_EXTRA, QUICK_T).await;
     let guard = FinishGuard(Some((ep, id.clone(), host_ip, model)));
-    let result = pair_inner(&ep, id, host_ip, model, build, folders).await;
+    let result = pair_inner(&ep, id, host_ip, model, &build, folders).await;
     guard.finish_now().await;
     let (profile_written, written) = result?;
 
@@ -348,8 +358,10 @@ async fn pair_inner(
         prof_id: &id.prof_id,
         host_ip,
     };
-    let profile_written = selected_host(&current) == Some(host_hex.as_str());
     let json = build(&current, &me)?;
+    // ours is in the list also when it was the first one, with nobody selected
+    let profile_written =
+        selected_host(&current) == Some(host_hex.as_str()) || has_no_users(&current);
     let reply = ctl_within(
         ep,
         mac,

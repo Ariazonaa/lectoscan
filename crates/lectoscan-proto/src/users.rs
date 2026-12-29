@@ -300,6 +300,38 @@ pub fn build_list(
     Ok(compact_list(current, cur.select, users, profiles))
 }
 
+/// Whether `list` has profiles but names no computers at all. An iX1500 gives such a list after
+/// ScanSnap Home wrote it (seen by an owner, scansnack issue 19 and pull request 38).
+pub fn has_no_users(list: &Value) -> bool {
+    list.get("conn_user").is_none() && list.get("profiles").is_some_and(Value::is_array)
+}
+
+/// Compact JSON for 0x0110 on a list that [`has_no_users`]: every profile stays as it is and in its
+/// place, our user is the first one in the list, nobody is selected, and our profile comes at the
+/// end. An iX1500 was seen taking a list like this and scanning with it; as nobody can be selected
+/// on its panel before, the profile cannot wait for that here.
+pub fn build_first_list(current: &Value, me: &OwnUser) -> Result<String, ListError> {
+    if !has_no_users(current) {
+        return Err(ListError::Unsafe("conn_user"));
+    }
+    let mut list = current.clone();
+    list["conn_user"] = json!({"select": {"id": "0000000000000000", "kind": 0}, "users": []});
+    let cur = parse_current(&list, me)?;
+    let users = users_with_own_entry(cur.users, me)?;
+    let is_own = |p: &Value| prof_id_of(p) == Some(me.prof_id);
+    let mut profiles: Vec<Value> = cur
+        .profiles
+        .iter()
+        .filter(|p| !is_own(p))
+        .cloned()
+        .collect();
+    let template = profiles.iter().find(|p| copyable(p)).cloned();
+    let order = max_disp_order(&profiles) + 1;
+    let template = template.unwrap_or_else(builtin_template);
+    profiles.push(own_profile(me, &template, order, NAME));
+    Ok(compact_list(current, cur.select, users, profiles))
+}
+
 /// Default icon of a Lectoscan profile on the panel (the document icon of the built-in profile).
 pub const DEFAULT_ICON_ID: u32 = 7;
 /// Default colour of a Lectoscan profile on the panel (as Lectoscan's single profile has it).
@@ -757,6 +789,46 @@ mod tests {
 
     fn parse(s: &str) -> Value {
         serde_json::from_str(s).unwrap()
+    }
+
+    #[test]
+    fn a_list_without_computers_keeps_its_profiles_and_gets_ours() {
+        let mut cur = list("aaaaaaaaaaaaaaaa");
+        cur.as_object_mut().unwrap().remove("conn_user");
+        cur["version"] = json!(1);
+        let me = me();
+        assert!(has_no_users(&cur) && !has_no_users(&list("aaaaaaaaaaaaaaaa")));
+        let out = parse(&build_first_list(&cur, &me).unwrap());
+        assert_eq!(out["version"], 1, "as read");
+        assert_eq!(
+            out["conn_user"]["select"],
+            json!({"id": "0000000000000000", "kind": 0})
+        );
+        let users = out["conn_user"]["users"].as_array().unwrap();
+        assert_eq!(
+            (users.len(), &users[0]["host_id"]),
+            (1, &json!(me.host_id_hex))
+        );
+        let profiles = out["profiles"].as_array().unwrap();
+        assert_eq!(profiles[..2], cur["profiles"].as_array().unwrap()[..]);
+        assert_eq!(
+            (profiles.len(), &profiles[2]["prof_id"]),
+            (3, &json!(me.prof_id))
+        );
+        // written once more: still one of ours
+        let mut again = out.clone();
+        again.as_object_mut().unwrap().remove("conn_user");
+        let twice = parse(&build_first_list(&again, &me).unwrap());
+        assert_eq!(twice["profiles"], out["profiles"]);
+        // only for that kind of list, and never over somebody else's profile
+        assert!(build_first_list(&list("aaaaaaaaaaaaaaaa"), &me).is_err());
+        assert!(!has_no_users(&json!({"conn_user": null, "profiles": []})));
+        assert!(!has_no_users(&json!({"version": 1})));
+        let taken = json!({"profiles": [profile("p1", me.user_id)], "version": 1});
+        assert_eq!(
+            build_first_list(&taken, &me),
+            Err(ListError::ForeignProfile)
+        );
     }
 
     #[test]

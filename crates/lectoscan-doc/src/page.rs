@@ -336,6 +336,9 @@ fn finish(
 /// cut; dust on the feeder beside it does not count either). Where the cut finds no sheet, the
 /// area still counts: a plain coloured area is then no different from one printed on a page.
 fn is_blank_page(img: &RgbImage, opt: Options) -> bool {
+    // the grey some scanners put behind a short sheet is nothing on it
+    let part = crate::crop::without_fill(img);
+    let img = part.as_ref().map_or(img, |(part, _)| part);
     let ink = crate::blank::ink(img, opt.dpi);
     if ink.is_blank() {
         return true;
