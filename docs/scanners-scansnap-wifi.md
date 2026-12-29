@@ -107,6 +107,12 @@ host-started scans did; Lectoscan solved this (C2 byte 14).
   VPD `12 01 f0` length 0x90 instead of 0x8B; no `F1 0F 01`; E9 height `0x44DC` instead of `0x45A4`;
   the panel's Scan button arrives as a UDP datagram to the host port (the iX1600 sets a C2 bit instead);
   a gray D4 block exists, but the JPEG still has three channels [1] (**code**).
+- After ScanSnap Home wrote the list, 0x0100 can have only `profiles` and `version` 1, no `conn_user`. An
+  owner saw the scanner take a 0x0110 with those profiles, one user, `select` all zeros and an own profile at
+  the end, and scan with it (scansnack issue #19, pull request #38). Pairing does the same
+  (`users::build_first_list`), only on the iX1500 and only when `conn_user` is missing. Untested with Lectoscan.
+- In colour at 600 dpi the scan is filled up with flat grey (128) behind a short sheet (scansnack pull request
+  #39). It is taken off before the paper is looked for (`crop::without_fill`).
 - panelbeater issue #24: an iX1500 can answer 0x0100 without `conn_user` [4]; issue #21: on a scanner
   set up only with ScanSnap Cloud, the session must be opened as the selected profile's `user_id` [4]
   (**code**, user reports). Lectoscan's user-list code must tolerate both.
