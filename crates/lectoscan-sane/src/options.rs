@@ -56,7 +56,8 @@ pub(crate) fn source(name: &str) -> Option<Source> {
     if has("duplex") || has("both sides") {
         return Some(Source::Feeder { duplex: true });
     }
-    if has("adf") || has("feeder") {
+    // "Simplex" alone is the feeder's one side, beside "Duplex"
+    if has("adf") || has("feeder") || has("simplex") {
         return (!has("back") && !has("rear")).then_some(Source::Feeder { duplex: false });
     }
     (has("flatbed") || has("platen") || has("glass") || n == "fb" || n == "normal")
@@ -71,9 +72,11 @@ fn texts(o: &Opt) -> &[String] {
 }
 
 fn find<'a>(all: &'a [Opt], names: &[&str]) -> Option<&'a Opt> {
-    names
-        .iter()
-        .find_map(|n| all.iter().find(|o| o.name == *n && o.usable))
+    names.iter().find_map(|n| {
+        // some drivers write `adf_mode`
+        let same = |o: &&Opt| o.usable && o.name.replace('_', "-") == *n;
+        all.iter().find(same)
+    })
 }
 
 /// How both sides are chosen when it is not a source of its own.

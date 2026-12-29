@@ -278,6 +278,10 @@ fn both_sides_as_a_setting_of_its_own() {
             Value::Text("Duplex".into()),
         ),
         (
+            texts("adf_mode", &["Simplex", "Duplex"]),
+            Value::Text("Duplex".into()),
+        ),
+        (
             (
                 opt("duplex", Kind::Bool, Unit::None, Constraint::None),
                 Value::Bool(false),
@@ -419,6 +423,8 @@ fn sources_and_modes_by_the_names_drivers_use() {
         ("ADF Front", front),
         ("ADF Back", None),
         ("ADF Duplex", duplex),
+        ("Simplex", front),
+        ("Duplex", duplex),
         ("Transparency Unit", None),
         ("Negative Film", None),
         ("Card Duplex", None),

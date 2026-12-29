@@ -162,7 +162,11 @@ impl History {
         }))
         .map_err(std::io::Error::other)?;
         let tmp = dir.join(format!("{FILE}.tmp"));
-        std::fs::write(&tmp, json)?;
+        // on the disk before it takes the old one's place, or a power cut leaves an empty list
+        let mut f = std::fs::File::create(&tmp)?;
+        std::io::Write::write_all(&mut f, json.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
         std::fs::rename(&tmp, dir.join(FILE))
     }
 

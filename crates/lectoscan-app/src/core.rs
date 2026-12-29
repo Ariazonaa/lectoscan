@@ -4319,6 +4319,8 @@ impl Core {
             .strip_suffix(&format!(".{ext}"))
             .unwrap_or(&name)
             .replace(['<', '>', ':', '"', '/', '\\', '|', '?', '*'], "_");
+        // typed, or a long subject
+        let name = crate::files::fit(&name).to_owned();
         let pages: Vec<(StoredPage, u16)> = {
             let map = self.pages.lock().unwrap_or_else(|p| p.into_inner());
             order

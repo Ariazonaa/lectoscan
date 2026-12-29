@@ -109,6 +109,7 @@ impl Rescue {
             self.remove(std::slice::from_ref(&key));
             return Err(e);
         }
+        names_to_disk(&dir);
         Ok(key)
     }
 
@@ -133,6 +134,7 @@ impl Rescue {
             .dir
             .join(format!("{:015}-{}", now.as_millis(), std::process::id()));
         std::fs::create_dir(&dir)?;
+        names_to_disk(&self.dir);
         let lock = File::create(dir.join(LOCK))?;
         // some network drives know no locks: the pages are worth more than the lock
         let _ = lock.try_lock();
@@ -260,6 +262,16 @@ fn write(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let mut f = File::create(path)?;
     f.write_all(data)?;
     f.sync_all()
+}
+
+/// Waits until the names of the files in `dir` are on the disk: they are in the folder, which is
+/// written apart (Windows does both).
+fn names_to_disk(dir: &Path) {
+    if cfg!(unix)
+        && let Ok(d) = File::open(dir)
+    {
+        let _ = d.sync_all();
+    }
 }
 
 /// Whether a note is in the folder: also one whose JPEG was cut short does not keep it.

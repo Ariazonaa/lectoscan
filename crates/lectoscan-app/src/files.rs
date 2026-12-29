@@ -575,6 +575,29 @@ fn to_disk(file: &std::fs::File, dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Longest file name without its ending, in bytes: file systems take 255 with it and a number.
+const NAME_BYTES: usize = 230;
+
+/// `name` cut to what every file system takes, at a word where there is one. A letter outside
+/// ASCII counts for two bytes or more on Linux and macOS.
+pub(crate) fn fit(name: &str) -> &str {
+    if name.len() <= NAME_BYTES {
+        return name;
+    }
+    let mut end = NAME_BYTES;
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    let cut = &name[..end];
+    let word = match name[end..].chars().next() {
+        Some(' ') => None,
+        // one long word is cut in the middle
+        _ => cut.rfind(' ').filter(|i| *i > NAME_BYTES / 2),
+    };
+    word.map_or(cut, |i| &cut[..i])
+        .trim_end_matches([' ', '.', ',', '-'])
+}
+
 /// Writes `data` to `<dir>/<stem>.<ext>` if no such file exists yet (`Ok(None)` if one does);
 /// creates `dir` if needed. A failed write removes the partial file. The file is on the disk when
 /// this returns: the scanned pages may be forgotten then. A stem that would name a Windows device
@@ -626,6 +649,28 @@ mod tests {
         // characters Windows does not allow are compared as `_`, the ends trimmed as in names
         let n = NumberedName::parse(" a/b {nr}. ", "a_b 3").unwrap();
         assert_eq!(n.with(4), "a_b 4");
+    }
+
+    #[test]
+    fn a_name_too_long_for_the_file_system_is_cut_at_a_word() {
+        assert_eq!(fit("2026-12-13 Scan 1"), "2026-12-13 Scan 1");
+        for text in ["Übergabeprotokoll für ", "Scan ", "ÄÖÜ"] {
+            let long = text.repeat(60);
+            let short = fit(&long);
+            assert!(short.len() <= NAME_BYTES && short.len() > 150, "{short}");
+            assert!(long.starts_with(short));
+            if text.contains(' ') {
+                assert!(text.repeat(2).contains(short.rsplit(' ').next().unwrap()));
+                assert!(
+                    long[short.len()..].starts_with(' '),
+                    "a whole word: {short}"
+                );
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("lectoscan-long-{}", std::process::id()));
+        let stem = format!("{} (2)", fit(&"ü".repeat(400)));
+        assert!(write_new(&dir, &stem, "pdf", b"x").unwrap().is_some());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
