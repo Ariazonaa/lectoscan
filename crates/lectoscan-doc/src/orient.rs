@@ -13,7 +13,6 @@
 // macOS decides by the direction of the lines: the four readings and their scoring stay unused
 #![cfg_attr(target_os = "macos", allow(dead_code))]
 
-#[cfg(not(target_os = "macos"))]
 use image::GrayImage;
 
 use crate::ocr::{TextLine, backend, decode, shrink};

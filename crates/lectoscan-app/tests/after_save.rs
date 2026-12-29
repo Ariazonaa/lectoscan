@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use lectoscan_app::after_save::{
     AfterSave, Launch, Os, Runner, check_program, click_target, find_program, notification_text,
-    open_with_app, plan, run_all, starts, subject, xdg_email,
+    open_with_app, plan, run_all, subject, xdg_email,
 };
 use lectoscan_app::i18n::{t, tf};
 
@@ -213,6 +213,7 @@ fn windows_takes_exe_files_and_powershell_scripts_only() {
         let p = file(&d, name);
         assert_eq!(check_program(&p), Err(t("after.program_not_exe")), "{name}");
     }
+    use lectoscan_app::after_save::starts;
     let upper = file(&d, "EDITOR.EXE");
     assert_eq!(check_program(&upper), Ok(()));
     assert_eq!(starts(&upper), (upper.clone(), Vec::new()));

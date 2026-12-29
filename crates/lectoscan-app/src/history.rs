@@ -869,8 +869,10 @@ mod tests {
         assert!(file.is_file() && !copy.exists(), "only what is its own");
 
         // the same for a list an older version wrote, and after renaming onto such a name
-        let mut both = History::default();
-        both.entries = vec![entry(vec![file.clone()]), entry(vec![file.clone()])];
+        let both = History {
+            entries: vec![entry(vec![file.clone()]), entry(vec![file.clone()])],
+            ..History::default()
+        };
         both.save(&d).unwrap();
         let read = History::load(&d);
         let lost: Vec<bool> = read.entries().iter().map(|e| e.replaced).collect();
