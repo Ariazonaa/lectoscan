@@ -30,6 +30,8 @@ built-in test scanner (see `tools/app-test/README.md`) and look at the screensho
   test checks it): Rust uses `lectoscan_app::i18n::{t, tf}`, the windows `T(key)` and
   `data-i18n` attributes. No user texts as literals in Rust, JS or HTML.
 - Code comments, doc comments, commit messages: English. No emojis anywhere.
+- No "Generated with ..." line in issues, pull requests or commit messages. Say in one plain sentence
+  that AI helped (see [AI_POLICY.md](AI_POLICY.md)).
 - Look: floating rounded panels (sidebar, page with its tools and dock, file panel), icon tools
   with a tooltip and `aria-label`, settings in tabs. The default theme (Black) has a true black
   background, one blue accent (`#2f6bff`) and white primary buttons; Light, Dark grey, Warm light

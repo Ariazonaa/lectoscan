@@ -10,6 +10,8 @@ So nobody here expects you to understand every line either. AI help is welcome.
 
 - Say that an AI tool helped. One sentence is enough: "Claude wrote the fix, I tried it on my
   iX1500".
+- Use your own words for that. Please leave out the lines tools add by themselves, such as
+  "Generated with Claude Code", in messages, pull requests and commits.
 - Try it if you can. If you can't, say so, that's fine too.
 - Don't send piles of generated pull requests that nobody has tried. Those get closed.
 
