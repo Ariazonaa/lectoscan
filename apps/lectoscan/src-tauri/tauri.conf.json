@@ -53,23 +53,30 @@
       "minimumSystemVersion": "12.0"
     },
     "linux": {
+      "appimage": {
+        "files": {
+          "/usr/share/metainfo/com.lectoscan.Lectoscan.metainfo.xml": "../../../packaging/linux/com.lectoscan.Lectoscan.metainfo.xml"
+        }
+      },
       "deb": {
         "depends": ["libayatana-appindicator3-1"],
         "files": {
-          "/usr/lib/udev/rules.d/70-lectoscan-usb.rules": "../../../packaging/linux/70-lectoscan-usb.rules"
+          "/usr/lib/udev/rules.d/70-lectoscan-usb.rules": "../../../packaging/linux/70-lectoscan-usb.rules",
+          "/usr/share/metainfo/com.lectoscan.Lectoscan.metainfo.xml": "../../../packaging/linux/com.lectoscan.Lectoscan.metainfo.xml"
         },
         "recommends": ["tesseract-ocr", "tesseract-ocr-deu", "poppler-utils"]
       },
       "rpm": {
         "depends": ["libayatana-appindicator-gtk3"],
         "files": {
-          "/usr/lib/udev/rules.d/70-lectoscan-usb.rules": "../../../packaging/linux/70-lectoscan-usb.rules"
+          "/usr/lib/udev/rules.d/70-lectoscan-usb.rules": "../../../packaging/linux/70-lectoscan-usb.rules",
+          "/usr/share/metainfo/com.lectoscan.Lectoscan.metainfo.xml": "../../../packaging/linux/com.lectoscan.Lectoscan.metainfo.xml"
         },
         "recommends": ["tesseract", "tesseract-langpack-deu", "tesseract-osd", "poppler-utils"]
       }
     },
-    "shortDescription": "Scan with the ScanSnap iX1600 over Wi-Fi",
-    "longDescription": "Independent scanning software for the ScanSnap iX1600 over Wi-Fi: scan, reorder and rotate pages, save as PDF, use the Scan button on the scanner.",
+    "shortDescription": "Scan with ScanSnap document scanners",
+    "longDescription": "Independent scanning software for ScanSnap document scanners over Wi-Fi or USB: searchable PDFs, pages cropped and straightened, files named after what is on the page.",
     "category": "Graphics and Design",
     "publisher": "Lectoscan",
     "copyright": "© 2026 Lectoscan",
