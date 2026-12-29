@@ -45,7 +45,8 @@ Layers, each only using the ones above it:
    the Scan button). `fake.rs` and `fake/*` are an in-process fake scanner per model, used by
    nearly all tests and by `--features fake` builds. Model-specific status is mapped to the
    common `Status` (e.g. `HwStatus::for_app` for the iX1300), so the app stays dialect-neutral.
-   `lectoscan-usb` (ScanSnaps over USB), `lectoscan-sane` (other makers on Linux) and
+   `lectoscan-usb` (ScanSnaps over USB), `lectoscan-sane` (other makers on Linux),
+   `lectoscan-airscan` (network scanners of any maker, eSCL) and
    `lectoscan-device` on top: one `Link` for every scanner, whose `Abilities` say what it can do.
    Other makers' scanners implement the trait `Other`; the core asks abilities, not the kind.
 3. `lectoscan-doc`: page processing (crop, orientation, blank pages, cleaning, punch holes) and

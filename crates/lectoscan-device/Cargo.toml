@@ -11,6 +11,8 @@ description = "One way to use every scanner: ScanSnaps over Wi-Fi and USB, and o
 lectoscan-proto = { path = "../lectoscan-proto" }
 lectoscan-net = { path = "../lectoscan-net" }
 lectoscan-usb = { path = "../lectoscan-usb" }
+# network scanners of other makers
+lectoscan-airscan = { path = "../lectoscan-airscan" }
 # scanners of other makers under Linux
 lectoscan-sane = { path = "../lectoscan-sane" }
 # the blocking calls run on threads of their own

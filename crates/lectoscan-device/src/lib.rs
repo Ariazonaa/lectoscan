@@ -5,9 +5,11 @@
 //! A new way to reach other makers' scanners implements [`Other`] and changes nothing else here.
 
 mod abilities;
+mod airscan;
 mod link;
 mod sane;
 
 pub use abilities::{Abilities, Background};
+pub use airscan::AirScanLink;
 pub use link::{Link, OnPage, Other, Scanning};
 pub use sane::SaneLink;

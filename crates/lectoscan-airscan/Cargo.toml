@@ -1,0 +1,29 @@
+[package]
+name = "lectoscan-airscan"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+description = "Scans with network scanners of any maker that speak eSCL (AirScan)"
+
+[dependencies]
+lectoscan-proto = { path = "../lectoscan-proto" }
+# the pages and errors are the same as a ScanSnap's
+lectoscan-net = { path = "../lectoscan-net" }
+tokio = { workspace = true, features = ["time", "rt", "macros"] }
+# HTTP over rustls, as the Paperless-ngx client uses it
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# finding the scanners by multicast DNS, as lectoscan-escl announces one
+mdns-sd = { version = "0.23", default-features = false }
+roxmltree = "0.21"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "io-util"] }
+# Lectoscan's own eSCL server with a simulated scanner behind it
+lectoscan-escl = { path = "../lectoscan-escl" }
+lectoscan-app = { path = "../lectoscan-app" }
+lectoscan-net = { path = "../lectoscan-net", features = ["fake"] }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+serde_json.workspace = true

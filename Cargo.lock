@@ -2238,6 +2238,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "lectoscan-airscan"
+version = "0.10.0"
+dependencies = [
+ "image",
+ "lectoscan-app",
+ "lectoscan-escl",
+ "lectoscan-net",
+ "lectoscan-proto",
+ "mdns-sd",
+ "reqwest",
+ "roxmltree",
+ "rustls",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "lectoscan-app"
 version = "0.10.1"
 dependencies = [
@@ -2339,6 +2356,7 @@ dependencies = [
 name = "lectoscan-device"
 version = "0.10.0"
 dependencies = [
+ "lectoscan-airscan",
  "lectoscan-net",
  "lectoscan-proto",
  "lectoscan-sane",

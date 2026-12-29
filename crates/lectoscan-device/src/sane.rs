@@ -25,7 +25,7 @@ fn gone() -> Error {
 
 /// The scanner's [`Model`]. Models live as long as the program; there is one for each scanner
 /// ever chosen, so they are made once and kept.
-fn model_of(label: &str, both_sides: bool) -> &'static Model {
+pub(crate) fn model_of(label: &str, both_sides: bool) -> &'static Model {
     static MODELS: Mutex<Vec<&'static Model>> = Mutex::new(Vec::new());
     let mut models = MODELS.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(m) = models

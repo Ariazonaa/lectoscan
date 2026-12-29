@@ -1,0 +1,112 @@
+//! A network scanner of any maker through AirScan (eSCL).
+
+use lectoscan_airscan::{Area, Capabilities, Scanner};
+use lectoscan_net::{Error, Inquiry, Model, ScanSettings};
+
+use crate::sane::model_of;
+use crate::{Abilities, Background, OnPage, Other, Scanning};
+
+pub struct AirScanLink {
+    scanner: Scanner,
+    area: Area,
+    model: &'static Model,
+    device: Inquiry,
+}
+
+fn abilities(c: &Capabilities) -> Abilities {
+    let mut dpis: Vec<u16> = [&c.feeder, &c.both_sides, &c.glass]
+        .into_iter()
+        .flatten()
+        .next()
+        .map(|i| i.resolutions.list())
+        .unwrap_or_default();
+    dpis.retain(|d| *d >= 100);
+    let feeder = c.feeder.is_some() || c.both_sides.is_some();
+    Abilities {
+        glass: c.glass.is_some(),
+        feeder,
+        both_sides: c.both_sides.is_some(),
+        dpis: dpis.into(),
+        // eSCL has no word for it
+        button: false,
+        tells_paper: feeder,
+        counters: false,
+        background: Background::Unknown,
+    }
+}
+
+impl AirScanLink {
+    /// Asks the scanner at `address` what it can do; `label` is what people see.
+    pub async fn open(address: &str, label: &str, area: Area) -> Result<AirScanLink, Error> {
+        let scanner = Scanner::open(address).await?;
+        let c = scanner.capabilities();
+        let label = if label.is_empty() { &c.name } else { label };
+        Ok(AirScanLink {
+            model: model_of(label, c.both_sides.is_some()),
+            device: Inquiry {
+                vendor: String::new(),
+                product: label.to_owned(),
+                revision: String::new(),
+            },
+            area,
+            scanner,
+        })
+    }
+}
+
+impl Other for AirScanLink {
+    fn model(&self) -> &'static Model {
+        self.model
+    }
+
+    fn device(&self) -> &Inquiry {
+        &self.device
+    }
+
+    fn abilities(&self) -> Abilities {
+        abilities(self.scanner.capabilities())
+    }
+
+    fn scan_each<'a>(&'a mut self, settings: ScanSettings, on_page: OnPage<'a>) -> Scanning<'a> {
+        Box::pin(async move {
+            let r = self.scanner.scan_each(settings, self.area, on_page);
+            r.await.map(|_| ())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lectoscan_airscan::{Input, Resolutions};
+
+    use super::*;
+
+    #[test]
+    fn a_printer_says_what_it_can_do() {
+        let input = |dpis: &[u16]| Input {
+            max_width: 2550,
+            max_height: 3508,
+            resolutions: Resolutions::List(dpis.to_vec()),
+            color: true,
+            gray: true,
+            jpeg: true,
+        };
+        let mut c = Capabilities {
+            name: "Made-up Jet".into(),
+            version: "2.6".into(),
+            glass: Some(input(&[75, 300, 1200])),
+            feeder: Some(input(&[75, 200, 300])),
+            both_sides: None,
+        };
+        let a = abilities(&c);
+        assert!(a.glass && a.feeder && !a.both_sides && !a.button && a.worth_asking());
+        assert_eq!(*a.dpis, [200, 300], "what the feeder takes");
+        c.feeder = None;
+        let a = abilities(&c);
+        assert!(
+            a.glass && !a.worth_asking(),
+            "nothing to look for on a glass"
+        );
+        assert_eq!(*a.dpis, [300, 1200]);
+    }
+}
