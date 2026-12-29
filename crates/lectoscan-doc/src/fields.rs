@@ -838,6 +838,24 @@ const LABELS_2: &[(&str, &str)] = &[
     ("issue", "date"),
     ("of", "issue"),
 ];
+/// Before a date they are no place: "Dienstag, den 10. März 2026" is often an appointment.
+const WEEKDAYS: &[&str] = &[
+    "montag",
+    "dienstag",
+    "mittwoch",
+    "donnerstag",
+    "freitag",
+    "samstag",
+    "sonnabend",
+    "sonntag",
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+];
 /// Words before "date" that make it another date.
 const OTHER_BEFORE_DATE: &[&str] = &[
     "due", "delivery", "order", "birth", "payment", "start", "end", "expiry", "service", "ship",
@@ -924,6 +942,7 @@ impl Page {
                 f.start - 1
             };
             if s.words[k].ends_with(',')
+                && !WEEKDAYS.contains(&bare(&s.words[k]).to_lowercase().as_str())
                 && s.words[0].chars().next().is_some_and(char::is_uppercase)
             {
                 return DateKind::Placed;
@@ -1616,10 +1635,24 @@ impl Page {
         for (i, s) in self.segs.iter().enumerate() {
             let first = s.words[0].to_lowercase();
             let label = first.trim_end_matches(':').trim_end_matches('.');
-            if SUBJECT_LABELS.contains(&label) && (first.ends_with(':') || s.words.len() == 1) {
+            // "Betreff" in small print often has no colon; no sentence starts with it
+            let is_label = first.ends_with(':')
+                || s.words.len() == 1
+                || (label == "betreff" && !self.is_body(s));
+            if SUBJECT_LABELS.contains(&label) && is_label {
                 let rest = s.words[1..].join(" ");
+                // further right on the same height: a column of its own
+                let beside = self
+                    .segs
+                    .iter()
+                    .filter(|o| o.left >= s.right && o.v_overlap(s) > 0.5)
+                    .min_by(|a, b| a.left.total_cmp(&b.left))
+                    .map(Seg::text)
+                    .filter(|t| letters(t) >= 2);
                 let text = if letters(&rest) >= 2 {
                     rest
+                } else if let Some(beside) = beside {
+                    beside
                 } else {
                     // the subject in the line below its label
                     self.segs
@@ -1848,6 +1881,68 @@ mod tests {
         let f = suggest(&lines, TODAY);
         assert_eq!(f.sender.as_deref(), Some("Musterwerke"));
         assert_eq!(f.date, Some((2026, 12, 8)));
+    }
+
+    #[test]
+    fn a_subject_label_in_small_print_without_a_colon() {
+        // the label small, the subject right behind it, then further away (a column of its own)
+        for x in [36.0, 60.0] {
+            let mut small = line(25.0, 95.5, 2.0, "Betreff");
+            let text = line(x, 95.0, 3.0, "Ihr Auskunftsersuchen");
+            small.words.extend(text.words);
+            let mut v = vec![
+                line(25.0, 15.0, 3.0, "Musterwerke AG"),
+                small,
+                line(25.0, 100.0, 3.0, "Kundennummer 10 4711"),
+                line(25.0, 110.0, 3.0, "Guten Tag Erika Mustermann,"),
+            ];
+            v.extend(body(118.0));
+            assert_eq!(
+                suggest(&v, TODAY).subject.as_deref(),
+                Some("Ihr Auskunftsersuchen"),
+                "{x}"
+            );
+        }
+        // running text is no subject
+        let mut v = vec![
+            line(25.0, 95.0, 3.0, "Ihre Anfrage"),
+            line(25.0, 110.0, 3.0, "Guten Tag Erika Mustermann,"),
+        ];
+        v.extend(body(118.0));
+        v.push(line(
+            25.0,
+            150.0,
+            3.0,
+            "Betrifft die Änderung auch Ihre Angehörigen, melden Sie sich bitte",
+        ));
+        assert_eq!(suggest(&v, TODAY).subject.as_deref(), Some("Ihre Anfrage"));
+    }
+
+    #[test]
+    fn a_weekday_is_no_place_the_letter_was_written_at() {
+        // the label of the letter's own date was not read
+        let mut v = vec![
+            line(25.0, 15.0, 5.0, "Amt Musterstadt"),
+            line(140.0, 40.0, 3.0, "23. Februar 2026"),
+            line(25.0, 95.0, 4.0, "Einladung"),
+            line(25.0, 105.0, 3.0, "Guten Tag Erika Mustermann,"),
+            row(
+                125.0,
+                3.0,
+                &[(25.0, "Datum:"), (70.0, "Dienstag, den 10. März 2026")],
+            ),
+        ];
+        v.extend(body(135.0));
+        v.push(line(
+            25.0,
+            270.0,
+            2.4,
+            "Beispielstraße 1, 12345 Musterstadt",
+        ));
+        assert_eq!(suggest(&v, TODAY).date, Some((2026, 2, 23)));
+        // a place is one still
+        v[1] = line(120.0, 40.0, 3.0, "Musterstadt, den 23. Februar 2026");
+        assert_eq!(suggest(&v, TODAY).date, Some((2026, 2, 23)));
     }
 
     #[test]

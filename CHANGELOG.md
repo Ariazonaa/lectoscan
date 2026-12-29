@@ -10,6 +10,7 @@ release notes, which the app also shows in its update note.
 - Linux packages: software centres show a description and a picture of Lectoscan.
 
 ### Fixed
+- File name: the word "Betreff" is no longer part of the subject, and an appointment with a weekday is no longer taken for the date of the letter.
 - iX1500: setting it up works after ScanSnap Home has written its profiles to the scanner. The profiles that are there stay. Not tested with Lectoscan on a real iX1500 yet.
 - iX1500: short sheets, cards and receipts are cut out when the scanner fills the rest of the scan with grey. Not tested on a real iX1500 yet.
 
