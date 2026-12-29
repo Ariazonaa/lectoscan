@@ -43,7 +43,7 @@ Official web documentation (PFU/Ricoh):
 | W-Users | https://scansnap-faq.pfu.ricoh.com/hc/en-us/articles/13240492967449-How-can-I-use-Display-of-profiles-on-the-touch-panel-of-the-ScanSnap-iX1600-iX1500 |
 | W-Spec | https://www.pfu-us.ricoh.com/scansnap/scansnap-ix1600 |
 
-"Lectoscan today" refers to Lectoscan 0.9.0 (2026-12-29) with an iX1600: **yes** = present, **partly** =
+"Lectoscan today" refers to Lectoscan 0.10.0 (2026-12-29) with an iX1600: **yes** = present, **partly** =
 present in a smaller form, **no** = missing, **n/a** = does not apply (other model, PFU service).
 The list of ScanSnap Home's features is from 2026-12-13; what later versions added is in its
 [release notes](https://www.pfu.ricoh.com/imaging/ss_hist/en/win/index.html).
@@ -143,7 +143,7 @@ The list of ScanSnap Home's features is from 2026-12-13; what later versions add
 | Quick Menu | Choose an app after each scan (favourites, categories) | L-QM | partly (buttons after saving: open, show in folder, open with, e-mail, print) |
 | Send e-mail | Attach to a new mail (MAPI), size limit | L-Sub `TextApplicationMail`, L-Dir `ScanToMail.exe` | yes (as an attachment) |
 | Print | Print after scanning | L-Sub `TextApplicationPrint`, L-Dir `ScanToPrint.exe` | yes (asks first) |
-| User-added apps | Up to 10 own programs that get PDF/JPEG (or vCard for cards) | L-Sub `AddAndDeleteAppDialog*`, `SettingAddApplication*` | partly (open with a program of your choice) |
+| User-added apps | Up to 10 own programs that get PDF/JPEG (or vCard for cards) | L-Sub `AddAndDeleteAppDialog*`, `SettingAddApplication*` | partly (open with a program or script of your choice) |
 | Drag to app | Drag results to OneNote, Teams, SharePoint Online, Notion, "Drag to save" | L-Common `*SettingWindowsTitle`, L-Dir `DragTo*.ini` | no |
 | Cloud via PC client | Dropbox, Google Drive, OneDrive, iCloud, Evernote desktop apps | L-Sub `AppDropbox` etc. | partly (synced folders, WebDAV such as Nextcloud, and S3; no Dropbox, Google Drive or OneDrive account) |
 | ScanSnap Cloud | Scanner uploads via PFU's server to Box, Dropbox, Evernote, Google Drive/Photos, OneDrive, accounting services (Expensify, Xero, QuickBooks, freee, …) | L-Sub `TemplateTitleCloud`, `Concur`, `Xero`, …; W-Feat | n/a (PFU service) |
@@ -217,7 +217,7 @@ The list of ScanSnap Home's features is from 2026-12-13; what later versions add
 
 | Feature | What it does | Source | Lectoscan today |
 | --- | --- | --- | --- |
-| Find and add scanners | Search on the network, add/remove, several scanners | L-Sub `EnvironmentSettingScannerInfoScannerAdd` | partly (search and remembered address; one scanner at a time) |
+| Find and add scanners | Search on the network, add/remove, several scanners | L-Sub `EnvironmentSettingScannerInfoScannerAdd` | partly (search, remembered address, choice between several; one scanner at a time) |
 | Connect via IP address | Manual IP | L-Sub `SpecifyIPAddressView*` | yes |
 | Wi-Fi setup | Set up the scanner's Wi-Fi via USB, Bluetooth or the panel; access point or direct; WPA/WPA2 Personal/Enterprise | L-Sub `TextWiFi*`, `TextWifiBT*`, L-Dir `SsWifiTool` | no |
 | Certificates | Register CA or client certificate (PKCS #12) for enterprise Wi-Fi | L-Sub `RegisterCertificate*` | no |
