@@ -96,6 +96,30 @@ impl MainState {
         waiting + shown
     }
 
+    /// The scanned pages that wait for the user: in the window's document or not yet handed to it.
+    pub fn page_ids(&self) -> Vec<u64> {
+        let waiting = self.inbox.iter().flat_map(|r| r.pages.iter().map(|p| p.id));
+        let shown = self.doc.as_ref().and_then(|d| d.get("pages"));
+        let shown = shown.and_then(Value::as_array).into_iter().flatten();
+        waiting
+            .chain(shown.filter_map(|p| p.get("id")?.as_u64()))
+            .collect()
+    }
+
+    /// The pages `ids` are saved: also when the window was closed meanwhile they do not come back.
+    pub fn saved(&mut self, ids: &[u64]) {
+        let gone = |v: &Value| v.as_u64().is_some_and(|id| ids.contains(&id));
+        let list = |doc: &mut Value, key: &str, f: &dyn Fn(&Value) -> bool| {
+            if let Some(l) = doc.get_mut(key).and_then(Value::as_array_mut) {
+                l.retain(|v| !f(v));
+            }
+        };
+        if let Some(doc) = &mut self.doc {
+            list(doc, "pages", &|p| p.get("id").is_some_and(gone));
+            list(doc, "dropped", &gone);
+        }
+    }
+
     /// The pages the user took out of the document; the window holds them for "Undo".
     pub fn removed(&self) -> Vec<u64> {
         let list = self.doc.as_ref().and_then(|d| d.get("dropped"));
@@ -145,6 +169,17 @@ mod tests {
             error: Some(format!("scan {n}")),
             profile: String::new(),
         }
+    }
+
+    #[test]
+    fn saved_pages_do_not_come_back_and_new_ones_stay() {
+        let mut m = MainState::default();
+        m.stash(json!({"pages": [{"id": 1, "rot": 0}, {"id": 2}, {"id": 5}], "dropped": [3, 6]}));
+        assert_eq!(m.page_ids(), [1, 2, 5]);
+        // page 5 came while 1 to 3 were being saved
+        m.saved(&[1, 2, 3]);
+        assert_eq!((m.page_ids(), m.removed()), (vec![5], vec![6]));
+        MainState::default().saved(&[1]);
     }
 
     #[test]

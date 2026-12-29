@@ -815,6 +815,8 @@ async function save() {
     $('saveError').hidden = false;
     return;
   }
+  // the next stack may arrive meanwhile: only what is there now is done with afterwards
+  const all = new Set(ui.pages.map((p) => p.id).concat(ui.dropped));
   ui.saving = true;
   $('saveError').hidden = true;
   render();
@@ -827,10 +829,10 @@ async function save() {
       folder: targetFolder(),
       choices: Object.entries(ui.choices).map(([first, id]) => [Number(first), id]),
       targets: asks ? ui.ticked : null,
+      leftOut: [...all].filter((id) => !kept.some((p) => p.id === id)),
     });
     if (r.error) {
       // a split scan: the documents before the failed one are saved, the rest stays here
-      await invoke('discard', { ids: r.done });
       const done = new Set(r.done);
       ui.pages = ui.pages.filter((p) => !done.has(p.id));
       ui.undo = [];
@@ -838,13 +840,16 @@ async function save() {
       throw r.error;
     }
     const saved = r.saved;
-    await invoke('discard', { ids: ui.pages.map((p) => p.id).concat(ui.dropped) });
-    ui.pages = []; ui.dropped = []; ui.undo = []; ui.banner = ''; ui.choices = {};
+    ui.pages = ui.pages.filter((p) => !all.has(p.id));
+    ui.dropped = ui.dropped.filter((id) => !all.has(id));
+    const more = ui.pages.length > 0;
+    ui.undo = []; ui.sel = 0; ui.marked.clear(); ui.choices = {};
+    if (!more) ui.banner = '';
     // the choice is remembered: the next document starts from it
     ui.picked = new Map(); ui.extraTargets = [];
-    ui.saved = saved;
+    ui.saved = more ? null : saved;
     // a document collected with "Continue scanning" is complete
-    invoke('collect_end').catch(() => {});
+    if (!more) invoke('collect_end').catch(() => {});
     // the folder of the file saved (the first one ticked, or the main folder when it failed)
     ui.savedFolder = saved.path ? saved.path.replace(/[\\/][^\\/]*$/, '') : targetFolder();
     ui.folder = '';
@@ -4413,6 +4418,17 @@ async function start() {
     }
     render();
     setupOnState();
+  });
+  // saved while this window was closed and opened again
+  await listen('pages-saved', (e) => {
+    if (ui.saving) return;
+    const gone = new Set(e.payload);
+    if (!ui.pages.some((p) => gone.has(p.id))) return;
+    ui.pages = ui.pages.filter((p) => !gone.has(p.id));
+    ui.dropped = ui.dropped.filter((id) => !gone.has(id));
+    ui.undo = [];
+    ui.sel = 0;
+    render();
   });
   await listen('pages-added', (e) => { if (ui.view !== 'main') ui.view = 'main'; addPages(e.payload); });
   await listen('start-scan', () => { ui.view = 'main'; doScan(); });

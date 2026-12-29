@@ -154,6 +154,8 @@ async fn a_sheet_blank_on_both_sides_separates_and_is_not_saved() {
     assert_eq!(saved.parts.len(), 2);
     assert!(saved.error.is_none());
     assert_eq!(saved.done, ids(&order));
+    // each document's pages go with it: after a crash in the middle it is not saved again
+    assert_eq!(core.held_pages(), 2, "only the blank backs left out");
     let out = dir.join("out");
     assert_eq!(
         pdfs(&out),

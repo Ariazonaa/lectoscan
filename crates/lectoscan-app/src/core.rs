@@ -3893,6 +3893,11 @@ impl Core {
                 .await;
             let failed = match result {
                 Ok(done) => {
+                    let mut ids = done.done.iter().copied();
+                    for part in &done.parts {
+                        let own: Vec<u64> = ids.by_ref().take(part.pages).collect();
+                        self.settled(part, &own);
+                    }
                     out.parts.extend(done.parts);
                     out.done.extend(done.done);
                     done.error
@@ -3975,6 +3980,7 @@ impl Core {
                 .await
             {
                 Ok(saved) => {
+                    self.settled(&saved, &ids(part));
                     out.parts.push(saved);
                     out.done.extend(ids(part));
                 }
@@ -3998,6 +4004,15 @@ impl Core {
             }
         }
         Ok(out)
+    }
+
+    /// One of several documents is saved: its pages go at once, so that after a crash in the
+    /// middle of the stack it is not saved a second time. Those of one that is nowhere yet stay
+    /// for the caller.
+    fn settled(&self, saved: &Saved, pages: &[u64]) {
+        if !saved.nowhere {
+            self.discard(pages);
+        }
     }
 
     async fn save_into(

@@ -68,7 +68,11 @@ async fn pause(stop: &mut watch::Receiver<bool>, d: Duration) -> bool {
 /// [`Core::send_unsent`]); what is left of that waits on the disk for the next start.
 pub async fn run(hub: &Arc<Hub>, stop: watch::Receiver<bool>, opts: &Options) {
     let work = async {
-        tokio::join!(rescue(hub, stop.clone()), scans(hub, stop.clone(), opts));
+        tokio::join!(
+            rescue(hub, stop.clone()),
+            scans(hub, stop.clone(), opts),
+            retry_held(hub, stop.clone())
+        );
         if hub.saving() > 0 {
             hub.core().log().info(format!(
                 "service: stopping, {} scans are saved first",
@@ -86,6 +90,19 @@ pub async fn run(hub: &Arc<Hub>, stop: watch::Receiver<bool>, opts: &Options) {
         .info("service: stopping, closing the session");
     hub.core().shutdown().await;
 }
+
+/// Pages only this program has are tried again every minute, and once more before it ends.
+async fn retry_held(hub: &Hub, mut stop: watch::Receiver<bool>) {
+    loop {
+        let stopping = pause(&mut stop, HELD_EVERY).await;
+        hub.retry_held().await;
+        if stopping {
+            return;
+        }
+    }
+}
+
+const HELD_EVERY: Duration = Duration::from_secs(60);
 
 /// Saves the scans that were not saved when the service ended before (a crash, a power cut), each
 /// with its profile as if it came now, also those somebody wanted to look at first.

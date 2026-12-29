@@ -280,7 +280,7 @@ async fn they_can_be_thrown_away() {
 async fn pages_no_place_took_stay_for_the_next_start() {
     let (core, h, dir) = setup("left").await;
     let p = scan(&core, &h, &[BLUE]).await;
-    core.leave_for_rescue(&[p[0].0]);
+    assert!(core.leave_for_rescue(&[p[0].0]).is_empty());
     assert_eq!(core.held_pages(), 0);
     drop(core);
     let (core, _h) = start(&dir).await;
@@ -349,11 +349,18 @@ async fn a_crash_while_saving_by_itself_is_not_repeated_for_ever() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn quitting_without_saving_leaves_nothing() {
-    let (core, h, dir) = setup("quit").await;
-    scan(&core, &h, &[BLUE, RED]).await;
-    core.discard_all();
-    assert_eq!((core.held_pages(), on_disk(&dir).len()), (0, 0));
+async fn pages_that_are_not_on_the_disk_are_never_let_go() {
+    let (core, h, dir) = setup("full").await;
+    // no room at first
+    let folder = dir.join(DIR);
+    std::fs::write(&folder, b"full").unwrap();
+    let off = scan(&core, &h, &[RED]).await;
+    std::fs::remove_file(&folder).unwrap();
+    let on = scan(&core, &h, &[BLUE]).await;
+    let ids: Vec<u64> = on.iter().chain(&off).map(|p| p.0).collect();
+    let left: Vec<u64> = off.iter().map(|p| p.0).collect();
+    assert_eq!(core.leave_for_rescue(&ids), left);
+    assert_eq!(core.held_pages(), left.len(), "nothing else has them");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

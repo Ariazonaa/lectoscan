@@ -210,9 +210,9 @@ async fn they_go_with_the_entry_the_button_and_the_switch() {
 
     core.recent_remove(two).unwrap();
     assert_eq!(raw_folders(&dir), 1);
-    // its id is given again: never the pages of the one removed
+    // its id is not given again: never the pages of the one removed
     let three = saved(&core, &h, &[BLUE]).await;
-    assert_eq!(three, two);
+    assert!(three > two && core.recent_again(two).is_err());
     let again = core.recent_again(three).unwrap();
     assert!(near(mark(&core, again[0].id), BLUE));
 

@@ -15,7 +15,7 @@ use lectoscan_app::i18n::t;
 use lectoscan_app::profiles::{Destination, Profile};
 use lectoscan_net::Trigger;
 use serde::Serialize;
-use tokio::sync::{Semaphore, broadcast, oneshot};
+use tokio::sync::{Semaphore, broadcast, oneshot, watch};
 
 /// How many scans may wait to be saved behind the one that is being saved. Their pages are in
 /// memory; one more scan waits until there is room, as every scan did before.
@@ -349,6 +349,27 @@ pub struct Hub {
     /// Room for scans that are saved behind (see [`Hub::behind`]).
     room: Arc<Semaphore>,
     scanning: AtomicUsize,
+    /// Scans from the API and MQTT that are not saved yet.
+    jobs: watch::Sender<usize>,
+    /// Pages that could be saved nowhere and are not on the disk either (see
+    /// [`Hub::retry_held`]).
+    held: Mutex<Vec<(ScanResult, Source)>>,
+}
+
+/// Counts a scan until it is saved (see [`Hub::all_saved`]).
+struct Unsaved<'a>(&'a watch::Sender<usize>);
+
+impl<'a> Unsaved<'a> {
+    fn new(jobs: &'a watch::Sender<usize>) -> Unsaved<'a> {
+        jobs.send_modify(|n| *n += 1);
+        Unsaved(jobs)
+    }
+}
+
+impl Drop for Unsaved<'_> {
+    fn drop(&mut self) {
+        self.0.send_modify(|n| *n -= 1);
+    }
 }
 
 /// Pages an earlier run had not saved.
@@ -375,6 +396,8 @@ impl Hub {
             last_turn: Mutex::default(),
             room: Arc::new(Semaphore::new(MOST_WAITING + 1)),
             scanning: AtomicUsize::new(0),
+            jobs: watch::Sender::new(0),
+            held: Mutex::default(),
         })
     }
 
@@ -426,9 +449,27 @@ impl Hub {
         (MOST_WAITING + 1).saturating_sub(self.room.available_permits())
     }
 
-    /// Waits until everything that is saved behind is saved.
+    /// Waits until every scan that has begun is saved, whoever asked for it.
     pub async fn all_saved(&self) {
-        let _ = self.room.acquire_many(MOST_WAITING as u32 + 1).await;
+        let mut jobs = self.jobs.subscribe();
+        loop {
+            // a scan of the API takes its turn only when its pages are there
+            let _ = jobs.wait_for(|n| *n == 0).await;
+            self.turn().come().await;
+            let _ = self.room.acquire_many(MOST_WAITING as u32 + 1).await;
+            if *jobs.borrow() == 0 {
+                return;
+            }
+        }
+    }
+
+    /// Tries again to save the pages that could be saved nowhere and are not on the disk either
+    /// (it was full): only this program has them.
+    pub async fn retry_held(&self) {
+        let held = std::mem::take(&mut *lock(&self.held));
+        for (scan, source) in held {
+            self.save_scan(scan, source).await;
+        }
     }
 
     /// Whether a scan that came through the hub runs, its pages being prepared included.
@@ -553,6 +594,7 @@ impl Hub {
     ///
     /// [`history_changed`]: Self::history_changed
     pub async fn scan(&self, job: Job, source: Source) -> Result<Outcome, Refused> {
+        let _unsaved = Unsaved::new(&self.jobs);
         let result = self.scan_only(job, source).await?;
         Ok(self.save_scan(result, source).await)
     }
@@ -761,7 +803,19 @@ impl Hub {
                         again.error = None;
                         left(again);
                     }
-                    None => core.leave_for_rescue(&kept.left),
+                    None => {
+                        let held = core.leave_for_rescue(&kept.left);
+                        if !held.is_empty() {
+                            core.log().error(format!(
+                                "automation: {} pages are saved nowhere and not on the disk, \
+                                 trying again until there is room",
+                                held.len()
+                            ));
+                            again.pages.retain(|p| held.contains(&p.id));
+                            again.error = None;
+                            lock(&self.held).push((again, source));
+                        }
+                    }
                 }
             }
         }

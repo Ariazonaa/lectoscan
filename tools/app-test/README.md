@@ -98,6 +98,8 @@ cancelling, and the choice in the profile editor.
 `mock/airscan.mjs` checks the AirScan card (off by default, on and off at once, a taken or wrong
 port, not announced, each system's firewall hint); no server is started. In the app itself AirScan
 listens on 127.0.0.1 only and announces nothing while the test scanner is on.
+`mock/save-while-scanning.mjs` checks a stack that arrives while the main window saves the one before.
+
 `mock/scanner-choice.mjs` checks choosing one of several ScanSnaps in the settings.
 
 `mock/raw-scans.mjs` checks the card *Original scans* (off by default, what is kept and where,

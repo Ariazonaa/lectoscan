@@ -149,14 +149,23 @@ impl Core {
     }
 
     /// Forgets pages that could be saved nowhere, but leaves them on the disk: they are there
-    /// again at the next start.
-    pub fn leave_for_rescue(&self, ids: &[u64]) {
-        let left = self.let_go(ids).len();
+    /// again at the next start. Returns those that are not on the disk (it is full): they stay
+    /// held, nothing else has them.
+    #[must_use]
+    pub fn leave_for_rescue(&self, ids: &[u64]) -> Vec<u64> {
+        let map = self.pages.lock().unwrap_or_else(|p| p.into_inner());
+        let (safe, held): (Vec<u64>, Vec<u64>) = ids
+            .iter()
+            .filter(|id| map.contains_key(id))
+            .partition(|id| map.get(id).is_some_and(|p| !p.kept.is_empty()));
+        drop(map);
+        let left = self.let_go(&safe).len();
         if left > 0 {
             self.log.warn(format!(
                 "rescue: {left} pages stay on the disk until the next start"
             ));
         }
+        held
     }
 
     /// The pages an earlier run left that nobody opened or threw away yet. Reads the disk the
@@ -224,14 +233,6 @@ impl Core {
         if let Some(store) = &self.rescue {
             store.tried();
         }
-    }
-
-    /// Discards every held page: the user quits without saving them.
-    pub fn discard_all(&self) {
-        let map = self.pages.lock().unwrap_or_else(|p| p.into_inner());
-        let ids: Vec<u64> = map.keys().copied().collect();
-        drop(map);
-        self.discard(&ids);
     }
 
     fn scans_lost(&self) -> Vec<Vec<Lost>> {

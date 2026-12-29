@@ -1058,7 +1058,12 @@ async fn save_behind(
         if st.quitting.load(Ordering::SeqCst) && !result.pages.is_empty() {
             // no window any more: "Quit" throws away only what the user was asked about
             let ids: Vec<u64> = result.pages.iter().map(|p| p.id).collect();
-            core.leave_for_rescue(&ids);
+            // those not on the disk either (it is full) end with Lectoscan
+            let lost = core.leave_for_rescue(&ids);
+            if !lost.is_empty() {
+                core.log()
+                    .error(format!("quit: {} pages could be saved nowhere", lost.len()));
+            }
         } else if st.scans.load(Ordering::SeqCst) == number {
             show_quick_result(&app, quick_view(&core, result, &profile, gone, saved));
         } else if !result.pages.is_empty() {
@@ -1117,6 +1122,17 @@ async fn show_scan(
     documents
 }
 
+/// Puts `view` into the small window's place; returns the pages that have to go to the main
+/// window: the earlier ones not saved yet, or the new ones while the earlier ones are being saved
+/// (that window stays as it is, or the new pages would pass for saved).
+fn put_quick(q: &mut Option<QuickView>, view: QuickView) -> Option<ScanResult> {
+    if q.as_ref().is_some_and(|old| old.saving) {
+        return view.saved.is_none().then_some(view.result);
+    }
+    let old = q.replace(view);
+    old.filter(|old| old.saved.is_none()).map(|old| old.result)
+}
+
 /// Shows a scan's pages, or what saving them did, in the small window.
 fn show_quick_result(app: &AppHandle, view: QuickView) {
     let quiet = quiet_saved(app, &view);
@@ -1124,13 +1140,20 @@ fn show_quick_result(app: &AppHandle, view: QuickView) {
     {
         let st = app.state::<AppState>();
         let mut q = lock(&st.quick);
-        if let Some(old) = q.take()
-            && old.saved.is_none()
-        {
-            to_main(app, old.result);
+        let saving = q.as_ref().is_some_and(|old| old.saving);
+        let rest = put_quick(&mut q, view);
+        if quiet && !saving {
+            q.take();
         }
-        if !quiet {
-            *q = Some(view);
+        drop(q);
+        if let Some(rest) = rest {
+            to_main(app, rest);
+            if saving {
+                show_main(app);
+            }
+        }
+        if saving {
+            return;
         }
     }
     if quiet {
@@ -1256,7 +1279,9 @@ fn collect_scan(
     let st = app.state::<AppState>();
     let core = st.core.clone();
     let now = Instant::now();
-    let quick = after != AfterButton::MainWindow;
+    // while the small window saves an earlier document it stays as it is
+    let quick =
+        after != AfterButton::MainWindow && !lock(&st.quick).as_ref().is_some_and(|q| q.saving);
     let pages = result.pages.len();
     if quick {
         let mut q = lock(&st.quick);
@@ -1271,12 +1296,10 @@ fn collect_scan(
                 v.show_docs(&core, profile);
             }
             _ => {
-                if let Some(old) = q.take()
-                    && old.saved.is_none()
-                {
-                    to_main(app, old.result);
+                let view = quick_view(&core, result, profile, gone, None);
+                if let Some(rest) = put_quick(&mut q, view) {
+                    to_main(app, rest);
                 }
-                *q = Some(quick_view(&core, result, profile, gone, None));
             }
         }
     } else {
@@ -1621,17 +1644,22 @@ fn collect_end(app: AppHandle) {
 /// Saves the main window's pages, split into documents as the active profile says: into the
 /// `targets` ticked when the profile asks where to save, else into its targets with `folder`
 /// (chosen in the window) as the main folder. An error when nothing was saved; when a later
-/// document failed, the answer names the pages saved.
+/// document failed, the answer names the pages saved. They are done with here, the window may be
+/// closed by now; when all is saved so are the pages `left_out`.
 #[tauri::command]
 async fn save_pdf(
     app: AppHandle,
-    st: State<'_, AppState>,
     order: Vec<(u64, u16)>,
     name: String,
     folder: Option<String>,
     choices: Option<Vec<(u64, String)>>,
     targets: Option<Vec<SaveTarget>>,
+    left_out: Vec<u64>,
 ) -> Result<SaveOutcome, String> {
+    let st = app.state::<AppState>();
+    // in the order of the scans, and "Quit" waits for it
+    let mut turn = app.state::<automation::AutoState>().hub.turn();
+    turn.come().await;
     let active = st.core.settings().active().cloned();
     let folder = folder.filter(|f| !f.trim().is_empty());
     let saved = match (active, targets, folder) {
@@ -1655,6 +1683,14 @@ async fn save_pdf(
     }?;
     let mut view = SavedView::from(&saved);
     view.print = after_saved(&app, &saved);
+    let mut gone = saved.done.clone();
+    if saved.error.is_none() {
+        gone.extend(order.iter().map(|(id, _)| *id));
+        gone.extend(left_out);
+    }
+    st.core.discard(&gone);
+    lock(&st.main).saved(&gone);
+    let _ = app.emit_to("main", "pages-saved", &gone);
     Ok(SaveOutcome {
         saved: view,
         done: saved.done,
@@ -2691,7 +2727,7 @@ async fn quick_save(
 ) -> Result<QuickSaved, String> {
     // "Finish": a document collected with "Continue scanning" is complete
     end_quick_collect(&app);
-    let (order, ids, profile, gone, choices) = {
+    let (order, ids, profile, gone, choices, mut result) = {
         let mut q = lock(&st.quick);
         let Some(view) = q.as_mut() else {
             return Err(t("quick.nothing_to_save"));
@@ -2704,8 +2740,12 @@ async fn quick_save(
         let order = save_order(&view.result.pages, profile.drop_blank);
         // blank pages left out are discarded with the rest
         let ids: Vec<u64> = view.result.pages.iter().map(|p| p.id).collect();
-        (order, ids, profile, gone, view.choices.clone())
+        let result = view.result.clone();
+        (order, ids, profile, gone, view.choices.clone(), result)
     };
+    // in the order of the scans, and "Quit" waits for it
+    let mut turn = app.state::<automation::AutoState>().hub.turn();
+    turn.come().await;
     if gone {
         st.core
             .log()
@@ -2723,23 +2763,43 @@ async fn quick_save(
         st.core.save_parts_as(&order, Some(&name), &profile).await
     };
     let mut q = lock(&st.quick);
-    if let Some(view) = q.as_mut() {
+    // closed meanwhile, another one may be there
+    let mut own = q
+        .as_mut()
+        .filter(|v| v.result.pages.first().map(|p| p.id) == ids.first().copied());
+    if let Some(view) = &mut own {
         view.saving = false;
     }
-    let saved = saved?;
-    let print = after_saved(&app, &saved);
-    if let Some(error) = saved.error {
-        st.core.discard(&saved.done);
-        if let Some(view) = q.as_mut() {
-            view.result.pages.retain(|p| !saved.done.contains(&p.id));
-            view.result.error = Some(error.clone());
+    let (saved, error) = match saved {
+        Ok(saved) => {
+            let error = saved.error.clone();
+            (Some(saved), error)
+        }
+        Err(e) => (None, Some(e)),
+    };
+    let print = saved.as_ref().is_some_and(|s| after_saved(&app, s));
+    if let Some(error) = error {
+        let done = saved.map(|s| s.done).unwrap_or_default();
+        st.core.discard(&done);
+        result.pages.retain(|p| !done.contains(&p.id));
+        result.error = Some(error.clone());
+        match own {
+            Some(view) => view.result = result,
+            None => {
+                drop(q);
+                to_main(&app, result);
+                show_main(&app);
+            }
         }
         return Err(error);
     }
+    let Some(saved) = saved else {
+        return Err(t("quick.nothing_to_save"));
+    };
     let mut saved = SavedView::from(&saved);
     saved.print = print;
     st.core.discard(&ids);
-    if let Some(view) = q.as_mut() {
+    if let Some(view) = own {
         view.saved = Some(saved.clone());
     }
     Ok(QuickSaved {
@@ -2769,7 +2829,13 @@ fn quick_review(app: AppHandle, st: State<'_, AppState>) {
 
 #[tauri::command]
 fn quick_discard(app: AppHandle, st: State<'_, AppState>) {
-    if let Some(q) = lock(&st.quick).take() {
+    let mut quick = lock(&st.quick);
+    if quick.as_ref().is_some_and(|q| q.saving) {
+        return;
+    }
+    let taken = quick.take();
+    drop(quick);
+    if let Some(q) = taken {
         let ids: Vec<u64> = q.result.pages.iter().map(|p| p.id).collect();
         if q.saved.is_none() && !ids.is_empty() {
             st.core
@@ -3386,6 +3452,12 @@ async fn quit(app: AppHandle, discard: bool) {
         app.exit(0);
         return;
     }
+    // only the pages the user was asked about: others may still come and be saved
+    let asked = if discard {
+        unsaved_ids(&app)
+    } else {
+        Vec::new()
+    };
     let hub = app.state::<automation::AutoState>().hub.clone();
     if hub.saving() > 0 {
         core.log()
@@ -3397,9 +3469,8 @@ async fn quit(app: AppHandle, discard: bool) {
     if !saved {
         core.log()
             .warn("quit: a scan is not saved yet, its pages are offered at the next start");
-    } else if discard {
-        // only now: before, pages still to be saved were among them
-        core.discard_all();
+    } else {
+        core.discard(&asked);
     }
     airscan::stop(&app).await;
     automation::stop(&app).await;
@@ -3411,12 +3482,18 @@ async fn quit(app: AppHandle, discard: bool) {
 
 /// Scanned pages not saved yet: in the main window and in the small window.
 fn unsaved_pages(app: &AppHandle) -> usize {
+    unsaved_ids(app).len()
+}
+
+fn unsaved_ids(app: &AppHandle) -> Vec<u64> {
     let st = app.state::<AppState>();
-    let quick = lock(&st.quick)
-        .as_ref()
+    let mut ids: Vec<u64> = lock(&st.quick)
+        .iter()
         .filter(|q| q.saved.is_none())
-        .map_or(0, |q| q.result.pages.len());
-    quick + lock(&st.main).page_count()
+        .flat_map(|q| q.result.pages.iter().map(|p| p.id))
+        .collect();
+    ids.extend(lock(&st.main).page_ids());
+    ids
 }
 
 /// Asks whether to quit although `n` scanned pages are not saved: "Quit" quits and discards
@@ -4032,6 +4109,54 @@ mod tests {
             quick_place(700.0, 1.0, 32, -500, -1080, 1040),
             (700.0, Some(-772))
         );
+    }
+
+    #[test]
+    fn a_new_scan_never_takes_the_place_of_one_that_is_being_saved() {
+        use super::{Format, QuickView, ScanResult, put_quick};
+        let scan = |id| ScanResult {
+            pages: vec![lectoscan_app::core::PageInfo {
+                id,
+                sheet: 1,
+                side: "front",
+                width: 10,
+                height: 10,
+                rotate: 0,
+                blank: false,
+            }],
+            error: None,
+            profile: "p".into(),
+        };
+        let view = |id| QuickView {
+            result: scan(id),
+            name: String::new(),
+            targets: String::new(),
+            profile: String::new(),
+            format: Format::Pdf,
+            ocr: true,
+            drop_blank: true,
+            ask: false,
+            offer: Vec::new(),
+            parts: vec![1],
+            note: None,
+            automatic: false,
+            docs: Vec::new(),
+            profiles: Vec::new(),
+            choices: Vec::new(),
+            saved: None,
+            collecting: false,
+            direct: false,
+            timeout_secs: 0,
+            saving: false,
+        };
+        let mut q = None;
+        assert_eq!(put_quick(&mut q, view(1)), None);
+        // the earlier one waits for the user: it goes to the main window
+        assert_eq!(put_quick(&mut q, view(2)), Some(scan(1)));
+        // it is being saved: it stays, the new one goes there
+        q.as_mut().unwrap().saving = true;
+        assert_eq!(put_quick(&mut q, view(3)), Some(scan(3)));
+        assert_eq!(q.unwrap().result, scan(2));
     }
 
     #[test]

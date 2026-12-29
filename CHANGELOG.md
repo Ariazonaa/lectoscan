@@ -14,6 +14,10 @@ release notes, which the app also shows in its update note.
 
 ### Fixed
 - Back sides with nothing but pale grey print, such as small print, are no longer left out as blank.
+- A stack scanned while a window still saves the one before is no longer lost or shown as saved: its pages stay until you save them.
+- "Quit" discards only the pages it asked about, and waits for scans from Home Assistant and scripts. So does stopping the service.
+- After a crash in the middle of a split stack, the documents already saved are not saved again.
+- Service: with a full disk the pages stay in memory and are tried again.
 
 ## 0.9.0
 

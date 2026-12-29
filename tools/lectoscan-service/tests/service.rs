@@ -1263,3 +1263,47 @@ async fn pair_uses_the_configured_scanner_password() {
     assert!(ok, "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn with_a_full_disk_the_pages_stay_and_are_saved_when_there_is_room() {
+    let dir = config("full-disk");
+    let places = ["out", "unsaved", "rescue", "outbox"].map(|n| dir.join(n));
+    for p in &places {
+        std::fs::write(p, b"full").unwrap();
+    }
+    let rig = start_with(dir, |c| c.with_rescue().with_outbox(true)).await;
+    rig.h.pages(1);
+    rig.h.button_after(Duration::ZERO);
+    wait_log(&rig, "trying again until there is room", 1).await;
+    assert_eq!(rig.core.held_pages(), 2, "{}", rig.log());
+    // still full
+    rig.hub.retry_held().await;
+    assert_eq!(rig.core.held_pages(), 2);
+    for p in &places {
+        std::fs::remove_file(p).unwrap();
+    }
+    rig.hub.retry_held().await;
+    assert_eq!(wait_for_pdfs(&places[0], 1).await.len(), 1, "{}", rig.log());
+    assert_eq!(rig.core.held_pages(), 0);
+    let (_, dir) = rig.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_waits_for_a_scan_a_script_asked_for() {
+    let rig = start(config("script")).await;
+    let mut events = rig.hub.subscribe();
+    rig.h.pages(3);
+    rig.h.feed_delay(Duration::from_millis(400));
+    let (hub, id) = (rig.hub.clone(), rig.core.settings().profile);
+    tokio::spawn(async move { hub.scan(Job::Profile(id), Source::Api).await });
+    while !matches!(events.recv().await.unwrap(), Event::ScanStarted { .. }) {}
+    let (core, dir) = rig.stop().await;
+    assert_eq!(
+        files(&dir.join("out"), "pdf").len(),
+        1,
+        "finished and saved"
+    );
+    assert_eq!(core.held_pages(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
