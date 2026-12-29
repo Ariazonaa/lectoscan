@@ -48,6 +48,8 @@ jobs:
           cargo clippy --locked -p lectoscan-service --all-targets --features fake -- -D warnings
       - name: JavaScript syntax
         run: for f in apps/lectoscan/ui/*.js site/*.js tools/lectoscan-service/src/web/ui/*.js; do node --check "$f"; done
+      - name: Rules for issue labels
+        run: node --test .github/labels.test.mjs
 
   linux:
     runs-on: ubuntu-latest
