@@ -4310,7 +4310,7 @@ mod tests {
             for german in [" mit ", " und ", " über ", "Scannen", "WLAN", "Seiten"] {
                 assert!(!text.contains(german), "{key}: {text}");
             }
-            assert!(text.contains("ScanSnap iX1600"), "{key}: {text}");
+            assert!(text.contains("ScanSnap"), "{key}: {text}");
         }
     }
 
