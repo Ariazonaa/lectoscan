@@ -1,20 +1,16 @@
-//! A scanner on the USB port, used in place of a Wi-Fi session: [`Link`] is either of the two, or
-//! a scanner of another maker ([`SaneLink`]).
+//! A scanner on the USB port, used in place of a Wi-Fi session.
 //!
 //! The USB calls block, so they run on threads of their own. Nothing is paired: whoever may open
 //! the device can scan (Linux: `packaging/linux/70-lectoscan-usb.rules`).
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use lectoscan_net::{
-    Counters, DEFAULT_POLL, Error, Inquiry, Model, Page, ScanSettings, Session, Trigger,
-};
+use lectoscan_net::{Error, Inquiry, Model, Page, ScanSettings};
 use lectoscan_proto::status::Status;
 use lectoscan_proto::users::SelectedProfile;
 
-pub use crate::sane::SaneLink;
-use crate::sane::StopOnDrop;
 use crate::{End, UsbScanner};
 
 /// Whether Lectoscan looks for scanners on USB on this system (macOS: not tried on a real one yet).
@@ -121,6 +117,15 @@ impl Port for System {
     }
 }
 
+/// Sets the flag when dropped: a scan nobody waits for any more stops.
+struct StopOnDrop(Arc<AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
 fn gone() -> Error {
     Error::Unreachable(std::io::ErrorKind::NotConnected.into())
 }
@@ -219,7 +224,22 @@ impl UsbLink {
         self.call(UsbScanner::selected_profile).await?
     }
 
-    async fn status(&mut self) -> Result<Status, Error> {
+    pub fn model(&self) -> &'static Model {
+        self.model
+    }
+
+    /// Model and firmware as the scanner names them.
+    pub fn device(&self) -> &Inquiry {
+        &self.device
+    }
+
+    /// What did not go as asked since the last call, for the log.
+    pub fn take_warnings(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.warnings)
+    }
+
+    /// Paper, button and errors. A press of the button is told once.
+    pub async fn status(&mut self) -> Result<Status, Error> {
         let mut status = self.call(UsbScanner::hardware_status).await??;
         let asleep = status.0[4] & 0x80 != 0;
         if (self.asleep && !asleep) || self.signed_in.elapsed() > self.next_sign_in {
@@ -242,7 +262,8 @@ impl UsbLink {
         Ok(status)
     }
 
-    async fn scan_each(
+    /// Scans every sheet in the feeder and hands on each page as soon as its sheet is read.
+    pub async fn scan_each(
         &mut self,
         settings: ScanSettings,
         mut on_page: impl FnMut(Page) + Send,
@@ -267,149 +288,5 @@ impl UsbLink {
         done.map(|end| match end {
             End::FeederEmpty | End::Cancelled => (),
         })
-    }
-}
-
-/// An open connection to the scanner.
-pub enum Link {
-    /// Over the network.
-    Net(Session),
-    /// Over a USB cable.
-    Usb(Box<UsbLink>),
-    /// Another maker's, through SANE.
-    Sane(Box<SaneLink>),
-}
-
-impl Link {
-    /// Whether it is on USB.
-    pub fn is_usb(&self) -> bool {
-        matches!(self, Link::Usb(_))
-    }
-
-    /// What differs for this scanner.
-    pub fn model(&self) -> &'static Model {
-        match self {
-            Link::Net(s) => s.model(),
-            Link::Usb(u) => u.model,
-            Link::Sane(s) => s.model,
-        }
-    }
-
-    /// Model and firmware as the scanner names them.
-    pub fn device(&self) -> Option<&Inquiry> {
-        match self {
-            Link::Net(s) => s.device(),
-            Link::Usb(u) => Some(&u.device),
-            Link::Sane(s) => Some(&s.device),
-        }
-    }
-
-    /// Paper, button and errors.
-    pub async fn status(&mut self) -> Result<Status, Error> {
-        match self {
-            Link::Net(s) => s.status().await,
-            Link::Usb(u) => u.status().await,
-            Link::Sane(s) => Err(s.unknown("the status")),
-        }
-    }
-
-    /// See [`Session::take_button_press`]; over USB the button is in the status.
-    pub fn take_button_press(&self) -> bool {
-        match self {
-            Link::Net(s) => s.take_button_press(),
-            Link::Usb(_) | Link::Sane(_) => false,
-        }
-    }
-
-    /// See [`Session::take_notices`].
-    pub fn take_notices(&self) -> Option<Vec<u32>> {
-        match self {
-            Link::Net(s) => s.take_notices(),
-            Link::Usb(_) | Link::Sane(_) => None,
-        }
-    }
-
-    /// See [`Session::rest`].
-    pub fn rest(&self, on: bool) {
-        if let Link::Net(s) = self {
-            s.rest(on);
-        }
-    }
-
-    /// See [`Session::silent_for`].
-    pub fn silent_for(&self) -> std::time::Duration {
-        match self {
-            Link::Net(s) => s.silent_for(),
-            Link::Usb(_) | Link::Sane(_) => std::time::Duration::ZERO,
-        }
-    }
-
-    /// Waits until the Scan button is pressed.
-    pub async fn wait_for_button(&mut self) -> Result<(), Error> {
-        let pause = if self.is_usb() { POLL } else { DEFAULT_POLL };
-        while !(self.status().await?.button_requested() || self.take_button_press()) {
-            tokio::time::sleep(pause).await;
-        }
-        Ok(())
-    }
-
-    /// The page counters; not known over USB.
-    pub async fn read_counters(&mut self) -> Result<Counters, Error> {
-        match self {
-            Link::Net(s) => s.read_counters().await,
-            Link::Usb(u) => Err(Error::NotSupported {
-                model: u.model.name,
-                what: "page counters over USB",
-            }),
-            Link::Sane(s) => Err(s.unknown("page counters")),
-        }
-    }
-
-    /// Scans every sheet in the feeder, see [`Session::scan`].
-    pub async fn scan(
-        &mut self,
-        settings: ScanSettings,
-        trigger: Trigger,
-    ) -> Result<Vec<Page>, Error> {
-        let mut pages = Vec::new();
-        match self.scan_each(settings, trigger, |p| pages.push(p)).await {
-            Ok(()) => Ok(pages),
-            Err(cause) if pages.is_empty() => Err(cause),
-            Err(cause) => Err(Error::Partial {
-                pages,
-                cause: Box::new(cause),
-            }),
-        }
-    }
-
-    /// Like [`Link::scan`], but hands on each page as soon as its sheet is read.
-    pub async fn scan_each(
-        &mut self,
-        settings: ScanSettings,
-        trigger: Trigger,
-        on_page: impl FnMut(Page) + Send,
-    ) -> Result<(), Error> {
-        match self {
-            Link::Net(s) => s.scan_each(settings, trigger, on_page).await,
-            Link::Usb(u) => u.scan_each(settings, on_page).await,
-            Link::Sane(s) => s.scan_each(settings, on_page).await,
-        }
-    }
-
-    /// What did not go as asked since the last call, for the log.
-    pub fn take_warnings(&mut self) -> Vec<String> {
-        match self {
-            Link::Net(_) | Link::Sane(_) => Vec::new(),
-            Link::Usb(u) => std::mem::take(&mut u.warnings),
-        }
-    }
-
-    /// Ends the connection.
-    pub async fn close(self) -> Result<(), Error> {
-        match self {
-            Link::Net(s) => s.close().await,
-            // the device is free again once it is dropped
-            Link::Usb(_) | Link::Sane(_) => Ok(()),
-        }
     }
 }

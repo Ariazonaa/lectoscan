@@ -4,9 +4,10 @@ use std::fmt;
 use std::io::ErrorKind;
 use std::sync::Arc;
 
+use lectoscan_device::Link;
 use lectoscan_net::Error;
 pub use lectoscan_usb::link::plugged_in;
-use lectoscan_usb::link::{Link, Port, SUPPORTED, System, UsbLink};
+use lectoscan_usb::link::{Port, SUPPORTED, System, UsbLink};
 
 /// Why there is no scanner over USB.
 #[derive(Debug)]

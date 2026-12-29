@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use lectoscan_device::{Background, Link, SaneLink};
 use lectoscan_doc::fields::{DocType, Fields};
 use lectoscan_doc::kind::{Kind as DocKind, Look};
 use lectoscan_doc::mrc::{Compression, Encoded};
@@ -48,7 +49,7 @@ use crate::scansnap_profiles::{self, ImportError, Imported, Note};
 use crate::secrets::{Kind, SecretStore, SystemStore};
 use crate::settings::{SanePaper, SaneScanner, Settings, UseScanner};
 use crate::split::{self, Mark, Part, Piece, ScanPage};
-use crate::usb::{self, Link, Port, SaneLink, UsbLink};
+use crate::usb::{self, Port, UsbLink};
 use crate::{s3, webdav};
 
 mod edit;
@@ -2341,7 +2342,7 @@ impl Core {
             SanePaper::Full => lectoscan_sane::Paper::Full,
         };
         let link = match SaneLink::open(&chosen.name, &chosen.label, paper).await {
-            Ok(l) => Link::Sane(Box::new(l)),
+            Ok(l) => Link::Other(Box::new(l)),
             Err(e) => return Connection::Failed(sane_error(&e, &chosen.label)),
         };
         self.log
@@ -2781,8 +2782,8 @@ impl Core {
         let Some(s) = slot.as_mut() else {
             return Err(t("error.not_connected"));
         };
-        if matches!(s, Link::Sane(_)) {
-            // it has no button and does not tell about paper; asking would take it from others
+        if !s.abilities().worth_asking() {
+            // no button and no word about paper; asking would take it from others
             return Ok(Poll::Idle);
         }
         if self.resting(s) {
@@ -3144,7 +3145,7 @@ impl Core {
         };
         // the cut knows a ScanSnap's background only; elsewhere it could take part of the page
         let prep = Prep {
-            crop: prep.crop && session.model().api != Api::Sane,
+            crop: prep.crop && session.abilities().background == Background::ScanSnap,
             ..prep
         };
         let (tx, rx) = std::sync::mpsc::channel::<(usize, ToPrepare)>();
@@ -3191,11 +3192,11 @@ impl Core {
         // paper seen from now on was put in afresh, unless the scan left some in the feeder
         self.paper_watch()
             .scan_ended(matches!(outcome, Ok(()) | Err(Error::FeederEmpty)));
-        let sane = matches!(slot.as_ref(), Some(Link::Sane(_)));
+        let other = slot.as_ref().is_some_and(Link::is_other);
         // what the scanner's status says after it refused (the double feed bit is read as for the
         // older Fujitsu scanners; it is logged to learn whether the iX1600 sets it)
         if let Err(Error::Scanner(sense)) = &outcome
-            && !sane
+            && !other
             && let Some(session) = slot.as_mut()
         {
             match session.status().await {
@@ -3229,7 +3230,7 @@ impl Core {
                 if wifi_on || matches!(e, Error::Unreachable(_) | Error::Timeout(_)) {
                     *slot = None;
                 }
-                Some(if sane && matches!(e, Error::Unreachable(_)) {
+                Some(if other && matches!(e, Error::Unreachable(_)) {
                     sane_error(&e, self.model().map_or("SANE", |m| m.name))
                 } else {
                     net_error(&e)
@@ -3238,7 +3239,7 @@ impl Core {
         };
         // the counters moved with the sheets fed; the job is released by now
         if arrived > 0
-            && !sane
+            && !other
             && let Some(session) = slot.as_mut()
         {
             self.read_counters(session).await;
@@ -5841,7 +5842,7 @@ impl Core {
                                 ", older layout: registration with the Wi-Fi password, no panel"
                             }
                             Api::Usb => " over Wi-Fi, now on USB",
-                            Api::Sane => " not used, through SANE",
+                            Api::Other => " not used, through SANE",
                         },
                         if m.tested {
                             "tested on a real device"

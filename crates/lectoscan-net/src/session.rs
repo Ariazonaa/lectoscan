@@ -1109,7 +1109,7 @@ impl Session {
             Api::VensNew => Inner::Ix1300(Box::new(
                 Ix1300::open(ep, &id, host_ip, found.as_ref()).await?,
             )),
-            Api::Usb | Api::Sane => {
+            Api::Usb | Api::Other => {
                 return Err(Error::NotSupported {
                     model: model.name,
                     what: "a session over the network",

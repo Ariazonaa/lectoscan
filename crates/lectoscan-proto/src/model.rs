@@ -59,8 +59,8 @@ pub enum Api {
     VensOld,
     /// On the USB port (`lectoscan-usb`): nothing is searched, paired or shown on the panel.
     Usb,
-    /// Another maker's scanner through SANE (`lectoscan-sane`): nothing is known but its name.
-    Sane,
+    /// Another maker's scanner (`lectoscan-device`): what it can do it says itself.
+    Other,
 }
 
 /// The order of calls that opens a session.
@@ -529,12 +529,12 @@ static ON_USB: [Model; 9] = [
     },
 ];
 
-/// A scanner of another maker, called `name`, through SANE. The network's fields say nothing here.
-pub fn through_sane(name: &'static str, both_sides: bool) -> Model {
+/// A scanner of another maker, called `name`. The network's fields say nothing here.
+pub fn other_maker(name: &'static str, both_sides: bool) -> Model {
     Model {
         name,
         short: name,
-        api: Api::Sane,
+        api: Api::Other,
         tested: true,
         duplex: both_sides,
         upside_down: false,

@@ -4,12 +4,14 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use lectoscan_net::{Error, Inquiry, Model, Page, ScanSettings};
+use lectoscan_net::{Error, Inquiry, Model, ScanSettings};
 use lectoscan_proto::model;
 use lectoscan_sane::{End, Paper, Scanner};
 
+use crate::{Abilities, Background, OnPage, Other, Scanning};
+
 /// Sets the flag when dropped: a scan nobody waits for any more stops.
-pub(crate) struct StopOnDrop(pub(crate) Arc<AtomicBool>);
+struct StopOnDrop(Arc<AtomicBool>);
 
 impl Drop for StopOnDrop {
     fn drop(&mut self) {
@@ -33,7 +35,7 @@ fn model_of(label: &str, both_sides: bool) -> &'static Model {
         return m;
     }
     let name: &'static str = Box::leak(label.to_owned().into_boxed_str());
-    let m: &'static Model = Box::leak(Box::new(model::through_sane(name, both_sides)));
+    let m: &'static Model = Box::leak(Box::new(model::other_maker(name, both_sides)));
     models.push(m);
     m
 }
@@ -42,8 +44,8 @@ fn model_of(label: &str, both_sides: bool) -> &'static Model {
 pub struct SaneLink {
     scanner: Scanner,
     paper: Paper,
-    pub(crate) model: &'static Model,
-    pub(crate) device: Inquiry,
+    model: &'static Model,
+    device: Inquiry,
 }
 
 impl SaneLink {
@@ -65,19 +67,7 @@ impl SaneLink {
         })
     }
 
-    /// SANE has no common way to ask for `what`.
-    pub(crate) fn unknown(&self, what: &'static str) -> Error {
-        Error::NotSupported {
-            model: self.model.name,
-            what,
-        }
-    }
-
-    pub(crate) async fn scan_each(
-        &mut self,
-        settings: ScanSettings,
-        mut on_page: impl FnMut(Page) + Send,
-    ) -> Result<(), Error> {
+    async fn scan(&self, settings: ScanSettings, on_page: OnPage<'_>) -> Result<(), Error> {
         let stop = StopOnDrop(Arc::default());
         let (cancel, scanner, paper) = (stop.0.clone(), self.scanner.clone(), self.paper);
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
@@ -93,5 +83,34 @@ impl SaneLink {
         match job.await.map_err(|_| gone())?? {
             End::FeederEmpty | End::Glass | End::Cancelled => Ok(()),
         }
+    }
+}
+
+impl Other for SaneLink {
+    fn model(&self) -> &'static Model {
+        self.model
+    }
+
+    fn device(&self) -> &Inquiry {
+        &self.device
+    }
+
+    /// SANE has no common way to ask for the button, paper in the feeder or counters.
+    fn abilities(&self) -> Abilities {
+        let a = self.scanner.abilities();
+        Abilities {
+            glass: a.glass,
+            feeder: a.feeder,
+            both_sides: a.both_sides,
+            dpis: self.model.dpis.into(),
+            button: false,
+            tells_paper: false,
+            counters: false,
+            background: Background::Unknown,
+        }
+    }
+
+    fn scan_each<'a>(&'a mut self, settings: ScanSettings, on_page: OnPage<'a>) -> Scanning<'a> {
+        Box::pin(self.scan(settings, on_page))
     }
 }

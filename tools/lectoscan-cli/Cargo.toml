@@ -17,6 +17,7 @@ clap_complete = "4"
 lectoscan-net = { path = "../../crates/lectoscan-net" }
 lectoscan-doc = { path = "../../crates/lectoscan-doc" }
 lectoscan-proto = { path = "../../crates/lectoscan-proto" }
+lectoscan-device = { path = "../../crates/lectoscan-device" }
 lectoscan-usb = { path = "../../crates/lectoscan-usb" }
 time = { version = "0.3", features = ["local-offset"] }
 tokio = { workspace = true, features = ["signal"] }

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{CommandFactory as _, Parser, Subcommand};
+use lectoscan_device::Link;
 use lectoscan_net::Found;
 use lectoscan_net::{
     Endpoint, Error, Identity, NetworkFolder, Page, PairReport, PanelProfile, ScanSettings,
@@ -14,7 +15,6 @@ use lectoscan_net::{
 };
 use lectoscan_proto::probe::{Discovery, ReplyFormat};
 use lectoscan_proto::scsi::Side;
-use lectoscan_usb::link::Link;
 
 mod capture;
 mod usb;

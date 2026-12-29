@@ -2245,6 +2245,7 @@ dependencies = [
  "dirs 6.0.0",
  "image",
  "keyring",
+ "lectoscan-device",
  "lectoscan-doc",
  "lectoscan-net",
  "lectoscan-proto",
@@ -2294,6 +2295,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "image",
+ "lectoscan-device",
  "lectoscan-doc",
  "lectoscan-net",
  "lectoscan-proto",
@@ -2331,6 +2333,17 @@ dependencies = [
  "tokio",
  "windows",
  "zbus",
+]
+
+[[package]]
+name = "lectoscan-device"
+version = "0.10.0"
+dependencies = [
+ "lectoscan-net",
+ "lectoscan-proto",
+ "lectoscan-sane",
+ "lectoscan-usb",
+ "tokio",
 ]
 
 [[package]]
@@ -2451,7 +2464,6 @@ dependencies = [
  "image",
  "lectoscan-net",
  "lectoscan-proto",
- "lectoscan-sane",
  "nusb",
  "serde_json",
  "tokio",

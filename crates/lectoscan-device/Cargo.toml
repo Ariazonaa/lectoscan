@@ -1,0 +1,20 @@
+[package]
+name = "lectoscan-device"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+description = "One way to use every scanner: ScanSnaps over Wi-Fi and USB, and other makers'"
+
+[dependencies]
+lectoscan-proto = { path = "../lectoscan-proto" }
+lectoscan-net = { path = "../lectoscan-net" }
+lectoscan-usb = { path = "../lectoscan-usb" }
+# scanners of other makers under Linux
+lectoscan-sane = { path = "../lectoscan-sane" }
+# the blocking calls run on threads of their own
+tokio = { workspace = true, features = ["sync", "rt", "time"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros"] }

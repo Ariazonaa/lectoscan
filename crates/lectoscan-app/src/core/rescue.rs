@@ -94,7 +94,7 @@ impl Core {
             scanned: 0,
             profile: s.profile.clone(),
             scanner: Some(model.short.to_owned()),
-            sane: model.api == Api::Sane,
+            sane: model.api == Api::Other,
         };
         let log = self.log.clone();
         let (tx, rx) = mpsc::channel::<(Note, Vec<u8>)>();

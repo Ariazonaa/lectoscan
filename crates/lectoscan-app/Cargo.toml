@@ -10,6 +10,7 @@ description = "Lectoscan app logic without a window: settings, scanning, saving"
 [dependencies]
 lectoscan-proto = { path = "../lectoscan-proto" }
 lectoscan-net = { path = "../lectoscan-net" }
+lectoscan-device = { path = "../lectoscan-device" }
 lectoscan-usb = { path = "../lectoscan-usb" }
 lectoscan-sane = { path = "../lectoscan-sane" }
 lectoscan-doc = { path = "../lectoscan-doc", features = ["faces", "paddle"] }
