@@ -3753,6 +3753,7 @@ fn main() {
             .with_raw_scans()
             .with_rescue()
             .with_outbox(false)
+            .with_rest()
             .with_text_models();
         match dev::scansnap_profiles_file() {
             Some(file) => Arc::new(core.with_scansnap_file(file)),
@@ -3765,6 +3766,7 @@ fn main() {
             .with_raw_scans()
             .with_rescue()
             .with_outbox(false)
+            .with_rest()
             .with_text_models(),
     );
     diag::install_panic_hook(core.log().clone());
@@ -3915,6 +3917,9 @@ fn main() {
         .on_window_event(|window, event| {
             if let WindowEvent::ThemeChanged(now) = event {
                 appearance::theme_changed(window.app_handle(), window.label(), *now);
+            }
+            if let WindowEvent::Focused(true) = event {
+                window.state::<AppState>().core.wake();
             }
             if window.label() != "main" {
                 return;

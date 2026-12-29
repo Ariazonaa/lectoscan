@@ -65,6 +65,13 @@ pub fn parse_button_notice(b: &[u8]) -> Option<ButtonNotice> {
     })
 }
 
+/// What a scanner's own message by UDP is about (u32 at 8, as [`parse_button_notice`]) and its
+/// counter; `None` for anything else.
+pub fn parse_notice(b: &[u8]) -> Option<(u32, u8)> {
+    (b.len() >= BUTTON_NOTICE_LEN && b[4..8] == MAGIC)
+        .then(|| (u32::from_be_bytes([b[8], b[9], b[10], b[11]]), b[16]))
+}
+
 /// Builds a Scan button notice (for the test scanner): u32 length 0x30, `ssNR`, u32 1, u32 0,
 /// counter at 16, scanner IP at 20, MAC at 24.
 pub fn button_notice(counter: u8, scanner_ip: Ipv4Addr, mac: [u8; 6]) -> [u8; BUTTON_NOTICE_LEN] {

@@ -175,6 +175,8 @@ struct State {
     profile_selected: bool,
     /// Button presses notified by UDP so far (the notice's counter).
     presses: u8,
+    /// No search or keep-alive is answered.
+    mute: bool,
     /// The iX2500's sessions, keys, profiles and job.
     v2: ix2500::V2,
     /// The iX500's and iX100's password, host table and registration.
@@ -390,6 +392,7 @@ impl FakeScanner {
             host: None,
             profile_selected: false,
             presses: 0,
+            mute: false,
             v2: ix2500::V2::new(),
             v1: ix500::V1::new(),
             v13: ix1300::V13::new(),
@@ -501,6 +504,27 @@ impl FakeHandle {
         s.button_at = Some(Instant::now() + d);
         s.pulse_done = false;
         s.pulse_only = false;
+    }
+    /// Answers no search and no keep-alive any more (or again), as a real iX1600 at times does
+    /// while it works otherwise.
+    pub fn mute(&self, on: bool) {
+        lock(&self.state).mute = on;
+    }
+    /// Tells the registered host by UDP of `code`, as an iX1600 does when somebody presses Scan (1)
+    /// or uses its panel.
+    pub async fn tell(&self, code: u32) {
+        let (host, counter) = {
+            let mut g = lock(&self.state);
+            g.presses = g.presses.wrapping_add(1);
+            (g.host.expect("a registered host"), g.presses)
+        };
+        let mut notice = button_notice(counter, Ipv4Addr::LOCALHOST, [0x02, 0, 0, 0, 0, 0x16]);
+        notice[8..12].copy_from_slice(&code.to_be_bytes());
+        let sock = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await;
+        let sock = sock.expect("bind a notice");
+        for _ in 0..3 {
+            let _ = sock.send_to(&notice, host).await;
+        }
     }
     /// Like [`button_after`](Self::button_after), but only the one-poll pulse in byte 4 is
     /// set; the request in byte 14 stays 0.
@@ -1324,6 +1348,9 @@ async fn discovery(udp: UdpSocket, ep: Endpoint, state: Shared) {
         };
         let replies: Vec<Vec<u8>> = {
             let mut st = lock(&state);
+            if st.mute {
+                continue;
+            }
             // the iX1300's keep-alive is answered only to the holder of its reservation
             let keepalive = (st.model == FakeModel::Ix1300)
                 .then(|| ix1300::keepalive(&mut st, &buf[..n], from))

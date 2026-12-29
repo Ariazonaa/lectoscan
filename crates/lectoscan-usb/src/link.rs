@@ -321,6 +321,29 @@ impl Link {
         }
     }
 
+    /// See [`Session::take_notices`].
+    pub fn take_notices(&self) -> Option<Vec<u32>> {
+        match self {
+            Link::Net(s) => s.take_notices(),
+            Link::Usb(_) | Link::Sane(_) => None,
+        }
+    }
+
+    /// See [`Session::rest`].
+    pub fn rest(&self, on: bool) {
+        if let Link::Net(s) = self {
+            s.rest(on);
+        }
+    }
+
+    /// See [`Session::silent_for`].
+    pub fn silent_for(&self) -> std::time::Duration {
+        match self {
+            Link::Net(s) => s.silent_for(),
+            Link::Usb(_) | Link::Sane(_) => std::time::Duration::ZERO,
+        }
+    }
+
     /// Waits until the Scan button is pressed.
     pub async fn wait_for_button(&mut self) -> Result<(), Error> {
         let pause = if self.is_usb() { POLL } else { DEFAULT_POLL };

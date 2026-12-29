@@ -34,6 +34,13 @@ fn temp(name: &str) -> PathBuf {
     d
 }
 
+/// A file in the folder [`temp`] made for `name`.
+fn temp_file(name: &str, file: &str) -> PathBuf {
+    std::env::temp_dir()
+        .join(format!("lectoscan-escl-{}-{name}", std::process::id()))
+        .join(file)
+}
+
 struct Rig {
     core: Arc<Core>,
     h: FakeHandle,
@@ -46,18 +53,26 @@ async fn start(name: &str) -> Rig {
 }
 
 async fn start_as(name: &str, model: FakeModel) -> Rig {
+    start_with(name, model, IDENTITY, |c| c).await
+}
+
+async fn start_with(
+    name: &str,
+    model: FakeModel,
+    identity: &str,
+    more: impl FnOnce(Core) -> Core,
+) -> Rig {
     let dir = temp(name);
-    std::fs::write(dir.join("identity.json"), IDENTITY).unwrap();
+    std::fs::write(dir.join("identity.json"), identity).unwrap();
     std::fs::write(
         dir.join("settings.json"),
         json!({"folder": dir.join("out"), "language": "en"}).to_string(),
     )
     .unwrap();
     let (ep, h) = FakeScanner::start_as(model).await;
-    let core = Arc::new(
-        Core::with_endpoint(AppDirs { base: dir.clone() }, ep)
-            .with_secret_store(Arc::new(MemoryStore::default())),
-    );
+    let core = Core::with_endpoint(AppDirs { base: dir.clone() }, ep)
+        .with_secret_store(Arc::new(MemoryStore::default()));
+    let core = Arc::new(more(core));
     let cfg = Config {
         bind: Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),
         port: Some(0),
@@ -487,6 +502,36 @@ async fn a_scanner_for_one_side_offers_one_side() {
     rig.h.pages(1);
     let job = rig.job(&settings("image/jpeg", "RGB24", true)).await;
     assert_eq!(rig.fetch_all(&job).await.len(), 1);
+    rig.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn paper_put_in_while_the_scanner_is_left_alone_is_not_an_empty_feeder() {
+    // a free port, so that its messages can be heard
+    let mut identity: serde_json::Value = serde_json::from_str(IDENTITY).unwrap();
+    identity["host_port"] = json!(0);
+    let after = std::time::Duration::from_millis(300);
+    let rig = start_with("rest", FakeModel::Ix1600, &identity.to_string(), |c| {
+        std::fs::write(temp_file("rest", "scanner-tells"), "").unwrap();
+        c.with_rest_after(after)
+    })
+    .await;
+    rig.h.pages(0);
+    rig.core.connect().await;
+    for _ in 0..40 {
+        rig.core.poll().await.unwrap();
+        tokio::time::sleep(after / 15).await;
+    }
+    let asked = rig.h.cdbs().len();
+    rig.core.poll().await.unwrap();
+    assert_eq!(rig.h.cdbs().len(), asked, "it is left alone");
+    rig.h.pages(1);
+    let st = rig.status().await;
+    assert!(!st.contains("AdfState"), "not known: {st}");
+    // the device that asked woke it
+    rig.core.poll().await.unwrap();
+    let st = rig.status().await;
+    assert!(st.contains("ScannerAdfLoaded"), "{st}");
     rig.stop().await;
 }
 

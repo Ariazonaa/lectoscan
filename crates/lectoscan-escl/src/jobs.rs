@@ -461,6 +461,9 @@ impl Jobs {
     /// the last job or status poll saw it; the jobs, newest first.
     pub fn status(&self) -> Status {
         let now = Instant::now();
+        let loaded = self.core.paper_loaded();
+        // a device that asks is about to scan: look for paper again
+        self.core.wake();
         let list = self.lock();
         let state = if self.core.is_scanning() || Self::scanning(&list) {
             State::Processing
@@ -477,11 +480,8 @@ impl Jobs {
                     .is_some_and(|e| now.saturating_duration_since(e) < ADF_PROBLEM)
             })
             .and_then(|j| j.adf);
-        let adf = recent_problem.or_else(|| {
-            self.core
-                .paper_loaded()
-                .map(|loaded| if loaded { Adf::Loaded } else { Adf::Empty })
-        });
+        let adf = recent_problem
+            .or_else(|| loaded.map(|loaded| if loaded { Adf::Loaded } else { Adf::Empty }));
         Status {
             state,
             adf,

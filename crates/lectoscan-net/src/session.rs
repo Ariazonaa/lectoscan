@@ -1,9 +1,9 @@
 //! A scanner session: connect like ScanSnap Home does, then scan.
 
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket as StdUdp};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use lectoscan_proto::control::{
     CMD_HELLO, CMD_JSON, CMD_NAME, CMD_REGISTER, CMD_STATE, REG_NOT_SELECTED, Registration,
@@ -72,11 +72,82 @@ pub enum Trigger {
 
 /// Aborts the heartbeat task when dropped.
 #[derive(Debug)]
-struct Heartbeat(JoinHandle<()>);
+struct Heartbeat {
+    task: JoinHandle<()>,
+    /// When the scanner answered last.
+    answered: Arc<Mutex<Instant>>,
+    /// Nobody uses the scanner: see [`sends`].
+    resting: Arc<AtomicBool>,
+}
+
+/// Whether the keep-alive goes out at beat `n`: always, or at rest as ScanSnap Home does it, three
+/// times and then not for some 11 s (recording of 2026-12-19).
+fn sends(n: u32, resting: bool) -> bool {
+    !resting || n % 24 < 3
+}
 
 impl Drop for Heartbeat {
     fn drop(&mut self) {
-        self.0.abort();
+        self.task.abort();
+    }
+}
+
+/// The port of the messages a scanner sends to every computer, such as when it is switched on.
+const NOTICE_PORT: u16 = 53220;
+
+/// Hears the messages an iX1600 sends by itself (the Scan button, somebody at its panel), so that
+/// it can be left alone while nobody uses it (see [`Ssnr::take_notices`]). Its button is taken
+/// from the status all the same. Stops when dropped.
+#[derive(Debug)]
+struct Notices {
+    /// The UDP port it listens on.
+    port: u16,
+    heard: Arc<Mutex<Vec<u32>>>,
+    tasks: Vec<JoinHandle<()>>,
+}
+
+impl Drop for Notices {
+    fn drop(&mut self) {
+        self.tasks.iter().for_each(JoinHandle::abort);
+    }
+}
+
+impl Notices {
+    /// Listens on `local:port` (port 0: any free port). `None` when the port is taken (ScanSnap
+    /// Home may hold it).
+    async fn start(local: Ipv4Addr, scanner: Ipv4Addr, port: u16) -> Option<Notices> {
+        let own = UdpSocket::bind((local, port)).await.ok()?;
+        let port = own.local_addr().ok()?.port();
+        let all = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, NOTICE_PORT)).await;
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let tasks = [Some(own), all.ok()].into_iter().flatten().map(|sock| {
+            let heard = heard.clone();
+            tokio::spawn(async move {
+                let mut buf = [0u8; 512];
+                let mut last = None;
+                loop {
+                    let Ok((n, from)) = sock.recv_from(&mut buf).await else {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                        continue;
+                    };
+                    if from.ip() != std::net::IpAddr::V4(scanner) {
+                        continue;
+                    }
+                    // each comes three times
+                    let notice = lectoscan_proto::status::parse_notice(&buf[..n]);
+                    if notice.is_some() && notice != last {
+                        last = notice;
+                        let mut h = heard.lock().unwrap_or_else(|p| p.into_inner());
+                        h.extend(notice.map(|(code, _)| code));
+                    }
+                }
+            })
+        });
+        Some(Notices {
+            port,
+            tasks: tasks.collect(),
+            heard,
+        })
     }
 }
 
@@ -178,7 +249,9 @@ pub(crate) struct Ssnr {
     model: &'static Model,
     /// Scan button notices by UDP (models with [`ButtonSignal::Udp`]).
     button: Option<ButtonListener>,
-    _heartbeat: Heartbeat,
+    /// Its other messages (models with [`ButtonSignal::Status`]).
+    notices: Option<Notices>,
+    heartbeat: Heartbeat,
 }
 
 /// The local IPv4 address that routes to the scanner.
@@ -247,12 +320,39 @@ pub(crate) async fn discover(ep: &Endpoint, mac: [u8; 6], host_ip: Ipv4Addr) -> 
 
 /// Starts the keep-alive: `pkt` to the scanner every 0.5 s from `sock`.
 fn heartbeat(sock: UdpSocket, pkt: [u8; 32], to: (Ipv4Addr, u16)) -> Heartbeat {
-    Heartbeat(tokio::spawn(async move {
+    let answered = Arc::new(Mutex::new(Instant::now()));
+    let last = answered.clone();
+    let resting = Arc::new(AtomicBool::new(false));
+    let rests = resting.clone();
+    let task = tokio::spawn(async move {
+        let mut buf = [0u8; 512];
+        let mut next = tokio::time::Instant::now() + HEARTBEAT;
+        let mut beat = 0u32;
         loop {
-            tokio::time::sleep(HEARTBEAT).await;
-            let _ = sock.send_to(&pkt, to).await;
+            tokio::select! {
+                () = tokio::time::sleep_until(next) => {
+                    next += HEARTBEAT;
+                    beat = beat.wrapping_add(1);
+                    if sends(beat, rests.load(Ordering::SeqCst)) {
+                        let _ = sock.send_to(&pkt, to).await;
+                    }
+                }
+                r = sock.recv_from(&mut buf) => match r {
+                    Ok((_, from)) if from.ip() == std::net::IpAddr::V4(to.0) => {
+                        *last.lock().unwrap_or_else(|p| p.into_inner()) = Instant::now();
+                    }
+                    Ok(_) => {}
+                    // Windows tells here that nobody listened
+                    Err(_) => tokio::time::sleep(Duration::from_millis(20)).await,
+                },
+            }
         }
-    }))
+    });
+    Heartbeat {
+        task,
+        answered,
+        resting,
+    }
 }
 
 /// The registration body (flag 0) for this host, announcing `host_port`.
@@ -408,7 +508,12 @@ impl Ssnr {
             .map_err(Error::Unreachable)?;
         let heartbeat = heartbeat(sock, probe(host_ip, mac, 1), (ep.ip, ep.discovery_port));
 
-        let json = announce_json(&id.user_id, host_ip, id.host_port);
+        let notices = match model.button {
+            ButtonSignal::Udp => None,
+            ButtonSignal::Status => Notices::start(host_ip, ep.ip, id.host_port).await,
+        };
+        let host_port = notices.as_ref().map_or(id.host_port, |n| n.port);
+        let json = announce_json(&id.user_id, host_ip, host_port);
         let sub = |s: u16, j: Option<&str>| json_call(s, j);
         let zero = [0u8; 4];
         ctl(
@@ -426,7 +531,7 @@ impl Ssnr {
             let (local_time, tz_bias_s) = registration_time();
             registration_body(&Registration {
                 host_ip,
-                host_port: id.host_port,
+                host_port,
                 host_id: id.host_id,
                 local_time,
                 tz_bias_s,
@@ -456,7 +561,8 @@ impl Ssnr {
             device,
             model,
             button,
-            _heartbeat: heartbeat,
+            notices,
+            heartbeat,
         })
     }
 
@@ -523,7 +629,8 @@ impl Ssnr {
             device,
             model,
             button,
-            _heartbeat: heartbeat,
+            notices: None,
+            heartbeat,
         })
     }
 
@@ -543,6 +650,26 @@ impl Ssnr {
     /// Whether Scan button notices by UDP are listened for (the port was free).
     pub fn listens_for_button(&self) -> bool {
         self.button.is_some()
+    }
+
+    /// What the scanner told by itself since the last call (the codes of its messages); `None`
+    /// when its messages cannot be heard. The status then has to be asked for all the time.
+    pub fn take_notices(&self) -> Option<Vec<u32>> {
+        let n = self.notices.as_ref()?;
+        Some(std::mem::take(
+            &mut *n.heard.lock().unwrap_or_else(|p| p.into_inner()),
+        ))
+    }
+
+    /// The keep-alive goes out less often while nobody uses the scanner.
+    pub fn rest(&self, on: bool) {
+        self.heartbeat.resting.store(on, Ordering::SeqCst);
+    }
+
+    /// How long the scanner has not answered the keep-alive.
+    pub fn silent_for(&self) -> Duration {
+        let last = &self.heartbeat.answered;
+        last.lock().unwrap_or_else(|p| p.into_inner()).elapsed()
     }
 
     /// Ends the session: releases an open scan job with `D6` (on a fresh channel if the
@@ -1042,6 +1169,30 @@ impl Session {
         }
     }
 
+    /// What an iX1600 told by itself since the last call, `None` when that cannot be heard or is
+    /// another model.
+    pub fn take_notices(&self) -> Option<Vec<u32>> {
+        match &self.inner {
+            Inner::Ssnr(s) => s.take_notices(),
+            _ => None,
+        }
+    }
+
+    /// The keep-alive goes out less often while nobody uses the scanner (iX1600 and iX1500).
+    pub fn rest(&self, on: bool) {
+        if let Inner::Ssnr(s) = &self.inner {
+            s.rest(on);
+        }
+    }
+
+    /// How long the scanner has not answered the keep-alive (iX1600 and iX1500; else zero).
+    pub fn silent_for(&self) -> Duration {
+        match &self.inner {
+            Inner::Ssnr(s) => s.silent_for(),
+            _ => Duration::ZERO,
+        }
+    }
+
     /// Whether Scan button notices by UDP are listened for (the port was free).
     pub fn listens_for_button(&self) -> bool {
         match &self.inner {
@@ -1137,7 +1288,14 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
-    use super::{Error, add_chunk, registration_fields};
+    use super::{Error, add_chunk, registration_fields, sends};
+
+    #[test]
+    fn at_rest_the_keep_alive_goes_out_three_times_and_then_pauses() {
+        let sent = |resting| (0..48).filter(|n| sends(*n, resting)).collect::<Vec<u32>>();
+        assert_eq!(sent(true), [0, 1, 2, 24, 25, 26]);
+        assert_eq!(sent(false).len(), 48);
+    }
 
     #[test]
     fn a_page_stops_growing_at_the_limit() {

@@ -131,6 +131,11 @@ impl AppDirs {
         self.base.join("model.json")
     }
 
+    /// There when the scanner's own messages reach this computer (see `Core::with_rest`).
+    fn heard(&self) -> PathBuf {
+        self.base.join("scanner-tells")
+    }
+
     /// The iX2500 scanners this computer knows: pinned key and approval (see
     /// [`lectoscan_net::Trust`]).
     fn ix2500(&self) -> PathBuf {
@@ -521,6 +526,8 @@ pub struct Core {
     /// The Scan button was pressed while a scan's last pages arrived or were saved: for the next
     /// stack, if there is one (see [`Core::poll`]).
     pressed_early: AtomicBool,
+    /// Whether the scanner is left alone while nobody uses it (see [`Core::with_rest`]).
+    rest: Option<Mutex<Rest>>,
     /// Paper in the feeder as the last status poll said: 0 not polled yet, 1 no, 2 yes.
     paper: AtomicU8,
     /// When paper put into the feeder starts a scan (see [`Core::poll`]).
@@ -610,6 +617,33 @@ struct Written {
     /// What did not arrive everywhere (see [`Core::keep_undelivered`]).
     undelivered: Option<outbox::Undelivered>,
 }
+
+/// Whether the scanner is used (see [`Core::with_rest`]).
+struct Rest {
+    /// When it was used last.
+    used: Instant,
+    /// It is left alone.
+    quiet: bool,
+    /// Its own messages arrive here, now or in an earlier run: no firewall is in the way.
+    heard: bool,
+    /// When the last one arrived.
+    told: Option<Instant>,
+    /// The status showed a press of the Scan button without a message.
+    unheard: Option<Instant>,
+    /// It answered the keep-alive before it was left alone: only then its silence says something.
+    answers: bool,
+    /// It is left alone when it was not used for this long.
+    after: Duration,
+    /// See [`REST_SILENCE`].
+    silence: Duration,
+}
+
+/// See [`Rest::after`].
+const REST_AFTER: Duration = Duration::from_secs(120);
+/// A press and its message belong together when they come within this time.
+const REST_TOLD: Duration = Duration::from_secs(5);
+/// …and asked again when it does not even answer the keep-alive for this long.
+const REST_SILENCE: Duration = Duration::from_secs(30);
 
 /// What saving a scan split into several documents did (see [`Core::save_parts_as`]).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
@@ -1186,6 +1220,7 @@ impl Core {
             identity_preview: Mutex::new(None),
             scanning: AtomicBool::new(false),
             pressed_early: AtomicBool::new(false),
+            rest: None,
             paper: AtomicU8::new(0),
             paper_watch: Mutex::new(PaperWatch::new()),
             network_client: Mutex::new(NetworkClient::default()),
@@ -2750,12 +2785,22 @@ impl Core {
             // it has no button and does not tell about paper; asking would take it from others
             return Ok(Poll::Idle);
         }
+        if self.resting(s) {
+            return Ok(Poll::Idle);
+        }
         match s.status().await {
             Ok(st) => {
                 let loaded = st.paper_loaded();
-                self.paper
-                    .store(if loaded { 2 } else { 1 }, Ordering::SeqCst);
+                let now = if loaded { 2 } else { 1 };
+                let before = self.paper.swap(now, Ordering::SeqCst);
                 let settings = self.settings();
+                self.note_use(
+                    before != now,
+                    st.button_requested(),
+                    settings.profiles.iter().any(|p| p.scan_on_paper)
+                        || settings.automation.api
+                        || settings.automation.mqtt,
+                );
                 let start = self.paper_watch().seen(
                     loaded,
                     Instant::now(),
@@ -2793,6 +2838,105 @@ impl Core {
                     .warn(format!("status poll failed, connecting again: {e}"));
                 Err(net_error(&e))
             }
+        }
+    }
+
+    /// Leaves an iX1600 alone while nobody uses it: every status poll switches its display on again.
+    /// It tells by itself when somebody presses Scan. For the desktop app; what else needs to know
+    /// at once whether paper is in keeps asking.
+    pub fn with_rest(self) -> Core {
+        self.with_rest_after(REST_AFTER)
+    }
+
+    /// [`with_rest`](Self::with_rest) after another time than two minutes.
+    pub fn with_rest_after(mut self, after: Duration) -> Core {
+        self.rest = Some(Mutex::new(Rest {
+            used: Instant::now(),
+            quiet: false,
+            heard: self.dirs.heard().is_file(),
+            told: None,
+            unheard: None,
+            answers: false,
+            after,
+            silence: REST_SILENCE,
+        }));
+        self
+    }
+
+    /// [`with_rest_after`](Self::with_rest_after) with another time than 30 s without an answer.
+    pub fn with_rest_silence(self, silence: Duration) -> Core {
+        if let Some(rest) = &self.rest {
+            rest.lock().unwrap_or_else(|p| p.into_inner()).silence = silence;
+        }
+        self
+    }
+
+    /// Somebody uses the app: the scanner is asked again right away.
+    pub fn wake(&self) {
+        if let Some(rest) = &self.rest {
+            let mut r = rest.lock().unwrap_or_else(|p| p.into_inner());
+            r.used = Instant::now();
+            r.quiet = false;
+        }
+    }
+
+    /// Whether to leave `s` alone now.
+    fn resting(&self, s: &Link) -> bool {
+        let (Some(rest), Some(told)) = (&self.rest, s.take_notices()) else {
+            return false;
+        };
+        let mut r = rest.lock().unwrap_or_else(|p| p.into_inner());
+        if !told.is_empty() {
+            self.log.info(format!(
+                "the scanner tells by itself: {}{}",
+                told.iter()
+                    .map(|c| format!("{c:02x}"))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                if r.quiet { ", it is used again" } else { "" }
+            ));
+            r.used = Instant::now();
+            r.quiet = false;
+            r.told = Some(r.used);
+            r.unheard = None;
+            if !r.heard {
+                r.heard = true;
+                let _ = std::fs::write(self.dirs.heard(), "");
+            }
+        } else if r.unheard.is_some_and(|t| t.elapsed() > REST_TOLD) {
+            // a firewall since then: only asking tells of the next press
+            r.unheard = None;
+            r.heard = false;
+            let _ = std::fs::remove_file(self.dirs.heard());
+            self.log
+                .warn("the scanner's messages do not arrive: it is asked all the time again");
+        }
+        let silent = s.silent_for() > r.silence;
+        if !r.quiet {
+            // seen on a real one: it works, but answers no keep-alive
+            r.answers = !silent;
+        } else if r.answers && silent {
+            self.log.info("the scanner no longer answers, looking");
+            r.quiet = false;
+            r.used = Instant::now();
+        }
+        s.rest(r.quiet);
+        r.quiet
+    }
+
+    /// Notes what a status poll saw: the scanner is `used`, or for a while it was not.
+    fn note_use(&self, used: bool, pressed: bool, watches_paper: bool) {
+        let Some(rest) = &self.rest else { return };
+        let mut r = rest.lock().unwrap_or_else(|p| p.into_inner());
+        if pressed && r.heard && r.told.is_none_or(|t| t.elapsed() > REST_TOLD) {
+            r.unheard.get_or_insert_with(Instant::now);
+        }
+        if used || pressed || watches_paper {
+            r.used = Instant::now();
+        } else if r.heard && !r.quiet && r.used.elapsed() > r.after {
+            r.quiet = true;
+            self.log
+                .info("the scanner is not used: it is left alone until it tells by itself");
         }
     }
 
@@ -2894,8 +3038,13 @@ impl Core {
         self.scanning.load(Ordering::SeqCst)
     }
 
-    /// Whether paper is in the feeder, as the last status poll said (`None` before the first).
+    /// Whether paper is in the feeder, as the last status poll said (`None` before the first, and
+    /// while the scanner is left alone, see [`with_rest`](Self::with_rest)).
     pub fn paper_loaded(&self) -> Option<bool> {
+        let rest = self.rest.as_ref();
+        if rest.is_some_and(|r| r.lock().unwrap_or_else(|p| p.into_inner()).quiet) {
+            return None;
+        }
         match self.paper.load(Ordering::SeqCst) {
             1 => Some(false),
             2 => Some(true),

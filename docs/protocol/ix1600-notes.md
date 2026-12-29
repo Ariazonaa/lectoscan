@@ -78,7 +78,11 @@ Image info (32 B): width 0x0A30, max height 0x1168, width 0x0A30, height 0x0340/
   eine Antwort vom Gerät gewartet" for every later press.
 - Byte 21: `0x19` under ScanSnap Home when idle, `0x18` with our client and right after a scan;
   meaning unknown, not needed for the button.
-- No 48-byte UDP datagram from the scanner was seen for the button (the iX1500 sends one).
+- The scanner tells by UDP too, as the iX1500: a 48-byte `ssNR` datagram, three times each, with a code
+  as u32 at 8. Code 1 comes to the registered host port when Scan is pressed (seen 2026-12-21). Codes
+  0x11 (to the host port), 0x23 and 0x30 (to every computer, port 53220) came within 4 s before ScanSnap
+  Home connected (2026-12-19); their meaning is open. The recordings of 2026-12-12 have none.
+- The display goes off by itself. The heartbeat leaves it off; a status poll (`C2`) switches it on again.
 - Byte 16: `e0` while connected.
 
 ## Result of Phase 0 (2026-12-12, own throwaway client)

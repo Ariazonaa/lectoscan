@@ -6,6 +6,7 @@ release notes, which the app also shows in its update note.
 ## Unreleased
 
 ### Better
+- iX1600: the app leaves the scanner alone after two minutes, so its display can go off. The Scan button works as before. Not while a profile scans as soon as paper is in, or with the local interface or MQTT switched on.
 - Linux packages: software centres show a description and a picture of Lectoscan.
 
 ### Fixed
