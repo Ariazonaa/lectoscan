@@ -380,3 +380,44 @@ async fn a_scan_for_another_device_leaves_no_copy() {
     assert!(on_disk(&dir).is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_file_of_a_separator_sheet_does_not_stand_for_the_page_after_it() {
+    let (core, h, dir) = setup("separator").await;
+    let mut p = core.settings().active().cloned().unwrap();
+    p.format = Format::Pdf;
+    p.split = lectoscan_app::profiles::Split::Separator;
+    core.save_profile(p).unwrap();
+    // the folder of this run is there after the first scan
+    let first = scan(&core, &h, &[BLUE]).await;
+    let folder = on_disk(&dir)[0].parent().unwrap().to_path_buf();
+    // letter, separator (blank), letter: the last one finds no room
+    for name in ["0002-0003.jpg", "0002-0003.json"] {
+        std::fs::create_dir(folder.join(name)).unwrap();
+    }
+    let blank = {
+        let mut out = Vec::new();
+        let img = RgbImage::from_pixel(W, H, Rgb([250, 250, 250]));
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90)
+            .encode_image(&img)
+            .unwrap();
+        out
+    };
+    h.pages(3);
+    let sides = [sheet(RED), blank, sheet(BLUE)];
+    h.images(
+        sides.iter().flat_map(|s| [s.clone(), s.clone()]).collect(),
+        W,
+        H,
+    );
+    let r = core.scan(Trigger::Pc).await;
+    let ids: Vec<u64> = r.pages.iter().map(|p| p.id).collect();
+    assert_eq!(ids.len(), 2, "without the separator");
+    assert_eq!(
+        core.leave_for_rescue(&ids),
+        [ids[1]],
+        "only the separator's file is there"
+    );
+    assert_eq!(core.held_pages(), first.len() + 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}

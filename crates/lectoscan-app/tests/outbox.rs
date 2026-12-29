@@ -640,3 +640,24 @@ async fn a_full_disk_leaves_everything_as_it_was() {
     assert!(e.contains("out"), "{e}");
     assert_eq!(r.core.held_pages(), 2, "the pages stay for another try");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn documents_of_a_split_stack_that_wait_let_their_pages_go() {
+    let r = setup("split").await;
+    let mut p = r.profile();
+    p.split = lectoscan_app::profiles::Split::Pages;
+    p.split_pages = 1;
+    r.store(p);
+    // the folder is away
+    std::fs::write(r.dir.join("out"), b"away").unwrap();
+    let order = r.scan().await;
+    let saved = r.core.save_parts(&order, None).await.unwrap();
+    assert_eq!((saved.parts.len(), saved.error), (2, None));
+    assert_eq!(r.core.unsent().len(), 2);
+    assert_eq!(
+        r.core.held_pages(),
+        0,
+        "after a crash they are not offered besides"
+    );
+    let _ = std::fs::remove_dir_all(&r.dir);
+}

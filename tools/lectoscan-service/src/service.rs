@@ -80,6 +80,14 @@ pub async fn run(hub: &Arc<Hub>, stop: watch::Receiver<bool>, opts: &Options) {
             ));
         }
         hub.all_saved().await;
+        // the last scans may have found no room either
+        hub.retry_held().await;
+        if hub.held() > 0 {
+            hub.core().log().error(format!(
+                "service: {} pages could be saved nowhere and are lost",
+                hub.held()
+            ));
+        }
     };
     tokio::select! {
         () = work => {}
@@ -91,14 +99,10 @@ pub async fn run(hub: &Arc<Hub>, stop: watch::Receiver<bool>, opts: &Options) {
     hub.core().shutdown().await;
 }
 
-/// Pages only this program has are tried again every minute, and once more before it ends.
+/// Pages only this program has are tried again every minute.
 async fn retry_held(hub: &Hub, mut stop: watch::Receiver<bool>) {
-    loop {
-        let stopping = pause(&mut stop, HELD_EVERY).await;
+    while !pause(&mut stop, HELD_EVERY).await {
         hub.retry_held().await;
-        if stopping {
-            return;
-        }
     }
 }
 

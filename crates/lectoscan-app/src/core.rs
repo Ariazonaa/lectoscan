@@ -427,6 +427,8 @@ struct StoredPage {
     /// The scanned pages it was made from, on the disk until it is discarded (see
     /// [`crate::rescue`]).
     kept: Vec<crate::rescue::Key>,
+    /// Its own file is among them (the others are of separator sheets before it).
+    on_disk: bool,
 }
 
 /// A page as the scanner sent it, kept so it can be prepared again another way.
@@ -460,6 +462,8 @@ struct StoredScan {
     marks: Vec<PageMark>,
     /// Its files (see [`StoredPage::kept`]).
     kept: Vec<crate::rescue::Key>,
+    /// Its own file is among them (the others are of separator sheets before it).
+    on_disk: bool,
 }
 
 /// How a scan was started: for the scanner (see [`Trigger`]) and the log.
@@ -3227,13 +3231,16 @@ impl Core {
             .zip(hints)
             .zip(marks)
             .filter_map(|(((p, turn), hints), mark)| {
-                separators.extend(kept.remove(&(p.page.sheet, p.page.side == Side::Back)));
+                let own = kept.remove(&(p.page.sheet, p.page.side == Side::Back));
+                let on_disk = own.is_some();
+                separators.extend(own);
                 // the separator sheet is never saved
                 let Mark::Doc { nr, name } = mark else {
                     return None;
                 };
                 Some(StoredScan {
                     kept: std::mem::take(&mut separators),
+                    on_disk,
                     page: p.page,
                     turn,
                     blank: p.blank,
@@ -3285,6 +3292,7 @@ impl Core {
                     card,
                     marks,
                     kept,
+                    on_disk,
                 } = kept;
                 current = match part {
                     0 => current,
@@ -3330,6 +3338,7 @@ impl Core {
                             ..Default::default()
                         },
                         kept,
+                        on_disk,
                     },
                 );
                 info
@@ -3657,11 +3666,25 @@ impl Core {
         order: &[(u64, u16)],
         name: Option<&str>,
     ) -> Result<SavedParts, String> {
-        if let Some(auto) = self.settings().active().filter(|p| p.automatic).cloned() {
+        self.save_parts_with(&self.settings(), order, name, None)
+            .await
+    }
+
+    /// Like [`save_parts`](Self::save_parts) with the settings `s` of the moment the user asked
+    /// for it, into `folder` instead of the profile's (the automatic profile ignores it: each
+    /// document goes to its own profile's folder).
+    pub async fn save_parts_with(
+        &self,
+        s: &Settings,
+        order: &[(u64, u16)],
+        name: Option<&str>,
+        folder: Option<&Path>,
+    ) -> Result<SavedParts, String> {
+        if let Some(auto) = s.active().filter(|p| p.automatic).cloned() {
             return self.save_auto(order, auto, &[]).await;
         }
-        let target = Target::active(&self.settings());
-        let folder = target.folder.clone();
+        let target = Target::active(s);
+        let folder = folder.map_or_else(|| target.folder.clone(), Path::to_path_buf);
         self.save_parts_into(order, name, &folder, target).await
     }
 
@@ -3672,11 +3695,7 @@ impl Core {
         name: Option<&str>,
         folder: &Path,
     ) -> Result<SavedParts, String> {
-        if let Some(auto) = self.settings().active().filter(|p| p.automatic).cloned() {
-            // each document goes to its own profile's folder
-            return self.save_auto(order, auto, &[]).await;
-        }
-        self.save_parts_into(order, name, folder, Target::active(&self.settings()))
+        self.save_parts_with(&self.settings(), order, name, Some(folder))
             .await
     }
 
@@ -4007,10 +4026,11 @@ impl Core {
     }
 
     /// One of several documents is saved: its pages go at once, so that after a crash in the
-    /// middle of the stack it is not saved a second time. Those of one that is nowhere yet stay
-    /// for the caller.
+    /// middle of the stack it is not saved a second time. One that waits to be sent is as safe,
+    /// but the service writes its pages into the fallback folder besides.
     fn settled(&self, saved: &Saved, pages: &[u64]) {
-        if !saved.nowhere {
+        let sent_later = saved.waiting + saved.asks > 0 && !self.keeps_always();
+        if !saved.nowhere || sent_later {
             self.discard(pages);
         }
     }

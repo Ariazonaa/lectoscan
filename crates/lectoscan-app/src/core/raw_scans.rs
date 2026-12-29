@@ -229,6 +229,7 @@ impl Core {
                 }),
                 card: p.card,
                 marks,
+                on_disk: false,
                 kept: Vec::new(),
             })
             .collect();

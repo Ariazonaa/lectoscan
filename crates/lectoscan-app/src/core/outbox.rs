@@ -248,6 +248,11 @@ impl Core {
         self
     }
 
+    /// See `Sender::always`.
+    pub(super) fn keeps_always(&self) -> bool {
+        self.outbox.as_ref().is_some_and(|s| s.always)
+    }
+
     /// What still has to be written next to a document that no folder took yet.
     pub(super) fn beside(
         &self,

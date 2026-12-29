@@ -4399,6 +4399,16 @@ async function start() {
   }
   sessionStorage.removeItem('lectoscan.view');
   await refreshName(true);
+  // saved while this window was closed and opened again
+  await listen('pages-saved', (e) => {
+    const gone = new Set(e.payload);
+    if (!ui.pages.some((p) => gone.has(p.id))) return;
+    ui.pages = ui.pages.filter((p) => !gone.has(p.id));
+    ui.dropped = ui.dropped.filter((id) => !gone.has(id));
+    ui.undo = [];
+    ui.sel = 0;
+    render();
+  });
   restoreDoc(await invoke('main_restore'));
   ui.update = await invoke('update_known');
   render();
@@ -4418,17 +4428,6 @@ async function start() {
     }
     render();
     setupOnState();
-  });
-  // saved while this window was closed and opened again
-  await listen('pages-saved', (e) => {
-    if (ui.saving) return;
-    const gone = new Set(e.payload);
-    if (!ui.pages.some((p) => gone.has(p.id))) return;
-    ui.pages = ui.pages.filter((p) => !gone.has(p.id));
-    ui.dropped = ui.dropped.filter((id) => !gone.has(id));
-    ui.undo = [];
-    ui.sel = 0;
-    render();
   });
   await listen('pages-added', (e) => { if (ui.view !== 'main') ui.view = 'main'; addPages(e.payload); });
   await listen('start-scan', () => { ui.view = 'main'; doScan(); });

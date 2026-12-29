@@ -447,3 +447,24 @@ async fn sheets_of_other_programs_separate_and_a_page_with_content_is_never_lost
     assert_eq!(order.len(), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn a_save_that_waited_uses_the_settings_it_was_asked_with() {
+    let (core, h, dir) = setup("switched", Split::Sheet, 2).await;
+    let sheets = vec![(side(true), side(false)), (side(true), side(false))];
+    let order = scan(&core, &h, sheets).await;
+    let then = core.settings();
+    // the Scan button chose another profile meanwhile
+    let other = then
+        .profiles
+        .iter()
+        .find(|p| p.id != then.profile && !p.automatic);
+    core.select_profile(&other.unwrap().id.clone()).unwrap();
+    let saved = core
+        .save_parts_with(&then, &order, None, None)
+        .await
+        .unwrap();
+    assert_eq!(saved.parts.len(), 2, "split as asked");
+    assert_eq!(pdfs(&dir.join("out")).len(), 2, "and into its folder");
+    let _ = std::fs::remove_dir_all(&dir);
+}

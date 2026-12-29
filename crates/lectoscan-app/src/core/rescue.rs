@@ -157,7 +157,7 @@ impl Core {
         let (safe, held): (Vec<u64>, Vec<u64>) = ids
             .iter()
             .filter(|id| map.contains_key(id))
-            .partition(|id| map.get(id).is_some_and(|p| !p.kept.is_empty()));
+            .partition(|id| map.get(id).is_some_and(|p| p.on_disk));
         drop(map);
         let left = self.let_go(&safe).len();
         if left > 0 {

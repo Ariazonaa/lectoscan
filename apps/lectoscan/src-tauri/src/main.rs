@@ -1396,7 +1396,15 @@ async fn finish_direct(app: &AppHandle) {
                 }
                 quiet
             }
-            None => false,
+            None => {
+                // closed meanwhile
+                drop(q);
+                if saved.is_none() && !result.pages.is_empty() {
+                    to_main(app, result);
+                    show_main(app);
+                }
+                return;
+            }
         }
     };
     if quiet {
@@ -1657,10 +1665,12 @@ async fn save_pdf(
     left_out: Vec<u64>,
 ) -> Result<SaveOutcome, String> {
     let st = app.state::<AppState>();
+    // as shown now: the Scan button can choose another profile while this waits
+    let settings = st.core.settings();
+    let active = settings.active().cloned();
     // in the order of the scans, and "Quit" waits for it
     let mut turn = app.state::<automation::AutoState>().hub.turn();
     turn.come().await;
-    let active = st.core.settings().active().cloned();
     let folder = folder.filter(|f| !f.trim().is_empty());
     let saved = match (active, targets, folder) {
         // each document of the automatic profile goes where its own profile says
@@ -1674,12 +1684,12 @@ async fn save_pdf(
                 .save_parts_to(&order, Some(&name), &p, &targets)
                 .await
         }
-        (_, _, Some(f)) => {
+        (_, _, folder) => {
+            let folder = folder.as_deref().map(std::path::Path::new);
             st.core
-                .save_parts_in(&order, Some(&name), std::path::Path::new(&f))
+                .save_parts_with(&settings, &order, Some(&name), folder)
                 .await
         }
-        (_, _, None) => st.core.save_parts(&order, Some(&name)).await,
     }?;
     let mut view = SavedView::from(&saved);
     view.print = after_saved(&app, &saved);
@@ -1689,7 +1699,15 @@ async fn save_pdf(
         gone.extend(left_out);
     }
     st.core.discard(&gone);
-    lock(&st.main).saved(&gone);
+    let empty = {
+        let mut main = lock(&st.main);
+        main.saved(&gone);
+        !main.has_pages()
+    };
+    if saved.error.is_none() && empty {
+        // the window may be closed and not say so
+        collect_end(app.clone());
+    }
     let _ = app.emit_to("main", "pages-saved", &gone);
     Ok(SaveOutcome {
         saved: view,

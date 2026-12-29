@@ -120,11 +120,15 @@ impl MainState {
         }
     }
 
-    /// The pages the user took out of the document; the window holds them for "Undo".
+    /// The pages the user took out of the document; the window holds them for "Undo". Pages added
+    /// or changed in the window are in its list too, for undoing that: they are not taken out.
     pub fn removed(&self) -> Vec<u64> {
         let list = self.doc.as_ref().and_then(|d| d.get("dropped"));
         let list = list.and_then(Value::as_array).into_iter().flatten();
-        list.filter_map(Value::as_u64).collect()
+        let shown = self.page_ids();
+        list.filter_map(Value::as_u64)
+            .filter(|id| !shown.contains(id))
+            .collect()
     }
 
     /// The window is gone: from now on everything waits again.
@@ -174,7 +178,14 @@ mod tests {
     #[test]
     fn saved_pages_do_not_come_back_and_new_ones_stay() {
         let mut m = MainState::default();
-        m.stash(json!({"pages": [{"id": 1, "rot": 0}, {"id": 2}, {"id": 5}], "dropped": [3, 6]}));
+        m.stash(
+            json!({"pages": [{"id": 1, "rot": 0}, {"id": 2}, {"id": 5}], "dropped": [3, 6, 5]}),
+        );
+        assert_eq!(
+            m.removed(),
+            [3, 6],
+            "page 5 was added here and is still shown"
+        );
         assert_eq!(m.page_ids(), [1, 2, 5]);
         // page 5 came while 1 to 3 were being saved
         m.saved(&[1, 2, 3]);

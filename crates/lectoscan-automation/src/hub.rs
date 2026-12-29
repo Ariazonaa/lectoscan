@@ -472,6 +472,11 @@ impl Hub {
         }
     }
 
+    /// How many pages wait for that.
+    pub fn held(&self) -> usize {
+        lock(&self.held).iter().map(|(r, _)| r.pages.len()).sum()
+    }
+
     /// Whether a scan that came through the hub runs, its pages being prepared included.
     pub fn is_scanning(&self) -> bool {
         self.scanning.load(Ordering::SeqCst) > 0
