@@ -130,9 +130,10 @@ pub fn plan(
             if matches!(os, Os::Mac { .. }) && is_app_bundle(program) {
                 vec![open_with_app(program, files)]
             } else {
+                let (program, first) = starts(program);
                 vec![Launch::Run {
-                    program: program.to_path_buf(),
-                    args: paths.collect(),
+                    program,
+                    args: first.into_iter().chain(paths).collect(),
                     wait: false,
                 }]
             }
@@ -239,9 +240,36 @@ pub fn is_app_bundle(path: &Path) -> bool {
         && path.is_dir()
 }
 
+/// What to start for the user's program or script at `path`, and with which arguments before the
+/// files: on Windows a PowerShell script needs PowerShell. It hands every argument on as it is,
+/// which a batch file would not: names read from a letter may hold `&` or `%`.
+pub fn starts(path: &Path) -> (PathBuf, Vec<OsString>) {
+    if !cfg!(windows) || !has_ext(path, "ps1") {
+        return (path.to_path_buf(), Vec::new());
+    }
+    let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    let shell = Path::new(&windows).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    let mut args: Vec<OsString> = [
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+    ]
+    .map(Into::into)
+    .to_vec();
+    args.push(path.as_os_str().to_owned());
+    (shell, args)
+}
+
+fn has_ext(path: &Path, ext: &str) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(ext))
+}
+
 /// Whether `path` may be started as the program to open documents with: an existing program
-/// file with a full path. On Windows an `.exe` (batch files and shortcuts would run through
-/// other programs); on macOS an app bundle or an executable file; elsewhere an executable file,
+/// file with a full path. On Windows an `.exe` or a PowerShell script (see [`starts`]; batch
+/// files and shortcuts would run through other programs); on macOS an app bundle or an executable file; elsewhere an executable file,
 /// not a `.desktop` entry.
 pub fn check_program(path: &Path) -> Result<(), String> {
     if path.as_os_str().is_empty() {
@@ -260,7 +288,7 @@ pub fn check_program(path: &Path) -> Result<(), String> {
         .unwrap_or_default()
         .to_ascii_lowercase();
     if cfg!(windows) {
-        if ext != "exe" {
+        if ext != "exe" && ext != "ps1" {
             return Err(t("after.program_not_exe"));
         }
         return Ok(());

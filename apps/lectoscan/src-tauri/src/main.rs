@@ -2871,7 +2871,7 @@ fn saved_notice(app: &AppHandle, id: u64) {
 async fn choose_program(app: &AppHandle) -> Result<Option<PathBuf>, String> {
     let mut dialog = app.dialog().file().set_title(t("after.pick_title"));
     if cfg!(windows) {
-        dialog = dialog.add_filter(t("after.pick_filter"), &["exe"]);
+        dialog = dialog.add_filter(t("after.pick_filter"), &["exe", "ps1"]);
     } else if cfg!(target_os = "macos") {
         dialog = dialog.add_filter(t("after.pick_filter"), &["app"]);
     }

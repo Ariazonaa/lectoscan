@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use lectoscan_app::after_save::{
     AfterSave, Launch, Os, Runner, check_program, click_target, find_program, notification_text,
-    open_with_app, plan, run_all, subject, xdg_email,
+    open_with_app, plan, run_all, starts, subject, xdg_email,
 };
 use lectoscan_app::i18n::{t, tf};
 
@@ -206,15 +206,25 @@ fn open_with_needs_a_program_file() {
 
 #[cfg(windows)]
 #[test]
-fn windows_takes_exe_files_only() {
+fn windows_takes_exe_files_and_powershell_scripts_only() {
     let d = dir("exe");
     // batch files and shortcuts would run through cmd.exe or Explorer
-    for name in ["run.bat", "run.cmd", "Editor.lnk", "script.ps1", "page.pdf"] {
+    for name in ["run.bat", "run.cmd", "Editor.lnk", "page.pdf"] {
         let p = file(&d, name);
         assert_eq!(check_program(&p), Err(t("after.program_not_exe")), "{name}");
     }
     let upper = file(&d, "EDITOR.EXE");
     assert_eq!(check_program(&upper), Ok(()));
+    assert_eq!(starts(&upper), (upper.clone(), Vec::new()));
+    // a script needs PowerShell, which hands the files on as they are
+    let script = file(&d, "my script.ps1");
+    assert_eq!(check_program(&script), Ok(()));
+    let (shell, args) = starts(&script);
+    assert!(shell.is_absolute() && shell.ends_with("powershell.exe"));
+    assert_eq!(
+        args[args.len() - 2..],
+        ["-File".into(), script.into_os_string()]
+    );
 }
 
 #[cfg(unix)]

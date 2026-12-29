@@ -31,7 +31,7 @@ lectoscan-net = { path = "../../crates/lectoscan-net" }
 lectoscan-proto = { path = "../../crates/lectoscan-proto" }
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["signal", "sync", "fs", "net", "time"] }
+tokio = { workspace = true, features = ["signal", "sync", "fs", "net", "time", "process"] }
 
 [dev-dependencies]
 # the made-up sheets of the web interface test (in the tree through lectoscan-doc)

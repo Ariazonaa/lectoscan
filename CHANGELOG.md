@@ -3,6 +3,11 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
+## Unreleased
+
+### New
+- Your own script after saving: the service starts it with `--after-save`, and on Windows the app's "Open with" takes PowerShell scripts too.
+
 ## 0.9.0
 
 ### New

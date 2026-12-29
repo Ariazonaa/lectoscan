@@ -3,6 +3,7 @@
 //! profile's folder or sent to Paperless-ngx, with the same core as the desktop app
 //! ([`lectoscan_app::core::Core`]).
 
+pub mod after;
 pub mod client;
 pub mod config;
 pub mod service;

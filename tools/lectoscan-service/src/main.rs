@@ -17,6 +17,7 @@ use lectoscan_app::secrets::MemoryStore;
 use lectoscan_app::settings::{SaneScanner, Settings};
 use lectoscan_automation::{DEFAULT_API_PORT, Hub, api, mqtt};
 use lectoscan_net::Endpoint;
+use lectoscan_service::after;
 use lectoscan_service::client;
 use lectoscan_service::config::{self, EnvSecrets, Report};
 use lectoscan_service::service::{self, Fallback, Options};
@@ -98,6 +99,11 @@ struct Cli {
     /// the user's documents folder)
     #[arg(long, env = "LECTOSCAN_SCANS", global = true)]
     scans: Option<PathBuf>,
+    /// Start this program or script after each saved document, with the document's files as
+    /// arguments (a full path; more in its environment: LECTOSCAN_NAME, LECTOSCAN_PROFILE,
+    /// LECTOSCAN_PAGES, LECTOSCAN_TIME)
+    #[arg(long, env = "LECTOSCAN_AFTER_SAVE", global = true)]
+    after_save: Option<PathBuf>,
     /// The local API for scripts and `lectoscan-service scan` / `status` (bearer token; the token
     /// is made at the first start and kept in the secrets file)
     #[arg(long, env = "LECTOSCAN_API", value_enum, default_value_t = Switch::Off, global = true)]
@@ -780,6 +786,10 @@ async fn run(cli: &Arc<Cli>, dir: &Path) -> u8 {
             return CONFIG_ERROR;
         }
     };
+    if let Some(Err(e)) = cli.after_save.as_deref().map(after::check) {
+        eprintln!("Error: {e}");
+        return CONFIG_ERROR;
+    }
     if let Err(e) = take_sane(cli, &core).await {
         eprintln!("Error: {e}");
         return CONFIG_ERROR;
@@ -857,6 +867,10 @@ async fn run(cli: &Arc<Cli>, dir: &Path) -> u8 {
             return CONFIG_ERROR;
         }
     };
+    let after = cli
+        .after_save
+        .clone()
+        .map(|p| after::start(&hub, p, after::LIMIT));
     let (tx, rx) = watch::channel(false);
     let opts = Options::default();
     let mut svc = {
@@ -903,6 +917,14 @@ async fn run(cli: &Arc<Cli>, dir: &Path) -> u8 {
             FAILED
         }
     };
+    if code == 0
+        && let Some(a) = after
+    {
+        tokio::select! {
+            () = a.stop() => {}
+            () = signals.next() => core.log().warn("service: second stop signal, ending at once"),
+        }
+    }
     // last: Home Assistant hears of the last scan, then "offline"
     if let Some(m) = mqtt {
         m.stop().await;

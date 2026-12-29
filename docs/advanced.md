@@ -403,6 +403,21 @@ Both the desktop app (*Settings > Automation*, off by default) and the service c
 Home Assistant what the scanner does, scan with a profile when asked, and say when a scan is saved.
 Only names, page counts, times and profiles go out, never a document's text or a file's content.
 
+- **Your own script after saving.** App: *After saving > Open with* in the profile, and choose the script
+  (Windows: a PowerShell script `.ps1`; Linux and macOS: an executable file). Service: `--after-save
+  /path/to/script` (`LECTOSCAN_AFTER_SAVE`), for every document of every profile. The document's files are
+  the arguments (none when it went to a server only). The service also sets `LECTOSCAN_NAME`,
+  `LECTOSCAN_PROFILE`, `LECTOSCAN_PAGES`, `LECTOSCAN_TIME` (UTC) and, when it was sent there,
+  `LECTOSCAN_PAPERLESS_TASK`, `LECTOSCAN_WEBDAV` and `LECTOSCAN_S3`. It runs one document after the other,
+  ends a script after 10 minutes and logs when one fails; the scan is saved either way. The web interface
+  cannot choose the script. In Docker, mount it and make it executable for user 10001. A name can come from
+  the letter: put `"$1"` in quotes.
+
+  ```sh
+  #!/bin/sh
+  # /config/after.sh: a copy of every document per year
+  mkdir -p "/scans/archive/$(date +%Y)" && cp -- "$@" "/scans/archive/$(date +%Y)/"
+  ```
 - **Local API** on `127.0.0.1:8765` with a bearer token (the app shows it once; the service writes
   it as `api_token` into `secrets.json` at its first start with `LECTOSCAN_API=on`, or takes
   `LECTOSCAN_API_TOKEN`). Requests from web pages (with an `Origin` header) are refused.
