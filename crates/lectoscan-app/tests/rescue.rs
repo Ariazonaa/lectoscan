@@ -350,7 +350,7 @@ async fn a_crash_while_saving_by_itself_is_not_repeated_for_ever() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn pages_that_are_not_on_the_disk_are_never_let_go() {
-    let (core, h, dir) = setup("full").await;
+    let (core, h, dir) = setup("no-room").await;
     // no room at first
     let folder = dir.join(DIR);
     std::fs::write(&folder, b"full").unwrap();
