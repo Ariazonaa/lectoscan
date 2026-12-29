@@ -74,30 +74,44 @@ pub fn upright_reading(jpeg: &[u8], dpi: u16, text: bool) -> Result<Reading, Ori
 }
 
 /// The text of a page without dark marks, if there is some to read: pale print, which looks no
-/// different from the front shining through. That is mirrored and reads as garbage, so most of
-/// what is read has to look like real words. `None` without text or text recognition.
+/// different from the front shining through. That is mirrored and mostly reads as garbage, so
+/// what is read has to look like real words. macOS makes words of it all the same: then the page
+/// read in a mirror has more of them. `None` without text or text recognition.
 pub fn pale_text(img: GrayImage, dpi: u16) -> Option<Reading> {
+    let mirrored = image::imageops::flip_horizontal(&img);
     let r = by_text(img, dpi, true).ok()?;
-    let words: Vec<String> = r
-        .lines
-        .iter()
-        .flatten()
-        .flat_map(|l| l.words.iter().map(|w| w.text.clone()))
-        .collect();
-    are_words(&words).then_some(r)
+    let words = words_of(&r);
+    if !are_words(&words) {
+        return None;
+    }
+    let other = by_text(mirrored, dpi, true).map_or(0, |r| real_letters(&words_of(&r)));
+    (real_letters(&words) > other).then_some(r)
 }
 
-/// See [`pale_text`]: at least [`PALE_LETTERS`] letters in words written like real ones, which are
-/// at least half of what was read.
+fn words_of(r: &Reading) -> Vec<String> {
+    let lines = r.lines.iter().flatten();
+    lines
+        .flat_map(|l| l.words.iter().map(|w| w.text.clone()))
+        .collect()
+}
+
+/// A word of four letters or more that is written like a real one.
+fn is_real(w: &str) -> bool {
+    let core = w.trim_matches(|c: char| !c.is_alphanumeric());
+    core.chars().count() >= 4 && core.chars().all(char::is_alphabetic) && plausible_chars(w) > 0
+}
+
+fn real_letters(words: &[String]) -> usize {
+    let real = words.iter().filter(|w| is_real(w));
+    real.map(|w| w.chars().count()).sum()
+}
+
+/// See [`pale_text`]: at least [`PALE_LETTERS`] letters in real words, which are at least half of
+/// what was read.
 fn are_words(words: &[String]) -> bool {
-    let real = |w: &&String| {
-        let core = w.trim_matches(|c: char| !c.is_alphanumeric());
-        core.chars().count() >= 4 && core.chars().all(char::is_alphabetic) && plausible_chars(w) > 0
-    };
     let long = words.iter().filter(|w| w.chars().count() >= 4).count();
-    let good: Vec<&String> = words.iter().filter(real).collect();
-    let letters: usize = good.iter().map(|w| w.chars().count()).sum();
-    letters >= PALE_LETTERS && good.len() * 2 >= long
+    let good = words.iter().filter(|w| is_real(w)).count();
+    real_letters(words) >= PALE_LETTERS && good * 2 >= long
 }
 
 /// Two or three words.

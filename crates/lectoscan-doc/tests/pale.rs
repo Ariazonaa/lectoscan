@@ -73,6 +73,12 @@ fn a_back_with_pale_print_is_kept_with_its_print() {
 #[test]
 fn print_shining_through_stays_blank() {
     for ink in [190.0, 205.0, 220.0] {
-        assert!(done(&page(ink, true), true).blank, "{ink}");
+        let img = page(ink, true);
+        let gray = lectoscan_doc::page::to_gray(&img);
+        assert!(
+            done(&img, true).blank,
+            "{ink}: {:?}",
+            lectoscan_doc::orient::pale_text(gray, DPI)
+        );
     }
 }
