@@ -22,6 +22,7 @@ pub mod orient;
 #[cfg(feature = "paddle")]
 pub mod paddle;
 pub mod page;
+pub mod page_no;
 pub mod patch;
 pub mod pdf;
 mod pdf_crypt;

@@ -2296,6 +2296,39 @@ async fn set_scanner_ip(st: State<'_, AppState>, ip: String) -> Result<(), Strin
     Ok(())
 }
 
+/// The choice of the scanner for the settings (see [`lectoscan_app::settings::UseScanner`]).
+#[derive(Serialize)]
+struct ScannerChoice {
+    chosen: String,
+    /// Plugged in now.
+    usb: Vec<&'static str>,
+}
+
+#[tauri::command]
+async fn scanner_choice(st: State<'_, AppState>) -> Result<ScannerChoice, String> {
+    let core = st.core.clone();
+    // looking at the USB ports may take a moment
+    let usb = tauri::async_runtime::spawn_blocking(move || core.usb_names());
+    Ok(ScannerChoice {
+        chosen: st.core.settings().use_scanner,
+        usb: usb.await.map_err(|e| e.to_string())?,
+    })
+}
+
+/// Uses another scanner (`ip`: the one at this address) and connects to it.
+#[tauri::command]
+async fn choose_scanner(
+    app: AppHandle,
+    st: State<'_, AppState>,
+    choice: String,
+    ip: Option<Ipv4Addr>,
+) -> Result<StateView, String> {
+    st.core.choose_scanner(&choice, ip).await?;
+    let c = st.core.connect().await;
+    publish(&app, &c, false);
+    Ok(lock(&st.view).clone())
+}
+
 /// Drops the session and connects again; returns the result.
 #[tauri::command]
 async fn test_connection(app: AppHandle, st: State<'_, AppState>) -> Result<StateView, String> {
@@ -3870,6 +3903,8 @@ fn main() {
             i18n,
             scanner_ip,
             set_scanner_ip,
+            scanner_choice,
+            choose_scanner,
             sane_view,
             sane_search,
             sane_choose,

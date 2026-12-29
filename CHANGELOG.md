@@ -9,6 +9,8 @@ release notes, which the app also shows in its update note.
 - Your own script after saving: the service starts it with `--after-save`, and on Windows the app's "Open with" takes PowerShell scripts too.
 - Web interface: choose several documents, download them as one ZIP or delete them.
 - App: "Delete" under "Recently saved" moves a document to the recycle bin.
+- With several ScanSnaps you choose which one is used (Settings > Scanner).
+- A stack can be split without separator sheets: "By itself, from the text" starts a new document at page 1 or a new letterhead.
 
 ### Fixed
 - Back sides with nothing but pale grey print, such as small print, are no longer left out as blank.

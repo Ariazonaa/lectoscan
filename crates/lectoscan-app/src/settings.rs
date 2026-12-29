@@ -238,6 +238,9 @@ pub struct Settings {
     pub sane: Option<SaneScanner>,
     /// The paper such a scanner reads.
     pub sane_paper: SanePaper,
+    /// Which ScanSnap is used when there are several (see [`UseScanner`]); empty: the first one,
+    /// on USB before Wi-Fi.
+    pub use_scanner: String,
     /// Continue scanning (see [`Profile::continue_scanning`]): seconds without a new scan after
     /// which the collected document is finished by itself; 0: never.
     pub continue_timeout_secs: u32,
@@ -322,6 +325,28 @@ pub enum SanePaper {
 }
 
 /// A choice this version cannot read counts as none.
+/// [`Settings::use_scanner`], understood.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UseScanner {
+    /// The first one found, on USB before Wi-Fi.
+    First,
+    /// The one on Wi-Fi, whatever is plugged in.
+    Wifi,
+    /// The one with this name on USB, never another one.
+    Usb(String),
+}
+
+impl UseScanner {
+    /// `""`, `"wifi"` or `"usb:<name>"`; anything else counts as empty.
+    pub fn of(text: &str) -> UseScanner {
+        match text.split_once(':') {
+            Some(("usb", name)) if !name.is_empty() => UseScanner::Usb(name.to_owned()),
+            None if text == "wifi" => UseScanner::Wifi,
+            _ => UseScanner::First,
+        }
+    }
+}
+
 fn read_sane<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<SaneScanner>, D::Error> {
     let v = serde_json::Value::deserialize(d)?;
     Ok(serde_json::from_value(v)
@@ -381,6 +406,7 @@ impl Default for Settings {
             airscan: AirScan::default(),
             sane: None,
             sane_paper: SanePaper::default(),
+            use_scanner: String::new(),
             continue_timeout_secs: crate::feeder::DEFAULT_CONTINUE_SECS,
             paper_settle_secs: crate::feeder::DEFAULT_SETTLE_SECS,
             notify_saved: true,

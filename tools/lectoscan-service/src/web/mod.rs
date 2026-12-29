@@ -473,6 +473,7 @@ struct PairForm {
 #[serde(deny_unknown_fields)]
 struct SettingsForm {
     ip: String,
+    use_scanner: String,
     language: Lang2,
     ocr: String,
     airscan: bool,
@@ -1175,6 +1176,8 @@ impl Site {
         json(&json!({
             "ip": core.scanner_ip().map(|ip| ip.to_string()).unwrap_or_default(),
             "ip_fixed": self.cfg.ip_fixed,
+            "use_scanner": s.use_scanner,
+            "usb": core.usb_names(),
             "language": s.language.resolve().code(),
             "switches": self.host.switches(),
             "model": core.model().map(|m| m.name),
@@ -1203,6 +1206,11 @@ impl Site {
             }
             // the service's loop connects to the new address
             core.shutdown().await;
+        }
+        if !self.cfg.ip_fixed && f.use_scanner != core.settings().use_scanner {
+            core.choose_scanner(&f.use_scanner, None)
+                .await
+                .map_err(refused)?;
         }
         let lang = match f.language {
             Lang2::De => Lang::De,

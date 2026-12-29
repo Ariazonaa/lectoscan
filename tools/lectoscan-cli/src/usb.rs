@@ -68,7 +68,7 @@ pub fn port(wanted: bool) -> Option<Arc<dyn Port>> {
 /// Connects to the scanner at `port`.
 pub async fn open(port: Option<Arc<dyn Port>>) -> Result<Link, Problem> {
     let port = port.ok_or(Problem::None)?;
-    let (link, wifi) = UsbLink::open(port).await.ok_or(Problem::None)??;
+    let (link, wifi) = UsbLink::open(port, None).await.ok_or(Problem::None)??;
     if wifi {
         return Err(Problem::WifiOn);
     }

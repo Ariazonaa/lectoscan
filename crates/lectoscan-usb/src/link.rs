@@ -37,6 +37,14 @@ pub trait Port: Send + Sync {
     fn present(&self) -> bool;
     /// Connects to it; `None` if there is none.
     fn open(&self) -> Option<Result<UsbScanner, Error>>;
+    /// The names of the known scanners there, without talking to them.
+    fn names(&self) -> Vec<&'static str> {
+        Vec::new()
+    }
+    /// Connects to the one of this name; `None` if it is not there.
+    fn open_named(&self, name: &str) -> Option<Result<UsbScanner, Error>> {
+        self.names().contains(&name).then(|| self.open())?
+    }
 }
 
 /// This computer's USB ports.
@@ -69,6 +77,16 @@ impl Port for System {
         let found = crate::find().ok()?;
         found.first().map(UsbScanner::open)
     }
+
+    fn names(&self) -> Vec<&'static str> {
+        plugged_in().iter().map(|m| m.name).collect()
+    }
+
+    fn open_named(&self, name: &str) -> Option<Result<UsbScanner, Error>> {
+        let found = crate::find().ok()?;
+        let f = found.iter().find(|f| f.model.name == name)?;
+        Some(UsbScanner::open(f))
+    }
 }
 
 /// Through the scanner driver that Windows fetches when a ScanSnap is plugged in, else through
@@ -86,6 +104,20 @@ impl Port for System {
         }
         let found = crate::find_with_winusb().unwrap_or_default();
         found.first().map(UsbScanner::open)
+    }
+
+    fn names(&self) -> Vec<&'static str> {
+        plugged_in().iter().map(|m| m.name).collect()
+    }
+
+    fn open_named(&self, name: &str) -> Option<Result<UsbScanner, Error>> {
+        let found = crate::find_with_driver().unwrap_or_default();
+        if let Some(f) = found.iter().find(|f| f.model.name == name) {
+            return Some(UsbScanner::open_with_driver(f));
+        }
+        let found = crate::find_with_winusb().unwrap_or_default();
+        let f = found.iter().find(|f| f.model.name == name)?;
+        Some(UsbScanner::open(f))
     }
 }
 
@@ -122,11 +154,18 @@ fn sign_in(s: &mut UsbScanner) -> Result<Option<String>, Error> {
 }
 
 impl UsbLink {
-    /// Connects to the scanner at `port` and tells whether its Wi-Fi is on; `None` without a
-    /// scanner.
-    pub async fn open(port: Arc<dyn Port>) -> Option<Result<(UsbLink, bool), Error>> {
+    /// Connects to the scanner at `port` (the first one, or the one called `name`) and tells
+    /// whether its Wi-Fi is on; `None` without a scanner.
+    pub async fn open(
+        port: Arc<dyn Port>,
+        name: Option<String>,
+    ) -> Option<Result<(UsbLink, bool), Error>> {
         let opened = tokio::task::spawn_blocking(move || {
-            Some(port.open()?.and_then(|mut s| {
+            let opened = match name {
+                Some(n) => port.open_named(&n),
+                None => port.open(),
+            };
+            Some(opened?.and_then(|mut s| {
                 let wifi = s.wifi_on()?;
                 let warning = if wifi { None } else { sign_in(&mut s)? };
                 Ok((s, wifi, warning))

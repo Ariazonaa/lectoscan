@@ -46,6 +46,14 @@ impl Port for Plug {
         }
         Some(self.scanner.connect())
     }
+
+    fn names(&self) -> Vec<&'static str> {
+        if self.present() {
+            vec!["ScanSnap iX1600"]
+        } else {
+            Vec::new()
+        }
+    }
 }
 
 fn temp(name: &str) -> PathBuf {
@@ -279,5 +287,46 @@ async fn a_press_while_a_document_is_saved_scans_the_next_stack() {
     plug.scanner.state().sheets = [(900, 900)].into();
     press().await;
     assert_eq!(core.poll().await, Ok(Poll::Idle));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_chosen_scanner_is_used_and_no_other() {
+    let (core, plug, dir) = plugged("chosen", sheets(1));
+    assert_eq!(core.usb_names(), ["ScanSnap iX1600"]);
+    assert_eq!(core.connect().await, Connection::Connected);
+
+    // Wi-Fi only: the one plugged in does not count (and nothing is paired)
+    core.choose_scanner("wifi", None).await.unwrap();
+    assert_eq!(core.connect().await, Connection::NotPaired);
+    assert!(!core.usb_present() && !core.is_set_up());
+
+    // another one than what is plugged in: said, not replaced
+    core.choose_scanner("usb:ScanSnap iX500", None)
+        .await
+        .unwrap();
+    let missing = tf("usb.not_plugged", &[("model", "ScanSnap iX500")]);
+    assert_eq!(core.connect().await, Connection::Failed(missing));
+
+    core.choose_scanner("usb:ScanSnap iX1600", None)
+        .await
+        .unwrap();
+    assert_eq!(core.connect().await, Connection::Connected);
+    core.shutdown().await;
+    plug.unplugged.store(true, Ordering::SeqCst);
+    assert!(matches!(core.connect().await, Connection::Failed(_)));
+
+    // back to the first one found; nonsense counts as that
+    plug.unplugged.store(false, Ordering::SeqCst);
+    core.choose_scanner("nonsense", None).await.unwrap();
+    assert_eq!(core.settings().use_scanner, "");
+    assert_eq!(core.connect().await, Connection::Connected);
+
+    // another address may be another model: what was known of the last one goes
+    std::fs::write(dir.join("model.json"), "{\"model\": \"iX500\"}").unwrap();
+    let ip = "192.0.2.7".parse().unwrap();
+    core.choose_scanner("wifi", Some(ip)).await.unwrap();
+    assert_eq!(core.scanner_ip(), Some(ip));
+    assert!(!dir.join("model.json").exists());
     let _ = std::fs::remove_dir_all(dir);
 }

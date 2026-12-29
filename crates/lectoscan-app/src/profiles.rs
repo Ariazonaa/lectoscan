@@ -211,6 +211,9 @@ pub enum Split {
     Sheet,
     /// A new PDF every [`Profile::split_pages`] pages.
     Pages,
+    /// A new PDF where the text says that a document begins (see
+    /// [`crate::split::find_documents`]).
+    Content,
 }
 
 /// What kind of document a profile is for, when the automatic profile chooses (see

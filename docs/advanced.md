@@ -108,6 +108,10 @@ that, which mostly happens while the paper still runs.
 
 ## Separator sheets
 
+A PDF profile that splits *By itself, from the text* reads every page and starts a new document at page number 1
+("Page 1 of 3") or at a page with a sender, a date and a subject of its own, unless the page numbers or the same sender and date say that
+the document goes on. When in doubt the pages stay together. It needs text recognition.
+
 A PDF profile that splits *At separator sheets* starts a new document at
 
 - a sheet that is blank on both sides,

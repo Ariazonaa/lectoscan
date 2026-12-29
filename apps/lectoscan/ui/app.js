@@ -952,10 +952,10 @@ async function addFiles() {
 }
 
 // Whether pages can move between the documents of a split scan: the documents follow separator
-// sheets or sheets (a page takes over its new document's); counted pages only reorder.
+// sheets, the text or sheets (a page takes over its new document's); counted pages only reorder.
 function movesBetweenDocs() {
   const p = activeProfile();
-  return !!p && p.format !== 'jpeg' && (p.split === 'separator' || p.split === 'sheet');
+  return !!p && p.format !== 'jpeg' && ['separator', 'content', 'sheet'].includes(p.split);
 }
 
 // The documents saving makes, as lists of page ids (pages left out belong to none).
@@ -2277,8 +2277,8 @@ function openEditor(p) {
     return o;
   }));
   $('peSize').value = sizes.some(([v]) => v === p.file_size) ? p.file_size : 'normal';
-  if (!['off', 'separator', 'sheet', 'pages'].includes(p.split)) p.split = 'off';
-  $('peSplit').replaceChildren(...[['off', T('profiles.split_off')], ['separator', T('profiles.split_separator')],
+  if (!['off', 'separator', 'content', 'sheet', 'pages'].includes(p.split)) p.split = 'off';
+  $('peSplit').replaceChildren(...[['off', T('profiles.split_off')], ['separator', T('profiles.split_separator')], ['content', T('profiles.split_content')],
     ['sheet', T('profiles.split_sheet')], ['pages', T('profiles.split_pages')]].map(([v, text]) => {
     const o = document.createElement('option');
     o.value = v;
@@ -2475,7 +2475,7 @@ function renderEditor() {
   // JPEG files are one per page anyway: no splitting
   $('peSplitBox').hidden = jpeg;
   $('peSplitPages').hidden = p.split !== 'pages';
-  const splitHint = p.split === 'separator' ? T('profiles.split_separator_hint') : p.split !== 'off' ? T('profiles.split_hint') : '';
+  const splitHint = p.split === 'separator' ? T('profiles.split_separator_hint') : p.split === 'content' ? T('profiles.split_content_hint') : p.split !== 'off' ? T('profiles.split_hint') : '';
   $('peSplitHint').textContent = splitHint;
   $('peSplitHint').hidden = !splitHint;
   $('peSplitPrint').hidden = p.split !== 'separator';
@@ -2938,6 +2938,41 @@ async function saneSetup() {
   saneSearch();
 }
 
+// ---------- which ScanSnap, when there are several ----------
+
+function renderScannerUse() {
+  const v = ui.scannerUse || { chosen: '', usb: [] };
+  const list = [['', T('settings.scanner.use_auto')], ['wifi', T('settings.scanner.use_wifi')]];
+  const usb = [...v.usb];
+  if (v.chosen.startsWith('usb:') && !usb.includes(v.chosen.slice(4))) usb.push(v.chosen.slice(4));
+  for (const model of usb) list.push(['usb:' + model, T('settings.scanner.use_usb', { model })]);
+  // more than one answered the last search: each on its own
+  const found = ui.scannersFound || [];
+  if (found.length > 1) for (const f of found) list.push(['wifi ' + f.ip, T('settings.scanner.use_found', { model: f.model || 'ScanSnap', ip: f.ip })]);
+  $('scannerUse').replaceChildren(...list.map(([value, text]) => new Option(text, value)));
+  const at = 'wifi ' + $('ip').value;
+  $('scannerUse').value = v.chosen === 'wifi' && list.some(([value]) => value === at) ? at : v.chosen;
+}
+
+async function loadScannerUse() {
+  try { ui.scannerUse = await invoke('scanner_choice'); } catch (e) { ui.scannerUse = null; }
+  renderScannerUse();
+}
+
+async function chooseScanner() {
+  const [choice, ip] = $('scannerUse').value.split(/ (?=\d+\.)/);
+  $('scannerUse').disabled = true;
+  $('testText').textContent = T('settings.scanner.connecting');
+  try {
+    ui.conn = await invoke('choose_scanner', { choice, ip: ip || null });
+    $('testText').textContent = ui.conn.state === 'connected' ? T('status.connected') : ui.conn.text;
+    $('ip').value = await invoke('scanner_ip');
+  } catch (e) { $('testText').textContent = errText(e); }
+  $('scannerUse').disabled = false;
+  await loadScannerUse();
+  render();
+}
+
 async function openSettings() {
   ui.view = 'settings';
   $('ip').value = await invoke('scanner_ip');
@@ -2945,6 +2980,7 @@ async function openSettings() {
   ui.autoToken = '';
   renderSettings();
   render();
+  await loadScannerUse();
   await loadSane();
   await loadOcr();
   await loadAuto();
@@ -4178,6 +4214,7 @@ function wire() {
     try { await invoke('set_scanner_ip', { ip: $('ip').value }); note(T('settings.saved')); }
     catch (e) { note(errText(e), true); }
   };
+  $('scannerUse').onchange = chooseScanner;
   $('testConn').onclick = async () => {
     $('testText').textContent = T('settings.scanner.connecting');
     try {
@@ -4192,8 +4229,10 @@ function wire() {
     $('testText').textContent = T('common.searching');
     const { found, found_models: models, other } = await invoke('search');
     const parts = [];
+    ui.scannersFound = found.map((ip, i) => ({ ip, model: models && models[i] }));
     if (found.length) {
-      $('ip').value = found[0];
+      // the one in use stays when it answered too
+      if (!found.includes($('ip').value)) $('ip').value = found[0];
       const list = found.map((ip, i) => (models && models[i] ? `${models[i]} (${ip})` : ip)).join(', ');
       parts.push(T('settings.scanner.found', { list }));
     }
@@ -4202,6 +4241,7 @@ function wire() {
       const list = other.map((o) => `${o.model || T('settings.scanner.unknown_model', { tag: o.tag })} (${o.ip})`).join(', ');
       parts.push(T('settings.scanner.unsupported', { list }));
     }
+    renderScannerUse();
     $('testText').textContent = parts.join(' · ');
   };
   $('backupSave').onclick = backupSave;

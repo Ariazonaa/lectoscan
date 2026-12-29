@@ -46,7 +46,7 @@ use crate::profiles::{
 };
 use crate::scansnap_profiles::{self, ImportError, Imported, Note};
 use crate::secrets::{Kind, SecretStore, SystemStore};
-use crate::settings::{SanePaper, SaneScanner, Settings};
+use crate::settings::{SanePaper, SaneScanner, Settings, UseScanner};
 use crate::split::{self, Mark, Part, Piece, ScanPage};
 use crate::usb::{self, Link, Port, SaneLink, UsbLink};
 use crate::{s3, webdav};
@@ -1256,7 +1256,45 @@ impl Core {
     /// Whether a scanner is plugged in over USB that this system's app can use: it needs no
     /// setup. Only looks, does not connect.
     pub fn usb_present(&self) -> bool {
-        self.usb.as_ref().is_some_and(|p| p.present())
+        let Some(port) = &self.usb else { return false };
+        match self.use_scanner() {
+            UseScanner::First => port.present(),
+            UseScanner::Wifi => false,
+            UseScanner::Usb(name) => port.names().contains(&name.as_str()),
+        }
+    }
+
+    fn use_scanner(&self) -> UseScanner {
+        UseScanner::of(&self.settings().use_scanner)
+    }
+
+    /// The names of the scanners plugged in now, each once.
+    pub fn usb_names(&self) -> Vec<&'static str> {
+        let mut names = self.usb.as_ref().map(|p| p.names()).unwrap_or_default();
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+
+    /// Uses another ScanSnap (see [`UseScanner`]); the next connect goes there. With `ip` the
+    /// one at this address of the Wi-Fi.
+    pub async fn choose_scanner(&self, choice: &str, ip: Option<Ipv4Addr>) -> Result<(), String> {
+        if self.is_scanning() {
+            return Err(t("error.scan_running"));
+        }
+        let mut s = self.settings();
+        s.use_scanner = match UseScanner::of(choice) {
+            UseScanner::First => String::new(),
+            _ => choice.to_owned(),
+        };
+        self.set_settings(s)?;
+        if let Some(ip) = ip.filter(|ip| self.scanner_ip() != Some(*ip)) {
+            // another scanner may be another model
+            self.forget_model();
+            self.set_scanner_ip(ip)?;
+        }
+        self.forget_scanner().await;
+        Ok(())
     }
 
     /// Whether this computer can go straight to scanning: it is paired, or its scanner needs no
@@ -2184,10 +2222,20 @@ impl Core {
         if let Some(chosen) = self.sane() {
             return self.open_sane(slot, &chosen).await;
         }
-        let usb = match self.open_usb(slot).await {
-            Some(Connection::Connected) => return self.open_state(),
-            other => other,
+        let usb = match self.use_scanner() {
+            UseScanner::Wifi => None,
+            UseScanner::First => self.open_usb(slot, None).await,
+            UseScanner::Usb(name) => {
+                return match self.open_usb(slot, Some(name.clone())).await {
+                    Some(Connection::Connected) => self.open_state(),
+                    Some(c) => c,
+                    None => Connection::Failed(tf("usb.not_plugged", &[("model", &name)])),
+                };
+            }
         };
+        if usb == Some(Connection::Connected) {
+            return self.open_state();
+        }
         *self.usb_model.lock().unwrap_or_else(|p| p.into_inner()) = None;
         match (self.open_net(slot).await, usb) {
             (Connection::NotPaired | Connection::NotFound, Some(why)) => why,
@@ -2220,9 +2268,10 @@ impl Core {
         Connection::Connected
     }
 
-    /// Opens the scanner on USB into `slot`; `None` without one, else how it went.
-    async fn open_usb(&self, slot: &mut Option<Link>) -> Option<Connection> {
-        let link = match UsbLink::open(self.usb.clone()?).await? {
+    /// Opens the scanner on USB (the one called `name`, if given) into `slot`; `None` without one,
+    /// else how it went.
+    async fn open_usb(&self, slot: &mut Option<Link>, name: Option<String>) -> Option<Connection> {
+        let link = match UsbLink::open(self.usb.clone()?, name).await? {
             Ok((link, false)) => link,
             Ok((_, true)) => return Some(Connection::Failed(t("net.wifi_on"))),
             Err(Error::Unreachable(e)) if e.kind() == std::io::ErrorKind::PermissionDenied => {
@@ -2431,6 +2480,11 @@ impl Core {
                 format!("{}\n", serde_json::json!({ "model": m.short })),
             );
         }
+    }
+
+    fn forget_model(&self) {
+        *self.model.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        let _ = std::fs::remove_file(self.dirs.model());
     }
 
     /// Keeps a freshly opened session and its address, checks the panel profile.
@@ -3094,6 +3148,22 @@ impl Core {
                 .collect();
             let marks = split::find_separators(&seen);
             self.log.info(separator_summary(&seen, &marks));
+            marks
+        } else if prep.documents {
+            let seen: Vec<split::ReadPage> = prepared
+                .iter()
+                .map(|p| split::ReadPage {
+                    sheet: p.page.sheet,
+                    blank: p.blank,
+                    no: p.page_no,
+                    head: p.fields.as_ref().and_then(|f| {
+                        (f.subject.is_some() || f.doc_type.is_some())
+                            .then(|| Some((f.sender.clone()?, f.date?)))?
+                    }),
+                })
+                .collect();
+            let marks = split::find_documents(&seen);
+            self.log.info(document_summary(&seen, &marks));
             marks
         } else {
             vec![Mark::Doc { nr: 0, name: None }; prepared.len()]
@@ -6306,6 +6376,8 @@ struct Prep {
     every_text: bool,
     /// Look for separator sheets (see [`crate::split`]).
     separators: bool,
+    /// Tell from the text where documents begin (see [`split::find_documents`]).
+    documents: bool,
     /// For telling dates far in the future apart.
     today: (i32, u8, u8),
     /// A scan with the automatic profile: tell what each page is (see `lectoscan_doc::kind`).
@@ -6353,10 +6425,13 @@ impl Prep {
             orient: s.auto_rotate,
             // any profile may save these pages (the main window can switch); the automatic
             // profile looks for a till receipt's words on every page
-            doc_text: doc_text || automatic,
+            doc_text: doc_text || automatic || splits == Split::Content,
             // each page may start a document of its own
-            every_text: (pattern_text && splits != Split::Off) || automatic,
+            every_text: (pattern_text && splits != Split::Off)
+                || automatic
+                || splits == Split::Content,
             separators: splits == Split::Separator,
+            documents: splits == Split::Content,
             automatic,
             cards,
             text_profile: s.active().is_none_or(Profile::is_document),
@@ -6454,6 +6529,8 @@ struct Prepared {
     codes: Vec<String>,
     /// It is a separator sheet of another program, when looked for.
     patch: bool,
+    /// The page number printed on it, when looked for.
+    page_no: Option<lectoscan_doc::page_no::PageNo>,
     /// What a document starting with it is (automatic profile; not for blank pages).
     kind: Option<DocKind>,
     /// The page as scanned, to prepare it again for another profile (automatic profile) or to
@@ -6578,6 +6655,10 @@ fn prepare(job: ToPrepare, first: bool) -> Prepared {
         Some(l) if opt.cards => Some(lectoscan_doc::card::read(std::slice::from_ref(l))),
         _ => None,
     };
+    let page_no = lines
+        .as_deref()
+        .filter(|_| opt.documents)
+        .and_then(lectoscan_doc::page_no::page_number);
     let fields = lines.map(|l| lectoscan_doc::fields::suggest(&l, opt.today));
     let kind = (opt.automatic && !blank).then(|| {
         lectoscan_doc::kind::classify(&Look {
@@ -6605,6 +6686,7 @@ fn prepare(job: ToPrepare, first: bool) -> Prepared {
         text_read,
         codes,
         patch,
+        page_no,
         kind,
         raw,
         card,
@@ -6657,6 +6739,7 @@ fn prepare_all(
                                 text_read: None,
                                 codes: Vec::new(),
                                 patch: false,
+                                page_no: None,
                                 kind: None,
                                 raw: None,
                                 card: None,
@@ -6983,6 +7066,17 @@ fn tone_summary(pages: &[Prepared]) -> String {
 
 /// The log line of a scan with separator sheets: how many there were, how many named the next
 /// document (never the names, which can name people) and how many documents there are.
+fn document_summary(pages: &[split::ReadPage], marks: &[Mark]) -> String {
+    let mut docs: Vec<&Mark> = marks.iter().collect();
+    docs.dedup();
+    format!(
+        "split by the text: {} documents ({} pages with a page number, {} with a letterhead)",
+        docs.len(),
+        pages.iter().filter(|p| p.no.is_some()).count(),
+        pages.iter().filter(|p| p.head.is_some()).count()
+    )
+}
+
 fn separator_summary(pages: &[ScanPage], marks: &[Mark]) -> String {
     let mut sheets: Vec<u32> = Vec::new();
     let (mut named, mut foreign) = (0, 0);
@@ -7084,6 +7178,7 @@ mod tests {
             text_read: None,
             codes: Vec::new(),
             patch: false,
+            page_no: None,
             kind: None,
             raw: None,
             card: None,
@@ -7126,6 +7221,7 @@ mod tests {
             doc_text: false,
             every_text: false,
             separators: false,
+            documents: false,
             today: (2026, 12, 19),
             automatic: false,
             cards: false,

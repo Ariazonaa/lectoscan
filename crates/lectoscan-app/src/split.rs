@@ -15,6 +15,8 @@
 
 use std::sync::Arc;
 
+use lectoscan_doc::page_no::PageNo;
+
 use crate::profiles::Split;
 
 /// The text of the separator QR code (`docs/separator-sheet.pdf` carries it), compared without
@@ -181,6 +183,69 @@ pub fn find_separators(pages: &[ScanPage]) -> Vec<Mark> {
     marks
 }
 
+/// A page of a scan as the search for the beginnings of documents sees it, in scanner order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReadPage {
+    pub sheet: u32,
+    pub blank: bool,
+    /// The page number printed on it.
+    pub no: Option<PageNo>,
+    /// It looks like a letter's first page, with a subject or kind of its own: the sender and the
+    /// date.
+    pub head: Option<(String, (i32, u8, u8))>,
+}
+
+/// The document of each of `pages` (one scan, scanner order), told by their text: one begins on a
+/// sheet with page number 1, or whose first page looks like a letter's first page unless its
+/// number, the count of the pages before or the same sender and date say that it goes on
+/// (many letters repeat their head on every page). When in doubt the
+/// pages stay together: two letters in one PDF are found and parted, a page of a letter lost in
+/// another PDF is not. Number 0 is as in [`Mark::Doc`].
+pub fn find_documents(pages: &[ReadPage]) -> Vec<Mark> {
+    let mut nr = 0;
+    // the last number seen in this document, and the pages with something on them since
+    let mut last: Option<PageNo> = None;
+    let mut since = 0;
+    let mut head = None;
+    let mut marks = Vec::with_capacity(pages.len());
+    let mut looked = None;
+    for p in pages {
+        if !p.blank {
+            let begins = looked != Some(p.sheet)
+                && match (p.no, last) {
+                    (Some(no), _) => no.n == 1,
+                    // "1 of 3" and one page since: the third is still to come
+                    (None, Some(PageNo { n, of: Some(of) })) if n + since < of => false,
+                    (None, _) => p.head.is_some() && p.head != head,
+                };
+            if begins {
+                nr += 1;
+                last = None;
+                head = None;
+            }
+            if head.is_none() {
+                head.clone_from(&p.head);
+            }
+            since += 1;
+            if p.no.is_some() {
+                (last, since) = (p.no, 0);
+            }
+            looked = Some(p.sheet);
+        }
+        marks.push((nr, p.sheet));
+    }
+    // a blank front goes with the back it belongs to
+    for i in (1..marks.len()).rev() {
+        if marks[i - 1].1 == marks[i].1 {
+            marks[i - 1].0 = marks[i].0;
+        }
+    }
+    marks
+        .into_iter()
+        .map(|(nr, _)| Mark::Doc { nr, name: None })
+        .collect()
+}
+
 /// A page to save, with what splitting needs to know about it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Piece {
@@ -206,8 +271,8 @@ pub struct Part {
 }
 
 /// `pieces` (in the order they are saved) as documents: one with [`Split::Off`]; a new one
-/// wherever the document between separator sheets changes ([`Split::Separator`]), the sheet
-/// changes ([`Split::Sheet`]) or every `per_part` pages ([`Split::Pages`]). Empty without
+/// wherever the document between separator sheets or told by the text changes
+/// ([`Split::Separator`], [`Split::Content`]), the sheet changes ([`Split::Sheet`]) or every `per_part` pages ([`Split::Pages`]). Empty without
 /// pieces.
 pub fn parts(pieces: &[Piece], how: Split, per_part: u16) -> Vec<Part> {
     let per_part = usize::from(per_part.max(1));
@@ -216,7 +281,7 @@ pub fn parts(pieces: &[Piece], how: Split, per_part: u16) -> Vec<Part> {
         let new = match (i, how) {
             (0, _) => true,
             (_, Split::Off) => false,
-            (_, Split::Separator) => p.doc != pieces[i - 1].doc,
+            (_, Split::Separator | Split::Content) => p.doc != pieces[i - 1].doc,
             (_, Split::Sheet) => p.sheet != pieces[i - 1].sheet,
             (_, Split::Pages) => i % per_part == 0,
         };
@@ -307,6 +372,92 @@ mod tests {
             nr,
             name: name.map(str::to_owned),
         }
+    }
+
+    /// Documents of one-sided or two-sided stacks: `(sheet, "1/3" or "", head of a letter)`, each
+    /// head another sender's.
+    fn told(pages: &[(u32, &str, bool)]) -> Vec<u32> {
+        let pages: Vec<ReadPage> = pages
+            .iter()
+            .zip(1u8..)
+            .map(|((sheet, no, head), i)| ReadPage {
+                sheet: *sheet,
+                blank: *no == "blank",
+                no: no.split_once('/').map(|(n, of)| PageNo {
+                    n: n.parse().unwrap(),
+                    of: of.parse().ok(),
+                }),
+                head: head.then(|| ("Musterwerke GmbH".into(), (2026, 12, i))),
+            })
+            .collect();
+        numbers(&pages)
+    }
+
+    fn numbers(pages: &[ReadPage]) -> Vec<u32> {
+        let nr = |m| match m {
+            Mark::Doc { nr, .. } => nr,
+            Mark::Separator => panic!(),
+        };
+        find_documents(pages).into_iter().map(nr).collect()
+    }
+
+    #[test]
+    fn documents_begin_at_page_one_or_a_letterhead() {
+        // three letters of 3, 1 and 2 pages; the second sheet of the last has no number
+        let pages = [
+            (1, "1/3", true),
+            (2, "2/3", false),
+            (3, "3/3", false),
+            (4, "", true),
+            (5, "1/2", true),
+            (6, "", true),
+        ];
+        assert_eq!(told(&pages), [1, 1, 1, 2, 3, 3]);
+        // letterheads only
+        assert_eq!(
+            told(&[(1, "", true), (2, "", false), (3, "", true)]),
+            [1, 1, 2]
+        );
+        // a letterhead on every page of a statement: the numbers count
+        assert_eq!(
+            told(&[(1, "1/", true), (2, "2/", true), (3, "3/", true)]),
+            [1, 1, 1]
+        );
+    }
+
+    #[test]
+    fn a_letter_that_repeats_its_head_stays_together() {
+        let page = |sheet, sender: &str, day| ReadPage {
+            sheet,
+            head: Some((sender.to_owned(), (2026, 12, day))),
+            ..ReadPage::default()
+        };
+        let stack = [
+            page(1, "Musterwerke GmbH", 3),
+            page(2, "Musterwerke GmbH", 3),
+            page(3, "Musterwerke GmbH", 4),
+            page(4, "Beispielbank AG", 4),
+        ];
+        assert_eq!(numbers(&stack), [1, 1, 2, 3]);
+    }
+
+    #[test]
+    fn a_document_never_begins_in_the_middle_of_a_sheet_or_when_in_doubt() {
+        // terms on the back with a number and a head of their own
+        assert_eq!(
+            told(&[(1, "1/2", true), (1, "1/", true), (2, "2/2", false)]),
+            [1; 3]
+        );
+        // nothing says anything: one document, which may go on from the scan before
+        assert_eq!(told(&[(1, "", false), (2, "", false)]), [0, 0]);
+        // the pages after the last one of a letter: an annex or another letter
+        assert_eq!(told(&[(1, "1/1", true), (2, "", false)]), [1, 1]);
+        // the numbered back of a sheet whose front is blank
+        assert_eq!(
+            told(&[(1, "1/", true), (2, "blank", false), (2, "1/", true)]),
+            [1, 2, 2]
+        );
+        assert_eq!(told(&[]), Vec::<u32>::new());
     }
 
     #[test]

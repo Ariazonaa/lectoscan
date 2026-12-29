@@ -412,7 +412,7 @@ async fn profiles_and_settings_are_changed_in_the_browser() {
     assert_eq!(rig.send("DELETE", &path, &origin, "").await.status, 200);
     assert_eq!(rig.core.settings().profiles.len(), count);
 
-    let mut set = json!({"ip": "", "language": "en", "ocr": "tesseract", "airscan": false});
+    let mut set = json!({"ip": "", "use_scanner": "", "language": "en", "ocr": "tesseract", "airscan": false});
     let r = rig.post("/api/settings", &set).await.json();
     assert_eq!(r["switches"]["ocr"], "tesseract");
     assert_eq!(r["switches"]["airscan"], false);

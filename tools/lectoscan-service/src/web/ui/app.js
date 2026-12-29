@@ -891,6 +891,12 @@ function fillSettings(s) {
   const w = s.switches;
   $('sModel').textContent = [s.model || 'ScanSnap', s.paired ? T('web.paired') : T('web.not_paired')].join(', ');
   $('sPair').textContent = s.paired ? T('web.pair_again') : T('setup.pair');
+  const usb = [...s.usb];
+  if (s.use_scanner.startsWith('usb:') && !usb.includes(s.use_scanner.slice(4))) usb.push(s.use_scanner.slice(4));
+  $('sUse').replaceChildren(new Option(T('settings.scanner.use_auto'), ''), new Option(T('settings.scanner.use_wifi'), 'wifi'),
+    ...usb.map((model) => new Option(T('settings.scanner.use_usb', { model }), 'usb:' + model)));
+  $('sUse').value = s.use_scanner;
+  $('sUse').disabled = s.ip_fixed;
   $('sIp').value = s.ip;
   $('sIp').disabled = s.ip_fixed;
   $('sOcr').value = w.ocr;
@@ -915,7 +921,7 @@ async function loadSettings() {
 
 act($('sForm'), 'sNote', async () => {
   const s = await api('POST', 'settings', {
-    ip: $('sIp').value, language: $('sLang').value, ocr: $('sOcr').value, airscan: $('sAir').checked,
+    ip: $('sIp').value, use_scanner: $('sUse').value, language: $('sLang').value, ocr: $('sOcr').value, airscan: $('sAir').checked,
   });
   if (s.language !== lang) {
     const r = await (await fetch('/api/start')).json();
