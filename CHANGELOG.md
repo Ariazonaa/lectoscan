@@ -3,6 +3,11 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
+## Unreleased
+
+### New
+- iX2500: the scanner can save to a shared folder by itself, as the iX1600 can (Settings > Scanner, or `lectoscan panel write --folder`). Not tested with Lectoscan on a real iX2500 yet. See [docs/advanced.md](https://github.com/Ariazonaa/lectoscan/blob/main/docs/advanced.md#saving-without-a-computer-ix1600).
+
 ## 0.12.0
 
 ### New
@@ -92,7 +97,6 @@ release notes, which the app also shows in its update note.
 ## 0.10.0
 
 ### New
-- iX2500: the scanner can save to a shared folder by itself, as the iX1600 can (Settings > Scanner, or `lectoscan panel write --folder`). Not tested with Lectoscan on a real iX2500 yet. See [docs/advanced.md](https://github.com/Ariazonaa/lectoscan/blob/main/docs/advanced.md#saving-without-a-computer-ix1600).
 - Your own script after saving: the service starts it with `--after-save`, and on Windows the app's "Open with" takes PowerShell scripts too.
 - Web interface: choose several documents, download them as one ZIP or delete them.
 - App: "Delete" under "Recently saved" moves a document to the recycle bin.

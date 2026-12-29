@@ -574,3 +574,47 @@ async fn folders_that_would_not_fit_are_not_sent() {
     assert_eq!(uploaded(&h)[1]["prof_name"], "Archiv");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn folders_the_scanner_has_already_are_not_written_again() {
+    let (ep, h) = fake().await;
+    let (t, dir) = trust("compare");
+    ix2500::pair(ep, &identity(), &t).await.unwrap();
+    let applies = |h: &FakeHandle| count(h, "POST profiles/");
+    // nothing to change after pairing: read, not written
+    assert!(
+        !ix2500::write_folders(ep, &identity(), &t, &[])
+            .await
+            .unwrap()
+    );
+    let before = applies(&h);
+    assert!(
+        ix2500::write_folders(ep, &identity(), &t, &[nas("NAS")])
+            .await
+            .unwrap()
+    );
+    assert_eq!(applies(&h), before + 1);
+    assert!(
+        !ix2500::write_folders(ep, &identity(), &t, &[nas("NAS")])
+            .await
+            .unwrap()
+    );
+    assert_eq!(applies(&h), before + 1, "the same set is not sent again");
+    // another password is another profile: written
+    let mut other = nas("NAS");
+    other.folder.as_mut().unwrap().password = "new".into();
+    assert!(
+        ix2500::write_folders(ep, &identity(), &t, &[other])
+            .await
+            .unwrap()
+    );
+    // folders this computer wrote before go when none are wanted
+    assert!(
+        ix2500::write_folders(ep, &identity(), &t, &[])
+            .await
+            .unwrap()
+    );
+    assert_eq!(uploaded(&h).len(), 1);
+    assert_eq!(h.ix2500_lock(), None);
+    let _ = std::fs::remove_dir_all(dir);
+}

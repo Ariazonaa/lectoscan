@@ -321,14 +321,71 @@ async fn folders_already_set_are_put_on_the_ix2500_once_after_starting() {
     let store = core.secret_store();
     drop(core);
     h.ix2500_forget_profiles(LID);
-    let core = Arc::new(
-        Core::with_endpoint(AppDirs { base: dir.clone() }, ep)
-            .with_secret_store(store)
-            .with_panel_delay(DELAY),
-    );
+    let core = restarted(&dir, ep, store);
     assert_eq!(core.connect().await, Connection::Connected);
     assert_eq!(core.sync_panel().await, PanelSync::Written);
     assert_eq!(on_scanner(&h).len(), 2);
     assert_eq!(core.sync_panel().await, PanelSync::InSync);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn applies(h: &FakeHandle) -> usize {
+    h.ix2500_calls()
+        .iter()
+        .filter(|c| c.as_str() == "POST profiles/")
+        .count()
+}
+
+fn restarted(
+    dir: &std::path::Path,
+    ep: lectoscan_net::Endpoint,
+    store: Arc<dyn lectoscan_app::secrets::SecretStore>,
+) -> Arc<Core> {
+    Arc::new(
+        Core::with_endpoint(
+            AppDirs {
+                base: dir.to_path_buf(),
+            },
+            ep,
+        )
+        .with_secret_store(store)
+        .with_panel_delay(DELAY),
+    )
+}
+
+#[tokio::test]
+async fn after_a_restart_the_ix2500_is_compared_not_written_again() {
+    let (core, h, dir, ep) = paired_with_store("restart-same").await;
+    core.save_scanner_folder(nas_folder(), Some("pw")).unwrap();
+    assert_eq!(settle(&core).await, PanelSync::Written);
+    let store = core.secret_store();
+    drop(core);
+    let before = applies(&h);
+    let core = restarted(&dir, ep, store);
+    assert_eq!(core.connect().await, Connection::Connected);
+    assert_eq!(core.sync_panel().await, PanelSync::InSync);
+    assert_eq!(applies(&h), before, "nothing changed: nothing written");
+    assert!(core.scanner_folders().folders[0].on_panel);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_folder_deleted_while_the_ix2500_was_off_leaves_it_after_a_restart() {
+    let (core, h, dir, ep) = paired_with_store("restart-deleted").await;
+    core.save_scanner_folder(nas_folder(), Some("pw")).unwrap();
+    assert_eq!(settle(&core).await, PanelSync::Written);
+    assert_eq!(on_scanner(&h).len(), 2);
+    // deleted in the settings while the scanner is off; the app is closed before it is back
+    let id = core.settings().scanner_folders[0].id.clone();
+    core.delete_scanner_folder(&id).unwrap();
+    let store = core.secret_store();
+    drop(core);
+    let core = restarted(&dir, ep, store);
+    assert_eq!(core.connect().await, Connection::Connected);
+    assert_eq!(core.sync_panel().await, PanelSync::Written);
+    assert_eq!(on_scanner(&h), [(0, "Lectoscan".to_owned())]);
+    // and then nothing more to do
+    assert_eq!(core.connect().await, Connection::Connected);
+    assert_eq!(core.sync_panel().await, PanelSync::Idle);
     let _ = std::fs::remove_dir_all(&dir);
 }

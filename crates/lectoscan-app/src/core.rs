@@ -6057,9 +6057,10 @@ impl Core {
             .collect()
     }
 
-    /// [`sync_panel`](Self::sync_panel) for the iX2500: writes the shared folders when they
-    /// changed, and once after the start when there are any. The scanner replaces all profiles of
-    /// this computer at once, so this computer's own profile is written with them.
+    /// [`sync_panel`](Self::sync_panel) for the iX2500: compares the shared folders with the
+    /// scanner's once after the start and whenever they changed, and writes them when they
+    /// differ, also when none are left. The scanner replaces all profiles of this computer at
+    /// once, so this computer's own profile is written with them.
     async fn sync_panel_ix2500(&self) -> PanelSync {
         let Ok(id) = Identity::load(self.dirs.identity()) else {
             return PanelSync::Idle;
@@ -6077,9 +6078,8 @@ impl Core {
                         PanelSync::InSync
                     };
                 }
-                // nothing written since the start, and nothing to write
-                None if p.shown.is_none() && folders.is_empty() => return PanelSync::Idle,
                 None if p.failed.as_ref() == Some(&folders) => return PanelSync::Idle,
+                // not compared since the start: the scanner may hold folders deleted meanwhile
                 None => {}
             }
         }
@@ -6101,7 +6101,7 @@ impl Core {
                 .await;
         let mut p = self.panel_state();
         match written {
-            Ok(()) => {
+            Ok(true) => {
                 self.log.info(format!(
                     "panel: {} network folders written to the iX2500",
                     folders.len()
@@ -6110,6 +6110,17 @@ impl Core {
                 p.folder_error = None;
                 p.shown = Some(folders);
                 PanelSync::Written
+            }
+            Ok(false) => {
+                p.failed = None;
+                p.folder_error = None;
+                let any = !folders.is_empty();
+                p.shown = Some(folders);
+                if any {
+                    PanelSync::InSync
+                } else {
+                    PanelSync::Idle
+                }
             }
             Err(e) => {
                 self.log

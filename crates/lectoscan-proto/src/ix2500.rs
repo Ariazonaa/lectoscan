@@ -980,13 +980,18 @@ pub fn profile_set_archive(profiles: &[Value], when: zip::DosTime) -> Option<Vec
     )
 }
 
-/// How many profiles a `GET profiles` reply (the ZIP of an ID that owns some) holds: the
-/// entries of its `profile.json` (section 7.2).
-pub fn owned_profiles(zip_bytes: &[u8]) -> Option<u64> {
+/// The profiles of a `GET profiles` reply (the ZIP of an ID that owns some): the entries of its
+/// `profile.json`, which the scanner returns as they were uploaded (section 7.4).
+pub fn owned_profile_list(zip_bytes: &[u8]) -> Option<Vec<Value>> {
     let files = zip::read(zip_bytes).ok()?;
     let f = files.iter().find(|f| f.name == "profile.json")?;
     let v: Value = serde_json::from_slice(&f.data).ok()?;
-    Some(v["profiles"].as_array().map_or(0, |a| a.len() as u64))
+    Some(v["profiles"].as_array().cloned().unwrap_or_default())
+}
+
+/// How many profiles a `GET profiles` reply holds (see [`owned_profile_list`]).
+pub fn owned_profiles(zip_bytes: &[u8]) -> Option<u64> {
+    owned_profile_list(zip_bytes).map(|l| l.len() as u64)
 }
 
 /// The `Content-Type` of the profile upload (section 7.3).

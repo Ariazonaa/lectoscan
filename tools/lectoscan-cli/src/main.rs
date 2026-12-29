@@ -789,7 +789,7 @@ async fn run_panel_write_ix2500(
             what: "profiles on the panel",
         }));
     }
-    to_the_end(lectoscan_net::ix2500::write_folders(
+    let written = to_the_end(lectoscan_net::ix2500::write_folders(
         endpoint(cli, ip),
         id,
         &trust(cli),
@@ -798,7 +798,12 @@ async fn run_panel_write_ix2500(
     .await?;
     remember_ip(cli, ip);
     println!(
-        "Written: Lectoscan's profile and {} network folders for the panel of the {}.",
+        "{}: Lectoscan's profile and {} network folders for the panel of the {}.",
+        if written {
+            "Written"
+        } else {
+            "Already on the scanner, nothing written"
+        },
         folders.len(),
         lectoscan_proto::model::IX2500.name
     );
