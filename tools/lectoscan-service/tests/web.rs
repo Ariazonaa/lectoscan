@@ -918,3 +918,73 @@ async fn a_scan_the_service_did_not_get_to_save_is_saved_at_the_next_start() {
     assert_eq!(s["rescued"]["saved"], 0, "read");
     rig.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn several_documents_come_as_one_zip_and_can_be_deleted() {
+    let mut rig = start("several").await;
+    rig.sign_in().await;
+    rig.pair().await;
+    let profile = rig.get("/api/profiles").await.json()["profiles"][0]["id"].clone();
+    for n in 1..=3 {
+        rig.h.pages(1);
+        let r = rig.post("/api/scan", &json!({"profile": profile})).await;
+        assert_eq!(r.status, 200);
+        rig.until("scanned", |s| {
+            s["live"]["ended"] == n && s["live"]["running"] == false && s["live"]["behind"] != 1
+        })
+        .await;
+    }
+    let mut docs = rig.get("/api/documents").await.json();
+    for _ in 0..200 {
+        if docs.as_array().unwrap().len() == 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        docs = rig.get("/api/documents").await.json();
+    }
+    let id = |i: usize| docs[i]["id"].as_u64().unwrap();
+    let file = |i: usize| rig.core.recent_entry(id(i)).unwrap().files[0].clone();
+    let files = [file(0), file(1), file(2)];
+
+    let r = rig
+        .get(&format!("/api/documents/zip/{},{}", id(0), id(1)))
+        .await;
+    assert_eq!(
+        (r.status, r.header("content-type")),
+        (200, Some("application/zip"))
+    );
+    assert_eq!(r.header("content-length"), Some(&*r.body.len().to_string()));
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&r.body)).unwrap();
+    assert_eq!(zip.len(), 2);
+    let mut first = Vec::new();
+    std::io::Read::read_to_end(&mut zip.by_index(0).unwrap(), &mut first).unwrap();
+    assert_eq!(first, std::fs::read(&files[0]).unwrap());
+    for bad in ["", "x", "999999", "1,", "../1"] {
+        let r = rig.get(&format!("/api/documents/zip/{bad}")).await;
+        assert_eq!(r.status, 404, "{bad}");
+    }
+
+    // another page cannot delete, nor can anyone who is not signed in
+    let gone = format!("/api/documents/{}", id(0));
+    let r = rig
+        .send("DELETE", &gone, "Origin: http://evil.test\r\n", "")
+        .await;
+    assert_eq!(r.status, 403);
+    let cookie = std::mem::take(&mut rig.cookie);
+    assert_eq!(rig.send("DELETE", &gone, "", "").await.status, 401);
+    assert!(files[0].is_file());
+    rig.cookie = cookie;
+    assert_eq!(rig.send("DELETE", &gone, "", "").await.status, 200);
+    assert!(!files[0].exists() && files[1].is_file() && files[2].is_file());
+    assert_eq!(rig.send("DELETE", &gone, "", "").await.status, 422);
+    assert_eq!(
+        rig.get("/api/documents")
+            .await
+            .json()
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    rig.stop().await;
+}

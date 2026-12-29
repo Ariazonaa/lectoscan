@@ -50,6 +50,7 @@ record and share it safely.
 - Your profiles show up on the scanner's touch panel. You can copy your ScanSnap Home profiles over.
 - Text recognition runs on your PC. The file name comes from the letter: date, sender, subject, amount.
 - One scan can go to a folder, the NAS, Nextcloud (WebDAV), S3 and Paperless-ngx at the same time. If one of them is away, it gets the file later.
+- If the power goes in the middle of a scan, the pages are still there afterwards.
 - Before saving you can crop, turn, reorder and join pages, and fix what was read wrong.
 - Receipts end up in a CSV list and business cards as vCards.
 - It removes punch holes, warns about double feeds and can keep scanning into the same document.

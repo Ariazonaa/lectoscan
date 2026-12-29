@@ -195,6 +195,20 @@ try {
   check(await p.evaluate(() => !!document.activeElement.closest('.doc')), 'back: the document has the focus again');
   await p.keyboard.press('ArrowRight');
 
+  // two documents as one ZIP; Delete asks once more and leaves the others alone
+  await p.focus('#pickAll');
+  await p.keyboard.press('Space');
+  const all = await p.locator('#docs .doc').count();
+  check((await p.locator('#pickedCount').textContent()) === `${all} selected`, `all chosen: ${await p.locator('#pickedCount').textContent()}`);
+  await look('documents chosen');
+  await press('#pickedDelete');
+  await p.waitForFunction(() => !document.getElementById('deleteHint').hidden);
+  await wait(300);
+  check(await p.locator('#docs .doc').count() === all && (await focus()).endsWith('|pickedDelete'), `one click deletes nothing: ${await focus()}`);
+  await look('really delete');
+  await p.click('#pickAll');
+  check(await p.locator('#deleteHint').isHidden() && await p.locator('#pickedDelete').isHidden(), 'nothing chosen, nothing to delete');
+
   await p.click('#nav [data-go=profiles]');
   for (const t of ['tPl', 'tDav', 'tS3']) await p.check(`#${t}`);
   await look('profiles');
@@ -273,6 +287,21 @@ try {
   await p.waitForSelector('#unsent', { state: 'hidden' });
   check(true, 'the second one does');
   await scanAway(1);
+
+  // two of the documents: as one ZIP, then deleted
+  for (const n of [0, 1]) await p.locator('#docs .doc input').nth(n).check();
+  const [zip] = await Promise.all([p.waitForEvent('download'), press('#pickedLoad')]);
+  const zipped = join(dir, 'several.zip');
+  await zip.saveAs(zipped);
+  const names2 = readFileSync(zipped).toString('latin1').split('PK\x01\x02').length - 1;
+  check(zip.suggestedFilename() === 'Lectoscan.zip' && names2 === 2, `two documents in one ZIP: ${zip.suggestedFilename()}, ${names2}`);
+  const [listed, there] = [await p.locator('#docs .doc').count(), count(dir)];
+  await press('#pickedDelete');
+  await p.waitForFunction(() => /Really/.test(document.getElementById('pickedDelete').textContent));
+  await wait(300);
+  await p.keyboard.press('Enter');
+  await p.waitForFunction((n) => document.querySelectorAll('#docs .doc').length === n, listed - 2);
+  check(count(dir) === there - 2, `two files deleted: ${there} before, ${count(dir)} after`);
 
   // every language: its texts, and everything fits on a phone
   const languages = await p.locator('#sLang option').evaluateAll((l) => l.map((o) => o.value));

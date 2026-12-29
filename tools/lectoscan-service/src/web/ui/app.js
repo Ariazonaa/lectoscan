@@ -12,6 +12,8 @@ let all = { profiles: [], scans: '', on_panel: true };
 let picked = ''; // the profile to scan with
 let docs = [];
 let doc = null; // the document shown
+const chosen = new Set(); // the ids of the documents chosen in the list
+let sureToDelete = false; // Delete was clicked once
 let page = 1;
 let edit = null; // the profile in the form
 let seen = null; // scans ended, as last seen
@@ -558,6 +560,7 @@ async function loadDocs() {
   lastDoc = st ? st.last : null;
   try {
     docs = await api('GET', 'documents');
+    for (const id of chosen) if (!docs.some((d) => d.id === id)) chosen.delete(id);
     showDocs();
   } catch (e) {
     note('note', e.message, true);
@@ -568,9 +571,30 @@ function when(secs) {
   return new Date(secs * 1000).toLocaleString(lang, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
-function showDocs() {
+function foundDocs() {
   const q = $('find').value.trim().toLowerCase();
-  const list = docs.filter((d) => d.name.toLowerCase().includes(q));
+  return docs.filter((d) => d.name.toLowerCase().includes(q));
+}
+
+// what is chosen and what can be done with it; only what the search shows counts
+function showPicked() {
+  const list = foundDocs();
+  const n = list.filter((d) => chosen.has(d.id)).length;
+  $('picked').hidden = !list.length;
+  $('pickAll').checked = n > 0 && n === list.length;
+  $('pickAll').indeterminate = n > 0 && n < list.length;
+  $('pickedCount').textContent = n ? T('web.selected', { n }) : '';
+  $('pickedLoad').hidden = $('pickedDelete').hidden = !n;
+  $('pickedLoad').disabled = !list.some((d) => chosen.has(d.id) && d.files);
+  if (!n) sureToDelete = false;
+  $('pickedDelete').textContent = sureToDelete ? T('recent.delete_sure') : T('recent.delete');
+  $('deleteHint').hidden = !sureToDelete;
+}
+
+function showDocs() {
+  sureToDelete = false;
+  showPicked();
+  const list = foundDocs();
   if (!list.length) {
     $('docs').replaceChildren(el('p', 'soft', docs.length ? T('web.find_none') : T('recent.empty')));
     return;
@@ -580,6 +604,15 @@ function showDocs() {
     const pages = d.pages === 1 ? T('web.one_page') : T('web.pages', { n: d.pages });
     const text = el('div');
     text.append(el('div', 'strong', d.name), el('div', 'soft', [when(d.time), pages, d.profile].join(', ')));
+    const pick = el('input');
+    pick.type = 'checkbox';
+    pick.checked = chosen.has(d.id);
+    pick.setAttribute('aria-label', T('web.select_name', { name: d.name }));
+    pick.addEventListener('change', () => {
+      chosen[pick.checked ? 'add' : 'delete'](d.id);
+      sureToDelete = false;
+      showPicked();
+    });
     const right = el('div');
     if (d.files) {
       right.append(button(T('web.view'), () => openDoc(d), T('web.view_name', { name: d.name })),
@@ -587,11 +620,36 @@ function showDocs() {
     } else {
       right.append(el('span', 'soft', d.missing ? T('recent.missing_badge') : T('web.not_here')));
     }
-    row.append(text, right);
+    row.append(pick, text, right);
     return row;
   }));
 }
 $('find').addEventListener('input', showDocs);
+$('pickAll').addEventListener('change', () => {
+  for (const d of foundDocs()) chosen[$('pickAll').checked ? 'add' : 'delete'](d.id);
+  showDocs();
+});
+$('pickedLoad').addEventListener('click', () => {
+  const list = foundDocs().filter((d) => chosen.has(d.id) && d.files);
+  if (list.length === 1) return download(list[0]);
+  const a = el('a');
+  a.href = '/api/documents/zip/' + list.map((d) => d.id).join(',');
+  a.download = '';
+  a.click();
+});
+act($('pickedDelete'), 'note', async () => {
+  if (!sureToDelete) {
+    sureToDelete = true;
+    showPicked();
+    return;
+  }
+  try {
+    for (const d of foundDocs().filter((x) => chosen.has(x.id))) await api('DELETE', 'documents/' + d.id);
+  } finally {
+    await loadDocs();
+    $('find').focus();
+  }
+});
 
 function download(d) {
   for (let n = 1; n <= d.files; n++) {
@@ -624,7 +682,7 @@ function closeDoc() {
   $('recent').hidden = !!draft;
   $('viewer').hidden = true;
   // back to the button that opened it
-  const row = from && inside ? docs.filter((d) => d.name.toLowerCase().includes($('find').value.trim().toLowerCase())).indexOf(from) : -1;
+  const row = from && inside ? foundDocs().indexOf(from) : -1;
   if (row >= 0) $('docs').children[row].querySelector('button').focus();
 }
 

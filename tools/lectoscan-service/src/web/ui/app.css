@@ -80,7 +80,11 @@ label.c { display: flex; align-items: center; gap: 12px; min-height: 44px; curso
 #unsent { display: grid; gap: 8px; }
 .doc .bad { font-size: 14px; color: var(--bad); overflow-wrap: anywhere; }
 .doc { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 13px 0; border-top: 1px solid var(--line); }
-.doc > div:first-child { flex: 1 1 250px; }
+.doc > div:first-child, .doc > input + div { flex: 1 1 250px; }
+.doc > input { flex: none; }
+#picked { min-height: 44px; }
+#picked input { flex: none; width: 22px; }
+#pickedCount { flex: 1; font-size: 14px; }
 .doc .strong { overflow-wrap: anywhere; }
 .doc .soft { font-size: 14px; }
 .doc > div:last-child { display: flex; gap: 8px; }

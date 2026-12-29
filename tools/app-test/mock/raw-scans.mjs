@@ -32,6 +32,7 @@ const FOLDER = 'C:\\Users\\beispiel\\AppData\\Roaming\\Lectoscan\\raw-scans';
 // `window.__late` runs while its pages are prepared.
 function mockInterface(init) {
   const calls = [];
+  const gone = new Set();
   let stored = init.settings;
   let kept = { folder: init.folder, documents: 3, bytes: 46_200_000 };
   window.__mock = { calls };
@@ -56,7 +57,8 @@ function mockInterface(init) {
     target_choices: () => [],
     page_marks: () => [],
     scanner_ip: () => '192.0.2.10',
-    recent_list: () => [entry(2, 'Musterbrief', true), entry(1, 'Alter Brief', false)],
+    recent_list: () => [entry(2, 'Musterbrief', true), entry(1, 'Alter Brief', false)].filter((e) => !gone.has(e.id)),
+    recent_delete: ({ id }) => { gone.add(id); },
     recent_again: () => {
       if (window.__late) window.__late();
       return [
@@ -125,6 +127,16 @@ async function run(browser, lang) {
   await again.first().waitFor();
   check(await again.count() === 1, `${lang}: only the kept document can be worked on again`);
   await shot('recent');
+  // Delete asks once more, in place
+  const del = p.getByRole('button', { name: t['recent.delete'], exact: true });
+  await del.nth(1).click();
+  const sure = p.getByRole('button', { name: t['recent.delete_sure'], exact: true });
+  check(await sure.count() === 1 && !(await calls('recent_delete')).length, `${lang}: one click on Delete deletes nothing`);
+  check(await sure.evaluate((b) => b === document.activeElement), `${lang}: and it keeps the focus`);
+  await shot('delete');
+  await sure.press('Enter');
+  await p.waitForFunction(() => document.querySelectorAll('.rrow').length === 1);
+  check((await calls('recent_delete'))[0]?.id === 1 && await again.count() === 1, `${lang}: the second one deletes this document`);
   // a scan's pages came into the window meanwhile: they are never mixed
   await p.evaluate(() => { window.__late = () => { ui.pages.push({ id: 5, rot: 0, blank: false, keep: false }); }; });
   await again.click();

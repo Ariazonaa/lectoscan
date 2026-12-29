@@ -10,6 +10,7 @@
 pub mod auth;
 mod draft;
 pub mod profile;
+mod zip;
 
 use std::convert::Infallible;
 use std::future::Future;
@@ -19,6 +20,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
@@ -199,7 +201,7 @@ struct Site {
 }
 
 type Work = tokio::sync::OwnedMutexGuard<()>;
-type Body = Full<Bytes>;
+type Body = BoxBody<Bytes, std::io::Error>;
 type Reply = Result<Response<Body>, (StatusCode, String)>;
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -238,7 +240,8 @@ pub async fn start(
 }
 
 fn reply(status: StatusCode, body: impl Into<Bytes>, kind: &'static str) -> Response<Body> {
-    let mut r = Response::new(Full::new(body.into()));
+    let body = Full::new(body.into()).map_err(|never| match never {});
+    let mut r = Response::new(body.boxed());
     *r.status_mut() = status;
     for (k, v) in [
         (header::CONTENT_TYPE, kind),
@@ -666,7 +669,21 @@ impl Site {
                 });
                 json(&list.await.map_err(broken)?)
             }
+            ("GET", p) if p.starts_with("/api/documents/zip/") => {
+                self.zip(&p["/api/documents/zip/".len()..]).await
+            }
             ("GET", p) if p.starts_with("/api/documents/") => self.document(p).await,
+            ("DELETE", p) if p.starts_with("/api/documents/") => {
+                let id = p["/api/documents/".len()..]
+                    .parse()
+                    .map_err(|_| missing())?;
+                let remove = |f: &Path| std::fs::remove_file(f).map_err(|e| e.to_string());
+                tokio::task::spawn_blocking(move || core.recent_delete(id, remove))
+                    .await
+                    .map_err(broken)?
+                    .map_err(refused)?;
+                json(&json!({}))
+            }
             ("GET", "/api/profiles") => self.profiles(),
             ("POST", "/api/profiles") => {
                 let f: ProfileForm = body(req).await?;
@@ -980,6 +997,32 @@ impl Site {
             }
             _ => Err(missing()),
         }
+    }
+
+    /// `/api/documents/zip/<id>,<id>`: the files of these documents in one ZIP.
+    async fn zip(&self, ids: &str) -> Reply {
+        let mut files = Vec::new();
+        for id in ids.split(',') {
+            let id = id.parse().map_err(|_| missing())?;
+            // only files of the list, never a path from the browser
+            files.extend(self.core().recent_entry(id).ok_or_else(missing)?.files);
+        }
+        let plan = tokio::task::spawn_blocking(move || zip::plan(files))
+            .await
+            .map_err(broken)?
+            .map_err(|e| match e {
+                zip::Fault::Missing => missing(),
+                zip::Fault::TooBig => refused(t("web.zip_big")),
+            })?;
+        let mut r = reply(StatusCode::OK, Bytes::new(), "application/zip");
+        r.headers_mut()
+            .insert(header::CONTENT_LENGTH, HeaderValue::from(plan.size));
+        r.headers_mut().insert(
+            header::CONTENT_DISPOSITION,
+            HeaderValue::from_static("attachment; filename=\"Lectoscan.zip\""),
+        );
+        *r.body_mut() = zip::send(plan).boxed();
+        Ok(r)
     }
 
     fn profiles(&self) -> Reply {
@@ -1341,7 +1384,7 @@ mod tests {
             let s = strings(lang);
             assert_eq!(s["web.scan"], i18n::text(lang, "web.scan"));
             assert!(s.contains_key("web.scan") && s.contains_key("profiles.title"));
-            assert!(s.len() < 200, "{}", s.len());
+            assert!(s.len() < 230, "{}", s.len());
         }
     }
 }

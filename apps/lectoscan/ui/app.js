@@ -63,6 +63,7 @@ const ui = {
   parts: { key: '', sizes: [] }, // page counts of the documents saving makes (split scans)
   recent: [],         // recently saved documents (newest first), as recent_list gives them
   recentEdit: null,   // { id, kind: 'rename' | 'move', value } while a row is being changed
+  recentSure: null,   // the document whose Delete was clicked once
   recentError: null,  // { id, text }: what went wrong in that row
   recentBusy: false,  // a rename or move runs
   recentFocus: false, // the edit box was just opened: focus it
@@ -3645,6 +3646,7 @@ async function openRecent() {
   ui.view = 'recent';
   ui.recentEdit = null;
   ui.recentError = null;
+  ui.recentSure = null;
   render();
   await loadRecent();
 }
@@ -3815,7 +3817,7 @@ async function recentCall(cmd, id) {
   } catch (err) {
     ui.recentError = { id, text: errText(err) };
   }
-  if (cmd === 'recent_remove' || ui.recentError) await loadRecent();
+  if (cmd === 'recent_remove' || cmd === 'recent_delete' || ui.recentError) await loadRecent();
   else renderRecent();
 }
 
@@ -3878,6 +3880,17 @@ function recentRow(e) {
     button(actions, T('recent.show_folder'), 'pill ghost', () => recentCall('recent_show', e.id));
     button(actions, T('recent.rename'), 'pill ghost', () => startEdit(e, 'rename'), !!edit);
     button(actions, T('recent.move'), 'pill ghost', () => startEdit(e, 'move'), !!edit);
+    const sure = ui.recentSure === e.id;
+    const del = button(actions, sure ? T('recent.delete_sure') : T('recent.delete'), 'pill ghost', () => {
+      ui.recentSure = sure ? null : e.id;
+      if (sure) recentCall('recent_delete', e.id);
+      else {
+        renderRecent();
+        document.querySelector('#recentList [data-sure]')?.focus();
+      }
+    });
+    del.title = T('recent.trash_hint');
+    if (sure) del.dataset.sure = '';
   }
   // kept as scanned: also when the file is gone or went to Paperless-ngx only
   const again = (box) => {

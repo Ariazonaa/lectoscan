@@ -37,6 +37,8 @@ tokio = { workspace = true, features = ["sync", "time"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 # asks the session bus whether a tray host runs (already used by tauri-plugin-single-instance)
 zbus = "5"
+# the recycle bin (already used by gtk, MIT)
+gio = "0.22"
 
 [target.'cfg(windows)'.dependencies]
 # message box when the WebView2 runtime is missing; the toast after saving
@@ -46,7 +48,7 @@ windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Noti
 # the notification after saving (MIT OR Apache-2.0 OR Zlib)
 block2 = "0.6"
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSError", "NSObject", "NSString"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSError", "NSFileManager", "NSObject", "NSString", "NSURL"] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 
 [dev-dependencies]

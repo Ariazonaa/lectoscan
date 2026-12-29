@@ -208,6 +208,30 @@ pub fn is_missing(e: &Entry) -> bool {
     e.files.iter().any(|f| !f.is_file())
 }
 
+/// Deletes the files and copies of `e` with `remove`. One that is gone already is fine, but not
+/// one whose folder is away: a drive that is not connected still has it.
+pub fn delete(e: &Entry, remove: impl Fn(&Path) -> Result<(), String>) -> Result<(), String> {
+    let all = || e.copies.iter().chain(&e.files);
+    // first, so that nothing is deleted when a part would stay
+    for f in all() {
+        let folder = f.parent().unwrap_or(f);
+        if !folder.is_dir() {
+            let folder = folder.display().to_string();
+            return Err(tf("recent.folder_away", &[("folder", &folder)]));
+        }
+    }
+    for f in all().filter(|f| f.is_file()) {
+        remove(f).map_err(|error| {
+            let name = f.file_name().unwrap_or_default().to_string_lossy();
+            tf(
+                "recent.delete_failed",
+                &[("name", &name), ("error", &error)],
+            )
+        })?;
+    }
+    Ok(())
+}
+
 /// An entry as the windows show it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct View {
@@ -771,5 +795,32 @@ mod tests {
         assert!(!a.exists());
         assert_eq!(std::fs::read(&c).unwrap(), b"one");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deleting_takes_the_copies_too_and_nothing_when_a_folder_is_away() {
+        let d = std::env::temp_dir().join(format!("lectoscan-delete-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("copy")).unwrap();
+        let (file, copy) = (d.join("a.pdf"), d.join("copy/a.pdf"));
+        std::fs::write(&file, "x").unwrap();
+        std::fs::write(&copy, "x").unwrap();
+        let remove = |f: &Path| std::fs::remove_file(f).map_err(|e| e.to_string());
+        let mut e = Entry {
+            files: vec![file.clone()],
+            copies: vec![copy.clone(), d.join("nas/a.pdf")],
+            ..Entry::default()
+        };
+        // the NAS is off: its copy would stay
+        assert!(delete(&e, remove).unwrap_err().contains("nas"));
+        assert!(file.is_file() && copy.is_file());
+        e.copies.pop();
+        // a file that is open in another program
+        let busy = |_: &Path| Err("in use".to_owned());
+        assert!(delete(&e, busy).unwrap_err().contains("in use"));
+        assert_eq!(delete(&e, remove), Ok(()));
+        assert!(!file.exists() && !copy.exists());
+        assert_eq!(delete(&e, busy), Ok(()), "gone already");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

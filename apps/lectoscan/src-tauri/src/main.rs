@@ -23,6 +23,7 @@ mod raw_scans;
 mod rescue;
 mod review;
 mod text_models;
+mod trash;
 #[cfg(target_os = "linux")]
 mod tray_host;
 mod unsent;
@@ -3044,6 +3045,15 @@ fn recent_remove(st: State<'_, AppState>, id: u64) -> Result<(), String> {
     st.core.recent_remove(id)
 }
 
+/// Moves the files of the recently saved document `id` to the recycle bin and takes it off the list.
+#[tauri::command]
+async fn recent_delete(st: State<'_, AppState>, id: u64) -> Result<(), String> {
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.recent_delete(id, trash::put))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// The list of recently saved documents changed: the tray menu follows, the windows reload it.
 fn recent_changed(app: &AppHandle) {
     // scripts and Home Assistant hear of every document saved
@@ -3891,6 +3901,7 @@ fn main() {
             recent_rename,
             recent_move,
             recent_remove,
+            recent_delete,
             recent_after,
             raw_scans::recent_again,
             raw_scans::raw_scans_info,

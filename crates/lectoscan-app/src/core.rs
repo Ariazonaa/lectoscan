@@ -4629,6 +4629,22 @@ impl Core {
         Ok(())
     }
 
+    /// Deletes the document `id`: its files and their copies on this computer go with `remove`,
+    /// then it is taken off the list. What a server has stays there, and so does its line in the
+    /// receipts list.
+    pub fn recent_delete(
+        &self,
+        id: u64,
+        remove: impl Fn(&Path) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let e = self.recent_known(id)?;
+        history::delete(&e, remove)?;
+        self.change_history(|h| h.remove(id));
+        self.tidy_raw_scans();
+        self.log.info("recently saved: a document deleted");
+        Ok(())
+    }
+
     /// Renames the files of the document `id` to `name` (see [`history::rename`]); returns it
     /// as the window shows it.
     pub fn recent_rename(&self, id: u64, name: &str) -> Result<history::View, String> {

@@ -44,6 +44,13 @@
     </div>
     <div id="recent">
       <div class="row"><h2 data-i18n="recent.title"></h2><input id="find" type="search" data-i18n-aria="web.find" data-i18n-placeholder="web.find"></div>
+      <div id="picked" class="row" hidden>
+        <label class="c"><input type="checkbox" id="pickAll"><span data-i18n="web.select_all"></span></label>
+        <span id="pickedCount" role="status"></span>
+        <button type="button" id="pickedLoad" data-i18n="web.download"></button>
+        <button type="button" id="pickedDelete" class="bad"></button>
+      </div>
+      <p id="deleteHint" class="soft small" hidden data-i18n="recent.delete_hint"></p>
       <div id="docs"></div>
     </div>
     <div id="viewer" hidden>
