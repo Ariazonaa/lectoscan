@@ -1,11 +1,11 @@
 //! A profile as the web interface shows and changes it: the values most people set. Everything
-//! else a profile has (splitting, metadata and so on) stays as it is.
+//! else a profile has (metadata, what happens after saving and so on) stays as it is.
 
 use std::path::{Component, Path, PathBuf};
 
 use lectoscan_app::after_save::AfterSave;
-use lectoscan_app::i18n::t;
-use lectoscan_app::profiles::{ColorMode, Format, Profile, SaveTarget};
+use lectoscan_app::i18n::{t, tf};
+use lectoscan_app::profiles::{ColorMode, Format, MAX_SPLIT_PAGES, Profile, SaveTarget, Split};
 use lectoscan_app::settings::Settings;
 use lectoscan_app::{s3, webdav};
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,12 @@ pub struct Form {
     pub drop_blank: bool,
     pub auto_rotate: bool,
     pub clean: bool,
+    /// How a stack becomes documents, and the pages of each with [`Split::Pages`]; missing: as
+    /// before.
+    #[serde(default)]
+    pub split: Option<Split>,
+    #[serde(default)]
+    pub split_pages: Option<u16>,
     /// Where it saves; missing: as before.
     #[serde(default)]
     pub to: Option<Targets>,
@@ -222,6 +228,8 @@ pub fn view(p: &Profile, root: &Path, active: bool, has: Has) -> View {
             drop_blank: p.drop_blank,
             auto_rotate: p.auto_rotate,
             clean: p.cleans_background(),
+            split: Some(p.split),
+            split_pages: Some(p.split_pages),
             to: Some(Targets::of(p)),
         },
         automatic: p.automatic,
@@ -268,6 +276,16 @@ pub fn apply(form: &Form, old: Option<&Profile>, root: &Path) -> Result<Profile,
     p.auto_rotate = form.auto_rotate;
     if form.clean != p.cleans_background() {
         p.clean_background = Some(form.clean);
+    }
+    if let Some(split) = form.split {
+        p.split = split;
+    }
+    if let Some(n) = form.split_pages {
+        if p.split == Split::Pages && !(1..=MAX_SPLIT_PAGES).contains(&n) {
+            let max = MAX_SPLIT_PAGES.to_string();
+            return Err(tf("profiles.split_pages_range", &[("max", &max)]));
+        }
+        p.split_pages = n;
     }
     if let Some(f) = &form.folder
         && (old.is_none() || below(root, &p.folder).is_some())
@@ -328,6 +346,13 @@ mod tests {
         assert_eq!((new.name.as_str(), new.dpi), ("Briefe", 200));
         assert_eq!(new.folder, r.join("Briefe").join("2026"));
         assert_eq!((new.split_pages, new.sharpen_text), (7, true));
+        // splitting: as chosen, as before when the form does not say
+        form.split = Some(Split::Content);
+        assert_eq!(apply(&form, Some(&old), &r).unwrap().split, Split::Content);
+        (form.split, form.split_pages) = (Some(Split::Pages), Some(0));
+        assert!(apply(&form, Some(&old), &r).is_err());
+        (form.split, form.split_pages) = (None, None);
+        assert_eq!(apply(&form, Some(&old), &r).unwrap().split, old.split);
         form.dpi = 299;
         assert!(apply(&form, Some(&old), &r).is_err());
     }

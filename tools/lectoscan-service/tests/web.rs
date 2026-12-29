@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use lectoscan_app::core::{AppDirs, Core, NewSecrets};
 use lectoscan_app::i18n::{Lang, t};
-use lectoscan_app::profiles::SaveTarget;
+use lectoscan_app::profiles::{SaveTarget, Split};
 use lectoscan_automation::Hub;
 use lectoscan_net::fake::{FakeHandle, FakeScanner};
 use lectoscan_service::config;
@@ -367,7 +367,7 @@ async fn profiles_and_settings_are_changed_in_the_browser() {
     let mut form = json!({
         "id": "", "name": "Post", "dpi": 200, "color": "gray", "duplex": false, "format": "pdf",
         "folder": "Post/2026", "pattern": "{date} {nr}", "ocr": true, "drop_blank": true,
-        "auto_rotate": true, "clean": false,
+        "auto_rotate": true, "clean": false, "split": "content", "split_pages": 2,
     });
     let r = rig.post("/api/profiles", &json!({"profile": form})).await;
     assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
@@ -383,6 +383,7 @@ async fn profiles_and_settings_are_changed_in_the_browser() {
     let p = saved.profiles.iter().find(|p| p.id == id).unwrap();
     assert_eq!(p.folder, rig.dir.join("scans").join("Post").join("2026"));
     assert_eq!(p.target_folders(), [p.folder.as_path()]);
+    assert_eq!(p.split, Split::Content);
 
     form["id"] = json!(id);
     for (key, bad) in [

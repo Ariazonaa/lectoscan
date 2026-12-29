@@ -21,7 +21,7 @@ if (!program) {
   process.exit(2);
 }
 if (shots) mkdirSync(shots, { recursive: true });
-const PORT = 18766;
+const PORT = Number(process.env.WEB_TEST_PORT) || 18766;
 const dir = mkdtempSync(join(tmpdir(), 'lectoscan-web-'));
 
 let failed = 0;
@@ -212,6 +212,14 @@ try {
   await p.click('#nav [data-go=profiles]');
   for (const t of ['tPl', 'tDav', 'tS3']) await p.check(`#${t}`);
   await look('profiles');
+  await p.selectOption('#pSplit', 'pages');
+  check(await p.locator('#pSplitPages').isVisible() && await p.locator('#pSplitHint').isVisible(), 'splitting every few pages asks how many');
+  await p.selectOption('#pSplit', 'content');
+  check(/letterhead/.test(await p.locator('#pSplitHint').textContent()) && await p.locator('#pSplitPages').isHidden(), 'splitting by the text says how');
+  await look('splitting');
+  await p.selectOption('#pFormat', 'jpeg');
+  check(await p.locator('#pSplit').isHidden() && await p.locator('#pSplitHint').isHidden(), 'JPEG files are never split');
+  await p.selectOption('#pFormat', 'pdf');
   await p.click('#nav [data-go=settings]');
   await look('settings');
 

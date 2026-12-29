@@ -739,7 +739,10 @@ function editProfile(p) {
   $('pBlank').checked = p.drop_blank;
   $('pTurn').checked = p.auto_rotate;
   $('pClean').checked = p.clean;
+  $('pSplit').value = p.split;
+  $('pSplitPages').value = p.split_pages;
   for (const e of $('pForm').querySelectorAll('.auto')) e.hidden = p.automatic;
+  showSplit();
   $('pAuto').hidden = !p.automatic;
   fillTargets(p);
   resetDelete();
@@ -800,6 +803,7 @@ function profileForm() {
       duplex: $('pSides').value === '2', format: $('pFormat').value,
       folder: edit.folder === null ? null : $('pFolder').value, pattern: $('pPattern').value,
       ocr: $('pOcr').checked, drop_blank: $('pBlank').checked, auto_rotate: $('pTurn').checked, clean: $('pClean').checked,
+      split: $('pSplit').value, split_pages: Number($('pSplitPages').value) || 0,
       to: {
         folder: $('tFolder').checked,
         paperless: $('tPl').checked, paperless_url: v('tPlUrl'), paperless_correspondent: v('tPlCorr'),
@@ -845,11 +849,24 @@ function showExample() {
 $('pPattern').addEventListener('input', showExample);
 $('pFormat').addEventListener('change', showExample);
 
+// a JPEG is one page anyway, and the automatic profile splits by itself
+function showSplit() {
+  const off = edit.automatic || $('pFormat').value === 'jpeg';
+  const how = $('pSplit').value;
+  const hint = how === 'separator' ? T('profiles.split_separator_hint') : how === 'content' ? T('profiles.split_content_hint')
+    : how !== 'off' ? T('profiles.split_hint') : '';
+  $('pSplitBox').hidden = off;
+  $('pSplitPagesBox').hidden = off || how !== 'pages';
+  $('pSplitHint').hidden = off || !hint;
+  $('pSplitHint').textContent = hint;
+}
+for (const id of ['pSplit', 'pFormat']) $(id).addEventListener('change', showSplit);
+
 $('pNew').addEventListener('click', () => {
   note('pNote', '');
   editProfile({
     id: '', name: '', dpi: 300, color: 'color', duplex: true, format: 'pdf', folder: '', path: '', pattern: '{' + T('pattern.date') + '} Scan {' + T('pattern.nr') + '}',
-    ocr: true, drop_blank: true, auto_rotate: true, clean: true, automatic: false,
+    ocr: true, drop_blank: true, auto_rotate: true, clean: true, split: 'off', split_pages: 2, automatic: false,
     to: {
       folder: true, paperless: false, paperless_url: '', paperless_correspondent: '', paperless_document_type: '', paperless_tags: [],
       webdav: false, webdav_url: '', webdav_user: '', webdav_folder: '',

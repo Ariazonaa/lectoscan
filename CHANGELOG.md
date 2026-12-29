@@ -10,7 +10,7 @@ release notes, which the app also shows in its update note.
 - Web interface: choose several documents, download them as one ZIP or delete them.
 - App: "Delete" under "Recently saved" moves a document to the recycle bin.
 - With several ScanSnaps you choose which one is used (Settings > Scanner).
-- A stack can be split without separator sheets: "By itself, from the text" starts a new document at page 1 or a new letterhead.
+- A stack can be split without separator sheets: "By itself, from the text" starts a new document at page 1 or a new letterhead. All ways of splitting are in the web interface too.
 
 ### Fixed
 - Back sides with nothing but pale grey print, such as small print, are no longer left out as blank.

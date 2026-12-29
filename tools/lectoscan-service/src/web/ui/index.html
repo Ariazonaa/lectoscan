@@ -87,8 +87,11 @@
       <label class="f auto"><span data-i18n="profiles.color_mode"></span><select id="pColor"><option value="color" data-i18n="common.color"></option><option value="gray" data-i18n="common.gray"></option><option value="black_white" data-i18n="common.black_white"></option><option value="auto" data-i18n="common.auto_color"></option></select></label>
       <label class="f auto"><span data-i18n="profiles.sides"></span><select id="pSides"><option value="2" data-i18n="profiles.duplex"></option><option value="1" data-i18n="profiles.simplex"></option></select></label>
       <label class="f auto"><span data-i18n="profiles.format"></span><select id="pFormat"><option value="pdf" data-i18n="profiles.pdf"></option><option value="jpeg" data-i18n="profiles.jpeg"></option></select></label>
+      <label class="f auto" id="pSplitBox"><span data-i18n="profiles.split"></span><select id="pSplit"><option value="off" data-i18n="profiles.split_off"></option><option value="separator" data-i18n="profiles.split_separator"></option><option value="content" data-i18n="profiles.split_content"></option><option value="sheet" data-i18n="profiles.split_sheet"></option><option value="pages" data-i18n="profiles.split_pages"></option></select></label>
+      <label class="f auto" id="pSplitPagesBox"><span data-i18n="profiles.split_pages_label"></span><input id="pSplitPages" type="number" min="1" max="999" inputmode="numeric"></label>
       <label class="f auto"><span id="pFolderLabel"></span><input id="pFolder" maxlength="200" autocomplete="off"></label>
     </div>
+    <p id="pSplitHint" class="auto soft small"></p>
     <div class="auto stack">
       <label class="f"><span data-i18n="settings.files.pattern"></span><input id="pPattern" maxlength="200" autocomplete="off"></label>
       <div id="tokens" class="row"></div>

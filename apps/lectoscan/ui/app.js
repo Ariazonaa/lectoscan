@@ -2475,7 +2475,7 @@ function renderEditor() {
   // JPEG files are one per page anyway: no splitting
   $('peSplitBox').hidden = jpeg;
   $('peSplitPages').hidden = p.split !== 'pages';
-  const splitHint = p.split === 'separator' ? T('profiles.split_separator_hint') : p.split === 'content' ? T('profiles.split_content_hint') : p.split !== 'off' ? T('profiles.split_hint') : '';
+  const splitHint = p.split === 'separator' ? T('profiles.split_separator_hint') : p.split === 'content' ? `${T('profiles.split_content_hint')} ${T('profiles.split_content_move')}` : p.split !== 'off' ? T('profiles.split_hint') : '';
   $('peSplitHint').textContent = splitHint;
   $('peSplitHint').hidden = !splitHint;
   $('peSplitPrint').hidden = p.split !== 'separator';
