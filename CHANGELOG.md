@@ -8,6 +8,7 @@ release notes, which the app also shows in its update note.
 ### Better
 - iX1600: the app leaves the scanner alone after two minutes, so its display can go off. The Scan button works as before. Not while a profile scans as soon as paper is in, or with the local interface or MQTT switched on.
 - Linux packages: software centres show a description and a picture of Lectoscan.
+- AppImage: AppImageUpdate and similar tools can update it.
 
 ### Fixed
 - File name: the word "Betreff" is no longer part of the subject, and an appointment with a weekday is no longer taken for the date of the letter.

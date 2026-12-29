@@ -145,7 +145,7 @@ jobs:
           apt-get install -y --no-install-recommends \
             build-essential ca-certificates curl file git pkg-config \
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev \
-            rpm xdg-utils
+            rpm xdg-utils zsync
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -175,7 +175,13 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
           RUSTC_WORKSPACE_WRAPPER: cargo-auditable
           CARGO_AUDITABLE_ORIG_ARGS: ${{ env.CARGO_AUDITABLE_ORIG_ARGS_JSON }}
-        run: npx tauri build --bundles deb,rpm,appimage --config "$TAURI_RELEASE_CONFIG"
+          # AppImageUpdate and similar tools find the next version with it; makes the .zsync file
+          LDAI_UPDATE_INFORMATION: gh-releases-zsync|Ariazonaa|lectoscan|latest|Lectoscan_*_amd64.AppImage.zsync
+        run: |
+          npx tauri build --bundles deb,rpm,appimage --config "$TAURI_RELEASE_CONFIG"
+          out=../../target/release/bundle/appimage
+          ls "$out"/*.zsync 2>/dev/null || find ../.. -name '*.AppImage.zsync' -not -path '*/node_modules/*' -exec mv {} "$out"/ \;
+          ls -l "$out"/*.zsync
       - name: Command line tool (capture analysis and redaction for owners of other models)
         env:
           VERSION: ${{ needs.version.outputs.version }}
@@ -202,6 +208,7 @@ jobs:
             target/release/bundle/rpm/*.rpm.sig
             target/release/bundle/appimage/*.AppImage
             target/release/bundle/appimage/*.AppImage.sig
+            target/release/bundle/appimage/*.AppImage.zsync
             cli/lectoscan-cli-*
             cli/lectoscan-service-*
           if-no-files-found: error
@@ -368,5 +375,5 @@ jobs:
         run: |
           cd dist
           gh release create "v$VERSION" --draft --title "Lectoscan $VERSION" --notes-file notes.md \
-            ./*-setup.exe ./*.AppImage ./*.deb ./*.rpm $(find . -name '*.flatpak') ./*.dmg ./*.app.tar.gz ./*.sig ./*.cdx.json ./lectoscan-cli-* ./lectoscan-service-* THIRD_PARTY_NOTICES.md \
+            ./*-setup.exe ./*.AppImage ./*.zsync ./*.deb ./*.rpm $(find . -name '*.flatpak') ./*.dmg ./*.app.tar.gz ./*.sig ./*.cdx.json ./lectoscan-cli-* ./lectoscan-service-* THIRD_PARTY_NOTICES.md \
             latest.json
