@@ -421,13 +421,47 @@ impl Default for Settings {
     }
 }
 
-/// The file as a JSON object, if it is one.
-fn read_object(dir: &Path) -> Option<Map<String, Value>> {
-    let text = std::fs::read_to_string(dir.join("settings.json")).ok()?;
-    match serde_json::from_str(&text).ok()? {
+const FILE: &str = "settings.json";
+/// The settings before the last change, for when [`FILE`] cannot be read.
+const PREVIOUS: &str = "settings.previous.json";
+/// A [`FILE`] that could not be read, to look at.
+const BROKEN: &str = "settings.broken.json";
+
+fn parse_object(text: &[u8]) -> Option<Map<String, Value>> {
+    match serde_json::from_slice(text).ok()? {
         Value::Object(m) => Some(m),
         _ => None,
     }
+}
+
+/// The settings as a JSON object: the file, or the state before the last change when it is there
+/// but broken.
+fn read_object(dir: &Path) -> Option<Map<String, Value>> {
+    let text = std::fs::read(dir.join(FILE)).ok()?;
+    parse_object(&text).or_else(|| parse_object(&std::fs::read(dir.join(PREVIOUS)).ok()?))
+}
+
+/// Writes `name` in `dir` through a temporary file: it is always a whole one, the old or the new.
+fn write_whole(dir: &Path, name: &str, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let to = dir.join(name);
+    let tmp = to.with_extension("tmp");
+    let write = || {
+        let mut f = std::fs::File::create(&tmp)?;
+        // who may read it stays as it was
+        if let Ok(m) = std::fs::metadata(dir.join(FILE)) {
+            let _ = f.set_permissions(m.permissions());
+        }
+        f.write_all(data)?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, &to)
+    };
+    write().or_else(|_| {
+        // a file mounted on its own (Docker) or held open cannot be replaced
+        let _ = std::fs::remove_file(&tmp);
+        std::fs::write(&to, data)
+    })
 }
 
 fn as_object<T: Serialize>(v: &T) -> Map<String, Value> {
@@ -511,7 +545,8 @@ fn write_profiles(old: Option<&Value>, ours: &[Profile]) -> Value {
 impl Settings {
     /// Reads `settings.json` from `dir`, value by value: what this version cannot read (a choice
     /// added by a newer version, a broken value) keeps its default, everything else is kept. A
-    /// missing or broken file gives the defaults. An update must never lose the user's settings.
+    /// missing file gives the defaults, a broken one the state before the last change. An update
+    /// must never lose the user's settings.
     ///
     /// The scan values win over the active profile: an older version may have changed them
     /// after a downgrade, and it knows nothing of profiles.
@@ -548,7 +583,18 @@ impl Settings {
         out.insert("profiles".to_owned(), profiles);
         let json =
             serde_json::to_string_pretty(&Value::Object(out)).map_err(std::io::Error::other)?;
-        std::fs::write(dir.join("settings.json"), json)
+        if let Ok(now) = std::fs::read(dir.join(FILE)) {
+            if now == json.as_bytes() {
+                return Ok(());
+            }
+            // the next start may need it; a failure here must not stop the change
+            let keep = match parse_object(&now) {
+                Some(_) => PREVIOUS,
+                None => BROKEN,
+            };
+            let _ = write_whole(dir, keep, &now);
+        }
+        write_whole(dir, FILE, json.as_bytes())
     }
 
     /// The active profile (`None` only while there are no profiles).
@@ -708,6 +754,64 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_half_written_file_costs_no_profile() {
+        let d = dir("half");
+        let mut s = Settings {
+            folder: "one".into(),
+            ..Default::default()
+        };
+        s.save(&d).unwrap();
+        s.folder = "two".into();
+        s.save(&d).unwrap();
+        // the power went while an older version wrote, or the disk is damaged
+        for broken in ["{\"folder\": \"thr", ""] {
+            std::fs::write(d.join("settings.json"), broken).unwrap();
+            let read = Settings::load(&d);
+            assert_eq!(
+                read.folder,
+                Path::new("one"),
+                "the state before the last change"
+            );
+            assert_eq!(read.profiles, {
+                let mut p = s.profiles.clone();
+                p.iter_mut().for_each(|p| p.folder = read.folder.clone());
+                p
+            });
+            // the next change keeps them, and the broken file to look at
+            read.save(&d).unwrap();
+            assert_eq!(Settings::load(&d).folder, Path::new("one"));
+            let kept = std::fs::read_to_string(d.join("settings.broken.json"));
+            assert_eq!(kept.unwrap(), broken);
+        }
+        // deleted by the user: a fresh start
+        std::fs::remove_file(d.join("settings.json")).unwrap();
+        assert_eq!(Settings::load(&d), Settings::default());
+        let left = std::fs::read_dir(&d).unwrap();
+        assert!(
+            !left
+                .flatten()
+                .any(|e| e.path().extension().is_some_and(|x| x == "tmp"))
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn who_may_read_the_file_stays_as_it_was() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let d = dir("mode");
+        Settings::default().save(&d).unwrap();
+        let file = d.join("settings.json");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        Settings::default().save(&d).unwrap();
+        for f in ["settings.json", "settings.previous.json"] {
+            let mode = std::fs::metadata(d.join(f)).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "{f}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
