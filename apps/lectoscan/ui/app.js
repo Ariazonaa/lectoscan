@@ -624,6 +624,9 @@ function render() {
   scanBtn.textContent = wait ? T('scan.now') : scanning ? T('scan.running') : has ? more : T('scan.start');
   scanBtn.disabled = !wait && (scanning || c.state === 'not_paired');
   $('scanCancel').hidden = !wait;
+  const backs = has && !wait && !scanning && !!ui.fronts && !!(ui.conn && ui.conn.one_side) && !!(ui.settings && ui.settings.duplex);
+  $('backsBtn').hidden = !backs;
+  $('backsHint').hidden = !backs;
 
   renderFolders();
   // the automatic profile: each document goes where its own profile says, named by its pattern
@@ -773,8 +776,28 @@ function movePage(from, to) {
   render();
 }
 
+// the backs of a stack, scanned after its fronts on a feeder that reads one side
+async function sortBacksIn(fronts, backs) {
+  const order = await invoke('pair_backs', { fronts, backs }).catch(() => null);
+  if (!order) {
+    ui.banner = T('scan.backs_differ', { fronts: fronts.length, backs: backs.length });
+    return;
+  }
+  const at = ui.pages.findIndex((p) => p.id === fronts[0]);
+  const pages = new Map(ui.pages.map((p) => [p.id, p]));
+  const moved = new Set(order);
+  const rest = ui.pages.filter((p) => !moved.has(p.id));
+  const before = ui.pages.slice(0, at).filter((p) => !moved.has(p.id)).length;
+  rest.splice(before, 0, ...order.map((id) => pages.get(id)));
+  ui.pages = rest;
+}
+
 function addPages(result) {
   const wasEmpty = ui.pages.length === 0;
+  const got = (result.pages || []).map((p) => p.id);
+  const fronts = ui.backs;
+  ui.backs = null;
+  ui.fronts = got.length && !fronts ? got : null;
   if (result.pages && result.pages.length) {
     if (wasEmpty) ui.saved = null;
     // the scan suggests a turn when the text lies upside down or sideways
@@ -783,6 +806,15 @@ function addPages(result) {
   }
   ui.banner = result.error || '';
   render();
+  if (fronts && got.length) sortBacksIn(fronts, got).then(render);
+}
+
+// the stack was turned over: its backs go behind the fronts of the last scan
+function scanBacks() {
+  const held = new Set(ui.pages.map((p) => p.id));
+  if (!ui.fronts || !ui.fronts.every((id) => held.has(id))) return;
+  ui.backs = ui.fronts;
+  doScan();
 }
 
 async function doScan() {
@@ -4036,7 +4068,8 @@ function recentRow(e) {
 }
 
 function wire() {
-  $('scanBtn').onclick = doScan;
+  $('scanBtn').onclick = () => { ui.backs = null; doScan(); };
+  $('backsBtn').onclick = scanBacks;
   $('scanCancel').onclick = () => { invoke('scan_wait', { start: false }).catch(() => {}); };
   $('collectFinish').onclick = save;
   $('bannerAgain').onclick = () => { ui.banner = ''; doScan(); };

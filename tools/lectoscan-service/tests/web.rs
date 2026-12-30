@@ -582,6 +582,97 @@ async fn pages_from_the_glass_wait_for_the_next_one() {
     panic!("nothing saved");
 }
 
+/// A feeder for one side: the fronts wait for their backs, which are sorted in.
+#[tokio::test(flavor = "multi_thread")]
+async fn backs_are_sorted_in_behind_their_fronts() {
+    let page = |level: u8| {
+        let img = image::GrayImage::from_fn(1240, 1754, |x, y| {
+            let print = (150..1100).contains(&x) && (200..1500).contains(&y) && (y / 12) % 4 == 0;
+            image::Luma([if print { level } else { 250 }])
+        });
+        let mut out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut out)
+            .encode_image(&img)
+            .unwrap();
+        out
+    };
+    let printer = lectoscan_airscan::fake::Printer::start(lectoscan_airscan::fake::State {
+        feeder: Some("ScannerAdfLoaded"),
+        pages: [10, 60, 110].map(page).into(),
+        ..Default::default()
+    })
+    .await;
+    let mut rig = start("backs").await;
+    rig.sign_in().await;
+    let at = json!({"address": printer.address()});
+    let o = rig.post("/api/others/search", &at).await.json();
+    let choice = json!({"name": o["list"][0]["name"], "paper": "a4"});
+    assert_eq!(rig.post("/api/others", &choice).await.status, 200);
+    assert_eq!(
+        rig.post("/api/connect", &json!({})).await.json()["ok"],
+        true
+    );
+    let profile = rig.core.settings().profile;
+    let pages = async |rig: &Rig, n: usize| {
+        for _ in 0..200 {
+            let d = rig.get("/api/draft").await;
+            if d.status == 200 && d.json()["leaves"].as_array().is_some_and(|l| l.len() == n) {
+                return d.json();
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("no draft with {n} pages");
+    };
+    let scan = async |rig: &Rig, backs: bool| {
+        let scan = json!({"profile": profile, "review": backs, "backs": backs});
+        for _ in 0..100 {
+            if rig.post("/api/scan", &scan).await.status == 200 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("no scan");
+    };
+    let ids = |d: &Value| -> Vec<u64> {
+        let leaves = d["leaves"].as_array().unwrap();
+        leaves.iter().map(|l| l["id"].as_u64().unwrap()).collect()
+    };
+    scan(&rig, false).await;
+    let fronts = ids(&pages(&rig, 3).await);
+    assert_eq!(rig.get("/api/state").await.json()["one_side"], true);
+    printer.state().pages = [111, 61, 11].map(page).into();
+    scan(&rig, true).await;
+    let mut all = ids(&pages(&rig, 6).await);
+    for _ in 0..100 {
+        if all[1] > fronts[2] {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        all = ids(&pages(&rig, 6).await);
+    }
+    // the ids count up in the order they were scanned
+    let n = fronts[0];
+    assert_eq!(all, [n, n + 5, n + 1, n + 4, n + 2, n + 3]);
+    // whole sheets now: the next stack's fronts have no backs yet, these have
+    assert_eq!(rig.get("/api/state").await.json()["one_side"], false);
+
+    // one back too few: at the end, and it is said
+    printer.state().pages = [10, 60].map(page).into();
+    scan(&rig, true).await;
+    pages(&rig, 8).await;
+    printer.state().pages = [11].map(page).into();
+    scan(&rig, true).await;
+    let end = ids(&pages(&rig, 9).await);
+    assert_eq!(end[..6], all[..]);
+    let live = rig.get("/api/state").await.json()["live"]["error"].clone();
+    assert!(
+        live.as_str()
+            .is_some_and(|e| e.contains('2') && e.contains('1')),
+        "{live}"
+    );
+    rig.stop().await;
+}
+
 /// Two sheets scanned to be looked at first; the sides in the draft.
 async fn review(rig: &Rig) -> Value {
     let sheet = image::RgbImage::from_fn(1240, 1754, |x, y| {

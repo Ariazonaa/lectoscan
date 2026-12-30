@@ -29,7 +29,7 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use lectoscan_app::core::{Connection, Core, NewSecrets};
 use lectoscan_app::diag::Secret;
 use lectoscan_app::history::Entry;
-use lectoscan_app::i18n::{self, Lang, t};
+use lectoscan_app::i18n::{self, Lang, t, tf};
 use lectoscan_app::pdf_text::{self, MAX_PDF, PDF_WAIT};
 use lectoscan_app::profiles::{Destination, Profile};
 use lectoscan_app::settings::{Language, SanePaper, SaneScanner, Settings};
@@ -428,6 +428,9 @@ struct ScanForm {
     /// Show the pages before saving them.
     #[serde(default)]
     review: bool,
+    /// These are the backs of the stack scanned last.
+    #[serde(default)]
+    backs: bool,
 }
 
 #[derive(Deserialize)]
@@ -896,6 +899,7 @@ impl Site {
             "model": core.model().map(|m| m.name),
             "paper": status.paper,
             "glass": core.on_glass(),
+            "one_side": core.one_side() && !self.drafts.last().is_empty(),
             "paired": core.is_set_up(),
             "last": status.last_scan.map(|d| d.id),
             "live": live,
@@ -938,14 +942,33 @@ impl Site {
                 hub.save_scan(r, Source::Web).await;
                 return;
             }
-            // a page on the glass is rarely all: it waits for the next one
-            if !f.review && !hub.core().on_glass() {
+            // a page on the glass is rarely all: it waits for the next one, and fronts for their
+            // backs when the profile wants both sides
+            let both = hub.core().one_side() && hub.core().bound_profile(&r.profile).0.duplex;
+            if !f.review && !hub.core().on_glass() && !both {
                 hub.save_behind(r, Source::Web).await;
                 return;
             }
             let drop_blank = hub.core().bound_profile(&r.profile).0.drop_blank;
-            let error = r.error.clone();
+            let mut error = r.error.clone();
+            let fronts = if f.backs {
+                site.drafts.last()
+            } else {
+                Vec::new()
+            };
+            let backs: Vec<u64> = r.pages.iter().map(|p| p.id).collect();
             site.drafts.add(r, drop_blank);
+            if f.backs {
+                match hub.core().pair_backs(&fronts, &backs) {
+                    Some(order) => site.drafts.sort_in(&order),
+                    None => {
+                        let n = |v: &[u64]| v.len().to_string();
+                        let said = [("fronts", n(&fronts)), ("backs", n(&backs))];
+                        let said = said.each_ref().map(|(k, v)| (*k, v.as_str()));
+                        error = error.or_else(|| Some(tf("scan.backs_differ", &said)));
+                    }
+                }
+            }
             let mut live = lock(&site.live);
             live.end();
             // one of a scan saved behind meanwhile stays

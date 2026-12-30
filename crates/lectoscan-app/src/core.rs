@@ -578,6 +578,8 @@ pub struct Core {
     has_glass: AtomicBool,
     /// The last scan was the page on it.
     on_glass: AtomicBool,
+    /// Its feeder reads one side only.
+    one_side: AtomicBool,
     /// When another maker's network scanner was last asked whether paper is in.
     other_asked: Mutex<Option<Instant>>,
     /// The raw scans kept of them; `None` where the user cannot choose that (see
@@ -1255,6 +1257,7 @@ impl Core {
             raw_scans: None,
             has_glass: AtomicBool::new(false),
             on_glass: AtomicBool::new(false),
+            one_side: AtomicBool::new(false),
             other_asked: Mutex::new(None),
             rescue: None,
             rescue_scans: AtomicU64::new(0),
@@ -1409,10 +1412,48 @@ impl Core {
         self.on_glass.load(Ordering::SeqCst)
     }
 
+    /// Whether the backs of a stack need a scan of their own: the scanner's feeder reads one side
+    /// only, and the last scan came from it (see [`pair_backs`](Self::pair_backs)).
+    pub fn one_side(&self) -> bool {
+        self.one_side.load(Ordering::SeqCst) && !self.on_glass()
+    }
+
+    /// Puts the `backs` of a stack, scanned after its `fronts` with the whole stack turned over,
+    /// behind their fronts: they come in the opposite order. From then on both are one sheet.
+    /// `None` when the numbers differ or pages are gone: nothing is changed then, a guess would
+    /// mix up the document.
+    pub fn pair_backs(&self, fronts: &[u64], backs: &[u64]) -> Option<Vec<u64>> {
+        if fronts.is_empty() || fronts.len() != backs.len() {
+            return None;
+        }
+        let mut map = self.pages.lock().unwrap_or_else(|p| p.into_inner());
+        if !fronts.iter().chain(backs).all(|id| map.contains_key(id)) {
+            return None;
+        }
+        let mut order = Vec::with_capacity(2 * fronts.len());
+        for (front, back) in fronts.iter().zip(backs.iter().rev()) {
+            let (sheet, part, name) = {
+                let f = &map[front];
+                (f.sheet, f.part, f.part_name.clone())
+            };
+            if let Some(b) = map.get_mut(back) {
+                b.sheet = sheet;
+                b.side = "back";
+                b.part = part;
+                b.part_name = name;
+                // the document's date and sender are on its front
+                b.doc = None;
+            }
+            order.extend([*front, *back]);
+        }
+        Some(order)
+    }
+
     /// Lets go of the connection and of what the last scanner told about itself.
     async fn forget_scanner(&self) {
         self.shutdown().await;
         self.has_glass.store(false, Ordering::SeqCst);
+        self.one_side.store(false, Ordering::SeqCst);
         self.on_glass.store(false, Ordering::SeqCst);
         *self.usb_model.lock().unwrap_or_else(|p| p.into_inner()) = None;
         *self.device.lock().unwrap_or_else(|p| p.into_inner()) = None;
@@ -2414,8 +2455,10 @@ impl Core {
         };
         self.log
             .info(format!("connected through {way}: {}", chosen.label));
-        let glass = link.abilities().glass;
-        self.has_glass.store(glass, Ordering::SeqCst);
+        let a = link.abilities();
+        self.has_glass.store(a.glass, Ordering::SeqCst);
+        self.one_side
+            .store(a.feeder && !a.both_sides, Ordering::SeqCst);
         *self.device.lock().unwrap_or_else(|p| p.into_inner()) = link.device().cloned();
         *self.usb_model.lock().unwrap_or_else(|p| p.into_inner()) = Some(link.model());
         self.profile_missing.store(false, Ordering::SeqCst);

@@ -196,6 +196,8 @@ function showState() {
   const go = $('scan');
   go.disabled = live.running || !st.connected || st.paper === false || st.draft !== null;
   $('draftMore').disabled = live.running || !st.connected || st.paper === false;
+  $('draftBacks').hidden = $('backsHint').hidden = !st.one_side;
+  $('draftBacks').disabled = live.running || !st.connected;
   $('draftMore').textContent = st.glass ? T('scan.next_page') : T('web.review_more');
   $('draftSave').disabled = live.running || !!draft && !draft.leaves.some((l) => l.keep);
   $('draftDrop').disabled = live.running;
@@ -484,6 +486,12 @@ act($('draftSave'), 'note', async () => {
 act($('draftMore'), 'note', async () => {
   await sent();
   await api('POST', 'scan', { profile: picked, review: true });
+  await tick();
+});
+
+act($('draftBacks'), 'note', async () => {
+  await sent();
+  await api('POST', 'scan', { profile: picked, review: true, backs: true });
   await tick();
 });
 

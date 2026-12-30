@@ -224,6 +224,52 @@ async fn pages_laid_on_the_glass_one_by_one_become_one_pdf() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn backs_scanned_after_the_stack_was_turned_over_go_behind_their_fronts() {
+    let printer = lectoscan_airscan::fake::Printer::start(State {
+        feeder: Some("ScannerAdfLoaded"),
+        pages: [10, 20, 30].map(side).into(),
+        ..State::default()
+    })
+    .await;
+    let (core, dir) = app("backs");
+    let entry = SaneScanner::in_network(&printer.address(), "", "Made-up Jet");
+    core.choose_sane(Some(entry)).await.unwrap();
+    core.connect().await;
+    let ids =
+        |r: &lectoscan_app::core::ScanResult| r.pages.iter().map(|p| p.id).collect::<Vec<_>>();
+    let fronts = ids(&core.scan(Trigger::Pc).await);
+    assert_eq!(fronts.len(), 3);
+    assert!(core.one_side());
+    // turned over as a whole: the last sheet's back comes first
+    printer.state().pages = [31, 21, 11].map(side).into();
+    let backs = ids(&core.scan(Trigger::Pc).await);
+
+    let mut s = core.settings();
+    s.profiles[0].split = lectoscan_app::profiles::Split::Sheet;
+    core.set_settings(s).unwrap();
+    let apart = [&fronts[..], &backs[..]].concat();
+    assert_eq!(core.part_sizes(&apart).len(), 6, "a sheet each before");
+    for (f, b) in [
+        (&fronts[..2], &backs[..]),
+        (&[], &[]),
+        (&fronts[..], &[7, 8, 9]),
+    ] {
+        assert_eq!(core.pair_backs(f, b), None, "nothing is guessed");
+    }
+    let order = core.pair_backs(&fronts, &backs).unwrap();
+    let want = [
+        fronts[0], backs[2], fronts[1], backs[1], fronts[2], backs[0],
+    ];
+    assert_eq!(order, want);
+    assert_eq!(
+        core.part_sizes(&order),
+        [2, 2, 2],
+        "front and back are one sheet"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_scanner_that_is_off_is_said_by_its_name() {
     let printer = Printer::start("off").await;
     let entry = printer.entry();

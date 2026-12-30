@@ -26,6 +26,8 @@ pub struct Leaf {
 pub struct Draft {
     pub result: ScanResult,
     pub leaves: Vec<Leaf>,
+    /// The pages of the last scan added.
+    last: Vec<u64>,
     /// When a browser last looked at it.
     looked: Instant,
 }
@@ -65,8 +67,10 @@ impl Drafts {
         let mut i = lock(&self.0);
         i.version += 1;
         let new = leaves(&r, drop_blank);
+        let last = new.iter().map(|l| l.id).collect();
         match &mut i.draft {
             Some(d) => {
+                d.last = last;
                 d.leaves.extend(new);
                 feeder::append(&mut d.result, r);
                 d.looked = Instant::now();
@@ -74,11 +78,41 @@ impl Drafts {
             None => {
                 i.draft = Some(Draft {
                     leaves: new,
+                    last,
                     result: r,
                     looked: Instant::now(),
                 });
             }
         }
+    }
+
+    /// The pages of the scan added last, when all of them are still there: the fronts of a stack
+    /// whose backs come next.
+    pub fn last(&self) -> Vec<u64> {
+        let last = self.with(|d| {
+            let there = |id: &u64| d.leaves.iter().any(|l| l.id == *id);
+            d.last.iter().all(there).then(|| d.last.clone())
+        });
+        last.flatten().unwrap_or_default()
+    }
+
+    /// Puts the pages `order` in this order where the first of them is.
+    pub fn sort_in(&self, order: &[u64]) {
+        let mut i = lock(&self.0);
+        let Some(d) = &mut i.draft else { return };
+        let Some(at) = d.leaves.iter().position(|l| order.contains(&l.id)) else {
+            return;
+        };
+        let (moved, mut rest): (Vec<Leaf>, Vec<Leaf>) =
+            d.leaves.drain(..).partition(|l| order.contains(&l.id));
+        let sorted = order
+            .iter()
+            .filter_map(|id| moved.iter().find(|l| l.id == *id).cloned());
+        rest.splice(at..at, sorted);
+        d.leaves = rest;
+        // they are whole sheets now
+        d.last.clear();
+        i.version += 1;
     }
 
     /// What `f` makes of the draft; `None` without one.

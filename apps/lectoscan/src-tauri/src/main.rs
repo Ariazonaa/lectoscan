@@ -100,6 +100,8 @@ struct StateView {
     collect: Option<&'static str>,
     /// The last scan was the page on a glass: the Scan button is for the next one.
     glass: bool,
+    /// The scanner's feeder reads one side only: the backs need a scan of their own.
+    one_side: bool,
     /// The connection state behind `text`, to word it again when the language changes.
     #[serde(skip)]
     conn: Option<Connection>,
@@ -459,6 +461,7 @@ fn publish(app: &AppHandle, c: &Connection, scanning: bool) {
         saving,
         collect,
         glass: st.core.on_glass(),
+        one_side: st.core.one_side(),
         device: device_view(&st.core),
         // only looked at while busy or not selected (ScanSnap Home takes the panel's choice when it
         // connects): a few ms for the process list
@@ -480,6 +483,7 @@ fn set_scanning(app: &AppHandle, scanning: bool) {
     // the counters are read again after a scan
     v.device = device_view(&st.core);
     v.glass = st.core.on_glass();
+    v.one_side = st.core.one_side();
     v.progress = scanning.then_some(ScanProgress::Scanning);
     if scanning {
         v.waiting = None;
@@ -1607,6 +1611,12 @@ async fn scan(app: AppHandle, st: State<'_, AppState>) -> Result<(), String> {
     }
     to_main(&app, r);
     Ok(())
+}
+
+/// Sorts the backs of a stack in behind its fronts; `None` when they do not fit together.
+#[tauri::command]
+fn pair_backs(st: State<'_, AppState>, fronts: Vec<u64>, backs: Vec<u64>) -> Option<Vec<u64>> {
+    st.core.pair_backs(&fronts, &backs)
 }
 
 /// During the wait before a scan: starts it at once (`start`) or cancels it.
@@ -3801,6 +3811,7 @@ fn main() {
                 device: None,
                 collect: None,
                 glass: false,
+                one_side: false,
                 conn: None,
             }),
             quick: Mutex::new(None),
@@ -4008,6 +4019,7 @@ fn main() {
             set_scanner_ip,
             scanner_choice,
             choose_scanner,
+            pair_backs,
             sane_view,
             sane_search,
             sane_at,
