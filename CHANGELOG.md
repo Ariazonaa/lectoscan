@@ -3,6 +3,11 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
+## Unreleased
+
+### Better
+- Report a problem: also by email, without a GitHub account (lectoscan.com/report.html).
+
 ## 0.11.0
 
 ### New
