@@ -1,0 +1,72 @@
+# Installs a published version on Windows and starts it: does it stay, does its window open, what do
+# the log and Windows say? Server 2022 is the closest to Windows 10 there is here.
+name: Start check
+on:
+  push:
+    branches: [start-check]
+
+permissions:
+  contents: read
+
+jobs:
+  start:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+        version: [v0.11.0]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - name: Install and start
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ matrix.version }}
+        run: |
+          (Get-CimInstance Win32_OperatingSystem | ForEach-Object { "$($_.Caption) $($_.Version)" })
+          New-Item -ItemType Directory -Force out | Out-Null
+          gh release download $env:VERSION -R $env:GITHUB_REPOSITORY -p '*x64-setup.exe'
+          $setup = Get-ChildItem *-setup.exe
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          $app = Get-ChildItem "$env:LOCALAPPDATA\Lectoscan", "$env:LOCALAPPDATA\Programs\Lectoscan" -Filter lectoscan-app.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          "app: $($app.FullName)"
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          function Try-Start($name) {
+            "::group::$name"
+            $began = Get-Date
+            $p = Start-Process $app.FullName -PassThru
+            $seen = ''
+            for ($i = 0; $i -lt 40; $i++) {
+              Start-Sleep -Milliseconds 500
+              $p.Refresh()
+              if ($p.HasExited) { break }
+              if ($p.MainWindowTitle -and $p.MainWindowTitle -ne $seen) { $seen = $p.MainWindowTitle; "window after $([int]((Get-Date) - $began).TotalMilliseconds) ms: $seen" }
+            }
+            if ($p.HasExited) { "ENDED after $([int]((Get-Date) - $began).TotalSeconds) s, code 0x{0:x8}" -f $p.ExitCode } else { "still running, window '$($p.MainWindowTitle)', $((Get-Process msedgewebview2 -ErrorAction SilentlyContinue).Count) web view processes" }
+            $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            try { [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $bmp.Save("$PWD\out\$name.png") } catch { "no screenshot: $_" }
+            if (-not $p.HasExited) { Stop-Process $p -Force }
+            Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep 2
+            "log:"; Get-Content "$env:APPDATA\Lectoscan\logs\lectoscan.log" -ErrorAction SilentlyContinue
+            Remove-Item "$env:APPDATA\Lectoscan\logs\*" -ErrorAction SilentlyContinue
+            "Windows:"; Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $began; Level = 1, 2, 3 } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'lectoscan|webview' } | ForEach-Object { "$($_.ProviderName) $($_.Id): $($_.Message.Substring(0, [Math]::Min(700, $_.Message.Length)))" }
+            "::endgroup::"
+          }
+          $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          "WebView2: $((Get-ItemProperty $key -ErrorAction SilentlyContinue).pv)"
+          Try-Start 'normal'
+          Try-Start 'second'
+          # its folder in the user's data is of no use
+          Remove-Item "$env:LOCALAPPDATA\com.lectoscan*" -Recurse -Force -ErrorAction SilentlyContinue
+          Get-ChildItem $env:LOCALAPPDATA -Filter '*ectoscan*' | ForEach-Object FullName
+          # the runtime is registered, but its program is gone
+          Get-ChildItem 'C:\Program Files (x86)\Microsoft\EdgeWebView\Application' -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.Name; $e = Join-Path $_.FullName 'msedgewebview2.exe'; if (Test-Path $e) { takeown /f $e | Out-Null; icacls $e /grant "$($env:USERNAME):F" | Out-Null; Rename-Item $e 'gone.bin' -Force } }
+          Try-Start 'webview-broken'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: start-${{ matrix.os }}
+          path: out/*
