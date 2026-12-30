@@ -157,15 +157,17 @@ pub struct Scanner {
 impl Scanner {
     /// Asks the scanner called `name` what it can do.
     pub fn open(name: &str) -> Result<Scanner, Error> {
-        #[cfg(target_os = "linux")]
-        let helped = helper::used().then(|| helper::abilities_of(name)).flatten();
-        #[cfg(not(target_os = "linux"))]
-        let helped = None;
-        let abilities = helped.unwrap_or_else(|| direct::abilities_of(name))?;
-        Ok(Scanner {
+        let of = |abilities| Scanner {
             name: name.to_owned(),
             abilities,
-        })
+        };
+        #[cfg(target_os = "linux")]
+        if helper::used()
+            && let Some(r) = helper::abilities_of(name)
+        {
+            return r.map(of);
+        }
+        direct::abilities_of(name).map(of)
     }
 
     /// What it can do.
