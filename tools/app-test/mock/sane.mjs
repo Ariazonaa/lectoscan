@@ -1,4 +1,4 @@
-// The card *Other scanners* (Linux, SANE), headless in Chromium with a made-up app interface (as
+// The card *Other scanners* (network scanners through AirScan; Linux: SANE too), headless in Chromium with a made-up app interface (as
 // webdav.mjs, which says how to run it): hidden where the system has no SANE, searching, choosing
 // a scanner and a paper size, back to the ScanSnap, what a failed search says, and the way there
 // from the setup.
@@ -40,7 +40,7 @@ function mockInterface(init) {
     sane_view: () => sane,
     sane_search: () => {
       if (window.__mock.missing) throw init.missing;
-      return [{ name: 'airscan:e0:Office', label: 'HP Office 1' }, { name: 'epson2:libusb:001:004', label: 'Epson V39' }];
+      return [{ name: 'lectoscan-escl:http://192.0.2.7:80/eSCL#ab-1', label: 'HP Office 1' }, { name: 'epson2:libusb:001:004', label: 'Epson V39' }];
     },
     sane_choose: ({ scanner }) => {
       sane.chosen = scanner;
@@ -85,10 +85,10 @@ async function run(browser, lang) {
   await p.locator('#setupSane').click();
   check(await says(t['sane.found'].replace('{n}', '2')), `${lang}: the setup leads to the card and searches`);
   check(await p.locator('#saneCard').isVisible(), `${lang}: the card is there`);
-  await p.locator('#saneUse').selectOption('airscan:e0:Office');
+  await p.locator('#saneUse').selectOption('lectoscan-escl:http://192.0.2.7:80/eSCL#ab-1');
   check(await says(t['status.connected']), `${lang}: a chosen scanner connects`);
   const { scanner } = await last('sane_choose');
-  check(scanner.label === 'HP Office 1' && scanner.name === 'airscan:e0:Office', `${lang}: the name and the label are kept`);
+  check(scanner.label === 'HP Office 1' && scanner.name === 'lectoscan-escl:http://192.0.2.7:80/eSCL#ab-1', `${lang}: the name and the label are kept`);
   await p.locator('#sanePaper').selectOption('letter');
   await p.waitForFunction(() => window.__mock.calls.some(([c]) => c === 'sane_paper'));
   check((await last('sane_paper')).paper === 'letter', `${lang}: the paper size`);

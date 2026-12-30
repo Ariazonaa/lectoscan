@@ -4,7 +4,7 @@ use lectoscan_airscan::{Area, Capabilities, Scanner};
 use lectoscan_net::{Error, Inquiry, Model, ScanSettings};
 
 use crate::sane::model_of;
-use crate::{Abilities, Background, OnPage, Other, Scanning};
+use crate::{Abilities, Background, OnPage, Other, Scanning, Telling};
 
 pub struct AirScanLink {
     scanner: Scanner,
@@ -72,6 +72,10 @@ impl Other for AirScanLink {
             let r = self.scanner.scan_each(settings, self.area, on_page);
             r.await.map(|_| ())
         })
+    }
+
+    fn paper_loaded(&mut self) -> Telling<'_> {
+        Box::pin(self.scanner.paper_loaded())
     }
 }
 

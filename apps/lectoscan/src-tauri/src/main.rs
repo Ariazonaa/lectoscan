@@ -2282,15 +2282,7 @@ fn scanner_ip(st: State<'_, AppState>) -> String {
         .unwrap_or_default()
 }
 
-/// Whether the app runs from a Flatpak: SANE and its drivers cannot be reached from one.
-fn in_flatpak() -> bool {
-    #[cfg(target_os = "linux")]
-    return flatpak_id().is_some();
-    #[cfg(not(target_os = "linux"))]
-    false
-}
-
-/// The scanners of other makers for the settings card (Linux: SANE).
+/// The scanners of other makers for the settings card (in the network; Linux: SANE too).
 #[derive(Serialize)]
 struct SaneView {
     /// This system can have them.
@@ -2304,13 +2296,14 @@ struct SaneView {
 fn sane_view(st: State<'_, AppState>) -> SaneView {
     let s = st.core.settings();
     SaneView {
-        supported: lectoscan_app::sane::SUPPORTED && !in_flatpak(),
+        // through the network on every system
+        supported: true,
         chosen: s.sane,
         paper: s.sane_paper,
     }
 }
 
-/// Asks SANE for its scanners; looks in the network too and takes seconds.
+/// Looks for scanners of other makers in the network and through SANE; takes seconds.
 #[tauri::command]
 async fn sane_search() -> Result<Vec<SaneScanner>, String> {
     lectoscan_app::core::sane_scanners().await

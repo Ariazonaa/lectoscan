@@ -25,6 +25,9 @@ pub type OnPage<'a> = &'a mut (dyn FnMut(Page) + Send);
 /// A scan that runs.
 pub type Scanning<'a> = Pin<Box<dyn Future<Output = Result<(), Error>> + Send + 'a>>;
 
+/// Whether paper is in, when the scanner says so.
+pub type Telling<'a> = Pin<Box<dyn Future<Output = Result<Option<bool>, Error>> + Send + 'a>>;
+
 /// A scanner of another maker. Nothing is paired and it has no panel; what else it can do its
 /// [`Abilities`] say.
 pub trait Other: Send + Sync {
@@ -36,6 +39,10 @@ pub trait Other: Send + Sync {
     /// Scans the feeder, or the glass when there is no feeder or no paper in it. A scan nobody
     /// waits for any more stops.
     fn scan_each<'a>(&'a mut self, settings: ScanSettings, on_page: OnPage<'a>) -> Scanning<'a>;
+    /// Whether paper is in the feeder; `None` when it does not tell.
+    fn paper_loaded(&mut self) -> Telling<'_> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 fn unknown(s: &dyn Other, what: &'static str) -> Error {
@@ -88,6 +95,17 @@ impl Link {
             Link::Net(s) => s.status().await,
             Link::Usb(u) => u.status().await,
             Link::Other(s) => Err(unknown(&**s, "the status")),
+        }
+    }
+
+    /// Whether paper is in the feeder and whether the Scan button was pressed.
+    pub async fn look(&mut self) -> Result<(bool, bool), Error> {
+        match self {
+            Link::Other(s) => Ok((s.paper_loaded().await?.unwrap_or(false), false)),
+            _ => {
+                let st = self.status().await?;
+                Ok((st.paper_loaded(), st.button_requested()))
+            }
         }
     }
 

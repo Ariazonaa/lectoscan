@@ -1,5 +1,6 @@
 //! A scan: one job, then page after page until the scanner says there are no more.
 
+use std::io::ErrorKind;
 use std::time::Duration;
 
 use lectoscan_net::{Error, Page, ScanSettings};
@@ -217,12 +218,10 @@ impl Scanner {
             return Err(e);
         }
         if status.stopped {
-            return Err(Error::Rejected(
-                "the scanner is switched off or stopped".into(),
-            ));
+            return Err(Error::Unreachable(ErrorKind::NotConnected.into()));
         }
         if status.busy {
-            return Err(Error::Rejected("the scanner is busy".into()));
+            return Err(Error::Unreachable(ErrorKind::ResourceBusy.into()));
         }
         let source = self.source(settings.duplex, status.feeder);
         if status.feeder == Feeder::Empty && source != Source::Glass {
@@ -234,7 +233,7 @@ impl Scanner {
         match r.status() {
             StatusCode::CREATED | StatusCode::OK => {}
             StatusCode::SERVICE_UNAVAILABLE => {
-                return Err(Error::Rejected("the scanner is busy".into()));
+                return Err(Error::Unreachable(ErrorKind::ResourceBusy.into()));
             }
             StatusCode::CONFLICT => {
                 return Err(Error::Rejected("the scanner refuses these settings".into()));
@@ -323,7 +322,7 @@ impl Scanner {
                     StatusCode::NOT_FOUND | StatusCode::GONE => return Ok(Next::End),
                     StatusCode::SERVICE_UNAVAILABLE => {
                         if tokio::time::Instant::now() > until {
-                            return Err(Error::Unreachable(std::io::ErrorKind::TimedOut.into()));
+                            return Err(Error::Unreachable(ErrorKind::TimedOut.into()));
                         }
                         tokio::time::sleep(AGAIN).await;
                         continue;

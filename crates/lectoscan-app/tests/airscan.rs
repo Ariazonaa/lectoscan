@@ -1,0 +1,195 @@
+//! The app with a network scanner of another maker, from the choice to the saved PDF. The scanner
+//! is Lectoscan's own AirScan server with a simulated ScanSnap behind it.
+
+use std::net::{IpAddr, Ipv4Addr};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use lectoscan_app::core::{AppDirs, Connection, Core, Poll, save_order};
+use lectoscan_app::i18n::{t, tf};
+use lectoscan_app::secrets::MemoryStore;
+use lectoscan_app::settings::SaneScanner;
+use lectoscan_escl::{Config, Running};
+use lectoscan_net::Trigger;
+use lectoscan_net::fake::{FakeHandle, FakeScanner};
+
+const IDENTITY: &str = r#"{"host_id":"1122334455667788","host_mac":"020000000001","host_port":0,
+  "json_calls":[{"sub":"0x0410","request":{"current_user_id":"user-1"}},{"sub":"0x0610","request":{"prof_id":"prof-1"}}]}"#;
+
+fn temp(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("lectoscan-other-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// The scanner in the network.
+struct Printer {
+    core: Arc<Core>,
+    h: FakeHandle,
+    server: Running,
+    dir: PathBuf,
+}
+
+impl Printer {
+    async fn start(name: &str) -> Printer {
+        let dir = temp(&format!("{name}-printer"));
+        std::fs::write(dir.join("identity.json"), IDENTITY).unwrap();
+        let (ep, h) = FakeScanner::start().await;
+        let core = Arc::new(
+            Core::with_endpoint(AppDirs { base: dir.clone() }, ep)
+                .with_secret_store(Arc::new(MemoryStore::default())),
+        );
+        core.connect().await;
+        let cfg = Config {
+            bind: Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+            port: Some(0),
+            announce: false,
+            ..Config::default()
+        };
+        let server = lectoscan_escl::start(core.clone(), &dir, &cfg)
+            .await
+            .unwrap();
+        Printer {
+            core,
+            h,
+            server,
+            dir,
+        }
+    }
+
+    fn entry(&self) -> SaneScanner {
+        let address = format!("http://127.0.0.1:{}/eSCL", self.server.port);
+        SaneScanner::in_network(&address, "", "Made-up Jet")
+    }
+
+    async fn stop(self) {
+        self.server.stop().await;
+        self.core.shutdown().await;
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// A printed side, 300 dpi.
+fn side(level: u8) -> Vec<u8> {
+    let img = image::RgbImage::from_fn(2480, 3508, |x, y| {
+        let print = (300..2200).contains(&x) && (400..3000).contains(&y) && (y / 24) % 4 == 0;
+        image::Rgb(
+            [if print && (x / 14) % 3 != 0 {
+                level
+            } else {
+                250
+            }; 3],
+        )
+    });
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90)
+        .encode_image(&img)
+        .unwrap();
+    out
+}
+
+fn app(name: &str) -> (Core, PathBuf) {
+    let dir = temp(name);
+    std::fs::write(
+        dir.join("settings.json"),
+        serde_json::json!({"language": "en", "auto_rotate": false, "ocr": false, "folder": dir.join("out")})
+            .to_string(),
+    )
+    .unwrap();
+    (Core::new(AppDirs { base: dir.clone() }), dir)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stack_from_another_makers_scanner_becomes_a_pdf() {
+    let printer = Printer::start("pdf").await;
+    let (core, dir) = app("pdf");
+    assert!(core.sane().is_none());
+    core.choose_sane(Some(printer.entry())).await.unwrap();
+    assert!(core.is_set_up(), "nothing to pair");
+    let c = core.connect().await;
+    assert_eq!(c, Connection::Connected);
+    let text = tf("status.connected_model", &[("model", "Made-up Jet")]);
+    assert_eq!(core.connection_text(&c), text);
+
+    printer
+        .h
+        .images((0..6).map(|i| side(i * 20)).collect(), 2480, 3508);
+    printer.h.pages(3);
+    let r = core.scan(Trigger::Pc).await;
+    assert_eq!(r.error, None);
+    assert_eq!(r.pages.len(), 6, "three sheets, both sides");
+    assert!(r.pages.iter().step_by(2).all(|p| p.side == "front"));
+    let order = save_order(&r.pages, false);
+    core.save_pdf(&order, None).await.unwrap();
+    let saved: Vec<_> = std::fs::read_dir(dir.join("out")).unwrap().collect();
+    assert_eq!(saved.len(), 1);
+    let size = saved[0].as_ref().unwrap().metadata().unwrap().len();
+    assert!(size > 100_000, "six printed pages: {size}");
+    // a second scan on the same connection
+    printer.h.pages(1);
+    let r = core.scan(Trigger::Pc).await;
+    assert_eq!((r.error, r.pages.len()), (None, 2));
+
+    // no paper: said so, and the scanner stays connected
+    printer.h.pages(0);
+    let r = core.scan(Trigger::Pc).await;
+    assert_eq!(r.error, Some(t("net.feeder_empty")));
+    assert_eq!(core.connect().await, Connection::Connected);
+    core.shutdown().await;
+    printer.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn paper_put_in_starts_a_scan_when_a_profile_wants_it() {
+    let printer = Printer::start("paper").await;
+    let (core, dir) = app("paper");
+    core.choose_sane(Some(printer.entry())).await.unwrap();
+    core.connect().await;
+    printer.h.pages(1);
+    let polls = async |core: &Core, d: Duration| {
+        let until = tokio::time::Instant::now() + d;
+        while tokio::time::Instant::now() < until {
+            printer.core.poll().await.unwrap();
+            if core.poll().await.unwrap() == Poll::Paper {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        false
+    };
+    assert!(
+        !polls(&core, Duration::from_secs(3)).await,
+        "nobody asked for it"
+    );
+    printer.h.pages(0);
+    let mut s = core.settings();
+    s.profiles[0].scan_on_paper = true;
+    s.paper_settle_secs = 1;
+    core.set_settings(s).unwrap();
+    assert!(!polls(&core, Duration::from_secs(3)).await, "nothing is in");
+    printer.h.pages(1);
+    assert!(polls(&core, Duration::from_secs(12)).await);
+    core.shutdown().await;
+    printer.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scanner_that_is_off_is_said_by_its_name() {
+    let printer = Printer::start("off").await;
+    let entry = printer.entry();
+    printer.stop().await;
+    let (core, dir) = app("off");
+    core.choose_sane(Some(entry)).await.unwrap();
+    assert_eq!(
+        core.connect().await,
+        Connection::Failed(tf("sane.not_found", &[("name", "Made-up Jet")]))
+    );
+    // back to the ScanSnap
+    core.choose_sane(None).await.unwrap();
+    assert!(core.sane().is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}

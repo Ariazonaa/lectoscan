@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use lectoscan_device::{Background, Link, SaneLink};
+use lectoscan_device::{AirScanLink, Background, Link, Other, SaneLink};
 use lectoscan_doc::fields::{DocType, Fields};
 use lectoscan_doc::kind::{Kind as DocKind, Look};
 use lectoscan_doc::mrc::{Compression, Encoded};
@@ -574,6 +574,8 @@ pub struct Core {
     paperless_timeout: Duration,
     /// The documents saved last (see [`crate::history`]).
     history: Arc<Mutex<History>>,
+    /// When another maker's network scanner was last asked whether paper is in.
+    other_asked: Mutex<Option<Instant>>,
     /// The raw scans kept of them; `None` where the user cannot choose that (see
     /// [`Core::with_raw_scans`]).
     raw_scans: Option<Arc<crate::raw_scans::RawScans>>,
@@ -639,6 +641,8 @@ struct Rest {
     silence: Duration,
 }
 
+/// Between two questions to a network scanner whether paper is in.
+const OTHER_PAUSE: Duration = Duration::from_secs(2);
 /// See [`Rest::after`].
 const REST_AFTER: Duration = Duration::from_secs(120);
 /// A press and its message belong together when they come within this time.
@@ -1245,6 +1249,7 @@ impl Core {
             paperless_timeout: paperless::UPLOAD_TIMEOUT,
             history: Arc::new(Mutex::new(History::load(&dirs.base))),
             raw_scans: None,
+            other_asked: Mutex::new(None),
             rescue: None,
             rescue_scans: AtomicU64::new(0),
             outbox: None,
@@ -1361,9 +1366,12 @@ impl Core {
         self.has_identity() || self.sane().is_some() || self.usb_present()
     }
 
-    /// The scanner used through SANE, if one is chosen and this system has SANE.
+    /// The scanner of another maker that is used, if one is chosen and this system can: in the
+    /// network everywhere, through SANE on Linux.
     pub fn sane(&self) -> Option<SaneScanner> {
-        self.settings().sane.filter(|_| lectoscan_sane::SUPPORTED)
+        self.settings()
+            .sane
+            .filter(|s| lectoscan_sane::SUPPORTED || s.network().is_some())
     }
 
     /// Uses this scanner of another maker from now on, or a ScanSnap again (`None`).
@@ -2334,6 +2342,37 @@ impl Core {
     }
 
     /// Opens the chosen scanner of another maker into `slot`.
+    /// The network scanner `chosen`; one that is not where it was is looked for by its ID, which
+    /// stays when its address changes.
+    async fn open_airscan(
+        &self,
+        (address, id): (&str, &str),
+        label: &str,
+    ) -> Result<AirScanLink, Error> {
+        let area = match self.settings().sane_paper {
+            SanePaper::A4 => lectoscan_airscan::Area::A4,
+            SanePaper::Letter => lectoscan_airscan::Area::LETTER,
+            SanePaper::Legal => lectoscan_airscan::Area::LEGAL,
+            SanePaper::Full => lectoscan_airscan::Area::FULL,
+        };
+        let e = match AirScanLink::open(address, label, area).await {
+            Err(e @ Error::Unreachable(_)) if !id.is_empty() => e,
+            r => return r,
+        };
+        let now = network_scanners().await;
+        let Some(f) = now.iter().find(|f| f.uuid == id && f.address != address) else {
+            return Err(e);
+        };
+        let link = AirScanLink::open(&f.address, label, area).await?;
+        let mut s = self.settings();
+        s.sane = Some(SaneScanner::in_network(&f.address, id, label));
+        if let Err(e) = self.set_settings(s) {
+            self.log
+                .warn(format!("the scanner's new address was not saved: {e}"));
+        }
+        Ok(link)
+    }
+
     async fn open_sane(&self, slot: &mut Option<Link>, chosen: &SaneScanner) -> Connection {
         let paper = match self.settings().sane_paper {
             SanePaper::A4 => lectoscan_sane::Paper::A4,
@@ -2341,12 +2380,26 @@ impl Core {
             SanePaper::Legal => lectoscan_sane::Paper::Legal,
             SanePaper::Full => lectoscan_sane::Paper::Full,
         };
-        let link = match SaneLink::open(&chosen.name, &chosen.label, paper).await {
-            Ok(l) => Link::Other(Box::new(l)),
+        let opened: Result<Box<dyn Other>, Error> = match chosen.network() {
+            Some(n) => match self.open_airscan(n, &chosen.label).await {
+                Ok(l) => Ok(Box::new(l)),
+                Err(e) => Err(e),
+            },
+            None => match SaneLink::open(&chosen.name, &chosen.label, paper).await {
+                Ok(l) => Ok(Box::new(l)),
+                Err(e) => Err(e),
+            },
+        };
+        let link = match opened {
+            Ok(l) => Link::Other(l),
             Err(e) => return Connection::Failed(sane_error(&e, &chosen.label)),
         };
+        let way = match chosen.network() {
+            Some(_) => "AirScan",
+            None => "SANE",
+        };
         self.log
-            .info(format!("connected through SANE: {}", chosen.label));
+            .info(format!("connected through {way}: {}", chosen.label));
         *self.device.lock().unwrap_or_else(|p| p.into_inner()) = link.device().cloned();
         *self.usb_model.lock().unwrap_or_else(|p| p.into_inner()) = Some(link.model());
         self.profile_missing.store(false, Ordering::SeqCst);
@@ -2789,15 +2842,25 @@ impl Core {
         if self.resting(s) {
             return Ok(Poll::Idle);
         }
-        match s.status().await {
-            Ok(st) => {
-                let loaded = st.paper_loaded();
+        let settings = self.settings();
+        if s.is_other() {
+            // a printer has more to do than to answer, and sleeps when it is left alone
+            let wanted = settings.profiles.iter().any(|p| p.scan_on_paper)
+                || settings.automation.api
+                || settings.automation.mqtt;
+            let mut asked = self.other_asked.lock().unwrap_or_else(|p| p.into_inner());
+            if !wanted || asked.is_some_and(|t| t.elapsed() < OTHER_PAUSE) {
+                return Ok(Poll::Idle);
+            }
+            *asked = Some(Instant::now());
+        }
+        match s.look().await {
+            Ok((loaded, pressed)) => {
                 let now = if loaded { 2 } else { 1 };
                 let before = self.paper.swap(now, Ordering::SeqCst);
-                let settings = self.settings();
                 self.note_use(
                     before != now,
-                    st.button_requested(),
+                    pressed,
                     settings.profiles.iter().any(|p| p.scan_on_paper)
                         || settings.automation.api
                         || settings.automation.mqtt,
@@ -2815,23 +2878,21 @@ impl Core {
                         "the Scan button was pressed during the last scan, but no paper is in"
                     });
                 }
-                Ok(
-                    if st.button_requested() || s.take_button_press() || early && loaded {
-                        Poll::Button
-                    } else if start && settings.profiles.iter().any(|p| p.scan_on_paper) {
-                        if self.network_client_active() {
-                            self.log.info(
-                                "paper in the feeder, not scanning: an AirScan device is using the \
+                Ok(if pressed || s.take_button_press() || early && loaded {
+                    Poll::Button
+                } else if start && settings.profiles.iter().any(|p| p.scan_on_paper) {
+                    if self.network_client_active() {
+                        self.log.info(
+                            "paper in the feeder, not scanning: an AirScan device is using the \
                              scanner",
-                            );
-                            Poll::Idle
-                        } else {
-                            Poll::Paper
-                        }
-                    } else {
+                        );
                         Poll::Idle
-                    },
-                )
+                    } else {
+                        Poll::Paper
+                    }
+                } else {
+                    Poll::Idle
+                })
             }
             Err(e) => {
                 *slot = None;
@@ -5842,7 +5903,7 @@ impl Core {
                                 ", older layout: registration with the Wi-Fi password, no panel"
                             }
                             Api::Usb => " over Wi-Fi, now on USB",
-                            Api::Other => " not used, through SANE",
+                            Api::Other => " not used, another maker's",
                         },
                         if m.tested {
                             "tested on a real device"
@@ -7056,20 +7117,50 @@ fn sane_error(e: &Error, label: &str) -> String {
     }
 }
 
-/// The scanners of other makers that SANE finds, for the choice in the settings. Looks in the
-/// network too: takes seconds.
+/// The network scanners that answer now. Looks for some seconds.
+async fn network_scanners() -> Vec<lectoscan_airscan::Found> {
+    let looked = tokio::task::spawn_blocking(|| lectoscan_airscan::find(SEARCH));
+    looked.await.ok().and_then(Result::ok).unwrap_or_default()
+}
+
+/// How long network scanners are looked for: a sleeping one takes a while to answer.
+const SEARCH: Duration = Duration::from_secs(5);
+
+/// The scanners of other makers for the choice in the settings: those in the network and, on
+/// Linux, those SANE finds. Takes seconds.
 pub async fn sane_scanners() -> Result<Vec<SaneScanner>, String> {
-    let found = tokio::task::spawn_blocking(lectoscan_sane::devices)
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| sane_error(&e, "SANE"))?;
-    Ok(found
-        .into_iter()
-        .map(|f| SaneScanner {
-            name: f.name,
-            label: f.label,
-        })
-        .collect())
+    let sane = async {
+        if !lectoscan_sane::SUPPORTED {
+            return Ok(Vec::new());
+        }
+        tokio::task::spawn_blocking(lectoscan_sane::devices)
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| sane_error(&e, "SANE"))
+    };
+    let (network, sane) = tokio::join!(network_scanners(), sane);
+    let mut list: Vec<SaneScanner> = network
+        .iter()
+        .map(|f| SaneScanner::in_network(&f.address, &f.uuid, &f.name))
+        .collect();
+    let sane = match sane {
+        // without SANE the network ones are there all the same
+        Err(_) if !list.is_empty() => Vec::new(),
+        r => r?,
+    };
+    // SANE's own AirScan drivers list the same scanners once more
+    let twice = |name: &str| {
+        !network.is_empty() && (name.starts_with("airscan:e") || name.starts_with("escl:"))
+    };
+    list.extend(
+        sane.into_iter()
+            .filter(|f| !twice(&f.name))
+            .map(|f| SaneScanner {
+                name: f.name,
+                label: f.label,
+            }),
+    );
+    Ok(list)
 }
 
 /// What the log says about the double feed detection when a scan starts: `wanted` is the profile's

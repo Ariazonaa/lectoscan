@@ -302,7 +302,7 @@ impl Default for Automation {
     }
 }
 
-/// A scanner chosen from SANE's list.
+/// A scanner of another maker: one SANE lists, or one in the network ([`network`](Self::network)).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SaneScanner {
     /// SANE's name for it.
@@ -345,6 +345,25 @@ impl UseScanner {
             None if text == "wifi" => UseScanner::Wifi(None),
             _ => UseScanner::First,
         }
+    }
+}
+
+/// How the name of a scanner used through AirScan starts; SANE has no driver called so.
+const IN_NETWORK: &str = "lectoscan-escl:";
+
+impl SaneScanner {
+    /// The network scanner at `address` with the lasting ID `id` (empty when it has none).
+    pub fn in_network(address: &str, id: &str, label: &str) -> SaneScanner {
+        SaneScanner {
+            name: format!("{IN_NETWORK}{address}#{id}"),
+            label: label.to_owned(),
+        }
+    }
+
+    /// Address and ID of a scanner used through AirScan, `None` for one SANE lists.
+    pub fn network(&self) -> Option<(&str, &str)> {
+        let rest = self.name.strip_prefix(IN_NETWORK)?;
+        Some(rest.rsplit_once('#').unwrap_or((rest, "")))
     }
 }
 
@@ -817,6 +836,19 @@ mod tests {
             assert_eq!(mode & 0o777, 0o600, "{f}");
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_network_scanner_of_another_maker_is_kept_beside_sanes() {
+        let s = SaneScanner::in_network("http://192.0.2.7:80/eSCL", "ab-1", "Made-up Jet");
+        assert_eq!(s.network(), Some(("http://192.0.2.7:80/eSCL", "ab-1")));
+        let s = SaneScanner::in_network("http://192.0.2.7:80/eSCL", "", "Made-up Jet");
+        assert_eq!(s.network(), Some(("http://192.0.2.7:80/eSCL", "")));
+        let sane = SaneScanner {
+            name: "airscan:e0:Made-up#Jet".into(),
+            label: "Made-up Jet".into(),
+        };
+        assert_eq!(sane.network(), None);
     }
 
     #[test]
