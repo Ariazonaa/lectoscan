@@ -118,7 +118,7 @@ impl Notices {
     async fn start(local: Ipv4Addr, scanner: Ipv4Addr, port: u16) -> Option<Notices> {
         let own = UdpSocket::bind((local, port)).await.ok()?;
         let port = own.local_addr().ok()?.port();
-        let all = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, NOTICE_PORT)).await;
+        let all = UdpSocket::bind((crate::host::listen_for([scanner.into()]), NOTICE_PORT)).await;
         let heard = Arc::new(Mutex::new(Vec::new()));
         let tasks = [Some(own), all.ok()].into_iter().flatten().map(|sock| {
             let heard = heard.clone();
@@ -256,7 +256,8 @@ pub(crate) struct Ssnr {
 
 /// The local IPv4 address that routes to the scanner.
 pub(crate) fn local_ip(ep: &Endpoint) -> Result<Ipv4Addr, Error> {
-    let s = StdUdp::bind("0.0.0.0:0").map_err(Error::Unreachable)?;
+    let s =
+        StdUdp::bind((crate::host::listen_for([ep.ip.into()]), 0)).map_err(Error::Unreachable)?;
     s.connect((ep.ip, ep.discovery_port))
         .map_err(Error::Unreachable)?;
     match s.local_addr().map_err(Error::Unreachable)? {

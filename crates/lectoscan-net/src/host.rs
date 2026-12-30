@@ -1,7 +1,7 @@
 //! Facts about this computer's network: own addresses for the search, the MAC of the card that
 //! reaches the scanner. Works the same on Windows and Linux.
 
-use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 
 /// Broadcast address of `ip` in a network with `mask`.
 pub fn broadcast_of(ip: Ipv4Addr, mask: Ipv4Addr) -> Ipv4Addr {
@@ -41,9 +41,21 @@ pub fn discovery_targets(port: u16) -> Vec<SocketAddr> {
     t
 }
 
+/// The own address to listen on for what comes from `peers`: every one, or only this computer's
+/// when all of them are on it (the test scanners). The firewall asks about a program that listens
+/// on the network, and tests are new programs all the time.
+pub(crate) fn listen_for(peers: impl IntoIterator<Item = IpAddr>) -> Ipv4Addr {
+    let mut peers = peers.into_iter().peekable();
+    if peers.peek().is_some() && peers.all(|p| p.is_loopback()) {
+        Ipv4Addr::LOCALHOST
+    } else {
+        Ipv4Addr::UNSPECIFIED
+    }
+}
+
 /// The own address the system would use to reach `ip` (no packet is sent).
 fn local_ip_towards(ip: Ipv4Addr) -> Option<Ipv4Addr> {
-    let s = UdpSocket::bind("0.0.0.0:0").ok()?;
+    let s = UdpSocket::bind((listen_for([ip.into()]), 0)).ok()?;
     s.connect((ip, 9)).ok()?;
     match s.local_addr().ok()? {
         SocketAddr::V4(a) => Some(*a.ip()),
@@ -75,6 +87,20 @@ pub fn random_mac() -> [u8; 6] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_scanners_on_this_computer_are_heard_on_it_alone() {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        for (peers, want) in [
+            (vec!["127.0.0.1"], Ipv4Addr::LOCALHOST),
+            (vec!["127.0.0.1", "127.0.0.2"], Ipv4Addr::LOCALHOST),
+            (vec!["192.0.2.7"], Ipv4Addr::UNSPECIFIED),
+            (vec!["127.0.0.1", "192.0.2.255"], Ipv4Addr::UNSPECIFIED),
+            (vec![], Ipv4Addr::UNSPECIFIED),
+        ] {
+            assert_eq!(listen_for(peers.iter().map(|p| ip(p))), want, "{peers:?}");
+        }
+    }
 
     #[test]
     fn broadcast_follows_the_netmask() {

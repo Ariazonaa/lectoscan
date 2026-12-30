@@ -9,9 +9,11 @@ use std::time::Duration;
 use lectoscan_proto::probe::{Dialect, Discovery, parse_discovery_reply, probe_for};
 use tokio::net::UdpSocket;
 
+use crate::host::listen_for;
+
 /// The local IPv4 address used to reach `target` (no packet is sent).
 fn local_ip_for(target: SocketAddr) -> Ipv4Addr {
-    let ip = StdUdp::bind("0.0.0.0:0").and_then(|s| {
+    let ip = StdUdp::bind((listen_for([target.ip()]), 0)).and_then(|s| {
         s.set_broadcast(true)?;
         s.connect(target)?;
         s.local_addr()
@@ -56,7 +58,8 @@ impl Found {
 /// scanner that answers the repeated probes with the same bytes appears once per kind of reply.
 /// At most [`MAX_REPLIES`] replies are kept; later ones are ignored.
 pub async fn discover(targets: &[SocketAddr], wait: Duration) -> Vec<(Ipv4Addr, Discovery)> {
-    let Ok(sock) = UdpSocket::bind("0.0.0.0:0").await else {
+    let own = listen_for(targets.iter().map(SocketAddr::ip));
+    let Ok(sock) = UdpSocket::bind((own, 0)).await else {
         return Vec::new();
     };
     let _ = sock.set_broadcast(true);
