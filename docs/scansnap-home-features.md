@@ -43,7 +43,7 @@ Official web documentation (PFU/Ricoh):
 | W-Users | https://scansnap-faq.pfu.ricoh.com/hc/en-us/articles/13240492967449-How-can-I-use-Display-of-profiles-on-the-touch-panel-of-the-ScanSnap-iX1600-iX1500 |
 | W-Spec | https://www.pfu-us.ricoh.com/scansnap/scansnap-ix1600 |
 
-"Lectoscan today" refers to Lectoscan 0.10.1 (2026-12-30) with an iX1600: **yes** = present, **partly** =
+"Lectoscan today" refers to Lectoscan 0.11.0 (2026-12-30) with an iX1600: **yes** = present, **partly** =
 present in a smaller form, **no** = missing, **n/a** = does not apply (other model, PFU service).
 The list of ScanSnap Home's features is from 2026-12-13; what later versions added is in its
 [release notes](https://www.pfu.ricoh.com/imaging/ss_hist/en/win/index.html).

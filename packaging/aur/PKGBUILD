@@ -2,7 +2,7 @@
 # the checksum (GitHub shows it next to the file), then "makepkg --printsrcinfo > .SRCINFO".
 # Maintainer: Ariazonaa <96840802+Ariazonaa@users.noreply.github.com>
 pkgname=lectoscan-bin
-pkgver=0.10.1
+pkgver=0.11.0
 pkgrel=1
 pkgdesc="Scan with ScanSnap document scanners over Wi-Fi or USB, without ScanSnap Home"
 arch=('x86_64')
@@ -20,7 +20,7 @@ options=('!strip' '!debug')
 _repo="https://github.com/Ariazonaa/lectoscan"
 source=("$_repo/releases/download/v$pkgver/Lectoscan_${pkgver}_amd64.deb"
         "LICENSE-MIT-$pkgver::https://raw.githubusercontent.com/Ariazonaa/lectoscan/v$pkgver/LICENSE-MIT")
-sha256sums=('eac2ac1156606d74af57a6ea2a9ca46afa816c6ab3a17e154a32bbb5c527c7c1'
+sha256sums=('ce39244909cb18e85875ed9f1f00a65463626136f28858bb9114d32d240bb928'
             'ccfb35daa4d2d80725ea45ab46c3155c72e12aa3a13e9b4469ac4af9fcd0e962')
 
 package() {
