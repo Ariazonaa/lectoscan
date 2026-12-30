@@ -812,7 +812,7 @@ mod tests {
         }
         // deleted by the user: a fresh start
         std::fs::remove_file(d.join("settings.json")).unwrap();
-        assert_eq!(Settings::load(&d), Settings::default());
+        assert_eq!(Settings::load(&d), fresh());
         let left = std::fs::read_dir(&d).unwrap();
         assert!(
             !left
@@ -1376,15 +1376,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// The settings of a new installation: the defaults, with the look of the system.
+    fn fresh() -> Settings {
+        Settings {
+            appearance: Appearance::System,
+            ..Settings::default()
+        }
+    }
+
     #[test]
     fn missing_or_broken_file_gives_defaults() {
         let dir =
             std::env::temp_dir().join(format!("lectoscan-settings-bad-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(Settings::load(&dir), Settings::default());
+        assert_eq!(Settings::load(&dir), fresh());
         std::fs::create_dir_all(&dir).unwrap();
+        // it ran before: it keeps the look it had
         std::fs::write(dir.join("settings.json"), "{kaputt").unwrap();
         assert_eq!(Settings::load(&dir), Settings::default());
+        std::fs::write(dir.join("settings.json"), "{}").unwrap();
+        assert_eq!(Settings::load(&dir).appearance, Appearance::Black);
         // unknown or missing fields keep defaults (older files without `ocr` get it switched on)
         std::fs::write(dir.join("settings.json"), r#"{"dpi":150,"neu":1}"#).unwrap();
         assert_eq!(Settings::load(&dir).dpi, 150);

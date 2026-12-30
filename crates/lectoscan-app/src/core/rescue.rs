@@ -298,10 +298,10 @@ impl Core {
     ) -> Vec<PageInfo> {
         let files: HashMap<String, PageInfo> = pages
             .iter()
-            .filter_map(|p| Some((name(&*key_of(p.id)?), p.clone())))
+            .filter_map(|p| Some((name(&key_of(p.id)?), p.clone())))
             .collect();
-        for i in 0..pages.len() {
-            let Some(piece) = edit_of(pages[i].id).and_then(|e| e.joined.as_ref()) else {
+        for page in &mut pages {
+            let Some(piece) = edit_of(page.id).and_then(|e| e.joined.as_ref()) else {
                 continue;
             };
             let mut used = Vec::new();
@@ -312,7 +312,7 @@ impl Core {
                     // their files belong to the new page
                     used.retain(|id| *id != new.id);
                     used.iter().for_each(|id| drop(map.remove(id)));
-                    pages[i] = new;
+                    *page = new;
                 }
                 None => {
                     let scanned = |id: &u64| files.values().any(|p| p.id == *id);

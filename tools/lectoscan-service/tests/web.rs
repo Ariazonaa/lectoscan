@@ -1220,17 +1220,14 @@ async fn a_scan_the_service_did_not_get_to_save_is_saved_at_the_next_start() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_scanner_rests_until_somebody_uses_the_page() {
     let rest = Duration::from_millis(500);
-    let mut rig = start_core(empty("rest"), web::REVIEW_WAIT, |c| c.with_rest_after(rest)).await;
+    let dir = empty("rest");
+    // host port 0: a free one, as other tests listen at the same time
+    let port = IDENTITY.replace("55265", "0");
+    assert_ne!(port, IDENTITY);
+    std::fs::write(dir.join("identity.json"), port).unwrap();
+    let mut rig = start_core(dir, web::REVIEW_WAIT, |c| c.with_rest_after(rest)).await;
     rig.sign_in().await;
-    rig.pair().await;
-    // pairing ends with the profiles on the panel and a new connection
-    let ready = |l: &String| l.ends_with("INFO  connection: connected");
-    for _ in 0..200 {
-        if rig.core.log().lines().iter().any(ready) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    rig.until("connected", |s| s["connected"] == true).await;
     let asked = |rig: &Rig| rig.h.cdbs().iter().filter(|c| c[0] == 0xC2).count();
     rig.h.tell(0x30).await;
     tokio::time::sleep(rest * 4).await;
