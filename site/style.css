@@ -266,3 +266,18 @@ th:first-child, td:nth-child(2), td:nth-child(3) { width: 16%; white-space: nowr
   .platforms, figcaption { gap: .7rem }
   .platforms a, figcaption a { font-size: .74rem }
 }
+#report { display: grid; gap: .5rem; margin-block: 1.5rem }
+#report[hidden] { display: none }
+#report label { color: white; font-weight: 550; margin-top: .8rem }
+#report input, #report textarea { width: 100%; font: inherit; color: white; background: var(--panel); border: 1px solid #6b6d76; border-radius: 10px; padding: .7rem .9rem }
+#report textarea { resize: vertical }
+#report ::placeholder { color: var(--muted); opacity: 1 }
+#report .button { justify-self: start; margin-top: 1rem }
+#report-done { margin-block: 1.5rem }
+#report-done pre { white-space: pre-wrap; overflow-wrap: anywhere }
+button.button { font-family: inherit; cursor: pointer }
+.bar nav .wide { color: inherit; font-size: inherit; font-weight: inherit }
+/* on a phone the menu stays short; read aloud it is whole */
+@media (max-width: 560px) {
+  .bar nav .wide { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+}

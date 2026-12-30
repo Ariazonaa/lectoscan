@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; media-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#2f6bff">
+  <title>Problem melden oder Hilfe bekommen | Lectoscan</title>
+  <meta name="description" content="Problem mit Lectoscan oder deinem Scanner per E-Mail melden, ohne Konto. Formular ausfüllen, dann öffnet sich dein Mailprogramm mit der fertigen Nachricht.">
+  <link rel="canonical" href="https://lectoscan.com/de/report.html">
+  <link rel="alternate" hreflang="en" href="https://lectoscan.com/report.html">
+  <link rel="alternate" hreflang="de" href="https://lectoscan.com/de/report.html">
+  <link rel="alternate" hreflang="x-default" href="https://lectoscan.com/report.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Lectoscan">
+  <meta property="og:locale" content="de_DE">
+  <meta property="og:title" content="Problem melden oder Hilfe bekommen | Lectoscan">
+  <meta property="og:description" content="Problem mit Lectoscan oder deinem Scanner per E-Mail melden, ohne Konto. Formular ausfüllen, dann öffnet sich dein Mailprogramm mit der fertigen Nachricht.">
+  <meta property="og:url" content="https://lectoscan.com/de/report.html">
+  <meta property="og:image" content="https://lectoscan.com/og/report-de.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Lectoscan: Problem melden">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Problem melden oder Hilfe bekommen | Lectoscan">
+  <meta name="twitter:description" content="Problem mit Lectoscan oder deinem Scanner per E-Mail melden, ohne Konto. Formular ausfüllen, dann öffnet sich dein Mailprogramm mit der fertigen Nachricht.">
+  <meta name="twitter:image" content="https://lectoscan.com/og/report-de.png">
+  <meta name="twitter:image:alt" content="Lectoscan: Problem melden">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Zum Inhalt springen</a>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="./"><img src="../wordmark.svg" width="916" height="192" alt="Lectoscan Startseite"></a>
+      <nav aria-label="Hauptmenü">
+        <a href="guide.html">Anleitung</a>
+        <a href="help.html">Hilfe</a>
+        <a href="report.html" aria-current="page">Problem<span class="wide"> melden</span></a>
+        <a href="../models.html">Modelle <span>(englisch)</span></a>
+        <a href="../changelog.html">Änderungen <span>(englisch)</span></a>
+      </nav>
+      <div class="side">
+        <a class="lang" href="../report.html" hreflang="en" lang="en">English</a>
+        <a class="button" href="./#download"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg> Download</a>
+      </div>
+    </div>
+  </header>
+  <main id="main" class="wrap">
+    <div class="intro">
+      <h1>Problem melden</h1>
+      <p class="lead">Per E-Mail, ohne Konto. Füll aus, was du weißt, dann öffnet sich dein Mailprogramm mit der fertigen Nachricht.</p>
+    </div>
+    <div class="reading">
+      <nav class="toc" aria-label="Auf dieser Seite">
+        <strong>Auf dieser Seite</strong>
+        <a href="#write">Schreib uns</a>
+        <a href="#file">Diagnose anhängen</a>
+        <a href="#github">Auf GitHub</a>
+      </nav>
+      <article class="article">
+        <h2 id="write">Schreib uns</h2>
+        <p>Es klappt, und du willst es uns sagen? Das hilft auch. Viele Probleme löst schon die <a href="help.html">Hilfe</a>.</p>
+        <form id="report" data-to="gh-contact@ariazonaa.net" hidden>
+          <label for="r-scanner">Scanner</label>
+          <input id="r-scanner" maxlength="80" placeholder="ScanSnap iX1600, HP LaserJet M426fdn" required>
+          <label for="r-system">Computer oder Gerät, auf dem Lectoscan läuft</label>
+          <input id="r-system" maxlength="80" placeholder="Windows 11, macOS 26, Raspberry Pi mit Docker" required>
+          <label for="r-version">Version von Lectoscan <small>(Einstellungen &gt; Allgemein)</small></label>
+          <input id="r-version" maxlength="40" placeholder="0.11.0">
+          <label for="r-what">Was hast du gemacht, und was ist passiert?</label>
+          <textarea id="r-what" rows="6" maxlength="3000" required></textarea>
+          <label for="r-want">Was hast du erwartet? <small>(muss nicht sein)</small></label>
+          <textarea id="r-want" rows="3" maxlength="1000"></textarea>
+          <button class="button" type="submit">In meinem Mailprogramm öffnen</button>
+        </form>
+        <div id="report-done" hidden>
+          <p id="report-state" role="status" data-long="Der Text ist für manche Mailprogramme zu lang. Bitte kopiere ihn in eine neue Nachricht an" data-copied="Kopiert.">Dein Mailprogramm sollte jetzt offen sein. Wenn nicht, oder wenn du deine Mails im Browser liest: Kopiere den Text und schick ihn an <a href="mailto:gh-contact@ariazonaa.net">gh-contact@ariazonaa.net</a>.</p>
+          <pre id="report-text" tabindex="0"></pre>
+          <button class="button" type="button" id="report-copy">Text kopieren</button>
+        </div>
+        <p>Du kannst auch direkt an <a href="mailto:gh-contact@ariazonaa.net">gh-contact@ariazonaa.net</a> schreiben.</p>
+        <p>Diese Seite sendet und speichert nichts. Die Nachricht verschickt nur dein Mailprogramm, wenn du dort auf Senden drückst. Machen wir daraus eine öffentliche Meldung auf GitHub, bleiben dein Name und deine Adresse weg.</p>
+        <h2 id="file">Diagnose anhängen</h2>
+        <p>Mit dieser Datei finden wir die meisten Fehler viel schneller:</p>
+        <ol>
+          <li>Öffne gleich nach dem Problem <strong>Einstellungen &gt; Allgemein &gt; Fehler melden</strong> und klick auf <strong>Diagnose speichern</strong>. In der Weboberfläche steht es in den Einstellungen unter dem Protokoll.</li>
+          <li>Häng die Datei an die E-Mail an.</li>
+        </ol>
+        <p>Adressen, Kennungen, Namen und Ordner darin sind schon ersetzt. Bitte schick keine Scans von echten Dokumenten.</p>
+        <h2 id="github">Auf GitHub</h2>
+        <p>Du hast ein Konto bei GitHub? Dann <a href="https://github.com/Ariazonaa/lectoscan/issues/new/choose">eröffne dort ein Issue</a>. Andere können es lesen und mithelfen. Sicherheitslücken bitte <a href="../contact.html#security">vertraulich melden (englisch)</a>.</p>
+      </article>
+    </div>
+  </main>
+  <footer>
+    <div class="wrap">
+      <div class="bar">
+        <a class="brand" href="./"><img src="../wordmark.svg" width="916" height="192" alt="Lectoscan Startseite"></a>
+        <nav aria-label="Fußzeile">
+          <a href="guide.html#headless">Raspberry Pi und NAS</a>
+          <a href="https://github.com/Ariazonaa/lectoscan">GitHub</a>
+          <a href="../about.html">Über Lectoscan <span>(englisch)</span></a>
+          <a href="../contact.html#security">Sicherheit <span>(englisch)</span></a>
+          <a href="../contact.html">Kontakt <span>(englisch)</span></a>
+        </nav>
+      </div>
+      <p>Lectoscan hieß früher Onyxscan. Lizenz: MIT oder Apache-2.0. Lectoscan gehört nicht zu Fujitsu, PFU oder Ricoh. ScanSnap ist eine Marke von PFU.</p>
+    </div>
+  </footer>
+  <script src="../report.js"></script>
+</body>
+</html>
