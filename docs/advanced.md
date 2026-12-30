@@ -371,7 +371,7 @@ the packages:
 
 - It does not update itself. Download the new file and install it the same way.
 - Printing from Lectoscan does not work. Open the PDF and print from there.
-- Scanners of other makers (SANE) do not work.
+- Scanners through SANE do not work, network scanners with AirScan do.
 - A ScanSnap on USB needs the [udev rule](usb.md#linux-access-to-the-scanner) on your system.
 - Lectoscan can save to your home folder and to drives under `/media`, `/run/media` and `/mnt`. For another
   folder run `flatpak override --user --filesystem=/path com.lectoscan.Lectoscan`.
@@ -379,7 +379,25 @@ the packages:
 
 `packaging/flatpak/build.sh` builds it from the `.deb`.
 
-## Scanners of other makers (Linux)
+## Scanners of other makers
+
+Lectoscan can scan with network scanners and multifunction printers of other makers that speak AirScan
+(eSCL), on every system and without a driver. Tried with simulators only, among them models of an HP, a
+Kyocera and a Xerox device; if yours works or does not, please write an issue.
+
+- App and web interface: Settings > Other scanners > Search, or type the scanner's address.
+- Service: `lectoscan-service --sane 192.168.1.20` (or `LECTOSCAN_SANE`). It is remembered; `off` goes back to
+  the ScanSnap. The scanner has to be on the first time.
+- In Docker the search only works with `--network host`. Otherwise type the address.
+- The feeder is used when paper is in it, else the glass (one page per scan).
+- Their own Scan button does not work. A profile that scans as soon as paper is in does, when the scanner tells
+  that paper is in its feeder.
+- Pages are not cut to the paper yet. Choose the paper size in the same place (`sane_paper` in settings.json:
+  `a4`, `letter`, `legal`, `full`).
+- Only addresses of the local network are asked. The certificate of a scanner with HTTPS is not checked: it makes
+  its own.
+
+### Linux: scanners SANE knows
 
 Lectoscan can use the scanners that SANE knows, over USB and in the network. SANE itself is not part
 of Lectoscan: install `libsane1` (Debian, Ubuntu) or `sane-backends` (Fedora, Arch), and

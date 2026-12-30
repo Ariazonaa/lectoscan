@@ -7163,6 +7163,27 @@ pub async fn sane_scanners() -> Result<Vec<SaneScanner>, String> {
     Ok(list)
 }
 
+/// Whether `typed` is an address [`network_scanner_at`] asks at.
+pub fn is_scanner_address(typed: &str) -> bool {
+    lectoscan_airscan::is_address(typed)
+}
+
+/// The network scanner at the address somebody typed, for where the search does not reach.
+pub async fn network_scanner_at(typed: &str) -> Result<SaneScanner, String> {
+    if !is_scanner_address(typed) {
+        return Err(t("sane.address_invalid"));
+    }
+    let f = lectoscan_airscan::at(typed)
+        .await
+        .map_err(|e| sane_error(&e, typed.trim()))?;
+    let label = if f.name.is_empty() {
+        &f.address
+    } else {
+        &f.name
+    };
+    Ok(SaneScanner::in_network(&f.address, &f.uuid, label))
+}
+
 /// What the log says about the double feed detection when a scan starts: `wanted` is the profile's
 /// choice, which not every scanner follows.
 fn double_feed_log(wanted: bool, model: Option<&Model>) -> &'static str {

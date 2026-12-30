@@ -13,5 +13,5 @@ mod http;
 mod scan;
 
 pub use caps::{Capabilities, Input, Resolutions};
-pub use find::{Found, find};
+pub use find::{Found, at, find, is_address};
 pub use scan::{Area, Scanner, Source};

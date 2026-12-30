@@ -222,6 +222,12 @@ try {
   await p.selectOption('#pFormat', 'pdf');
   await p.click('#nav [data-go=settings]');
   await look('settings');
+  // a scanner of another maker by its address: only one of this network is asked
+  await p.fill('#oAt', 'printer.example');
+  await press('#oForm button.main');
+  await p.waitForFunction(() => document.getElementById('oNote').classList.contains('bad'));
+  check(await p.locator('#oUse').inputValue() === '', 'a name is no address: the ScanSnap stays');
+  await p.fill('#oAt', '');
 
   // the power goes while pages wait to be looked at: they are saved at the next start
   await p.click('#nav [data-go=scan]');

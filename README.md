@@ -36,8 +36,8 @@ and tested against a simulated scanner. If you have one of them, please report h
 More about each model: [docs/scanners-scansnap-wifi.md](docs/scanners-scansnap-wifi.md).
 
 USB is tested on the iX1600, S1500 and S500M. It should also work with the iX1500, iX1400, iX1300, iX500 and iX100:
-[docs/usb.md](docs/usb.md). On Linux, scanners of other makers that SANE knows
-[work too](docs/advanced.md#scanners-of-other-makers-linux).
+[docs/usb.md](docs/usb.md). Network scanners of other makers with AirScan should work too, tried with simulators
+only so far, and on Linux those that SANE knows: [other scanners](docs/advanced.md#scanners-of-other-makers).
 
 Your model is missing? A short network capture of ScanSnap Home scanning one page is enough to start.
 The [scanner issue](https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner.yml) explains how to

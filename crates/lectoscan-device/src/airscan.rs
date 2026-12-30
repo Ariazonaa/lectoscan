@@ -104,6 +104,7 @@ mod tests {
         let mut c = Capabilities {
             name: "Made-up Jet".into(),
             version: "2.6".into(),
+            uuid: String::new(),
             glass: Some(input(&[75, 300, 1200])),
             feeder: Some(input(&[75, 200, 300])),
             both_sides: None,

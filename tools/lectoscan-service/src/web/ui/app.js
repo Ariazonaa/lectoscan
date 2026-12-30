@@ -911,7 +911,7 @@ act($('pDelete'), 'pNote', async () => {
 
 function fillSettings(s) {
   const w = s.switches;
-  $('sModel').textContent = [s.model || 'ScanSnap', s.paired ? T('web.paired') : T('web.not_paired')].join(', ');
+  $('sModel').textContent = s.other || [s.model || 'ScanSnap', s.paired ? T('web.paired') : T('web.not_paired')].join(', ');
   $('sPair').textContent = s.paired ? T('web.pair_again') : T('setup.pair');
   const usb = [...s.usb];
   if (s.use_scanner.startsWith('usb:') && !usb.includes(s.use_scanner.slice(4))) usb.push(s.use_scanner.slice(4));
@@ -931,10 +931,42 @@ function fillSettings(s) {
   $('version').textContent = 'Lectoscan ' + s.version;
 }
 
+// scanners of other makers: in the network, or where SANE is there too
+function fillOthers(o) {
+  $('oUse').replaceChildren(new Option(T('sane.scansnap'), ''), ...o.list.map((s) => new Option(s.label, s.name)));
+  $('oUse').value = o.chosen;
+  $('oPaper').value = o.paper;
+}
+
+async function searchOthers(address) {
+  note('oNote', T(address ? 'settings.scanner.connecting' : 'sane.searching'));
+  const before = $('oUse').value;
+  const o = await api('POST', 'others/search', { address });
+  fillOthers(o);
+  const found = o.list.filter((s) => s.name !== o.chosen);
+  if (address && found.length) $('oUse').value = found[found.length - 1].name;
+  else if (o.list.some((s) => s.name === before)) $('oUse').value = before;
+  note('oNote', o.list.length ? T('sane.found', { n: o.list.length }) : T('sane.none'));
+}
+
+act($('oSearch'), 'oNote', () => searchOthers(''));
+act($('oForm'), 'oNote', async () => {
+  const address = $('oAt').value.trim();
+  if (address) await searchOthers(address);
+  fillOthers(await api('POST', 'others', { name: $('oUse').value, paper: $('oPaper').value }));
+  $('oAt').value = '';
+  note('oNote', T('settings.scanner.connecting'));
+  const r = await api('POST', 'connect', {});
+  note('oNote', r.text, !r.ok);
+  fillSettings(await api('GET', 'settings'));
+});
+$('pairOther').addEventListener('click', () => { show('settings'); $('oSearch').scrollIntoView({ block: 'center' }); $('oSearch').focus(); });
+
 async function loadSettings() {
   try {
-    const [s, lines] = await Promise.all([api('GET', 'settings'), api('GET', 'log')]);
+    const [s, lines, others] = await Promise.all([api('GET', 'settings'), api('GET', 'log'), api('GET', 'others')]);
     fillSettings(s);
+    fillOthers(others);
     $('log').textContent = lines.join('\n');
     $('log').scrollTop = $('log').scrollHeight;
   } catch (e) {

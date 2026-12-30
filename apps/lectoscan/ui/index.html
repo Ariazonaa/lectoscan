@@ -324,7 +324,7 @@
         </div>
       </section>
 
-      <!-- Linux: scanners of other makers through SANE -->
+      <!-- scanners of other makers: in the network, Linux: through SANE too -->
       <section class="card" data-tab="scanner" id="saneCard" data-off="yes" hidden>
         <h2 data-i18n="sane.title"></h2>
         <div class="hint" data-i18n="sane.hint"></div>
@@ -345,6 +345,10 @@
           <button type="button" class="outline" id="saneSearch" data-i18n="sane.search"></button>
           <span class="muted" id="saneText" role="status"></span>
         </div>
+        <label class="field" style="margin-top:14px">
+          <span data-i18n="sane.address"></span>
+          <span class="line"><input class="input" id="saneAt" inputmode="url" autocomplete="off" spellcheck="false" placeholder="192.168.1.20"><button type="button" class="outline" id="saneAtUse" data-i18n="sane.address_use"></button></span>
+        </label>
       </section>
 
       <!-- iX1600: shared folders the scanner saves to by itself -->

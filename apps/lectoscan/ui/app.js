@@ -2885,7 +2885,7 @@ async function importApply(replace) {
   render();
 }
 
-// ---------- scanners of other makers (Linux: SANE) ----------
+// ---------- scanners of other makers (in the network; Linux: SANE too) ----------
 
 // `found`: what the last search gave; the chosen one is offered without a search too
 function renderSane() {
@@ -2933,6 +2933,23 @@ async function saneChoose() {
   $('saneUse').disabled = false;
   await loadSane();
   render();
+}
+
+// where the search does not reach: the address typed
+async function saneAt() {
+  const address = $('saneAt').value.trim();
+  if (!address) { $('saneAt').focus(); return; }
+  $('saneAtUse').disabled = true;
+  $('saneText').textContent = T('settings.scanner.connecting');
+  let found = null;
+  try { found = await invoke('sane_at', { address }); } catch (e) { $('saneText').textContent = errText(e); }
+  $('saneAtUse').disabled = false;
+  if (!found) return;
+  ui.saneFound = [...(ui.saneFound || []).filter((s) => s.name !== found.name), found];
+  renderSane();
+  $('saneUse').value = found.name;
+  $('saneAt').value = '';
+  await saneChoose();
 }
 
 // from the setup: straight to the card, and the search starts
@@ -4361,6 +4378,8 @@ function wire() {
   $('setupSane').onclick = saneSetup;
   $('saneSearch').onclick = saneSearch;
   $('saneUse').onchange = saneChoose;
+  $('saneAtUse').onclick = saneAt;
+  $('saneAt').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); saneAt(); } };
   $('sanePaper').onchange = async () => {
     try { await invoke('sane_paper', { paper: $('sanePaper').value }); note(T('settings.saved')); }
     catch (e) { note(errText(e), true); }

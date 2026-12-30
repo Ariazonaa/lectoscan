@@ -392,6 +392,7 @@ mod tests {
             capabilities: Capabilities {
                 name: String::new(),
                 version: "2.6".into(),
+                uuid: String::new(),
                 glass: has(glass),
                 feeder: has(feeder),
                 both_sides: has(both),

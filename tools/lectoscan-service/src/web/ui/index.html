@@ -165,6 +165,15 @@
       <div class="row"><button class="main" data-i18n="profiles.save"></button><button type="button" id="sTest" data-i18n="settings.scanner.test"></button><button type="button" id="sPair"></button></div>
       <p id="sNote" class="note" role="status"></p>
     </form>
+    <form id="oForm" class="panel stack">
+      <h2 data-i18n="sane.title"></h2>
+      <p class="soft" data-i18n="sane.hint"></p>
+      <label class="f"><span data-i18n="sane.use"></span><select id="oUse"></select></label>
+      <label class="f"><span data-i18n="sane.paper"></span><select id="oPaper"><option value="a4">A4</option><option value="letter">Letter</option><option value="legal">Legal</option><option value="full" data-i18n="sane.paper.full"></option></select></label>
+      <label class="f"><span data-i18n="sane.address"></span><input id="oAt" inputmode="url" autocomplete="off" spellcheck="false" placeholder="192.168.1.20"></label>
+      <div class="row"><button class="main" data-i18n="profiles.save"></button><button type="button" id="oSearch" data-i18n="sane.search"></button></div>
+      <p id="oNote" class="note" role="status"></p>
+    </form>
     <form id="wForm" class="panel stack">
       <h2 data-i18n="web.access"></h2>
       <p class="soft" data-i18n="web.access_hint"></p>
@@ -212,6 +221,7 @@
     <button class="main big" id="pairGo"></button>
     <p id="pairNote" class="note" role="alert"></p>
   </form>
+  <button type="button" id="pairOther" class="plain" data-i18n="sane.setup"></button>
   <button type="button" id="pairLater" class="plain" data-i18n="web.later"></button>
 </main>
 <noscript>Lectoscan needs JavaScript.</noscript>

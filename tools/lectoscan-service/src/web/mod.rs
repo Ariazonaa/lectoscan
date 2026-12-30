@@ -32,7 +32,7 @@ use lectoscan_app::history::Entry;
 use lectoscan_app::i18n::{self, Lang, t};
 use lectoscan_app::pdf_text::{self, MAX_PDF, PDF_WAIT};
 use lectoscan_app::profiles::{Destination, Profile};
-use lectoscan_app::settings::{Language, Settings};
+use lectoscan_app::settings::{Language, SanePaper, SaneScanner, Settings};
 use lectoscan_app::split::clean_name;
 use lectoscan_automation::{Event, Hub, Job, Source};
 use lectoscan_doc::pdf_view;
@@ -196,6 +196,9 @@ struct Site {
     /// Held by a scan from the page until it is saved or waits as a draft.
     work: Arc<tokio::sync::Mutex<()>>,
     drafts: Arc<Drafts>,
+    /// The scanners of other makers the last search or a typed address gave: only they can be
+    /// chosen.
+    others: Mutex<Vec<SaneScanner>>,
     /// How many pages are made smaller at a time.
     decoding: tokio::sync::Semaphore,
 }
@@ -227,6 +230,7 @@ pub async fn start(
         pairing: Arc::default(),
         work: Arc::default(),
         drafts: Arc::default(),
+        others: Mutex::default(),
         decoding: tokio::sync::Semaphore::new(2),
     });
     let (stop, rx) = watch::channel(false);
@@ -467,6 +471,22 @@ enum Place {
 struct PairForm {
     #[serde(default)]
     password: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct SearchForm {
+    /// Ask at this address instead of searching.
+    #[serde(default)]
+    address: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OtherForm {
+    /// One of the list, or empty for a ScanSnap.
+    name: String,
+    paper: SanePaper,
 }
 
 #[derive(Deserialize)]
@@ -733,8 +753,62 @@ impl Site {
                 let f: PairForm = body(req).await?;
                 self.pair(f).await
             }
+            ("GET", "/api/others") => self.others(),
+            ("POST", "/api/others/search") => {
+                let f: SearchForm = body(req).await?;
+                let found = match f.address.trim() {
+                    "" => lectoscan_app::core::sane_scanners().await,
+                    a => lectoscan_app::core::network_scanner_at(a)
+                        .await
+                        .map(|s| vec![s]),
+                };
+                *lock(&self.others) = found.map_err(refused)?;
+                self.others()
+            }
+            ("POST", "/api/others") => {
+                let f: OtherForm = body(req).await?;
+                self.choose_other(f).await
+            }
             _ => Err((StatusCode::NOT_FOUND, "not found".into())),
         }
+    }
+
+    /// The scanners of other makers to choose from; the one in use is always among them.
+    fn others(&self) -> Reply {
+        let s = self.core().settings();
+        let mut list = lock(&self.others).clone();
+        if let Some(c) = &s.sane
+            && !list.iter().any(|f| f.name == c.name)
+        {
+            list.insert(0, c.clone());
+        }
+        json(&json!({
+            "list": list,
+            "chosen": s.sane.map(|c| c.name).unwrap_or_default(),
+            "paper": s.sane_paper,
+        }))
+    }
+
+    async fn choose_other(&self, f: OtherForm) -> Reply {
+        let core = self.core();
+        let now = core.settings();
+        let chosen = now.sane.clone().map(|c| c.name).unwrap_or_default();
+        if f.paper != now.sane_paper {
+            core.set_sane_paper(f.paper).await.map_err(refused)?;
+        }
+        if f.name != chosen {
+            let choice = match f.name.as_str() {
+                "" => None,
+                name => {
+                    let list = lock(&self.others);
+                    let found = list.iter().find(|s| s.name == name).cloned();
+                    Some(found.ok_or_else(|| refused(t("sane.none")))?)
+                }
+            };
+            // the service's loop connects to it
+            core.choose_sane(choice).await.map_err(refused)?;
+        }
+        self.others()
     }
 
     fn start_info(&self, h: &HeaderMap) -> Reply {
@@ -1190,6 +1264,7 @@ impl Site {
             "switches": self.host.switches(),
             "model": core.model().map(|m| m.name),
             "paired": core.has_identity(),
+            "other": s.sane.as_ref().map(|c| c.label.clone()),
             "version": env!("CARGO_PKG_VERSION"),
         }))
     }

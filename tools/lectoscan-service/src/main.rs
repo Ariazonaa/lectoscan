@@ -42,8 +42,9 @@ struct Cli {
     /// The scanner's IPv4 address (default: search the network, remember the address found)
     #[arg(long, env = "LECTOSCAN_IP", global = true)]
     ip: Option<Ipv4Addr>,
-    /// Use this scanner of another maker through SANE instead of a ScanSnap (Linux); the name as
-    /// `lectoscan-service scanners` lists it, or "off" for a ScanSnap again. Remembered
+    /// Use this scanner of another maker instead of a ScanSnap: the address of a network scanner
+    /// with AirScan, or a name as `lectoscan-service scanners` lists it (Linux: also through SANE);
+    /// "off" for a ScanSnap again. Remembered
     #[arg(long, env = "LECTOSCAN_SANE", global = true)]
     sane: Option<String>,
     /// File with Paperless-ngx tokens and PDF passwords, readable by its owner only (default:
@@ -802,7 +803,7 @@ async fn run(cli: &Arc<Cli>, dir: &Path) -> u8 {
         s.profiles.len(),
         on(s.panel_profiles),
         if core.sane().is_some() {
-            "of another maker, through SANE"
+            "of another maker"
         } else if fixed {
             "at a fixed address"
         } else if !paired && web {
@@ -1153,11 +1154,21 @@ async fn scanners() -> u8 {
 
 /// Whether the settings in `dir` or the command line name a scanner for SANE.
 fn through_sane(cli: &Cli, dir: &Path) -> bool {
-    lectoscan_app::sane::SUPPORTED
-        && match cli.sane.as_deref() {
-            Some(name) => !matches!(name, "" | "off"),
-            None => Settings::load(dir).sane.is_some(),
+    let network = |s: &SaneScanner| s.network().is_some();
+    match cli.sane.as_deref() {
+        Some("" | "off") => false,
+        Some(name) => {
+            lectoscan_app::sane::SUPPORTED
+                || lectoscan_app::core::is_scanner_address(name)
+                || network(&SaneScanner {
+                    name: name.to_owned(),
+                    label: String::new(),
+                })
         }
+        None => Settings::load(dir)
+            .sane
+            .is_some_and(|s| lectoscan_app::sane::SUPPORTED || network(&s)),
+    }
 }
 
 /// Remembers what `--sane` says. The label is the one the scanner has in SANE's list, if it is
@@ -1169,8 +1180,21 @@ async fn take_sane(cli: &Cli, core: &Core) -> Result<(), String> {
     if matches!(name, "" | "off") {
         return core.choose_sane(None).await;
     }
-    if core.settings().sane.is_some_and(|s| s.name == name) {
+    let now = core.settings().sane;
+    if now.as_ref().is_some_and(|s| s.name == name) {
         return Ok(());
+    }
+    if lectoscan_app::core::is_scanner_address(name) {
+        let host = |a: &str| {
+            let a = a.split("://").last().unwrap_or(a);
+            a.split(['/', ':']).next().unwrap_or(a).to_owned()
+        };
+        // chosen before at this address: it may be off now
+        if now.is_some_and(|s| s.network().is_some_and(|(a, _)| host(a) == host(name))) {
+            return Ok(());
+        }
+        let s = lectoscan_app::core::network_scanner_at(name).await?;
+        return core.choose_sane(Some(s)).await;
     }
     let listed = lectoscan_app::core::sane_scanners().await?;
     let scanner = listed
@@ -1228,12 +1252,12 @@ fn check(cli: &Cli, dir: &Path) -> u8 {
         "Paired: {}",
         match paired {
             Ok(true) => "yes",
-            Ok(false) => "no (not needed over USB or SANE)",
+            Ok(false) => "no (not needed over USB or for another maker's scanner)",
             Err(_) => "no",
         }
     );
     match cli.ip {
-        _ if through_sane(cli, dir) => println!("Scanner: through SANE"),
+        _ if through_sane(cli, dir) => println!("Scanner: of another maker"),
         Some(ip) => println!("Scanner: {ip}"),
         None if core.usb_present() => println!("Scanner: on USB"),
         None if paired == Ok(false) => println!("Scanner: on USB, none plugged in now"),

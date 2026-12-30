@@ -2309,6 +2309,12 @@ async fn sane_search() -> Result<Vec<SaneScanner>, String> {
     lectoscan_app::core::sane_scanners().await
 }
 
+/// The network scanner at the address typed, for the list.
+#[tauri::command]
+async fn sane_at(address: String) -> Result<SaneScanner, String> {
+    lectoscan_app::core::network_scanner_at(&address).await
+}
+
 /// Uses a scanner from the list, or a ScanSnap again (`None`), and connects to it.
 #[tauri::command]
 async fn sane_choose(
@@ -3999,6 +4005,7 @@ fn main() {
             choose_scanner,
             sane_view,
             sane_search,
+            sane_at,
             sane_choose,
             sane_paper,
             test_connection,

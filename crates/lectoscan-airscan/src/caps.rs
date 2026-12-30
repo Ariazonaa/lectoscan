@@ -59,6 +59,8 @@ pub struct Input {
 pub struct Capabilities {
     pub name: String,
     pub version: String,
+    /// The same however its address changes, in small letters; empty when it tells none.
+    pub uuid: String,
     pub glass: Option<Input>,
     pub feeder: Option<Input>,
     pub both_sides: Option<Input>,
@@ -165,6 +167,9 @@ pub fn capabilities(xml: &str) -> Result<Capabilities, String> {
     let c = Capabilities {
         name: text(root, "MakeAndModel").unwrap_or_default().to_owned(),
         version: text(root, "Version").unwrap_or("2.0").to_owned(),
+        uuid: text(root, "UUID")
+            .map(|u| u.trim_start_matches("urn:uuid:").to_ascii_lowercase())
+            .unwrap_or_default(),
         glass: of("PlatenInputCaps"),
         feeder: of("AdfSimplexInputCaps"),
         both_sides: of("AdfDuplexInputCaps"),
@@ -217,6 +222,7 @@ mod tests {
 <e:ScannerCapabilities xmlns:e="http://schemas.hp.com/imaging/escl/2011/05/03" xmlns:p="http://www.pwg.org/schemas/2010/12/sm">
   <p:Version>2.6</p:Version>
   <p:MakeAndModel>Made-up Jet 100</p:MakeAndModel>
+  <e:UUID>urn:uuid:AB-1</e:UUID>
   <e:SettingProfiles><e:SettingProfile name="p1">
     <e:ColorModes><e:ColorMode>Grayscale8</e:ColorMode><e:ColorMode>RGB24</e:ColorMode></e:ColorModes>
     <e:DocumentFormats><p:DocumentFormat>image/jpeg</p:DocumentFormat></e:DocumentFormats>
@@ -251,6 +257,7 @@ mod tests {
             ("Made-up Jet 100", "2.6")
         );
         assert_eq!(c.both_sides, None);
+        assert_eq!(c.uuid, "ab-1", "as the search has it");
         let glass = c.glass.unwrap();
         assert!(glass.color && glass.gray && glass.jpeg);
         assert_eq!((glass.max_width, glass.max_height), (2550, 3508));

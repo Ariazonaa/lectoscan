@@ -326,6 +326,9 @@ async fn nothing_is_told_or_changed_without_signing_in() {
         ("POST", "/api/settings"),
         ("POST", "/api/password"),
         ("POST", "/api/connect"),
+        ("GET", "/api/others"),
+        ("POST", "/api/others"),
+        ("POST", "/api/others/search"),
     ];
     for (m, p) in paths {
         assert_eq!(rig.send(m, p, "", "{}").await.status, 401, "{m} {p}");
@@ -420,6 +423,87 @@ async fn profiles_and_settings_are_changed_in_the_browser() {
     set["ip"] = json!("no address");
     assert_eq!(rig.post("/api/settings", &set).await.status, 422);
     rig.stop().await;
+}
+
+/// A network scanner of another maker: our own AirScan server with a simulated one behind it.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_makers_scanner_is_chosen_by_its_address() {
+    let dir = empty("printer");
+    std::fs::write(
+        dir.join("identity.json"),
+        r#"{"host_id":"1122334455667788","host_mac":"020000000001","host_port":0,"json_calls":
+        [{"sub":"0x0410","request":{"current_user_id":"user-1"}},{"sub":"0x0610","request":{"prof_id":"prof-1"}}]}"#,
+    )
+    .unwrap();
+    let (ep, h) = FakeScanner::start().await;
+    let printer = Arc::new(
+        Core::with_endpoint(AppDirs { base: dir.clone() }, ep)
+            .with_secret_store(config::new_store()),
+    );
+    printer.connect().await;
+    let cfg = lectoscan_escl::Config {
+        bind: Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+        port: Some(0),
+        announce: false,
+        ..lectoscan_escl::Config::default()
+    };
+    let escl = lectoscan_escl::start(printer.clone(), &dir, &cfg).await;
+    let escl = escl.unwrap();
+
+    let mut rig = start("others").await;
+    rig.sign_in().await;
+    let o = rig.get("/api/others").await.json();
+    assert_eq!((&o["chosen"], &o["list"]), (&json!(""), &json!([])));
+    for bad in ["printer.local", "8.8.8.8", "http://example.com/eSCL"] {
+        let r = rig
+            .post("/api/others/search", &json!({"address": bad}))
+            .await;
+        assert_eq!(r.status, 422, "{bad}");
+    }
+    // only what was found can be chosen
+    let made_up = json!({"name": "lectoscan-escl:http://10.0.0.7:80/eSCL#", "paper": "a4"});
+    assert_eq!(rig.post("/api/others", &made_up).await.status, 422);
+
+    let at = json!({"address": format!("127.0.0.1:{}", escl.port)});
+    let o = rig.post("/api/others/search", &at).await.json();
+    let name = o["list"][0]["name"].clone();
+    assert!(o["list"][0]["label"].as_str().unwrap().contains("ScanSnap"));
+    let o = rig
+        .post("/api/others", &json!({"name": name, "paper": "letter"}))
+        .await
+        .json();
+    assert_eq!((&o["chosen"], &o["paper"]), (&name, &json!("letter")));
+    assert_eq!(
+        rig.post("/api/connect", &json!({})).await.json()["ok"],
+        true
+    );
+    assert!(rig.get("/api/settings").await.json()["other"].is_string());
+
+    let page = |level: u8| {
+        let img = image::GrayImage::from_fn(2480, 3508, |x, y| {
+            let print = (300..2200).contains(&x) && (400..3000).contains(&y) && (y / 24) % 4 == 0;
+            image::Luma([if print { level } else { 250 }])
+        });
+        let mut out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut out)
+            .encode_image(&img)
+            .unwrap();
+        out
+    };
+    h.images(vec![page(10), page(60)], 2480, 3508);
+    h.pages(1);
+    let r = rig.core.scan(lectoscan_net::Trigger::Pc).await;
+    assert_eq!((r.error, r.pages.len()), (None, 2));
+
+    // and the ScanSnap again
+    let back = json!({"name": "", "paper": "letter"});
+    let o = rig.post("/api/others", &back).await.json();
+    assert_eq!(o["chosen"], "");
+    assert!(rig.core.sane().is_none());
+    rig.stop().await;
+    escl.stop().await;
+    printer.shutdown().await;
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Two sheets scanned to be looked at first; the sides in the draft.
