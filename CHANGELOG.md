@@ -3,7 +3,7 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
-## Unreleased
+## 0.10.1
 
 ### Better
 - iX1600: the app leaves the scanner alone after two minutes, so its display can go off. The Scan button works as before. Not while a profile scans as soon as paper is in, or with the local interface or MQTT switched on.
@@ -14,6 +14,7 @@ release notes, which the app also shows in its update note.
 - A power cut while settings are saved no longer loses the profiles.
 - AirScan: a page whose transfer to the phone broke off was missing there. It is sent again now.
 - Linux: the page scanned last is kept after a power cut too.
+- Linux: closes two holes in a library (zbus): another program could cut Lectoscan off from the desktop or use up its memory.
 - A file name that is too long is shortened, before the document could not be saved.
 - Linux, scanners of other makers: feeders named "Simplex" are used.
 - File name: the word "Betreff" is no longer part of the subject, and an appointment with a weekday is no longer taken for the date of the letter.
