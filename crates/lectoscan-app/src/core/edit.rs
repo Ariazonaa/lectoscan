@@ -295,6 +295,11 @@ impl Core {
             height: made.height,
             raw: Some(made.raw),
             review: a.review.without_marks(),
+            joint: Some(Arc::new(crate::rescue::Joint {
+                first: (a.piece(), first.1),
+                second: (b.piece(), second.1),
+                side_by_side,
+            })),
             on_disk: a.on_disk && b.on_disk,
             kept: [a.kept, b.kept].concat(),
             own: [a.own, b.own].concat(),
@@ -429,6 +434,7 @@ impl Core {
                     on_disk: own.is_some(),
                     kept: own.clone().into_iter().collect(),
                     own: own.into_iter().collect(),
+                    joint: None,
                 };
                 self.hold(page, m.blank)
             })

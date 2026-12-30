@@ -587,6 +587,7 @@
   "settings.diag.hint": "Le fichier contient la version, le système, le modèle du scanner, les paramètres et les derniers événements, mais aucune donnée privée : les adresses, identifiants, noms et dossiers sont remplacés. Quand vous signalez un bug sur GitHub, faites-le glisser dans le champ « Diagnostics ». Sans GitHub, envoyez-le par e-mail : lectoscan.com/report.html",
   "settings.diag.saved": "Diagnostic enregistré : {path}",
   "automation.unknown_profile": "Ce profil n’existe pas",
+  "automation.ending": "Lectoscan est en cours de fermeture et ne lance plus de numérisation.",
   "automation.no_pages": "La numérisation n’a produit aucune page",
   "automation.ha.scanning": "Numérisation en cours",
   "automation.ha.paper": "Papier dans le chargeur",

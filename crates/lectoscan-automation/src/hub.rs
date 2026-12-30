@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use lectoscan_app::core::{
@@ -209,6 +209,8 @@ pub enum Refused {
     Busy,
     /// There is no such profile.
     UnknownProfile,
+    /// Lectoscan is ending (see [`Hub::finish`]).
+    Ending,
 }
 
 impl Refused {
@@ -217,6 +219,7 @@ impl Refused {
         match self {
             Refused::Busy => t("error.scan_running"),
             Refused::UnknownProfile => t("automation.unknown_profile"),
+            Refused::Ending => t("automation.ending"),
         }
     }
 }
@@ -354,6 +357,8 @@ pub struct Hub {
     /// Pages that could be saved nowhere and are not on the disk either (see
     /// [`Hub::retry_held`]).
     held: Mutex<Vec<(ScanResult, Source)>>,
+    /// No more scans are begun (see [`Hub::finish`]).
+    ending: AtomicBool,
 }
 
 /// Counts a scan until it is saved (see [`Hub::all_saved`]).
@@ -398,7 +403,16 @@ impl Hub {
             scanning: AtomicUsize::new(0),
             jobs: watch::Sender::new(0),
             held: Mutex::default(),
+            ending: AtomicBool::new(false),
         })
+    }
+
+    /// Waits until every scan is saved, those asked for meanwhile too. From then on scans are
+    /// refused: one that begins while the program ends would be cut off.
+    pub async fn finish(&self) {
+        self.all_saved().await;
+        self.ending.store(true, Ordering::SeqCst);
+        self.all_saved().await;
     }
 
     /// The next place in the order of saving. Take it when the scan is over: documents are saved
@@ -600,6 +614,10 @@ impl Hub {
     /// [`history_changed`]: Self::history_changed
     pub async fn scan(&self, job: Job, source: Source) -> Result<Outcome, Refused> {
         let _unsaved = Unsaved::new(&self.jobs);
+        // looked at after the scan counts: `finish` waits for it or it is refused
+        if self.ending.load(Ordering::SeqCst) {
+            return Err(Refused::Ending);
+        }
         let result = self.scan_only(job, source).await?;
         Ok(self.save_scan(result, source).await)
     }

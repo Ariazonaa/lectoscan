@@ -203,8 +203,12 @@ struct SavedView {
     pages: usize,
     /// The id of the profile the (first) document was saved with.
     profile: String,
-    /// Its profile prints after saving: the window asks first (see [`after_saved`]).
+    /// A profile prints after saving: the window asks first (see [`after_saved`]).
     print: bool,
+    /// What that question is about: `print_files` with `print_pages` pages. In the small window also
+    /// documents of earlier stacks nobody answered for yet (see [`ToPrint`]).
+    print_files: Vec<String>,
+    print_pages: usize,
     /// No place took it so far (of a split scan: at least one document): Lectoscan keeps it and
     /// sends it later (see [`unsent`]).
     waiting: bool,
@@ -261,8 +265,45 @@ impl From<&SavedParts> for SavedView {
                 .map(|p| p.profile.clone())
                 .unwrap_or_default(),
             print: false,
+            print_files: Vec::new(),
+            print_pages: 0,
             waiting: s.parts.iter().any(|p| p.nowhere),
         }
+    }
+}
+
+impl SavedView {
+    /// Asks whether to print `docs`, when there are any.
+    fn ask_print(&mut self, docs: &[PrintDoc]) {
+        self.print = !docs.is_empty();
+        self.print_files = docs.iter().flat_map(|d| d.files.clone()).collect();
+        self.print_pages = docs.iter().map(|d| d.pages).sum();
+    }
+}
+
+/// A saved document its profile wants printed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PrintDoc {
+    files: Vec<String>,
+    pages: usize,
+}
+
+/// The documents whose question "print?" nobody answered in the small window yet. The next stack
+/// takes its place, and is scanned while the last one is saved: they are asked about together.
+#[derive(Debug, Default)]
+struct ToPrint(Vec<PrintDoc>);
+
+impl ToPrint {
+    /// Adds `docs`; returns all that wait.
+    fn add(&mut self, docs: Vec<PrintDoc>) -> &[PrintDoc] {
+        self.0.extend(docs);
+        &self.0
+    }
+
+    /// The question about `files` was answered, either way.
+    fn answered(&mut self, files: &[String]) {
+        self.0
+            .retain(|d| !d.files.iter().all(|f| files.contains(f)));
     }
 }
 
@@ -412,6 +453,8 @@ struct AppState {
     behind: AtomicU64,
     /// "Quit" was chosen: what is being saved is finished, nothing new begins.
     quitting: AtomicBool,
+    /// See [`ToPrint`].
+    to_print: Mutex<ToPrint>,
 }
 
 fn state_name(c: &Connection) -> &'static str {
@@ -784,6 +827,10 @@ fn show_quick(app: &AppHandle) {
                 // Closed without a choice: nothing gets lost, the pages go to the main window.
                 end_quick_collect(&handle);
                 let pending = lock(&handle.state::<AppState>().quick).take();
+                if let Some(v) = pending.as_ref().and_then(|q| q.saved.as_ref()) {
+                    // closed over the question whether to print: no
+                    lock(&st.to_print).answered(&v.print_files);
+                }
                 if let Some(q) = pending
                     && q.saved.is_none()
                     && !q.saving
@@ -991,7 +1038,7 @@ async fn on_scan(app: &AppHandle, how: How) {
         .as_ref()
         .map(|c| c.c.profile.clone());
     let documents = match continuous::next(open.as_deref(), &profile, pages) {
-        Next::Normal if saves_behind(&s, &profile, &result) => {
+        Next::Normal if saves_behind(&s, &result) => {
             set_collect(app, None);
             let work = save_behind(app, profile, gone, result, source, number);
             core.while_watching(work).await;
@@ -1027,15 +1074,11 @@ async fn on_scan(app: &AppHandle, how: How) {
 }
 
 /// Whether a scan's pages are saved behind the next scan: the Scan button saves right away and
-/// nobody is asked anything, also not about printing.
-fn saves_behind(s: &Settings, profile: &Profile, result: &ScanResult) -> bool {
-    let prints = |p: &Profile| p.after_save == AfterSave::Print;
+/// nobody is asked anything before. Whether to print is asked after saving (see [`ToPrint`]).
+fn saves_behind(s: &Settings, result: &ScanResult) -> bool {
     s.after_button == AfterButton::SaveDirectly
         && result.error.is_none()
         && !result.pages.is_empty()
-        && !prints(profile)
-        // each document of the automatic profile is saved with one of the others
-        && !(profile.automatic && s.profiles.iter().any(prints))
 }
 
 /// Saves a scan's pages with `profile` while the next stack is scanned already: in the order of
@@ -1218,12 +1261,12 @@ async fn save_direct(
             let ids: Vec<u64> = result.pages.iter().map(|p| p.id).collect();
             core.discard(&ids);
             let mut view = SavedView::from(&done);
-            view.print = after_saved(app, &done);
+            view.ask_print(&print_later(app, after_saved(app, &done)));
             saved = Some(view);
         }
         // a later document failed: the small window keeps the unsaved ones
         Ok(done) => {
-            after_saved(app, &done);
+            print_later(app, after_saved(app, &done));
             core.discard(&done.done);
             result.pages.retain(|p| !done.done.contains(&p.id));
             result.error = done.error;
@@ -1706,7 +1749,7 @@ async fn save_pdf(
         }
     }?;
     let mut view = SavedView::from(&saved);
-    view.print = after_saved(&app, &saved);
+    view.ask_print(&after_saved(&app, &saved));
     let mut gone = saved.done.clone();
     if saved.error.is_none() {
         gone.extend(order.iter().map(|(id, _)| *id));
@@ -2808,7 +2851,13 @@ async fn quick_save(
         }
         Err(e) => (None, Some(e)),
     };
-    let print = saved.as_ref().is_some_and(|s| after_saved(&app, s));
+    let print = print_later(
+        &app,
+        saved
+            .as_ref()
+            .map(|s| after_saved(&app, s))
+            .unwrap_or_default(),
+    );
     if let Some(error) = error {
         let done = saved.map(|s| s.done).unwrap_or_default();
         st.core.discard(&done);
@@ -2828,7 +2877,7 @@ async fn quick_save(
         return Err(t("quick.nothing_to_save"));
     };
     let mut saved = SavedView::from(&saved);
-    saved.print = print;
+    saved.ask_print(&print);
     st.core.discard(&ids);
     if let Some(view) = own {
         view.saved = Some(saved.clone());
@@ -2882,10 +2931,14 @@ fn quick_discard(app: AppHandle, st: State<'_, AppState>) {
 #[tauri::command]
 fn quick_close(app: AppHandle, st: State<'_, AppState>) {
     // after saving: nothing pending any more
-    let done = lock(&st.quick).as_ref().is_some_and(|q| q.saved.is_some());
-    if done {
-        lock(&st.quick).take();
+    let mut quick = lock(&st.quick);
+    if quick.as_ref().is_some_and(|q| q.saved.is_some())
+        && let Some(v) = quick.take().and_then(|q| q.saved)
+    {
+        // closed over the question whether to print: no
+        lock(&st.to_print).answered(&v.print_files);
     }
+    drop(quick);
     close_quick(&app);
 }
 
@@ -2919,11 +2972,11 @@ fn window_in_view(app: &AppHandle) -> bool {
 
 /// The documents just saved from a window or with the Scan button: what their profiles do
 /// after saving runs in the background (a mail program may hold the call until its window
-/// closes). Printing is left to the window, which asks first: the answer says whether a
+/// closes). Printing is left to the window, which asks first: returns the documents whose
 /// profile wants it. Documents of one profile go together (one e-mail, one program start).
-fn after_saved(app: &AppHandle, saved: &SavedParts) -> bool {
+fn after_saved(app: &AppHandle, saved: &SavedParts) -> Vec<PrintDoc> {
     let settings = app.state::<AppState>().core.settings();
-    let mut print = false;
+    let mut print = Vec::new();
     let mut groups: Vec<(Profile, Vec<PathBuf>)> = Vec::new();
     for part in saved.parts.iter().filter(|p| !p.files.is_empty()) {
         let Some(p) = settings.profiles.iter().find(|p| p.id == part.profile) else {
@@ -2931,7 +2984,10 @@ fn after_saved(app: &AppHandle, saved: &SavedParts) -> bool {
         };
         match p.after_save {
             AfterSave::Nothing => {}
-            AfterSave::Print => print = true,
+            AfterSave::Print => print.push(PrintDoc {
+                files: part.files.iter().map(|f| f.display().to_string()).collect(),
+                pages: part.pages,
+            }),
             _ => match groups.iter_mut().find(|(q, _)| q.id == p.id) {
                 Some((_, files)) => files.extend(part.files.iter().cloned()),
                 None => groups.push((p.clone(), part.files.clone())),
@@ -2953,6 +3009,22 @@ fn after_saved(app: &AppHandle, saved: &SavedParts) -> bool {
         });
     }
     print
+}
+
+/// Keeps `docs` for the small window's question; returns all it has to ask about.
+fn print_later(app: &AppHandle, docs: Vec<PrintDoc>) -> Vec<PrintDoc> {
+    lock(&app.state::<AppState>().to_print).add(docs).to_vec()
+}
+
+/// The small window's question whether to print `files` was answered: it is not asked again.
+#[tauri::command]
+fn print_answered(st: State<'_, AppState>, files: Vec<String>) {
+    lock(&st.to_print).answered(&files);
+    if let Some(v) = lock(&st.quick).as_mut().and_then(|q| q.saved.as_mut())
+        && v.print_files.iter().all(|f| files.contains(f))
+    {
+        v.ask_print(&[]);
+    }
 }
 
 /// What a failed action after saving shows: the windows show it (`after-failed`); with none
@@ -3828,6 +3900,7 @@ fn main() {
             quick_content: AtomicU64::new(0),
             scans: AtomicU64::new(0),
             behind: AtomicU64::new(0),
+            to_print: Mutex::default(),
             quitting: AtomicBool::new(false),
         })
         .register_uri_scheme_protocol("page", |ctx, req| {
@@ -4073,6 +4146,7 @@ fn main() {
             text_models::text_models_fetch,
             text_models::text_models_remove,
             after_run,
+            print_answered,
             pick_program,
             open_folder,
             open_file,
@@ -4207,7 +4281,7 @@ mod tests {
 
     #[test]
     fn only_what_asks_nobody_is_saved_behind_the_next_scan() {
-        use super::{AfterButton, AfterSave, Profile, ScanResult, Settings, saves_behind};
+        use super::{AfterButton, ScanResult, Settings, saves_behind};
         let page = lectoscan_app::core::PageInfo {
             keep: None,
             id: 1,
@@ -4223,25 +4297,11 @@ mod tests {
             error: None,
             profile: "p".into(),
         };
-        let plain = Profile::default();
-        let printing = Profile {
-            after_save: AfterSave::Print,
-            ..Profile::default()
-        };
-        let automatic = Profile {
-            automatic: true,
-            ..Profile::default()
-        };
         let mut s = Settings {
             after_button: AfterButton::SaveDirectly,
-            profiles: vec![plain.clone()],
             ..Settings::default()
         };
-        assert!(saves_behind(&s, &plain, &scan) && saves_behind(&s, &automatic, &scan));
-        // printing asks first
-        assert!(!saves_behind(&s, &printing, &scan));
-        s.profiles.push(printing);
-        assert!(!saves_behind(&s, &automatic, &scan));
+        assert!(saves_behind(&s, &scan));
         // stopped early or empty: the window says so
         let stopped = ScanResult {
             error: Some("jam".into()),
@@ -4251,11 +4311,29 @@ mod tests {
             pages: Vec::new(),
             ..scan.clone()
         };
-        assert!(!saves_behind(&s, &plain, &stopped) && !saves_behind(&s, &plain, &empty));
+        assert!(!saves_behind(&s, &stopped) && !saves_behind(&s, &empty));
         for shown in [AfterButton::SmallWindow, AfterButton::MainWindow] {
             s.after_button = shown;
-            assert!(!saves_behind(&s, &plain, &scan));
+            assert!(!saves_behind(&s, &scan));
         }
+    }
+
+    #[test]
+    fn stacks_to_print_are_asked_about_together_until_answered() {
+        use super::{PrintDoc, ToPrint};
+        let doc = |f: &str, pages| PrintDoc {
+            files: vec![f.into()],
+            pages,
+        };
+        let mut wait = ToPrint::default();
+        assert_eq!(wait.add(vec![doc("a", 2)]), [doc("a", 2)]);
+        // the next stack came before anybody answered, one that is not printed as well
+        assert_eq!(wait.add(vec![doc("b", 1)]).len(), 2);
+        assert_eq!(wait.add(Vec::new()).len(), 2);
+        // answered for what the window showed; a third came meanwhile
+        wait.add(vec![doc("c", 5)]);
+        wait.answered(&["a".into(), "b".into()]);
+        assert_eq!(wait.add(Vec::new()), [doc("c", 5)]);
     }
 
     #[test]

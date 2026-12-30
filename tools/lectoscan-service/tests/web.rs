@@ -1216,6 +1216,36 @@ async fn a_scan_the_service_did_not_get_to_save_is_saved_at_the_next_start() {
     rig.stop().await;
 }
 
+/// An iX1600 nobody uses is left alone, also with a page open; somebody at the page wakes it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_scanner_rests_until_somebody_uses_the_page() {
+    let rest = Duration::from_millis(500);
+    let mut rig = start_core(empty("rest"), web::REVIEW_WAIT, |c| c.with_rest_after(rest)).await;
+    rig.sign_in().await;
+    rig.pair().await;
+    // pairing ends with the profiles on the panel and a new connection
+    let ready = |l: &String| l.ends_with("INFO  connection: connected");
+    for _ in 0..200 {
+        if rig.core.log().lines().iter().any(ready) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let asked = |rig: &Rig| rig.h.cdbs().iter().filter(|c| c[0] == 0xC2).count();
+    rig.h.tell(0x30).await;
+    tokio::time::sleep(rest * 4).await;
+    let before = asked(&rig);
+    for _ in 0..10 {
+        rig.get("/api/state").await;
+        tokio::time::sleep(rest / 5).await;
+    }
+    assert_eq!(asked(&rig), before, "an open page alone does not count");
+    rig.get("/").await;
+    tokio::time::sleep(rest / 2).await;
+    assert!(asked(&rig) > before);
+    rig.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn several_documents_come_as_one_zip_and_can_be_deleted() {
     let mut rig = start("several").await;

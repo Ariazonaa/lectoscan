@@ -104,7 +104,7 @@ that, which mostly happens while the paper still runs.
   (the service: saved) at the next start.
 - In the app the small window shows how the last of several scans ended. A scan that could not be saved
   opens in the main window.
-- A profile that prints after saving is saved first, because Lectoscan asks before it prints.
+- A profile that prints after saving: Lectoscan asks after the last stack, once for all of them.
 
 ## Separator sheets
 

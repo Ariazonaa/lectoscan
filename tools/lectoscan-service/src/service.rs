@@ -79,7 +79,7 @@ pub async fn run(hub: &Arc<Hub>, stop: watch::Receiver<bool>, opts: &Options) {
                 hub.saving()
             ));
         }
-        hub.all_saved().await;
+        hub.finish().await;
         // the last scans may have found no room either
         hub.retry_held().await;
         if hub.held() > 0 {

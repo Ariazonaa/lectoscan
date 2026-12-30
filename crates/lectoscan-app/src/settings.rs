@@ -571,7 +571,12 @@ impl Settings {
     /// after a downgrade, and it knows nothing of profiles.
     pub fn load(dir: &Path) -> Settings {
         let Some(mut file) = read_object(dir) else {
-            return Settings::default();
+            let mut s = Settings::default();
+            if !dir.join(FILE).exists() {
+                // a new installation; one that ran before keeps the look it had
+                s.appearance = Appearance::System;
+            }
+            return s;
         };
         let profiles = file.remove("profiles").map(|v| read_profiles(&v));
         let mut s: Settings = read_values(&file);

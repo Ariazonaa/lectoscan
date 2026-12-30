@@ -587,6 +587,7 @@
   "settings.diag.hint": "The file holds the version, system, scanner model, settings and what happened lately, but no private data: addresses, IDs, names and folders are replaced. When you report a bug on GitHub, drag it into the \"Diagnostics\" field. Without GitHub, send it by email: lectoscan.com/report.html",
   "settings.diag.saved": "Diagnostics saved: {path}",
   "automation.unknown_profile": "There is no such profile",
+  "automation.ending": "Lectoscan is ending and starts no more scans.",
   "automation.no_pages": "The scan brought no pages",
   "automation.ha.scanning": "Scanning",
   "automation.ha.paper": "Paper in the feeder",

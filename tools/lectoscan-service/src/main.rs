@@ -740,7 +740,12 @@ async fn run(cli: &Arc<Cli>, dir: &Path) -> u8 {
     let store = config::new_store();
     let ep = scanner(cli, dir).await;
     let fixed = ep.is_some();
-    let core = Arc::new(build_core(dir, ep, store.clone()));
+    let mut core = build_core(dir, ep, store.clone());
+    if cli.api != Switch::On && cli.mqtt.as_deref().is_none_or(|u| u.trim().is_empty()) {
+        // scripts and Home Assistant want to know at once whether paper is in
+        core = core.with_rest();
+    }
+    let core = Arc::new(core);
     // the same redacted lines as logs/lectoscan.log, for the journal or `docker logs`
     let journal = std::env::var_os("JOURNAL_STREAM").is_some();
     core.log().mirror(Box::new(std::io::stdout()), journal);

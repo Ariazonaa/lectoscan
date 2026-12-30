@@ -130,6 +130,24 @@ async function quick(browser, lang) {
   check((await asked.p.locator('#doneAfter .afterask span').textContent()).includes(asked.t['pages.one']), `${lang} quick: one page`);
   check((await calls(asked.p, 'after_run')).length === 0, `${lang} quick: and prints nothing by itself`);
   if (shots) await asked.p.screenshot({ path: join(shots, `quick-print-at-once-${lang}.png`) });
+  // two stacks came before an answer: asked once for both, and what is said is told
+  const both = ['/s/a.pdf', PDF];
+  for (const print of [true, false]) {
+    const two = await open(browser, 'quick.html', lang, {
+      quick_get: { saved: saved({ print: true, print_files: both, print_pages: 7 }), note: null, ocr: true, format: 'pdf', profile: 'Dokumente', automatic: false },
+    }, { width: 460, height: 540 });
+    await two.p.waitForSelector('#doneAfter .afterask:not([hidden])');
+    check((await two.p.locator('#doneAfter .afterask span').textContent()).includes(t['pages.many'].replace('{n}', '7')), `${lang} quick: the pages of both stacks`);
+    await two.p.locator('#doneAfter .afterask button').nth(print ? 0 : 1).click();
+    await two.p.waitForFunction(() => window.__mock.calls.some(([n]) => n === 'print_answered'));
+    const ran = await calls(two.p, 'after_run');
+    check(JSON.stringify((await calls(two.p, 'print_answered')).map((a) => a.files)) === JSON.stringify([both])
+      && JSON.stringify(ran.map((a) => [a.action, a.files])) === JSON.stringify(print ? [['print', both]] : []), `${lang} quick: ${print ? 'both are printed' : 'none is printed'}, once`);
+    // the button later is about this document alone
+    await two.p.locator('#doneAfter .afterrow button', { hasText: t['after.print'] }).click();
+    check((await two.p.locator('#doneAfter .afterask span').textContent()).includes(t['pages.many'].replace('{n}', '3')), `${lang} quick: then only its own pages`);
+    await two.context.close();
+  }
   await asked.context.close();
 
   // sent to Paperless-ngx only: no file to hand on

@@ -696,7 +696,10 @@ function renderSavedAfter(r) {
   $('savedAfter').hidden = true;
   if (!files.length) return;
   ui.after = drawAfter($('savedAfter'), r.pages, (action) => invoke('after_run', { action, files, profile: r.profile }),
-    { askPrint: !!r.print });
+    { askPrint: r.print && {
+      pages: r.print_pages || r.pages,
+      run: () => invoke('after_run', { action: 'print', files: r.print_files || files, profile: r.profile }),
+    } });
 }
 
 // ---------- target folder ----------

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use lectoscan_app::core::{AppDirs, Core};
 use lectoscan_app::secrets::{Kind, MemoryStore};
-use lectoscan_automation::{Event, Hub, Job, Source};
+use lectoscan_automation::{Event, Hub, Job, Refused, Source};
 use lectoscan_net::fake::{FakeHandle, FakeModel, FakeScanner};
 use lectoscan_service::service::{self, Fallback, Options};
 use serde_json::json;
@@ -357,6 +357,37 @@ fn sizes(dir: &Path) -> Vec<(String, usize)> {
     let name = |p: &PathBuf| p.file_stem().unwrap().to_string_lossy().into_owned();
     let all = files(dir, "pdf");
     all.iter().map(|p| (name(p), pdf_pages(p))).collect()
+}
+
+/// A button in Home Assistant pressed while the service stops: scanned and saved whole as long as
+/// something is still being saved, refused after that, never cut off.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scan_asked_for_while_the_service_stops_is_whole_or_refused() {
+    let rig = start_slow("ending", Duration::from_secs(3)).await;
+    let out = rig.dir.join("out");
+    rig.stack(1, 1).await;
+    rig.stop.send(true).unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    rig.h.pages(2);
+    let ask = || rig.hub.scan(Job::Profile("p1".into()), Source::Mqtt);
+    let outcome = ask().await.expect("still time for it");
+    assert_eq!((outcome.pages, outcome.documents.len()), (4, 1));
+    let hub = rig.hub.clone();
+    let fed = rig.h.sheets_fed();
+    let (core, dir) = {
+        tokio::time::timeout(Duration::from_secs(60), rig.task)
+            .await
+            .expect("the service stops")
+            .unwrap();
+        (rig.core, rig.dir)
+    };
+    rig.h.pages(1);
+    let late = hub.scan(Job::Profile("p1".into()), Source::Mqtt).await;
+    assert_eq!(late.err(), Some(Refused::Ending));
+    assert_eq!(rig.h.sheets_fed(), fed, "nothing is fed");
+    assert_eq!(sizes(&out).len(), 2);
+    assert_eq!((core.held_pages(), core.rescue_info().pages), (0, 0));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]

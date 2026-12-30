@@ -7,6 +7,13 @@ release notes, which the app also shows in its update note.
 
 ### Better
 - Report a problem: also by email, without a GitHub account (lectoscan.com/report.html).
+- Profiles that print after saving: the next stack can be scanned while the last one is saved. Lectoscan asks once for all stacks whether to print them; before, the question was lost when the next scan began.
+- After a crash or a power cut, joined pages come back joined.
+- A new installation starts light or black like the system. Yours keeps its look.
+- Service with an iX1600: the scanner is left alone after two minutes, so its display can go off. Not with the API or MQTT on, and in Docker only with the host's network.
+
+### Fixed
+- Service: a scan asked for by Home Assistant while the service stops is no longer cut off. It is saved whole, or refused.
 
 ## 0.11.0
 

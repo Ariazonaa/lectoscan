@@ -33,8 +33,8 @@ built-in test scanner (see `tools/app-test/README.md`) and look at the screensho
 - No "Generated with ..." line in issues, pull requests or commit messages. Say in one plain sentence
   that AI helped (see [AI_POLICY.md](AI_POLICY.md)).
 - Look: floating rounded panels (sidebar, page with its tools and dock, file panel), icon tools
-  with a tooltip and `aria-label`, settings in tabs. The default theme (Black) has a true black
-  background, one blue accent (`#2f6bff`) and white primary buttons; Light, Dark grey, Warm light
+  with a tooltip and `aria-label`, settings in tabs. A new installation looks as the system (Light or
+  Black). Black, the first theme, has a true black background, one blue accent (`#2f6bff`) and white primary buttons; Light, Dark grey, Warm light
   and High contrast (nothing translucent) share its shapes and the one blue, Glass is translucent
   with crimson. New colours only as variables, in every theme's block at the top of
   `apps/lectoscan/ui/app.css`, which also says how to add a theme (a test checks the blocks and

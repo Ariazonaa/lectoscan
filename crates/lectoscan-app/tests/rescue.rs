@@ -551,3 +551,52 @@ async fn pages_come_back_when_all_were_left_out_or_the_note_is_broken() {
     assert_eq!(r.pages.len(), 2);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn joined_pages_come_back_joined() {
+    let (core, h, dir) = setup("rejoin").await;
+    let p = scan(&core, &h, &[BLUE, RED, GREEN]).await;
+    let id = |i: usize| p[i].0;
+    // the first cut, joined with the second turned, that with the third, and all of it cut
+    let quad = [[80., 76.], [680., 76.], [680., 876.], [80., 876.]];
+    let cut = core.recrop(id(0), Frame { angle: 0.0, quad }).unwrap();
+    let two = core.join_pages((cut.id, 0), (id(1), 180), true).unwrap();
+    let three = core.join_pages((two.id, 0), (id(2), 0), false).unwrap();
+    let (w, h_all) = (three.width as f32, three.height as f32);
+    let quad = [[0., 0.], [w - 100., 0.], [w - 100., h_all], [0., h_all]];
+    let all = core.recrop(three.id, Frame { angle: 0.0, quad }).unwrap();
+    core.keep_edits(1, &[shown(all.id, 90, true)], &[]);
+    let before = core.page_jpeg(all.id).unwrap();
+    drop(core);
+
+    let (core, _h) = start(&dir).await;
+    let r = core.rescue_open();
+    assert_eq!(r.pages.len(), 1);
+    let back = &r.pages[0];
+    assert_eq!(
+        (back.width, back.height, back.rotate, back.keep),
+        (all.width, all.height, 90, Some(true))
+    );
+    let open = |j: &[u8]| image::load_from_memory(j).unwrap().to_rgb8();
+    let (a, b) = (open(&before), open(&core.page_jpeg(back.id).unwrap()));
+    for at in [(200, 200), (500, 450), (1200, 900), (450, 2300)] {
+        assert!(
+            near(a.get_pixel(at.0, at.1).0, b.get_pixel(at.0, at.1).0),
+            "{at:?}"
+        );
+    }
+    assert_eq!(core.held_pages(), 1, "its parts are no pages of their own");
+    core.keep_edits(2, &[shown(back.id, 0, true)], &[]);
+    drop(core);
+
+    // one of its files is gone: the others come one by one
+    std::fs::remove_file(&on_disk(&dir)[1]).unwrap();
+    let (core, _h) = start(&dir).await;
+    let r = core.rescue_open();
+    assert_eq!((r.pages.len(), core.held_pages()), (2, 2));
+    core.discard(&r.pages.iter().map(|p| p.id).collect::<Vec<_>>());
+    drop(core);
+    let (core, _h) = start(&dir).await;
+    assert_eq!(core.rescue_info().pages, 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}

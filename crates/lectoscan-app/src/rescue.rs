@@ -79,6 +79,43 @@ pub struct Edit {
     pub back: bool,
     pub part: u64,
     pub part_name: Option<String>,
+    /// The page it was joined into, at the first of its parts. Where that cannot be done again
+    /// the parts come back one by one.
+    #[serde(default)]
+    pub joined: Option<Piece>,
+}
+
+/// How a page was made: from a file, or of two others.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Piece {
+    /// The file it was made from (see [`name`]).
+    pub file: Option<String>,
+    pub of: Option<Box<Joint>>,
+    /// The frame it was cut with by hand after that.
+    pub frame: Option<(f32, [[f32; 2]; 4])>,
+}
+
+/// Two pages put together, each with its clockwise turn.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Joint {
+    pub first: (Piece, u16),
+    pub second: (Piece, u16),
+    pub side_by_side: bool,
+}
+
+/// What a page's file is called in a [`Piece`]: its run's folder and its own name.
+pub fn name(key: &Path) -> String {
+    let last = |p: &Path| {
+        p.file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    };
+    format!(
+        "{}/{}",
+        key.parent().map(last).unwrap_or_default(),
+        last(key)
+    )
 }
 
 /// A page an earlier run left.

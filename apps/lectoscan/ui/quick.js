@@ -124,17 +124,23 @@ function showDone(saved, note) {
 // Hand the saved files on; asks about printing at once when the profile prints after saving.
 function showAfter(saved) {
   const files = saved.files || [];
-  const key = JSON.stringify(files);
+  const toPrint = saved.print ? saved.print_files || files : [];
+  const key = JSON.stringify([files, toPrint]);
   if (key === afterKey) return;
   afterKey = key;
-  if (!files.length) {
+  if (!files.length && !toPrint.length) {
     // sent to Paperless-ngx only: no file on this PC
     $('doneAfter').hidden = true;
     after = null;
     return;
   }
   after = drawAfter($('doneAfter'), saved.pages, (action) => invoke('after_run', { action, files, profile: saved.profile }),
-    { askPrint: !!saved.print });
+    { askPrint: saved.print && {
+      // earlier stacks nobody answered for are asked about too
+      pages: saved.print_pages || saved.pages,
+      run: () => invoke('after_run', { action: 'print', files: toPrint, profile: saved.profile }),
+      answered: () => invoke('print_answered', { files: toPrint }).catch(() => {}),
+    } });
 }
 
 async function load() {

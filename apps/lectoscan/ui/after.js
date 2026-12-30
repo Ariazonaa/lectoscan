@@ -5,7 +5,8 @@
 // never printed without it). `pages`: how many pages printing takes; `run(action)` asks the app
 // (`show_folder`, `open_with`, `email`, `print`) and returns its promise. `opts.folder`: offer
 // "Show in folder" (the recently saved list has its own); `opts.cls`: the buttons' class;
-// `opts.askPrint`: ask about printing at once (the profile prints after saving). Returns
+// `opts.askPrint`: ask about printing at once (the profile prints after saving): `{ pages, run,
+// answered }`, how many pages that is, what prints them and what is told either way. Returns
 // `fail(text)`, which shows an error below the buttons (an action that ran without a click).
 function drawAfter(box, pages, run, opts) {
   const o = opts || {};
@@ -24,11 +25,11 @@ function drawAfter(box, pages, run, opts) {
     msg.textContent = String(text);
     msg.hidden = false;
   };
-  const go = async (action, b) => {
+  const go = async (action, b, special) => {
     msg.hidden = true;
     if (b) b.disabled = true;
     try {
-      await run(action);
+      await (special ? special() : run(action));
     } catch (e) {
       fail(e);
     } finally {
@@ -50,11 +51,21 @@ function drawAfter(box, pages, run, opts) {
   button(row, T('after.email'), cls, (b) => go('email', b));
   const print = button(row, T('after.print'), cls, () => showAsk());
   const question = document.createElement('span');
-  question.textContent = T('after.print_ask', { pages: pages === 1 ? T('pages.one') : T('pages.many', { n: pages }) });
   ask.append(question);
-  const yes = button(ask, T('after.print'), 'white', (b) => { ask.hidden = true; go('print', b); print.focus(); });
-  button(ask, T('common.cancel'), 'outline', () => { ask.hidden = true; print.focus(); });
+  let first = o.askPrint || null;
+  const close = () => {
+    ask.hidden = true;
+    const was = first;
+    first = null;
+    if (was && was.answered) was.answered();
+    print.focus();
+    return was;
+  };
+  const yes = button(ask, T('after.print'), 'white', (b) => { const was = close(); go('print', b, was && was.run); });
+  button(ask, T('common.cancel'), 'outline', close);
   function showAsk() {
+    const n = first ? first.pages : pages;
+    question.textContent = T('after.print_ask', { pages: n === 1 ? T('pages.one') : T('pages.many', { n }) });
     ask.hidden = false;
     yes.focus();
   }

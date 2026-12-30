@@ -559,6 +559,10 @@ impl Site {
         if !get && !from_this_page(req.headers()) {
             return Err((StatusCode::FORBIDDEN, "not from this page".into()));
         }
+        if !get || path == "/" {
+            // somebody is there; an open page alone, which asks all the time, says nothing
+            self.core().wake();
+        }
         let file = |b: &'static str, kind| Ok(reply(StatusCode::OK, b, kind));
         match (get, path.as_str()) {
             (true, "/") => return file(INDEX, "text/html; charset=utf-8"),

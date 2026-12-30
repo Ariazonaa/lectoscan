@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; media-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#2f6bff">
+  <title>Scannen mit Epson, Canon, HP und Brother ohne Herstellersoftware | Lectoscan</title>
+  <meta name="description" content="Durchsuchbare PDFs mit Netzwerkdruckern und Scannern von Epson, Canon, HP, Brother und anderen. Kostenlos, Open Source, ohne Treiber und ohne Konto.">
+  <link rel="canonical" href="https://lectoscan.com/de/scan-epson-canon-hp.html">
+  <link rel="alternate" hreflang="en" href="https://lectoscan.com/scan-epson-canon-hp.html">
+  <link rel="alternate" hreflang="de" href="https://lectoscan.com/de/scan-epson-canon-hp.html">
+  <link rel="alternate" hreflang="x-default" href="https://lectoscan.com/scan-epson-canon-hp.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Lectoscan">
+  <meta property="og:locale" content="de_DE">
+  <meta property="og:title" content="Scannen mit Epson, Canon, HP und Brother ohne Herstellersoftware | Lectoscan">
+  <meta property="og:description" content="Durchsuchbare PDFs mit Netzwerkdruckern und Scannern von Epson, Canon, HP, Brother und anderen. Kostenlos, Open Source, ohne Treiber und ohne Konto.">
+  <meta property="og:url" content="https://lectoscan.com/de/scan-epson-canon-hp.html">
+  <meta property="og:image" content="https://lectoscan.com/og/scan-epson-canon-hp-de.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Lectoscan: Scannen mit Epson, Canon, HP und Brother ohne Herstellersoftware">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Scannen mit Epson, Canon, HP und Brother ohne Herstellersoftware | Lectoscan">
+  <meta name="twitter:description" content="Durchsuchbare PDFs mit Netzwerkdruckern und Scannern von Epson, Canon, HP, Brother und anderen. Kostenlos, Open Source, ohne Treiber und ohne Konto.">
+  <meta name="twitter:image" content="https://lectoscan.com/og/scan-epson-canon-hp-de.png">
+  <meta name="twitter:image:alt" content="Lectoscan: Scannen mit Epson, Canon, HP und Brother ohne Herstellersoftware">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Zum Inhalt springen</a>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="./"><img src="../wordmark.svg" width="916" height="192" alt="Lectoscan Startseite"></a>
+      <nav aria-label="Hauptmenü">
+        <a href="guide.html">Anleitung</a>
+        <a href="help.html">Hilfe</a>
+        <a href="report.html">Problem<span class="wide"> melden</span></a>
+        <a href="../models.html">Modelle <span>(englisch)</span></a>
+        <a href="../changelog.html">Änderungen <span>(englisch)</span></a>
+      </nav>
+      <div class="side">
+        <a class="lang" href="../scan-epson-canon-hp.html" hreflang="en" lang="en">English</a>
+        <a class="button" href="./#download"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg> Download</a>
+      </div>
+    </div>
+  </header>
+  <main id="main" class="wrap">
+    <div class="intro">
+      <h1>Scannen mit Epson, Canon, HP und Brother ohne Herstellersoftware</h1>
+      <p class="lead">Lectoscan findet Scanner und Multifunktionsdrucker in deinem Netzwerk, die AirScan können, und macht damit durchsuchbare PDFs. Ohne Treiber, ohne Konto.</p>
+    </div>
+    <div class="reading">
+      <nav class="toc" aria-label="Auf dieser Seite">
+        <strong>Auf dieser Seite</strong>
+        <a href="#which">Welche Geräte gehen</a>
+        <a href="#connect">Scanner auswählen</a>
+        <a href="#scan">Scannen</a>
+        <a href="#missing">Was nicht geht</a>
+        <a href="#tested">Was getestet ist</a>
+      </nav>
+      <article class="article">
+        <h2 id="which">Welche Geräte gehen</h2>
+        <p>Dein Gerät braucht AirScan, auch eSCL genannt. Viele Multifunktionsdrucker mit Netzwerkanschluss haben das. Findet das Programm „Digitale Bilder“ auf einem Mac dein Gerät ohne Treiber, hat es sehr wahrscheinlich AirScan.</p>
+        <p>Dokumentenscanner haben es oft nicht. Der Epson ES-580W zum Beispiel kann es nicht, und die meisten Canon imageFORMULA haben nur ein USB-Kabel. Unter Linux kann Lectoscan viele davon <a href="https://github.com/Ariazonaa/lectoscan/blob/main/docs/advanced.md#scanners-of-other-makers">über SANE nutzen (englisch)</a>.</p>
+        <h2 id="connect">Scanner auswählen</h2>
+        <ol>
+          <li><a href="./#download">Installiere Lectoscan</a> unter Windows, macOS oder Linux, oder <a href="guide.html#headless">richte den Dienst ein</a>, auf einem NAS oder Raspberry Pi.</li>
+          <li>Öffne <strong>Einstellungen &gt; Scanner &gt; Andere Scanner</strong> und klick auf <strong>Suchen</strong>.</li>
+          <li>Wähle dein Gerät und die Papiergröße.</li>
+        </ol>
+        <p>Nichts gefunden? Gib die IP-Adresse des Geräts ein. Mit Docker musst du das meistens, weil die Suche nicht aus dem Container herauskommt.</p>
+        <h2 id="scan">Scannen</h2>
+        <ul>
+          <li><strong>Einzug:</strong> Leg den Stapel ein und klick auf <strong>Scannen</strong>. Eine Vorlage kann auch von selbst starten, sobald Papier drin ist.</li>
+          <li><strong>Einzug für nur eine Seite:</strong> Scanne die Vorderseiten, dreh den ganzen Stapel um und klick auf <strong>Rückseiten scannen</strong>. Lectoscan legt jede Rückseite hinter ihre Vorderseite.</li>
+          <li><strong>Glas:</strong> Seite auflegen, scannen, die nächste auflegen und auf <strong>Nächste Seite</strong> klicken. Alle Seiten werden eine PDF.</li>
+        </ul>
+        <p>Lectoscan dreht Seiten richtig herum, lässt leere weg, erkennt den Text und schlägt einen Dateinamen aus dem Brief vor. Die PDF kommt in einen Ordner, zu <a href="../scansnap-paperless-ngx.html">Paperless-ngx (englisch)</a>, zu WebDAV oder in einen S3-Speicher.</p>
+        <h2 id="missing">Was nicht geht</h2>
+        <ul>
+          <li>Die Scan-Taste am Gerät. Starte den Scan in Lectoscan.</li>
+          <li>Zuschneiden. Die Seiten behalten die Papiergröße, die du wählst.</li>
+          <li>Ein USB-Kabel unter Windows und macOS.</li>
+        </ul>
+        <h2 id="tested">Was getestet ist</h2>
+        <p>Bisher nur simulierte Geräte, darunter HP LaserJet M426fdn, Kyocera M2040dn und Xerox B235. Ein echtes hat noch niemand gemeldet. Vergleiche die Seitenzahl mit deinem Stapel und <a href="report.html">schreib uns, wie es lief</a>, auch wenn es nicht geklappt hat. Mit einem Konto bei GitHub geht auch <a href="https://github.com/Ariazonaa/lectoscan/issues/new?template=other-scanner.yml">dieses Formular</a>.</p>
+      </article>
+    </div>
+  </main>
+  <footer>
+    <div class="wrap">
+      <div class="bar">
+        <a class="brand" href="./"><img src="../wordmark.svg" width="916" height="192" alt="Lectoscan Startseite"></a>
+        <nav aria-label="Fußzeile">
+          <a href="guide.html#headless">Raspberry Pi und NAS</a>
+          <a href="https://github.com/Ariazonaa/lectoscan">GitHub</a>
+          <a href="../about.html">Über Lectoscan <span>(englisch)</span></a>
+          <a href="../contact.html#security">Sicherheit <span>(englisch)</span></a>
+          <a href="../contact.html">Kontakt <span>(englisch)</span></a>
+        </nav>
+      </div>
+      <p>Lectoscan hieß früher Onyxscan. Lizenz: MIT oder Apache-2.0. Lectoscan gehört nicht zu Fujitsu, PFU oder Ricoh. ScanSnap ist eine Marke von PFU. Die anderen Namen gehören ihren Herstellern, auch zu ihnen gehört Lectoscan nicht.</p>
+    </div>
+  </footer>
+</body>
+</html>

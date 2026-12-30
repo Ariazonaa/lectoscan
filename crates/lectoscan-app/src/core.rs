@@ -440,6 +440,8 @@ struct StoredPage {
     on_disk: bool,
     /// That file; two for a page joined from two.
     own: Vec<crate::rescue::Key>,
+    /// How it was joined from two.
+    joint: Option<Arc<crate::rescue::Joint>>,
 }
 
 /// A page as the scanner sent it, kept so it can be prepared again another way.
@@ -2993,8 +2995,8 @@ impl Core {
     }
 
     /// Leaves an iX1600 alone while nobody uses it: every status poll switches its display on again.
-    /// It tells by itself when somebody presses Scan. For the desktop app; what else needs to know
-    /// at once whether paper is in keeps asking.
+    /// It tells by itself when somebody presses Scan. Not for a program that has to know at once
+    /// whether paper is in.
     pub fn with_rest(self) -> Core {
         self.with_rest_after(REST_AFTER)
     }
@@ -3643,6 +3645,7 @@ impl Core {
                         kept,
                         on_disk: own.is_some(),
                         own: own.into_iter().collect(),
+                        joint: None,
                     },
                 );
                 info

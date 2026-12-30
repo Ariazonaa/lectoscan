@@ -17,7 +17,7 @@ use super::{
     now_local, prep_threads, prepare_all,
 };
 use crate::i18n::t;
-use crate::rescue::{Edit, Key, Lost, Note, Rescue};
+use crate::rescue::{Edit, Key, Lost, Note, Piece, Rescue, name};
 use crate::settings::Settings;
 
 /// The files of a scan's pages, by sheet and side.
@@ -73,6 +73,21 @@ impl Keeper {
             self.store.whole(self.note.scan);
         }
         kept
+    }
+}
+
+impl StoredPage {
+    /// How it was made, to make it again.
+    pub(super) fn piece(&self) -> Piece {
+        let frame = self.raw.as_ref().and_then(|r| r.frame);
+        Piece {
+            file: match self.joint {
+                Some(_) => None,
+                None => self.own.first().map(|k| name(k)),
+            },
+            of: self.joint.as_deref().cloned().map(Box::new),
+            frame: frame.map(|f| (f.angle, f.quad)),
+        }
     }
 }
 
@@ -171,8 +186,7 @@ impl Core {
 
     /// Keeps on the disk what somebody did with the pages they look at: `shown` in their order,
     /// `away` those taken out that could still come back. After a crash the pages are opened like
-    /// that. `set` is the same for all changes to one pile and higher for a later one. Joined pages
-    /// come back as two.
+    /// that. `set` is the same for all changes to one pile and higher for a later one.
     pub fn keep_edits(&self, set: u64, shown: &[Shown], away: &[u64]) {
         let Some(store) = &self.rescue else { return };
         let gone = away.iter().map(|id| Shown {
@@ -187,7 +201,7 @@ impl Core {
         for (s, away) in all.chain(gone.map(|s| (s, true))) {
             let Some(p) = map.get(&s.id) else { continue };
             let whole = p.own.len() == 1;
-            for key in &p.own {
+            for (i, key) in p.own.iter().enumerate() {
                 // the same page before it was cut
                 if !seen.insert(key.clone()) {
                     continue;
@@ -198,7 +212,8 @@ impl Core {
                     Edit {
                         set,
                         pos: edits.len() as u32,
-                        turn: (whole && !away).then_some(s.turn),
+                        joined: (!whole && i == 0).then(|| p.piece()),
+                        turn: ((whole || i == 0) && !away).then_some(s.turn),
                         keep: s.keep,
                         away,
                         frame: frame.map(|f| (f.angle, f.quad)),
@@ -228,11 +243,12 @@ impl Core {
         if edits.is_empty() {
             return pages;
         }
-        let edit_of = |id: u64| {
+        let key_of = |id: u64| {
             let map = self.pages.lock().unwrap_or_else(|p| p.into_inner());
-            let own = map.get(&id)?.own.first()?;
-            edits.get(own).copied()
+            map.get(&id)?.own.first().cloned()
         };
+        let edit_of = |id: u64| edits.get(&key_of(id)?).copied();
+        let pages = self.rejoin(pages, &edit_of, &key_of);
         let mut pages: Vec<(Option<&Edit>, PageInfo)> = pages
             .into_iter()
             .map(|p| match edit_of(p.id) {
@@ -271,6 +287,71 @@ impl Core {
             info.side = held.side;
         }
         pages.into_iter().map(|(_, p)| p).collect()
+    }
+
+    /// `pages` with those joined again that were joined.
+    fn rejoin<'a>(
+        &self,
+        mut pages: Vec<PageInfo>,
+        edit_of: &dyn Fn(u64) -> Option<&'a Edit>,
+        key_of: &dyn Fn(u64) -> Option<Key>,
+    ) -> Vec<PageInfo> {
+        let files: HashMap<String, PageInfo> = pages
+            .iter()
+            .filter_map(|p| Some((name(&*key_of(p.id)?), p.clone())))
+            .collect();
+        for i in 0..pages.len() {
+            let Some(piece) = edit_of(pages[i].id).and_then(|e| e.joined.as_ref()) else {
+                continue;
+            };
+            let mut used = Vec::new();
+            let made = self.make(piece, &files, &mut used);
+            let mut map = self.pages.lock().unwrap_or_else(|p| p.into_inner());
+            match made {
+                Some(new) => {
+                    // their files belong to the new page
+                    used.retain(|id| *id != new.id);
+                    used.iter().for_each(|id| drop(map.remove(id)));
+                    pages[i] = new;
+                }
+                None => {
+                    let scanned = |id: &u64| files.values().any(|p| p.id == *id);
+                    used.retain(|id| !scanned(id));
+                    used.iter().for_each(|id| drop(map.remove(id)));
+                    self.log
+                        .warn("rescue: two pages could not be joined again, they come one by one");
+                }
+            }
+        }
+        let map = self.pages.lock().unwrap_or_else(|p| p.into_inner());
+        pages.retain(|p| map.contains_key(&p.id));
+        pages
+    }
+
+    /// The page `piece` made again from the opened `files`; every page it took or made is in
+    /// `used`.
+    fn make(
+        &self,
+        piece: &Piece,
+        files: &HashMap<String, PageInfo>,
+        used: &mut Vec<u64>,
+    ) -> Option<PageInfo> {
+        let mut page = match &piece.of {
+            Some(j) => {
+                let first = self.make(&j.first.0, files, used)?;
+                let second = self.make(&j.second.0, files, used)?;
+                let (first, second) = ((first.id, j.first.1), (second.id, j.second.1));
+                self.join_pages(first, second, j.side_by_side).ok()?
+            }
+            None => files.get(piece.file.as_ref()?)?.clone(),
+        };
+        used.push(page.id);
+        if let Some((angle, quad)) = piece.frame {
+            let frame = lectoscan_doc::edit::Frame { angle, quad };
+            page = self.recrop(page.id, frame).ok()?;
+            used.push(page.id);
+        }
+        Some(page)
     }
 
     fn redo_page(&self, p: PageInfo, e: &Edit) -> PageInfo {

@@ -390,7 +390,9 @@ impl Site {
             Ok(Ok(o)) if !o.documents.is_empty() => json(StatusCode::OK, &o),
             // nothing scanned: no paper, the scanner asleep or held by another program
             Ok(Ok(o)) => json(StatusCode::SERVICE_UNAVAILABLE, &o),
-            Ok(Err(r @ Refused::Busy)) => error(StatusCode::CONFLICT, &r.message()),
+            Ok(Err(r @ (Refused::Busy | Refused::Ending))) => {
+                error(StatusCode::CONFLICT, &r.message())
+            }
             Ok(Err(r @ Refused::UnknownProfile)) => error(StatusCode::NOT_FOUND, &r.message()),
             Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
         }
