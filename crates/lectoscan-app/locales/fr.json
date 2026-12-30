@@ -1134,6 +1134,7 @@
   "net.unsupported.password": "mot de passe du scanner",
   "net.no_host_id": "Aucun ordinateur n’est encore enregistré sur ce ScanSnap : configurez-le une fois avec ScanSnap Home (connectez-le et terminez la configuration du Wi-Fi), quittez ScanSnap Home, puis réessayez ici",
 
+  "start.failed": "Lectoscan n’a pas pu démarrer :\n{error}\n\nMerci de le signaler sur lectoscan.com/report.html en joignant le journal. Il se trouve ici :\n{folder}",
   "webview.missing": "Lectoscan a besoin de Microsoft WebView2 Runtime. Il n’est pas installé sur cet ordinateur.\n\nPour y remédier, relancez le programme d’installation de Lectoscan avec une connexion Internet, ou installez WebView2 Runtime de Microsoft (gratuit). Redémarrez ensuite Lectoscan.\n\nTélécharger maintenant le programme d’installation auprès de Microsoft ?",
   "webview.no_browser": "Aucun navigateur trouvé. Le programme d’installation est disponible ici :\n\n{url}",
 

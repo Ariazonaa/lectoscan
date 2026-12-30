@@ -53,6 +53,11 @@ pub fn ensure() -> bool {
     false
 }
 
+/// Shows `text` as an error, before or without a window of the app.
+pub fn error(text: &str) {
+    message(text, MB_OK | MB_ICONERROR);
+}
+
 fn message(text: &str, style: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT {
     // SAFETY: plain Win32 call with valid, NUL-terminated strings and no owner window.
     unsafe {

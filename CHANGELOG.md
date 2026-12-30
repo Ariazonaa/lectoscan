@@ -10,6 +10,7 @@ release notes, which the app also shows in its update note.
 - Profiles that print after saving: the next stack can be scanned while the last one is saved. Lectoscan asks once for all stacks whether to print them; before, the question was lost when the next scan began.
 - After a crash or a power cut, joined pages come back joined.
 - A new installation starts light or black like the system. Yours keeps its look.
+- When Lectoscan cannot start it says why instead of just being gone. On Windows the log also tells of a crash in a driver or library.
 - Service with an iX1600: the scanner is left alone after two minutes, so its display can go off. Not with the API or MQTT on, and in Docker only with the host's network.
 
 ### Fixed

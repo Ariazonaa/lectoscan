@@ -22,6 +22,7 @@ mod pdf_text;
 mod raw_scans;
 mod rescue;
 mod review;
+mod start;
 mod text_models;
 mod trash;
 #[cfg(target_os = "linux")]
@@ -633,7 +634,13 @@ fn show_main(app: &AppHandle) {
             let _ = w.show();
             let _ = w.set_focus();
         }
-        Err(e) => eprintln!("Lectoscan: window not opened: {e}"),
+        Err(e) => {
+            app.state::<AppState>()
+                .core
+                .log()
+                .error(format!("the main window was not opened: {e}"));
+            start::failed(&e.to_string());
+        }
     }
 }
 
@@ -3823,6 +3830,7 @@ fn main() {
     let from_autostart = std::env::args().any(|a| a == AUTOSTART_ARG);
     let dirs = AppDirs::standard();
     let moved = legacy::adopt_old_folder(&legacy::old_dirs().base, &dirs.base);
+    let logs = dirs.logs();
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default();
     #[cfg(feature = "fake")]
@@ -3860,6 +3868,7 @@ fn main() {
     );
     diag::install_panic_hook(core.log().clone());
     texts::set_language(core.settings().language.resolve());
+    start::watch(logs);
     builder
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main(app);
@@ -3920,6 +3929,7 @@ fn main() {
                 },
                 diag::os_description()
             ));
+            start::begin(core.log());
             log_old_name(&core, &moved, &old_env);
             // the first scan should not wait for the text recognition to load
             lectoscan_app::core::warm_up_text_recognition(core.log().clone());
@@ -3983,6 +3993,8 @@ fn main() {
             let updated = updater::known(app.handle()).updated_from.is_some();
             if !from_autostart || !core.is_set_up() || updated {
                 show_main(app.handle());
+            } else {
+                start::done();
             }
             tauri::async_runtime::spawn(watch(app.handle().clone()));
             tauri::async_runtime::spawn(raw_scans::tidy(core.clone()));
@@ -4002,6 +4014,9 @@ fn main() {
         .on_page_load(|webview, payload| {
             // a reloaded main window (new language) listens only after `main_ready` again:
             // scans finishing meanwhile wait for it
+            if webview.label() == "main" && payload.event() == PageLoadEvent::Finished {
+                start::done();
+            }
             if webview.label() == "main" && payload.event() == PageLoadEvent::Started {
                 lock(&webview.app_handle().state::<AppState>().main).closed();
             }
@@ -4200,7 +4215,7 @@ fn main() {
                 }
             })
         })
-        .unwrap_or_else(|e| eprintln!("Lectoscan could not start: {e}"));
+        .unwrap_or_else(|e| start::failed(&e.to_string()));
 }
 
 #[cfg(test)]

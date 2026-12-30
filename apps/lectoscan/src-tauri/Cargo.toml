@@ -41,8 +41,8 @@ zbus = "5"
 gio = "0.22"
 
 [target.'cfg(windows)'.dependencies]
-# message box when the WebView2 runtime is missing; the toast after saving
-windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# message box when the WebView2 runtime is missing or the start fails; the toast after saving
+windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # the notification after saving (MIT OR Apache-2.0 OR Zlib)
