@@ -130,10 +130,14 @@
         <div class="stripbar" id="stripBar" hidden>
           <button type="button" class="pill ghost" id="checkMarked" aria-pressed="false"></button>
         </div>
+        <!-- a feeder for one side: the backs come in a scan of their own -->
+        <div class="stripbar" id="backs" hidden>
+          <button type="button" class="outline" id="backsBtn" data-i18n="scan.backs" aria-describedby="backsHint"></button>
+          <span class="muted" id="backsHint" data-i18n="scan.backs_hint"></span>
+        </div>
         <div class="dock">
           <div class="strip" id="strip" hidden></div>
-          <div class="bar"><button type="button" class="primary" id="scanBtn" data-i18n="scan.start"></button><button type="button" class="pill" id="scanCancel" data-i18n="common.cancel" hidden></button><button type="button" class="pill" id="backsBtn" data-i18n="scan.backs" aria-describedby="backsHint" hidden></button></div>
-          <div class="hint" id="backsHint" data-i18n="scan.backs_hint" hidden></div>
+          <div class="bar"><button type="button" class="primary" id="scanBtn" data-i18n="scan.start"></button><button type="button" class="pill" id="scanCancel" data-i18n="common.cancel" hidden></button></div>
         </div>
       </main>
 

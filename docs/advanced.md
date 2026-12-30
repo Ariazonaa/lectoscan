@@ -391,6 +391,8 @@ Kyocera and a Xerox device; if yours works or does not, please write an issue.
 - In Docker the search only works with `--network host`. Otherwise type the address.
 - The feeder is used when paper is in it, else the glass: lay on a page, scan, lay on the next one, press
   *Next page*, and save at the end. All pages become one PDF.
+- A feeder for one side: scan the fronts, turn the whole stack over without sorting it, and press *Scan the
+  backs*. Every back goes behind its front. When the numbers differ, nothing is mixed.
 - Their own Scan button does not work. A profile that scans as soon as paper is in does, when the scanner tells
   that paper is in its feeder.
 - Pages are not cut to the paper yet. Choose the paper size in the same place (`sane_paper` in settings.json:

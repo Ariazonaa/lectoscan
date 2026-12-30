@@ -580,6 +580,8 @@ pub struct Core {
     on_glass: AtomicBool,
     /// Its feeder reads one side only.
     one_side: AtomicBool,
+    /// Finds network scanners in tests, instead of the real search.
+    network_search: Option<NetworkSearch>,
     /// When another maker's network scanner was last asked whether paper is in.
     other_asked: Mutex<Option<Instant>>,
     /// The raw scans kept of them; `None` where the user cannot choose that (see
@@ -1258,6 +1260,7 @@ impl Core {
             has_glass: AtomicBool::new(false),
             on_glass: AtomicBool::new(false),
             one_side: AtomicBool::new(false),
+            network_search: None,
             other_asked: Mutex::new(None),
             rescue: None,
             rescue_scans: AtomicU64::new(0),
@@ -1404,6 +1407,15 @@ impl Core {
             self.forget_scanner().await;
         }
         Ok(())
+    }
+
+    /// Finds network scanners with `f` instead of searching (tests).
+    pub fn with_network_search(
+        mut self,
+        f: impl Fn() -> Vec<lectoscan_airscan::Found> + Send + Sync + 'static,
+    ) -> Core {
+        self.network_search = Some(Box::new(f));
+        self
     }
 
     /// Whether the last scan was the page on a scanner's glass: whoever scanned it may lay on the
@@ -2414,7 +2426,10 @@ impl Core {
             Err(e @ Error::Unreachable(_)) if !id.is_empty() => e,
             r => return r,
         };
-        let now = network_scanners().await;
+        let now = match &self.network_search {
+            Some(f) => f(),
+            None => network_scanners().await,
+        };
         let Some(f) = now.iter().find(|f| f.uuid == id && f.address != address) else {
             return Err(e);
         };
@@ -7178,6 +7193,8 @@ fn sane_error(e: &Error, label: &str) -> String {
         _ => tf("sane.not_found", &[("name", label)]),
     }
 }
+
+type NetworkSearch = Box<dyn Fn() -> Vec<lectoscan_airscan::Found> + Send + Sync>;
 
 /// The network scanners that answer now. Looks for some seconds.
 async fn network_scanners() -> Vec<lectoscan_airscan::Found> {

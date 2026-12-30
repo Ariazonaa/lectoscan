@@ -607,7 +607,7 @@ button:not(:disabled):active { scale: .97; filter: brightness(1.15); }
 .thumb .flag { z-index: 1; position: absolute; top: -5px; right: -5px; width: 15px; height: 15px; border-radius: 50%; background: var(--flag); color: var(--on-flag); font-size: 10px; font-weight: 800; line-height: 15px; text-align: center; box-shadow: 0 0 0 2px var(--flag-ring); pointer-events: none; }
 /* a page being turned passes behind them */
 .tools, .stripbar, .dock { position: relative; z-index: 1; }
-.stripbar { display: flex; justify-content: center; flex: none; margin-bottom: -4px; }
+.stripbar { display: flex; justify-content: center; align-items: center; gap: 12px; flex: none; margin-bottom: -4px; }
 .stripbar .pill[aria-pressed="true"] { background: var(--fill2); color: var(--strong); }
 .lines-pre { white-space: pre-line; }
 

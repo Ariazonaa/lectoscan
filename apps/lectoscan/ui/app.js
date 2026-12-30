@@ -625,8 +625,7 @@ function render() {
   scanBtn.disabled = !wait && (scanning || c.state === 'not_paired');
   $('scanCancel').hidden = !wait;
   const backs = has && !wait && !scanning && !!ui.fronts && !!(ui.conn && ui.conn.one_side) && !!(ui.settings && ui.settings.duplex);
-  $('backsBtn').hidden = !backs;
-  $('backsHint').hidden = !backs;
+  $('backs').hidden = !backs;
 
   renderFolders();
   // the automatic profile: each document goes where its own profile says, named by its pattern

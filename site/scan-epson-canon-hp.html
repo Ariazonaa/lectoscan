@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; media-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#2f6bff">
+  <title>Scan with Epson, Canon, HP and Brother without their software | Lectoscan</title>
+  <meta name="description" content="Scan to searchable PDFs with network printers and scanners of Epson, Canon, HP, Brother and others. Free, open-source, no driver and no account.">
+  <link rel="canonical" href="https://lectoscan.com/scan-epson-canon-hp.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Lectoscan">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:title" content="Scan with Epson, Canon, HP and Brother without their software | Lectoscan">
+  <meta property="og:description" content="Scan to searchable PDFs with network printers and scanners of Epson, Canon, HP, Brother and others. Free, open-source, no driver and no account.">
+  <meta property="og:url" content="https://lectoscan.com/scan-epson-canon-hp.html">
+  <meta property="og:image" content="https://lectoscan.com/og/scan-epson-canon-hp.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Lectoscan: Scan with Epson, Canon, HP and Brother without their software">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Scan with Epson, Canon, HP and Brother without their software | Lectoscan">
+  <meta name="twitter:description" content="Scan to searchable PDFs with network printers and scanners of Epson, Canon, HP, Brother and others. Free, open-source, no driver and no account.">
+  <meta name="twitter:image" content="https://lectoscan.com/og/scan-epson-canon-hp.png">
+  <meta name="twitter:image:alt" content="Lectoscan: Scan with Epson, Canon, HP and Brother without their software">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="./"><img src="wordmark.svg" width="916" height="192" alt="Lectoscan home"></a>
+      <nav aria-label="Main">
+        <a href="guide.html">Guide</a>
+        <a href="models.html">Models</a>
+        <a href="help.html">Help</a>
+        <a href="changelog.html">Changelog</a>
+        <a href="about.html">About</a>
+      </nav>
+      <a class="button" href="/#download"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg> Download</a>
+    </div>
+  </header>
+  <main id="main" class="wrap">
+    <div class="intro">
+      <h1>Scan with Epson, Canon, HP and Brother without their software</h1>
+      <p class="lead">Lectoscan finds scanners and multifunction printers in your network that speak AirScan and makes searchable PDFs with them. No driver, no account.</p>
+    </div>
+    <div class="reading">
+      <nav class="toc" aria-label="On this page">
+        <strong>On this page</strong>
+        <a href="#which">Which devices</a>
+        <a href="#connect">Choose the scanner</a>
+        <a href="#scan">Scan</a>
+        <a href="#missing">What does not work</a>
+        <a href="#tested">What has been tested</a>
+      </nav>
+      <article class="article">
+        <h2 id="which">Which devices</h2>
+        <p>Your device needs AirScan, also called eSCL. Many multifunction printers with a network connection have it. If the Image Capture app of a Mac finds yours without a driver, it most likely has AirScan.</p>
+        <p>Document scanners often do not have it. The Epson ES-580W for example does not, and most Canon imageFORMULA models only have a USB cable. On Linux Lectoscan can use many of those <a href="https://github.com/Ariazonaa/lectoscan/blob/main/docs/advanced.md#scanners-of-other-makers">through SANE</a>.</p>
+        <h2 id="connect">Choose the scanner</h2>
+        <ol>
+          <li><a href="/#download">Install Lectoscan</a> on Windows, macOS or Linux, or <a href="/scansnap-raspberry-pi.html">run the service</a> on a NAS or a Raspberry Pi.</li>
+          <li>Open <strong>Settings &gt; Other scanners</strong> and click <strong>Search</strong>.</li>
+          <li>Choose your device and its paper size.</li>
+        </ol>
+        <p>Nothing found? Type the IP address of the device. In Docker you usually have to, because the search does not get out of the container.</p>
+        <h2 id="scan">Scan</h2>
+        <ul>
+          <li><strong>Feeder:</strong> put the stack in and click <strong>Scan</strong>. A profile can also start by itself when paper is in.</li>
+          <li><strong>Feeder for one side:</strong> scan the fronts, turn the whole stack over and click <strong>Scan the backs</strong>. Lectoscan puts every back behind its front.</li>
+          <li><strong>Glass:</strong> lay on a page, scan, lay on the next one and click <strong>Next page</strong>. All pages become one PDF.</li>
+        </ul>
+        <p>Lectoscan turns pages upright, leaves out blank ones, reads the text and suggests a file name from the letter. The PDF goes to a folder, to <a href="/scansnap-paperless-ngx.html">Paperless-ngx</a>, to WebDAV or to S3 storage.</p>
+        <h2 id="missing">What does not work</h2>
+        <ul>
+          <li>The Scan button on the device. Start the scan in Lectoscan.</li>
+          <li>Cropping. Pages keep the paper size you choose.</li>
+          <li>A USB cable on Windows and macOS.</li>
+        </ul>
+        <h2 id="tested">What has been tested</h2>
+        <p>So far only simulated devices, among them models of an HP LaserJet M426fdn, a Kyocera M2040dn and a Xerox B235. Nobody has reported a real one yet. Compare the page count with your originals, and please <a href="/contact.html#reports">report how it went</a>, also when it fails.</p>
+      </article>
+    </div>
+  </main>
+  <footer>
+    <div class="wrap">
+      <div class="bar">
+        <a class="brand" href="./"><img src="wordmark.svg" width="916" height="192" alt="Lectoscan home"></a>
+        <nav aria-label="Footer">
+          <a href="scansnap-ix1600-linux.html">iX1600 on Linux</a>
+          <a href="guide.html#headless">Headless service</a>
+          <a href="https://github.com/Ariazonaa/lectoscan">GitHub</a>
+          <a href="contact.html#security">Security</a>
+          <a href="contact.html">Contact</a>
+        </nav>
+      </div>
+      <p><a href="/about.html#history">Formerly Onyxscan</a>. MIT or Apache-2.0. Lectoscan is independent of Fujitsu, PFU and Ricoh. ScanSnap is a trademark of PFU. The other names belong to their makers; Lectoscan is independent of them too.</p>
+    </div>
+  </footer>
+</body>
+</html>

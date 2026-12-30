@@ -106,7 +106,7 @@ legend { padding: 0 0 6px; font-weight: 600; }
 .place { display: grid; gap: 14px; padding: 16px; border-radius: 12px; background: var(--raised); }
 #log { font: 14px/1.7 ui-monospace, Consolas, monospace; color: var(--log); max-height: 340px; overflow: auto; white-space: pre; }
 pre { font: 15px/1.6 ui-monospace, Consolas, monospace; background: var(--panel); border: 1px solid var(--edge); border-radius: 11px; padding: 12px 15px; overflow-x: auto; }
-@media (max-width: 720px) { #status { order: 1; } nav { order: 2; width: 100%; } nav button { flex: 1; } .panel { padding: 18px; } }
+@media (max-width: 720px) { #status { order: 1; } nav { order: 2; width: 100%; } nav button { flex: 1 1 auto; padding: 0 8px; } .panel { padding: 18px; } }
 
 /* text for finished PDFs */
 #pdfText { display: grid; gap: 8px; padding-top: 18px; border-top: 1px solid var(--edge); border-radius: 2px; }

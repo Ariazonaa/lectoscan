@@ -270,6 +270,51 @@ async fn backs_scanned_after_the_stack_was_turned_over_go_behind_their_fronts() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_scanner_with_a_new_address_is_found_by_its_id() {
+    use lectoscan_airscan::{Found, fake::Printer};
+    let pages = || State {
+        pages: [side(10)].into(),
+        ..State::default()
+    };
+    let (other, moved) = (Printer::start(pages()).await, Printer::start(pages()).await);
+    let found = |p: &Printer, uuid: &str| Found {
+        name: "Made-up Jet".into(),
+        uuid: uuid.into(),
+        address: p.address(),
+    };
+    // the same model twice, only the ID tells them apart
+    let list = vec![found(&other, "id-2"), found(&moved, "id-1")];
+    let (core, dir) = app("moved");
+    let core = core.with_network_search(move || list.clone());
+    // nobody listens at the old address
+    let old = "http://127.0.0.1:9/eSCL";
+    core.choose_sane(Some(SaneScanner::in_network(old, "id-1", "Office")))
+        .await
+        .unwrap();
+    assert_eq!(core.connect().await, Connection::Connected);
+    let r = core.scan(Trigger::Pc).await;
+    assert_eq!((r.error, r.pages.len()), (None, 1));
+    assert!(moved.state().pages.is_empty() && !other.state().pages.is_empty());
+    // the new address is kept, and the name people gave it
+    let kept = lectoscan_app::settings::Settings::load(&dir).sane.unwrap();
+    let new = moved.address();
+    assert_eq!(
+        (kept.network(), kept.label.as_str()),
+        (Some((new.as_str(), "id-1")), "Office")
+    );
+
+    // another one is never taken for it
+    core.choose_sane(Some(SaneScanner::in_network(old, "id-3", "Office")))
+        .await
+        .unwrap();
+    assert_eq!(
+        core.connect().await,
+        Connection::Failed(tf("sane.not_found", &[("name", "Office")]))
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_scanner_that_is_off_is_said_by_its_name() {
     let printer = Printer::start("off").await;
     let entry = printer.entry();

@@ -6,7 +6,7 @@ release notes, which the app also shows in its update note.
 ## Unreleased
 
 ### New
-- Network scanners and multifunction printers of other makers (Canon, Epson, HP, Brother and others) with AirScan, without a driver, on every system: Settings > Other scanners. Tried with simulators only, not with a real one yet. Glass and feeder work, their Scan button does not.
+- Network scanners and multifunction printers of other makers (Canon, Epson, HP, Brother and others) with AirScan, without a driver, on every system: Settings > Other scanners. Tried with simulators only, not with a real one yet. Glass and feeder work, also the backs of a stack on a feeder for one side. Their Scan button does not.
 
 ## 0.10.1
 
