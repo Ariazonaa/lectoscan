@@ -2239,7 +2239,7 @@ dependencies = [
 
 [[package]]
 name = "lectoscan-airscan"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "image",
  "lectoscan-airscan",
@@ -2357,7 +2357,7 @@ dependencies = [
 
 [[package]]
 name = "lectoscan-device"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "lectoscan-airscan",
  "lectoscan-net",

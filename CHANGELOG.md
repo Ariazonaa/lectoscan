@@ -3,10 +3,12 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
-## 0.10.1
+## Unreleased
 
 ### New
 - Network scanners and multifunction printers of other makers (Canon, Epson, HP, Brother and others) with AirScan, without a driver, on every system: Settings > Other scanners. Tried with simulators only, not with a real one yet. Glass and feeder work, their Scan button does not.
+
+## 0.10.1
 
 ### Better
 - iX1600: the app leaves the scanner alone after two minutes, so its display can go off. The Scan button works as before. Not while a profile scans as soon as paper is in, or with the local interface or MQTT switched on.
