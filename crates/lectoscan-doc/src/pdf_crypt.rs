@@ -1,8 +1,8 @@
 //! Password protection for the PDF writer: the standard security handler with AES-256
 //! (`/V 5 /R 6`, ISO 32000-2 7.6.4), as Acrobat, pdf.js, PDFium, MuPDF, Poppler and qpdf read it.
 //!
-//! Opening the file needs the user password. The owner password is random and never shown, and
-//! every permission is granted (printing, copying, ...): the password only keeps strangers out.
+//! Opening the file needs the user password. The owner password is random and never shown (but see
+//! [`Crypt::new`]), and every permission is granted (printing, copying, ...): the password only keeps strangers out.
 //! Streams and strings are encrypted with the file key itself (AESV3 has no per-object keys),
 //! each with its own initialisation vector in front of the data.
 
@@ -60,14 +60,25 @@ pub(crate) struct Crypt {
 impl Crypt {
     /// The encryption for `password` and the `/Encrypt` dictionary that lets a reader open the
     /// file with it.
+    ///
+    /// The standard has readers write some characters another way before they try a password
+    /// (SASLprep: "²" becomes "2"). Some do (pypdf), many do not (qpdf, Poppler, MuPDF, PDFium).
+    /// Where that makes a difference the file gets both: the user password as typed, and the one
+    /// the standard wants as the owner password, which readers try as well.
     pub fn new(password: &str, r: &Random) -> (Crypt, String) {
         let user = password_bytes(password);
+        let prepared = saslprep(password);
+        let prepared = password_bytes(&prepared);
         let owner_hex: String = r
             .owner_password
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect();
-        let owner = owner_hex.as_bytes();
+        let owner = if prepared == user {
+            owner_hex.as_bytes()
+        } else {
+            prepared
+        };
         let (u_valid, u_key) = r.user_salts.split_at(8);
         let (o_valid, o_key) = r.owner_salts.split_at(8);
 
@@ -131,9 +142,42 @@ impl Crypt {
     }
 }
 
+/// `password` as SASLprep (RFC 4013) writes it: other spaces as a space, invisible characters
+/// left out, the rest in Unicode's form KC. What it forbids is let through: the password as
+/// typed opens the file as well.
+fn saslprep(password: &str) -> String {
+    let mapped: String = password
+        .chars()
+        .filter_map(|c| match c {
+            '\u{a0}'
+            | '\u{1680}'
+            | '\u{2000}'..='\u{200b}'
+            | '\u{202f}'
+            | '\u{205f}'
+            | '\u{3000}' => Some(' '),
+            '\u{ad}'
+            | '\u{34f}'
+            | '\u{1806}'
+            | '\u{180b}'..='\u{180d}'
+            | '\u{200c}'
+            | '\u{200d}'
+            | '\u{2060}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}' => None,
+            c => Some(c),
+        })
+        .collect();
+    let form = icu_normalizer::ComposingNormalizerBorrowed::new_nfkc();
+    let prepared = form.normalize(&mapped).into_owned();
+    if prepared.is_empty() {
+        // an empty password would open for everybody
+        return password.to_owned();
+    }
+    prepared
+}
+
 /// The password as the algorithm takes it: UTF-8, at most 127 bytes (cut at a character
-/// boundary). Readers prepare a typed password with SASLprep first; for passwords typed in
-/// composed form (as keyboards produce them) that changes nothing.
+/// boundary).
 pub(crate) fn password_bytes(password: &str) -> &[u8] {
     let mut end = password.len().min(127);
     while !password.is_char_boundary(end) {
@@ -256,6 +300,36 @@ pub(crate) mod tests {
         assert_eq!(field(&dict, "O").len(), 48);
         assert_eq!(field(&dict, "UE").len(), 32);
         assert_eq!(field(&dict, "OE").len(), 32);
+    }
+
+    /// Whether `password` is the owner password.
+    fn owner_opens(dict: &str, password: &str) -> bool {
+        let (u, o) = (field(dict, "U"), field(dict, "O"));
+        hash_2b(password.as_bytes(), &o[32..40], &u) == o[..32]
+    }
+
+    #[test]
+    fn special_characters_open_in_readers_of_both_kinds() {
+        for (typed, prepared) in [
+            ("10m²", "10m2"),
+            ("ﬁx\u{a0}½", "fix 1⁄2"),
+            ("a\u{ad}b", "ab"),
+            // an umlaut in two parts, as copied from a Mac's file name
+            ("Pru\u{308}fung", "Prüfung"),
+        ] {
+            assert_eq!(saslprep(typed), prepared);
+            let (_, dict) = Crypt::new(typed, &fixed());
+            assert_eq!(file_key(&dict, typed), Some([7; 32]), "{typed}");
+            assert!(owner_opens(&dict, prepared), "{typed}");
+        }
+        // nothing changes: the second password stays the random one
+        for same in ["Geheim 123", "Prüfung ß€", "Пароль"] {
+            assert_eq!(saslprep(same), same);
+            let (_, dict) = Crypt::new(same, &fixed());
+            assert!(!owner_opens(&dict, same));
+        }
+        // never empty
+        assert_eq!(saslprep("\u{ad}\u{200d}"), "\u{ad}\u{200d}");
     }
 
     #[test]

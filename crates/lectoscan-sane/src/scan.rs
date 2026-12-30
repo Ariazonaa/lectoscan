@@ -10,6 +10,7 @@ use crate::image;
 use crate::options::{Paper, Source, Sources, prepare};
 
 /// What a scanner can do.
+#[cfg_attr(target_os = "linux", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Abilities {
     /// It has a feeder.
@@ -31,6 +32,7 @@ pub fn abilities(d: &mut dyn Device) -> Result<Abilities, Error> {
 }
 
 /// Why a scan ended without an error.
+#[cfg_attr(target_os = "linux", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum End {
     /// All sheets are read.

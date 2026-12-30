@@ -1436,6 +1436,10 @@ fn adopt_old_config(dir: &Path) {
 }
 
 fn main() -> ExitCode {
+    if lectoscan_app::sane::start() {
+        // this run was the helper for SANE
+        return ExitCode::SUCCESS;
+    }
     // SAFETY: first thing in main, before the async runtime or any other thread is started.
     let adopted = unsafe { legacy::adopt_old_env() };
     for name in adopted {

@@ -6,6 +6,7 @@ use crate::device::{Constraint, Device, Kind, Opt, Unit, Value};
 
 /// The largest paper the scan takes. The scanner does not say where a sheet ends, so a larger
 /// one than chosen is cut off, and a smaller one gets a margin.
+#[cfg_attr(target_os = "linux", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Paper {
     #[default]

@@ -7211,6 +7211,9 @@ fn sane_error(e: &Error, label: &str) -> String {
         std::io::ErrorKind::Unsupported => t("sane.missing"),
         std::io::ErrorKind::ResourceBusy => tf("sane.busy", &[("name", label)]),
         std::io::ErrorKind::PermissionDenied => tf("sane.no_access", &[("name", label)]),
+        std::io::ErrorKind::BrokenPipe if io.get_ref().is_some() => {
+            tf("sane.crashed", &[("name", label)])
+        }
         _ => tf("sane.not_found", &[("name", label)]),
     }
 }

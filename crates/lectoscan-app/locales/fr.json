@@ -1072,6 +1072,7 @@
   "sane.missing": "SANE n’est pas installé. Installez le paquet libsane1 (Debian, Ubuntu) ou sane-backends (Fedora, Arch).",
   "sane.busy": "{name} est utilisé par un autre programme.",
   "sane.no_access": "Vous n’avez pas l’autorisation d’utiliser {name}. Ajoutez votre compte utilisateur au groupe scanner ou lp, puis reconnectez-vous.",
+  "sane.crashed": "Le pilote SANE de {name} a planté ou ne répond pas. Lectoscan continue de fonctionner : réessayez.",
   "sane.not_found": "{name} ne répond pas : est-il allumé et connecté ?",
   "net.scanner_error": "Le scanner signale une erreur",
   "net.sense": "{text} (sense {code})",

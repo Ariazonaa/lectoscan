@@ -17,3 +17,13 @@ image = { version = "0.25", default-features = false, features = ["jpeg"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 # loads the system's libsane when it is needed, nothing is linked (ISC, already in the tree)
 libloading = "0.9"
+# what the helper process and Lectoscan tell each other (already in the tree)
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# the helper goes on when the service is asked to stop (already in the tree)
+libc = "0.2"
+
+# a program of its own: it starts itself as the helper
+[[test]]
+name = "helper"
+harness = false

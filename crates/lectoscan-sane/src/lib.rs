@@ -3,7 +3,8 @@
 //! The system's own `libsane` is loaded when it is first needed; Lectoscan runs without it and
 //! ships none. [`devices`] lists the scanners, [`Scanner::open`] asks one what it can do, and
 //! [`Scanner::scan_each`] scans the feeder, or the glass when there is no feeder or no paper in
-//! it. A device is held only while a call runs, so other programs can use it in between.
+//! it. A device is held only while a call runs, so other programs can use it in between. In a
+//! program that calls [`start`] all of it runs in a helper process.
 //!
 //! All calls block (a search on the network takes seconds): run them on a thread of their own.
 //! Written from the SANE standard (public domain), <https://sane-project.gitlab.io/standard/>.
@@ -11,6 +12,8 @@
 mod device;
 #[cfg(target_os = "linux")]
 mod ffi;
+#[cfg(target_os = "linux")]
+mod helper;
 mod image;
 mod options;
 mod scan;
@@ -73,7 +76,64 @@ fn wanted(name: &str, label: &str) -> bool {
 /// The scanners SANE finds, on this computer and in the network.
 #[cfg(target_os = "linux")]
 pub fn devices() -> Result<Vec<Found>, Error> {
-    ffi::devices().map(tell_apart).map_err(Failure::into_error)
+    let helped = helper::used().then(helper::devices).flatten();
+    helped.unwrap_or_else(direct::devices)
+}
+
+#[cfg(target_os = "linux")]
+#[doc(hidden)]
+pub use helper::helper_pid;
+#[cfg(target_os = "linux")]
+pub use helper::start;
+
+/// Call it first in `main`; see the Linux version. There is no SANE here and no helper.
+#[cfg(not(target_os = "linux"))]
+pub fn start() -> bool {
+    false
+}
+
+/// SANE in this process.
+#[cfg(target_os = "linux")]
+mod direct {
+    use super::*;
+
+    pub fn devices() -> Result<Vec<Found>, Error> {
+        ffi::devices().map(tell_apart).map_err(Failure::into_error)
+    }
+
+    pub fn abilities_of(name: &str) -> Result<Abilities, Error> {
+        abilities(&mut ffi::Open::new(name).map_err(Failure::into_error)?)
+    }
+
+    pub fn scan(
+        name: &str,
+        settings: ScanSettings,
+        paper: Paper,
+        cancel: &AtomicBool,
+        on_page: &mut dyn FnMut(Page),
+    ) -> Result<End, Error> {
+        let mut d = ffi::Open::new(name).map_err(Failure::into_error)?;
+        scan_each(&mut d, settings, paper, cancel, on_page)
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+mod direct {
+    use super::*;
+
+    pub fn abilities_of(_: &str) -> Result<Abilities, Error> {
+        Err(Failure::NotInstalled.into_error())
+    }
+
+    pub fn scan(
+        _: &str,
+        _: ScanSettings,
+        _: Paper,
+        _: &AtomicBool,
+        _: &mut dyn FnMut(Page),
+    ) -> Result<End, Error> {
+        Err(Failure::NotInstalled.into_error())
+    }
 }
 
 /// The scanners SANE finds: none, this system has no SANE.
@@ -97,7 +157,11 @@ pub struct Scanner {
 impl Scanner {
     /// Asks the scanner called `name` what it can do.
     pub fn open(name: &str) -> Result<Scanner, Error> {
-        let abilities = with(name, |d| abilities(d))?;
+        #[cfg(target_os = "linux")]
+        let helped = helper::used().then(|| helper::abilities_of(name)).flatten();
+        #[cfg(not(target_os = "linux"))]
+        let helped = None;
+        let abilities = helped.unwrap_or_else(|| direct::abilities_of(name))?;
         Ok(Scanner {
             name: name.to_owned(),
             abilities,
@@ -117,19 +181,12 @@ impl Scanner {
         cancel: &AtomicBool,
         mut on_page: impl FnMut(Page),
     ) -> Result<End, Error> {
-        with(&self.name, |d| {
-            scan_each(d, settings, paper, cancel, &mut on_page)
-        })
+        #[cfg(target_os = "linux")]
+        if helper::used()
+            && let Some(r) = helper::scan(&self.name, settings, paper, cancel, &mut on_page)
+        {
+            return r;
+        }
+        direct::scan(&self.name, settings, paper, cancel, &mut on_page)
     }
-}
-
-#[cfg(target_os = "linux")]
-fn with<T>(name: &str, f: impl FnOnce(&mut dyn Device) -> Result<T, Error>) -> Result<T, Error> {
-    let mut d = ffi::Open::new(name).map_err(Failure::into_error)?;
-    f(&mut d)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn with<T>(_: &str, _: impl FnOnce(&mut dyn Device) -> Result<T, Error>) -> Result<T, Error> {
-    Err(Failure::NotInstalled.into_error())
 }

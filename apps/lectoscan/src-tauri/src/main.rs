@@ -3737,6 +3737,10 @@ fn log_old_name(core: &Arc<Core>, moved: &FolderMove, old_env: &[String]) {
 }
 
 fn main() {
+    if lectoscan_app::sane::start() {
+        // this run was the helper for SANE
+        return;
+    }
     // SAFETY: first thing in main, before any other thread (WebView2, Tauri's runtime) starts.
     let old_env = unsafe { legacy::adopt_old_env() };
     // Without WebView2 Tauri would end silently with exit code 101.

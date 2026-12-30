@@ -11,6 +11,10 @@ release notes, which the app also shows in its update note.
 
 ### Better
 - After a crash or a power cut, unsaved pages come back as you left them: in your order, turned, cut and with pages added from files. Joined pages come back as two.
+- Linux, scanners of other makers: a SANE driver that crashes or hangs no longer takes Lectoscan with it.
+
+### Fixed
+- PDF with a password: characters like "²" or "½" in it also open the file in programs that write them another way (as "2").
 
 ## 0.10.1
 

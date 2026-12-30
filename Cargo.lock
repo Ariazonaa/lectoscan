@@ -2376,6 +2376,7 @@ dependencies = [
  "cbc",
  "fax",
  "getrandom 0.3.4",
+ "icu_normalizer",
  "image",
  "miniz_oxide 0.9.1",
  "objc2",
@@ -2451,7 +2452,10 @@ dependencies = [
  "image",
  "lectoscan-net",
  "lectoscan-proto",
+ "libc",
  "libloading",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
