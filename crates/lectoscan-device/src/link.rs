@@ -43,6 +43,11 @@ pub trait Other: Send + Sync {
     fn paper_loaded(&mut self) -> Telling<'_> {
         Box::pin(async { Ok(None) })
     }
+    /// What it says about itself, for a bug report: in English, without anything that tells one
+    /// device from another of its kind.
+    fn tells(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// Whether the last scan was the page on the glass: the next one has to be laid on.
     fn on_glass(&self) -> bool {
         false
@@ -65,6 +70,14 @@ impl Link {
     /// Whether it is another maker's, not a ScanSnap.
     pub fn is_other(&self) -> bool {
         matches!(self, Link::Other(_))
+    }
+
+    /// What another maker's scanner says about itself (see [`Other::tells`]).
+    pub fn tells(&self) -> Vec<String> {
+        match self {
+            Link::Other(s) => s.tells(),
+            Link::Net(_) | Link::Usb(_) => Vec::new(),
+        }
     }
 
     /// Whether the last scan was a page on the glass.

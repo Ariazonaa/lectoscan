@@ -640,6 +640,7 @@ impl Site {
             ("POST", "/api/draft") => {
                 let leaves: Vec<Leaf> = body(req).await?;
                 if self.drafts.change(leaves) {
+                    self.drafts.keep(&core);
                     self.draft()
                 } else {
                     Err((StatusCode::CONFLICT, t("web.review_gone")))
@@ -735,6 +736,21 @@ impl Site {
             ("POST", "/api/settings") => {
                 let f: SettingsForm = body(req).await?;
                 self.save_settings(f).await
+            }
+            ("GET", "/api/diagnostics") => {
+                let env = lectoscan_app::diag::Environment {
+                    os: lectoscan_app::diag::os_description(),
+                    webview: Some("none, the service".into()),
+                };
+                let text = core.diagnostics(&env).into_bytes();
+                let day = lectoscan_app::diag::today();
+                let name = tf("dialog.diag_file_name", &[("date", &day)]);
+                let mut r = reply(StatusCode::OK, text, "text/plain; charset=utf-8");
+                r.headers_mut().insert(
+                    header::CONTENT_DISPOSITION,
+                    HeaderValue::from_str(&attachment(&name)).map_err(broken)?,
+                );
+                Ok(r)
             }
             ("GET", "/api/log") => {
                 let lines = core.log().lines();
@@ -969,6 +985,7 @@ impl Site {
                     }
                 }
             }
+            site.drafts.keep(hub.core());
             let mut live = lock(&site.live);
             live.end();
             // one of a scan saved behind meanwhile stays

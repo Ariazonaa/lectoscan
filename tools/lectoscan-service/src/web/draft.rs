@@ -3,9 +3,9 @@
 //! [`Drafts::due`]).
 
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use lectoscan_app::core::{ScanResult, save_order};
+use lectoscan_app::core::{Core, ScanResult, Shown, save_order};
 use lectoscan_app::feeder;
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +28,8 @@ pub struct Draft {
     pub leaves: Vec<Leaf>,
     /// The pages of the last scan added.
     last: Vec<u64>,
+    /// When it began, in milliseconds since 1970: what it is called on the disk.
+    began: u64,
     /// When a browser last looked at it.
     looked: Instant,
 }
@@ -76,9 +78,11 @@ impl Drafts {
                 d.looked = Instant::now();
             }
             None => {
+                let began = SystemTime::now().duration_since(UNIX_EPOCH);
                 i.draft = Some(Draft {
                     leaves: new,
                     last,
+                    began: began.unwrap_or_default().as_millis() as u64,
                     result: r,
                     looked: Instant::now(),
                 });
@@ -94,6 +98,19 @@ impl Drafts {
             d.last.iter().all(there).then(|| d.last.clone())
         });
         last.flatten().unwrap_or_default()
+    }
+
+    /// Keeps on the disk how the pages are to be saved, for the case that Lectoscan ends before.
+    pub fn keep(&self, core: &Core) {
+        let shown = |l: &Leaf| Shown {
+            id: l.id,
+            turn: l.turn,
+            keep: l.keep,
+        };
+        let now = self.with(|d| (d.began, d.leaves.iter().map(shown).collect::<Vec<_>>()));
+        if let Some((began, pages)) = now {
+            core.keep_edits(began, &pages, &[]);
+        }
     }
 
     /// Puts the pages `order` in this order where the first of them is.
@@ -177,6 +194,7 @@ mod tests {
 
     fn scan(ids: &[u64]) -> ScanResult {
         let page = |id: &u64| PageInfo {
+            keep: None,
             id: *id,
             sheet: 1,
             side: "front",

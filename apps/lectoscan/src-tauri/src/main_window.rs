@@ -252,6 +252,7 @@ mod tests {
         m.closed();
         let mut with_page = result(2);
         with_page.pages.push(lectoscan_app::core::PageInfo {
+            keep: None,
             id: 7,
             sheet: 1,
             side: "front",
@@ -273,6 +274,7 @@ mod tests {
         let mut with_pages = result(1);
         for id in [8, 9, 10] {
             with_pages.pages.push(lectoscan_app::core::PageInfo {
+                keep: None,
                 id,
                 sheet: 1,
                 side: "front",

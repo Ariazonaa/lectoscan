@@ -958,7 +958,7 @@ mod tests {
             raw: None,
             card,
             marks: vec![PageMark::Turned(180)],
-            on_disk: false,
+            own: None,
             kept: Vec::new(),
         };
         core.store(vec![scan], 150).iter().map(|p| p.id).collect()

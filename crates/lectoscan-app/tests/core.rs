@@ -721,6 +721,7 @@ async fn blank_back_sides_are_flagged_and_left_out_when_saving() {
 #[test]
 fn when_every_page_is_blank_all_are_kept() {
     let page = |id, blank| lectoscan_app::core::PageInfo {
+        keep: None,
         id,
         sheet: 1,
         side: "front",

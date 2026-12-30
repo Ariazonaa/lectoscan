@@ -88,6 +88,18 @@ impl SaneLink {
 }
 
 impl Other for SaneLink {
+    fn tells(&self) -> Vec<String> {
+        let a = self.abilities();
+        let has = |b: bool| if b { "yes" } else { "no" };
+        vec![format!(
+            "SANE: glass {}, feeder {}, both sides {}, {:?} dpi",
+            has(a.glass),
+            has(a.feeder),
+            has(a.both_sides),
+            a.dpis
+        )]
+    }
+
     fn model(&self) -> &'static Model {
         self.model
     }

@@ -1,6 +1,6 @@
 //! A network scanner of any maker through AirScan (eSCL).
 
-use lectoscan_airscan::{Area, Capabilities, Scanner, Source};
+use lectoscan_airscan::{Area, Capabilities, Input, Resolutions, Scanner, Source};
 use lectoscan_net::{Error, Inquiry, Model, ScanSettings};
 
 use crate::sane::model_of;
@@ -42,6 +42,38 @@ fn abilities(c: &Capabilities) -> Abilities {
     }
 }
 
+/// What a scanner says about itself; its UUID stays out.
+fn tells(c: &Capabilities) -> Vec<String> {
+    let mut lines = vec![format!("{}, AirScan (eSCL) {}", c.name, c.version)];
+    let places: [(&str, &Option<Input>); 3] = [
+        ("glass", &c.glass),
+        ("feeder", &c.feeder),
+        ("feeder, both sides", &c.both_sides),
+    ];
+    for (place, input) in places {
+        let Some(i) = input else {
+            lines.push(format!("{place}: no"));
+            continue;
+        };
+        let mm = |n: u32| (f64::from(n) * 25.4 / 300.0).round();
+        let dpis = match &i.resolutions {
+            Resolutions::List(l) => format!("{l:?} dpi"),
+            Resolutions::Range { min, max, step } => {
+                format!("{min} to {max} dpi in steps of {step}")
+            }
+        };
+        let kinds = [(i.color, "colour"), (i.gray, "grey"), (i.jpeg, "JPEG")];
+        let kinds: Vec<&str> = kinds.iter().filter(|k| k.0).map(|k| k.1).collect();
+        lines.push(format!(
+            "{place}: {} x {} mm, {dpis}, {}",
+            mm(i.max_width),
+            mm(i.max_height),
+            kinds.join(", ")
+        ));
+    }
+    lines
+}
+
 impl AirScanLink {
     /// Asks the scanner at `address` what it can do; `label` is what people see.
     pub async fn open(address: &str, label: &str, area: Area) -> Result<AirScanLink, Error> {
@@ -69,6 +101,10 @@ impl Other for AirScanLink {
 
     fn device(&self) -> &Inquiry {
         &self.device
+    }
+
+    fn tells(&self) -> Vec<String> {
+        tells(self.scanner.capabilities())
     }
 
     fn abilities(&self) -> Abilities {

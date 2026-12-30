@@ -307,6 +307,7 @@ async fn mixed(scans: usize, seed: u64) {
                     .held
                     .iter()
                     .map(|(id, tag)| PageInfo {
+                        keep: None,
                         id: *id,
                         sheet: tag.0,
                         side: if tag.1 { "back" } else { "front" },

@@ -4060,6 +4060,7 @@ fn main() {
             rescue::rescue_info,
             rescue::rescue_open,
             rescue::rescue_drop,
+            rescue::keep_edits,
             unsent::unsent_list,
             unsent::unsent_now,
             unsent::unsent_drop,
@@ -4156,6 +4157,7 @@ mod tests {
         use super::{Format, QuickView, ScanResult, put_quick};
         let scan = |id| ScanResult {
             pages: vec![lectoscan_app::core::PageInfo {
+                keep: None,
                 id,
                 sheet: 1,
                 side: "front",
@@ -4203,6 +4205,7 @@ mod tests {
     fn only_what_asks_nobody_is_saved_behind_the_next_scan() {
         use super::{AfterButton, AfterSave, Profile, ScanResult, Settings, saves_behind};
         let page = lectoscan_app::core::PageInfo {
+            keep: None,
             id: 1,
             sheet: 1,
             side: "front",

@@ -472,6 +472,12 @@ impl Log {
         self.lock().redactor.protect(kind, value);
     }
 
+    /// `value` may be written again: it turned out to say nothing about anybody.
+    pub fn allow(&self, value: &str) {
+        let value = value.trim().to_ascii_lowercase();
+        self.lock().redactor.known.retain(|(v, _)| *v != value);
+    }
+
     /// Registers a folder never to be written.
     pub fn protect_path(&self, path: &Path) {
         self.lock().redactor.protect_path(path);

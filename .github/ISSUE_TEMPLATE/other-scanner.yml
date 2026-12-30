@@ -1,0 +1,55 @@
+name: Scanner of another maker / Scanner einer anderen Marke
+description: Tell how Lectoscan works with a scanner or multifunction printer of Epson, Canon, HP, Brother or others
+labels: [scanner-report]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        It worked? Please report that too, so others know. English or German.
+        **Please do not post serial numbers, IP or MAC addresses or real scans.** The diagnostics file (below) has them replaced already.
+        Es hat geklappt? Schreib es bitte auch. Bitte keine Seriennummern, IP- oder MAC-Adressen und keine echten Scans posten.
+  - type: input
+    id: model
+    attributes:
+      label: Maker and model / Hersteller und Modell
+      placeholder: e.g. HP LaserJet Pro MFP M426fdn
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: Connection / Verbindung
+      options: [Network without a driver (AirScan) / Netzwerk ohne Treiber (AirScan), SANE on Linux / SANE unter Linux]
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Lectoscan version and system / Version und System
+      placeholder: e.g. Lectoscan 0.11.0 on Windows 11
+    validations:
+      required: true
+  - type: checkboxes
+    id: worked
+    attributes:
+      label: What worked? / Was hat geklappt?
+      options:
+        - label: The search found it / Die Suche hat ihn gefunden
+        - label: It worked after typing its address / Es ging nach Eingabe der Adresse
+        - label: Scanning from the glass / Scannen vom Glas
+        - label: Several pages from the feeder, none missing / Mehrere Seiten aus dem Einzug, keine fehlt
+        - label: Both sides in one go / Beide Seiten in einem Durchgang
+        - label: Scan the backs, sorted in the right order / Rückseiten scannen, richtig einsortiert
+        - label: Pages have the right size and are the right way up / Größe und Richtung der Seiten stimmen
+  - type: textarea
+    id: failed
+    attributes:
+      label: What did not work? / Was hat nicht geklappt?
+      description: What you did and what happened, e.g. the message Lectoscan showed
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics / Diagnose
+      description: |
+        In Lectoscan open Settings > Report a problem > Save diagnostics (Einstellungen > Fehler melden > Diagnose speichern) right after trying, then drag the file into this field. In the web interface it is under Settings, below the log. It says what your scanner can do. Addresses, IDs, names and folders in it are already replaced.
+      placeholder: Drag lectoscan-diagnostics-....txt / lectoscan-diagnose-....txt here

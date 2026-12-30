@@ -212,6 +212,8 @@ async function refreshName(force) {
 // shows the same pages, order, turns, name and folder. Off until the earlier document is back.
 let docRestored = false;
 let lastDoc = '';
+let keeping = Promise.resolve();   // one after the other: the last one counts
+
 function stashDoc() {
   if (!docRestored) return;
   const doc = JSON.stringify({
@@ -221,6 +223,14 @@ function stashDoc() {
   if (doc === lastDoc) return;
   lastDoc = doc;
   invoke('main_stash', { doc: JSON.parse(doc) }).catch(() => {});
+  if (!ui.pages.length) return;
+  // and on the disk, for the case that Lectoscan ends before they are saved
+  const gone = goneSet();
+  const edits = {
+    pages: ui.pages.map((p) => ({ id: p.id, turn: rot(p.rot), keep: !gone.has(p.id) })),
+    away: [...ui.dropped],
+  };
+  keeping = keeping.then(() => invoke('keep_edits', edits)).catch(() => {});
 }
 
 function restoreDoc(doc) {
@@ -800,7 +810,7 @@ function addPages(result) {
   if (result.pages && result.pages.length) {
     if (wasEmpty) ui.saved = null;
     // the scan suggests a turn when the text lies upside down or sideways
-    for (const p of result.pages) ui.pages.push({ id: p.id, rot: p.rotate || 0, blank: !!p.blank, keep: !!p.keep });
+    for (const p of result.pages) ui.pages.push({ id: p.id, rot: p.rotate || 0, blank: !!p.blank || p.keep === false, keep: !!p.keep });
     if (wasEmpty) { ui.sel = 0; ui.undo = []; refreshName(false).then(render); }
   }
   ui.banner = result.error || '';

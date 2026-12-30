@@ -6,10 +6,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use image::{Rgb, RgbImage};
-use lectoscan_app::core::{AppDirs, Core, ScanValues, save_order};
+use lectoscan_app::core::{AppDirs, Core, ScanValues, Shown, save_order};
 use lectoscan_app::i18n::t;
 use lectoscan_app::profiles::{ColorMode, Format};
 use lectoscan_app::rescue::DIR;
+use lectoscan_doc::edit::Frame;
 use lectoscan_net::Trigger;
 use lectoscan_net::fake::{FakeHandle, FakeScanner};
 
@@ -419,5 +420,134 @@ async fn the_file_of_a_separator_sheet_does_not_stand_for_the_page_after_it() {
         "only the separator's file is there"
     );
     assert_eq!(core.held_pages(), first.len() + 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn shown(id: u64, turn: u16, keep: bool) -> Shown {
+    Shown { id, turn, keep }
+}
+
+const GREEN: [u8; 3] = [20, 150, 40];
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_done_with_the_pages_survives_the_crash() {
+    let (core, h, dir) = setup("edits").await;
+    let p = scan(&core, &h, &[BLUE, RED, GREEN, BLUE, RED]).await;
+    let id = |i: usize| p[i].0;
+    let green = mark(&core, id(2));
+    // the third cut by hand to a small piece, the first deleted, the fifth left out
+    let quad = [[480., 476.], [880., 476.], [880., 876.], [480., 876.]];
+    let cut = core.recrop(id(2), Frame { angle: 0.0, quad }).unwrap();
+    let file = dir.join("dazu.png");
+    RgbImage::from_pixel(900, 700, Rgb([200, 200, 40]))
+        .save(&file)
+        .unwrap();
+    let added = core.add_files(&[file], None).unwrap()[0].clone();
+    let order = [
+        shown(id(3), 90, true),
+        shown(added.id, 180, true),
+        shown(cut.id, 0, true),
+        shown(id(1), 0, true),
+        shown(id(4), 270, false),
+    ];
+    core.keep_edits(1, &order, &[id(0), id(2)]);
+    // and once more with something else: the last word counts
+    core.keep_edits(1, &order[..], &[id(0)]);
+    drop(core);
+
+    for again in 0..2 {
+        let (core, _h) = start(&dir).await;
+        assert_eq!(core.rescue_info().pages, 6);
+        let r = core.rescue_open();
+        let turns: Vec<_> = r.pages.iter().map(|p| (p.rotate, p.keep)).collect();
+        let want = [(90, true), (180, true), (0, true), (0, true), (270, false)];
+        assert_eq!(turns[..5], want.map(|(t, k)| (t, Some(k))), "{again}");
+        assert_eq!(r.pages[5].keep, Some(false), "the deleted page is there");
+        let kept = save_order(&r.pages, true);
+        assert_eq!(kept.len(), 4);
+        assert!(near(mark(&core, r.pages[0].id), BLUE));
+        assert_eq!((r.pages[1].width, r.pages[1].height), (900, 700));
+        assert_eq!((r.pages[2].width, r.pages[2].height), (400, 400));
+        let img = image::load_from_memory(&core.page_jpeg(r.pages[2].id).unwrap());
+        assert!(near(img.unwrap().to_rgb8().get_pixel(60, 60).0, green));
+        assert!(near(mark(&core, r.pages[3].id), RED));
+        assert_eq!(core.held_pages(), 6, "nothing is held twice");
+        if again == 1 {
+            core.discard(&r.pages.iter().map(|p| p.id).collect::<Vec<_>>());
+            assert!(on_disk(&dir).is_empty());
+        }
+    }
+    let (core, _h) = start(&dir).await;
+    assert_eq!(core.rescue_info().pages, 0);
+    assert_eq!(std::fs::read_dir(dir.join(DIR)).unwrap().count(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn scans_looked_at_together_are_saved_together_after_the_crash() {
+    let (core, h, dir) = setup("together").await;
+    let mut ids: Vec<u64> = Vec::new();
+    for marks in [&[BLUE, RED][..], &[GREEN, BLUE]] {
+        ids.extend(scan(&core, &h, marks).await.iter().map(|p| p.0));
+    }
+    // the second scan were the backs of the first
+    let order = core.pair_backs(&ids[..2], &ids[2..]).unwrap();
+    core.keep_edits(
+        7,
+        &order
+            .iter()
+            .map(|id| shown(*id, 0, true))
+            .collect::<Vec<_>>(),
+        &[],
+    );
+    // a scan nobody looked at
+    scan(&core, &h, &[RED]).await;
+    drop(core);
+
+    let (core, _h) = start(&dir).await;
+    let r = core.rescue_next().unwrap();
+    let marks: Vec<_> = r.pages.iter().map(|p| mark(&core, p.id)).collect();
+    for (m, want) in marks.iter().zip([BLUE, BLUE, RED, GREEN]) {
+        assert!(near(*m, want), "{marks:?}");
+    }
+    assert_eq!(marks.len(), 4);
+    let mut s = core.settings();
+    let at = s.profiles.iter().position(|p| p.id == s.profile).unwrap();
+    s.profiles[at].split = lectoscan_app::profiles::Split::Sheet;
+    s.profiles[at].format = Format::Pdf;
+    core.set_settings(s).unwrap();
+    let all: Vec<u64> = r.pages.iter().map(|p| p.id).collect();
+    assert_eq!(
+        core.part_sizes(&all),
+        [2, 2],
+        "front and back are one sheet"
+    );
+    assert_eq!(core.rescue_next().unwrap().pages.len(), 1);
+    assert!(core.rescue_next().is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pages_come_back_when_all_were_left_out_or_the_note_is_broken() {
+    let (core, h, dir) = setup("broken").await;
+    let p = scan(&core, &h, &[BLUE, RED]).await;
+    core.keep_edits(1, &[shown(p[1].0, 0, false), shown(p[0].0, 0, false)], &[]);
+    drop(core);
+    let (core, _h) = start(&dir).await;
+    let r = core.rescue_next().unwrap();
+    assert_eq!(save_order(&r.pages, true).len(), 2);
+    drop(core);
+    for e in std::fs::read_dir(dir.join(DIR)).unwrap() {
+        for f in std::fs::read_dir(e.unwrap().path()).unwrap() {
+            let f = f.unwrap().path();
+            if f.extension().is_some_and(|e| e == "edit") {
+                std::fs::write(f, b"{\"set\":").unwrap();
+            }
+        }
+    }
+    let (core, _h) = start(&dir).await;
+    let r = core.rescue_open();
+    assert!(near(mark(&core, r.pages[0].id), BLUE), "as scanned");
+    assert_eq!(r.pages.len(), 2);
     let _ = std::fs::remove_dir_all(&dir);
 }

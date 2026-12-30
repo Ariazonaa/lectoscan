@@ -163,6 +163,7 @@ impl Core {
     fn hold(&self, p: StoredPage, blank: bool) -> PageInfo {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let info = PageInfo {
+            keep: None,
             id,
             sheet: p.sheet.1,
             side: p.side,
@@ -296,6 +297,7 @@ impl Core {
             review: a.review.without_marks(),
             on_disk: a.on_disk && b.on_disk,
             kept: [a.kept, b.kept].concat(),
+            own: [a.own, b.own].concat(),
             ..a
         };
         Ok(self.hold(page, made.blank))
@@ -407,6 +409,7 @@ impl Core {
             .into_iter()
             .map(|m| {
                 let dpi = m.raw.made_with.dpi;
+                let own = self.keep_added(&m.raw.jpeg, dpi, &s.profile);
                 let page = StoredPage {
                     jpeg: m.jpeg.into(),
                     ccitt: m.ccitt.map(Into::into),
@@ -423,8 +426,9 @@ impl Core {
                     scanned,
                     scanner: None,
                     review: Default::default(),
-                    on_disk: false,
-                    kept: Vec::new(),
+                    on_disk: own.is_some(),
+                    kept: own.clone().into_iter().collect(),
+                    own: own.into_iter().collect(),
                 };
                 self.hold(page, m.blank)
             })

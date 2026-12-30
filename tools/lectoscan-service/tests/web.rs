@@ -312,6 +312,7 @@ async fn nothing_is_told_or_changed_without_signing_in() {
         ("GET", "/api/profiles"),
         ("GET", "/api/settings"),
         ("GET", "/api/log"),
+        ("GET", "/api/diagnostics"),
         ("GET", "/api/pair"),
         ("POST", "/api/pair"),
         ("POST", "/api/scan"),
@@ -670,6 +671,50 @@ async fn backs_are_sorted_in_behind_their_fronts() {
             .is_some_and(|e| e.contains('2') && e.contains('1')),
         "{live}"
     );
+    rig.stop().await;
+}
+
+/// The order chosen in the browser survives a crash: the pages are saved like that at the next
+/// start, as one document.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_is_saved_as_it_was_after_a_crash() {
+    let mut rig = start("draft-crash").await;
+    rig.sign_in().await;
+    rig.pair().await;
+    review(&rig).await;
+    let d = review(&rig).await;
+    let mut leaves = d["leaves"].as_array().unwrap().clone();
+    leaves.reverse();
+    leaves[1]["keep"] = json!(false);
+    assert_eq!(rig.post("/api/draft", &json!(leaves)).await.status, 200);
+    // the disk as a power cut leaves it
+    let dir = empty("draft-crashed");
+    let from = rig.dir.join(lectoscan_app::rescue::DIR);
+    for run in std::fs::read_dir(from).unwrap() {
+        let run = run.unwrap();
+        let to = dir.join(lectoscan_app::rescue::DIR).join(run.file_name());
+        std::fs::create_dir_all(&to).unwrap();
+        for f in std::fs::read_dir(run.path()).unwrap() {
+            let f = f.unwrap();
+            if f.file_name() != "lock" {
+                std::fs::copy(f.path(), to.join(f.file_name())).unwrap();
+            }
+        }
+    }
+    rig.stop().await;
+
+    let mut rig = start_in(dir, web::REVIEW_WAIT).await;
+    rig.sign_in().await;
+    rig.until("saved", |s| s["rescued"]["saved"] == leaves.len())
+        .await;
+    let docs = rig.get("/api/documents").await.json();
+    assert_eq!(docs.as_array().unwrap().len(), 1, "{docs}");
+    assert_eq!(docs[0]["pages"], json!(leaves.len() - 1));
+    let r = rig.get("/api/diagnostics").await;
+    let text = String::from_utf8(r.body.clone()).unwrap();
+    assert_eq!(r.status, 200);
+    assert!(text.starts_with("Lectoscan diagnostics"), "{text}");
+    assert!(r.header("content-disposition").unwrap().contains(".txt"));
     rig.stop().await;
 }
 

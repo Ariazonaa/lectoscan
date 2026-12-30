@@ -535,7 +535,7 @@ pub fn other_maker(name: &'static str, both_sides: bool) -> Model {
         name,
         short: name,
         api: Api::Other,
-        tested: true,
+        tested: false,
         duplex: both_sides,
         upside_down: false,
         double_feed_switch: false,

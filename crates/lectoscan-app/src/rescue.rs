@@ -4,7 +4,8 @@
 //! They lie in `rescue` in the app folder, a folder per run of Lectoscan. Each page is written as
 //! soon as the scanner has sent it: `0001-0001.json` (scan and page) with what belongs to it,
 //! then the JPEG as scanned beside it. Until the scan is over, `0001.cut` lies there too: sheets
-//! may be missing when it is still there. A run holds a lock on its folder, so the pages of a
+//! may be missing when it is still there. What somebody did with the pages since (their order, a
+//! turn, a cut) lies beside them as `0001-0001.edit`. A run holds a lock on its folder, so the pages of a
 //! Lectoscan that is still running are never taken for lost ones; the system lets go of it
 //! however the run ends. Like the raw scans they are private: they never go into backups or the
 //! diagnostics, and the log only counts them.
@@ -52,6 +53,32 @@ pub struct Note {
     /// It came through SANE: not cut like a ScanSnap's pages.
     #[serde(default)]
     pub sane: bool,
+    /// It was added from a file: neither cut nor turned.
+    #[serde(default)]
+    pub added: bool,
+}
+
+/// What somebody did with a page before it was saved.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Edit {
+    /// The pages looked at together have the same number, a later pile has a higher one.
+    pub set: u64,
+    /// Its place among them.
+    pub pos: u32,
+    /// The clockwise turn; `None` when it was a part of a joined page.
+    pub turn: Option<u16>,
+    /// Whether it was to be saved.
+    pub keep: bool,
+    /// It was taken out of them.
+    pub away: bool,
+    /// The frame it was cut with by hand: the angle and the corners.
+    pub frame: Option<(f32, [[f32; 2]; 4])>,
+    /// The sheet and the document it belonged to. The numbers are of the run that wrote them:
+    /// only which pages share one counts.
+    pub sheet: (u64, u32),
+    pub back: bool,
+    pub part: u64,
+    pub part_name: Option<String>,
 }
 
 /// A page an earlier run left.
@@ -59,6 +86,7 @@ pub struct Note {
 pub struct Lost {
     pub key: Key,
     pub note: Note,
+    pub edit: Option<Edit>,
     /// Its scan did not come to its end.
     pub cut: bool,
 }
@@ -73,6 +101,8 @@ struct State {
     lost: Option<Vec<Lost>>,
     /// The folders whose pages this run saves by itself.
     tried: Vec<PathBuf>,
+    /// The edits written last.
+    edits: HashMap<Key, Edit>,
 }
 
 pub struct Rescue {
@@ -113,6 +143,23 @@ impl Rescue {
         Ok(key)
     }
 
+    /// Writes what somebody did with the pages, where it changed. Not worth waiting for the disk:
+    /// the pages themselves are there.
+    pub fn put_edits(&self, edits: Vec<(Key, Edit)>) -> std::io::Result<()> {
+        let mut st = self.state();
+        for (key, e) in edits {
+            if st.edits.get(&key) == Some(&e) || !json(&key).exists() {
+                continue;
+            }
+            // whole or not at all
+            let new = key.with_extension("new");
+            std::fs::write(&new, serde_json::to_vec(&e)?)?;
+            std::fs::rename(&new, edit(&key))?;
+            st.edits.insert(key, e);
+        }
+        Ok(())
+    }
+
     /// The scan came to its end, and all its pages are written.
     pub fn whole(&self, scan: u64) {
         if let Some((dir, _)) = &self.state().own {
@@ -148,9 +195,13 @@ impl Rescue {
             // without its note a page no longer counts, should the JPEG be locked
             let _ = std::fs::remove_file(json(key));
             let _ = std::fs::remove_file(jpg(key));
+            let _ = std::fs::remove_file(edit(key));
         }
         let mut st = self.state();
-        let State { taken, lost, .. } = &mut *st;
+        let State {
+            taken, lost, edits, ..
+        } = &mut *st;
+        edits.retain(|k, _| !keys.contains(k));
         if let Some(lost) = lost {
             lost.retain(|l| !keys.contains(&l.key));
         }
@@ -257,6 +308,10 @@ fn jpg(key: &Path) -> PathBuf {
     key.with_extension("jpg")
 }
 
+fn edit(key: &Path) -> PathBuf {
+    key.with_extension("edit")
+}
+
 /// Writes a file and waits until it is on the disk.
 fn write(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let mut f = File::create(path)?;
@@ -290,7 +345,14 @@ fn pages_of(dir: &Path) -> Vec<Lost> {
             let key: Key = p.with_extension("").into();
             let size = std::fs::metadata(jpg(&key)).ok()?.len();
             let cut = cut(dir, note.scan).exists();
-            (size == note.bytes).then_some(Lost { key, note, cut })
+            let edit = std::fs::read(edit(&key)).ok();
+            let edit = edit.and_then(|e| serde_json::from_slice(&e).ok());
+            (size == note.bytes).then_some(Lost {
+                key,
+                note,
+                edit,
+                cut,
+            })
         })
         .collect();
     all.sort_by_key(|l| (l.note.scan, l.note.page));
@@ -313,6 +375,7 @@ mod tests {
             profile: "p".into(),
             scanner: None,
             sane: false,
+            added: false,
         }
     }
 

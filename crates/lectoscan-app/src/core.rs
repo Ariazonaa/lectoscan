@@ -60,7 +60,7 @@ mod rescue;
 mod review;
 mod scanner_folders;
 pub use outbox::Unsent;
-pub use rescue::RescueInfo;
+pub use rescue::{RescueInfo, Shown};
 pub use scanner_folders::{FolderView, ScannerFolders};
 mod text_models;
 pub use edit::{Frame, FrameView, MAX_FILE_MB};
@@ -270,6 +270,9 @@ pub struct PageInfo {
     /// Nothing on the page but paper (an empty back side); left out of the PDF when the
     /// settings say so, see [`save_order`].
     pub blank: bool,
+    /// Whether somebody left it in or out before Lectoscan ended (see [`Core::keep_edits`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keep: Option<bool>,
 }
 
 /// The pages to save in this order with their turns: blank pages are left out with
@@ -278,7 +281,7 @@ pub fn save_order(pages: &[PageInfo], drop_blank: bool) -> Vec<(u64, u16)> {
     let keep_all = !drop_blank || pages.iter().all(|p| p.blank);
     pages
         .iter()
-        .filter(|p| keep_all || !p.blank)
+        .filter(|p| p.keep.unwrap_or(keep_all || !p.blank))
         .map(|p| (p.id, p.rotate))
         .collect()
 }
@@ -435,6 +438,8 @@ struct StoredPage {
     kept: Vec<crate::rescue::Key>,
     /// Its own file is among them (the others are of separator sheets before it).
     on_disk: bool,
+    /// That file; two for a page joined from two.
+    own: Vec<crate::rescue::Key>,
 }
 
 /// A page as the scanner sent it, kept so it can be prepared again another way.
@@ -468,8 +473,8 @@ struct StoredScan {
     marks: Vec<PageMark>,
     /// Its files (see [`StoredPage::kept`]).
     kept: Vec<crate::rescue::Key>,
-    /// Its own file is among them (the others are of separator sheets before it).
-    on_disk: bool,
+    /// Its own file, which is among them (the others are of separator sheets before it).
+    own: Option<crate::rescue::Key>,
 }
 
 /// How a scan was started: for the scanner (see [`Trigger`]) and the log.
@@ -580,6 +585,8 @@ pub struct Core {
     on_glass: AtomicBool,
     /// Its feeder reads one side only.
     one_side: AtomicBool,
+    /// What it says about itself (see [`Other::tells`]).
+    tells: Mutex<Vec<String>>,
     /// Finds network scanners in tests, instead of the real search.
     network_search: Option<NetworkSearch>,
     /// When another maker's network scanner was last asked whether paper is in.
@@ -1260,6 +1267,7 @@ impl Core {
             has_glass: AtomicBool::new(false),
             on_glass: AtomicBool::new(false),
             one_side: AtomicBool::new(false),
+            tells: Mutex::default(),
             network_search: None,
             other_asked: Mutex::new(None),
             rescue: None,
@@ -2460,6 +2468,8 @@ impl Core {
                 Err(e) => Err(e),
             },
         };
+        // some give it the name of its owner or its room; the model's own name says nothing
+        self.log.protect(diag::Secret::Id, &chosen.label);
         let link = match opened {
             Ok(l) => Link::Other(l),
             Err(e) => return Connection::Failed(sane_error(&e, &chosen.label)),
@@ -2468,8 +2478,13 @@ impl Core {
             Some(_) => "AirScan",
             None => "SANE",
         };
+        let tells = link.tells();
+        if tells.iter().any(|t| t.contains(&chosen.label)) || chosen.network().is_none() {
+            self.log.allow(&chosen.label);
+        }
         self.log
             .info(format!("connected through {way}: {}", chosen.label));
+        *self.tells.lock().unwrap_or_else(|p| p.into_inner()) = tells;
         let a = link.abilities();
         self.has_glass.store(a.glass, Ordering::SeqCst);
         self.one_side
@@ -3520,15 +3535,14 @@ impl Core {
             .zip(marks)
             .filter_map(|(((p, turn), hints), mark)| {
                 let own = kept.remove(&(p.page.sheet, p.page.side == Side::Back));
-                let on_disk = own.is_some();
-                separators.extend(own);
+                separators.extend(own.clone());
                 // the separator sheet is never saved
                 let Mark::Doc { nr, name } = mark else {
                     return None;
                 };
                 Some(StoredScan {
                     kept: std::mem::take(&mut separators),
-                    on_disk,
+                    own,
                     page: p.page,
                     turn,
                     blank: p.blank,
@@ -3580,7 +3594,7 @@ impl Core {
                     card,
                     marks,
                     kept,
-                    on_disk,
+                    own,
                 } = kept;
                 current = match part {
                     0 => current,
@@ -3595,6 +3609,7 @@ impl Core {
                     Side::Back => "back",
                 };
                 let info = PageInfo {
+                    keep: None,
                     id,
                     sheet: p.sheet,
                     side,
@@ -3626,7 +3641,8 @@ impl Core {
                             ..Default::default()
                         },
                         kept,
-                        on_disk,
+                        on_disk: own.is_some(),
+                        own: own.into_iter().collect(),
                     },
                 );
                 info
@@ -6124,7 +6140,12 @@ impl Core {
             });
             settings.push(line);
         }
-        diag::report(&self.log, &head, &[("Settings", settings)])
+        let tells = self.tells.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let mut sections = vec![("Settings", settings)];
+        if s.sane.is_some() && !tells.is_empty() {
+            sections.insert(0, ("What the scanner says about itself", tells));
+        }
+        diag::report(&self.log, &head, &sections)
     }
 
     /// Closes the session (releases an open scan job), at most 15 s.
@@ -7584,6 +7605,7 @@ mod tests {
 
     fn page(sheet: u32, side: &'static str, rotate: u16, blank: bool) -> PageInfo {
         PageInfo {
+            keep: None,
             id: 0,
             sheet,
             side,

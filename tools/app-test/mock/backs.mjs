@@ -40,6 +40,7 @@ function mockInterface(init) {
     target_choices: () => [],
     recent_list: () => [],
     scan: () => { const p = pages(); (handlers['pages-added'] || []).forEach((f) => f({ payload: { pages: p, error: null } })); return null; },
+    keep_edits: (args) => { window.__mock.kept = args; return null; },
     pair_backs: ({ fronts, backs }) => (fronts.length === backs.length
       ? fronts.flatMap((f, i) => [f, backs[backs.length - 1 - i]]) : null),
   };
@@ -76,6 +77,11 @@ for (const lang of ['de', 'en', 'fr', 'es', 'it']) {
   await p.waitForFunction(() => ui.pages.length === 6 && ui.pages[1].id === 6);
   check(String(await ids(p)) === '1,6,2,5,3,4', `${lang}: front, back, front, back`);
   check(await p.locator('#backsBtn').isHidden(), `${lang}: and then no backs any more`);
+  // what a crash must not lose is told to the app as it is shown
+  await p.evaluate(() => { ui.pages[1].rot = 90; ui.dropped.push(99); render(); });
+  await p.waitForFunction(() => window.__mock.kept && window.__mock.kept.away.length === 1);
+  const kept = await p.evaluate(() => window.__mock.kept);
+  check(kept.pages.map((x) => `${x.id}:${x.turn}:${x.keep}`).join() === '1:0:true,6:90:true,2:0:true,5:0:true,3:0:true,4:0:true' && kept.away[0] === 99, `${lang}: order and turns are kept for a crash`);
   // the next stack, one back too few
   await p.click('#scanBtn');
   await p.waitForFunction(() => ui.pages.length === 9);
@@ -93,6 +99,13 @@ for (const [oneSide, duplex, what] of [[false, true, 'a feeder for both sides'],
   await p.waitForFunction(() => ui.pages.length === 3);
   await p.waitForTimeout(100);
   check(await p.locator('#backsBtn').isHidden(), `${what}: no such button`);
+  // opened after a crash: a page left out stays out, a blank one left in stays in
+  const back = await p.evaluate(() => {
+    ui.pages = []; ui.settings.drop_blank = true;
+    addPages({ pages: [{ id: 50, rotate: 180, blank: false, keep: false }, { id: 51, rotate: 0, blank: true, keep: true }] });
+    return [ui.pages[0].rot, [...goneSet()].join()];
+  });
+  check(String(back) === '180,50', `${what}: pages come back as they were`);
   await p.context().close();
 }
 await browser.close();

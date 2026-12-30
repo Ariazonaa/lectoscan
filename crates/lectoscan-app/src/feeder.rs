@@ -330,6 +330,7 @@ mod tests {
 
     fn page(id: u64, sheet: u32, side: &'static str) -> PageInfo {
         PageInfo {
+            keep: None,
             id,
             sheet,
             side,

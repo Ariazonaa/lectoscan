@@ -315,6 +315,52 @@ async fn a_scanner_with_a_new_address_is_found_by_its_id() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_diagnostics_say_what_the_scanner_can_do_but_not_whose_it_is() {
+    let printer = lectoscan_airscan::fake::Printer::start(State {
+        feeder: Some("ScannerAdfLoaded"),
+        pages: [side(10)].into(),
+        ..State::default()
+    })
+    .await;
+    let env = lectoscan_app::diag::Environment {
+        os: "Testsystem".into(),
+        webview: None,
+    };
+    let (core, dir) = app("diagnostics");
+    let label = "Erikas Drucker";
+    let entry = SaneScanner::in_network(&printer.address(), "4509a320-00a0-008f", label);
+    core.choose_sane(Some(entry)).await.unwrap();
+    core.connect().await;
+    core.scan(Trigger::Pc).await;
+    let text = core.diagnostics(&env);
+    for s in [label, "4509a320", "127.0.0.1"] {
+        assert!(!text.contains(s), "{s}:\n{text}");
+    }
+    for s in [
+        "AirScan (eSCL) 2.",
+        "glass: 2",
+        "both sides: no",
+        " dpi",
+        "JPEG",
+    ] {
+        assert!(text.contains(s), "{s}:\n{text}");
+    }
+    // the model's own name is what a report needs
+    let own = text.lines().find(|l| l.contains("AirScan (eSCL)")).unwrap();
+    let own = own.trim().split(", AirScan").next().unwrap().to_owned();
+    core.choose_sane(Some(SaneScanner::in_network(&printer.address(), "", &own)))
+        .await
+        .unwrap();
+    core.connect().await;
+    let text = core.diagnostics(&env);
+    assert!(
+        text.contains(&format!("connected through AirScan: {own}")),
+        "{text}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_scanner_that_is_off_is_said_by_its_name() {
     let printer = Printer::start("off").await;
     let entry = printer.entry();

@@ -2,7 +2,7 @@
 //! left opened again (see [`crate::rescue`]). Nothing here ever stops a scan: what goes wrong is
 //! logged.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::mpsc;
 
@@ -17,7 +17,7 @@ use super::{
     now_local, prep_threads, prepare_all,
 };
 use crate::i18n::t;
-use crate::rescue::{Key, Lost, Note, Rescue};
+use crate::rescue::{Edit, Key, Lost, Note, Rescue};
 use crate::settings::Settings;
 
 /// The files of a scan's pages, by sheet and side.
@@ -31,6 +31,16 @@ pub struct RescueInfo {
     pub scanned: Option<i64>,
     /// Lectoscan ended in the middle of a scan: sheets may be missing.
     pub cut: bool,
+}
+
+/// A page as somebody sees it before saving (see [`Core::keep_edits`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+pub struct Shown {
+    pub id: u64,
+    /// The clockwise turn in degrees.
+    pub turn: u16,
+    /// Whether it is saved.
+    pub keep: bool,
 }
 
 /// Writes a scan's pages while the scanner feeds.
@@ -95,6 +105,7 @@ impl Core {
             profile: s.profile.clone(),
             scanner: Some(model.short.to_owned()),
             sane: model.api == Api::Other,
+            added: false,
         };
         let log = self.log.clone();
         let (tx, rx) = mpsc::channel::<(Note, Vec<u8>)>();
@@ -125,6 +136,165 @@ impl Core {
             store,
             note,
         })
+    }
+
+    /// Keeps a page added from a file on the disk too, as a scan of its own.
+    pub(super) fn keep_added(&self, jpeg: &[u8], dpi: u16, profile: &str) -> Option<Key> {
+        let store = self.rescue.as_ref()?;
+        let scans = &self.rescue_scans;
+        let note = Note {
+            bytes: jpeg.len() as u64,
+            scan: scans.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1,
+            page: 1,
+            sheet: 1,
+            back: false,
+            dpi,
+            scanned: now_local().unix_timestamp(),
+            profile: profile.to_owned(),
+            scanner: None,
+            sane: false,
+            added: true,
+        };
+        match store.put(&note, jpeg) {
+            Ok(key) => {
+                store.whole(note.scan);
+                Some(key)
+            }
+            Err(e) => {
+                self.log.warn(format!(
+                    "rescue: an added page is not kept on the disk until it is saved: {e}"
+                ));
+                None
+            }
+        }
+    }
+
+    /// Keeps on the disk what somebody did with the pages they look at: `shown` in their order,
+    /// `away` those taken out that could still come back. After a crash the pages are opened like
+    /// that. `set` is the same for all changes to one pile and higher for a later one. Joined pages
+    /// come back as two.
+    pub fn keep_edits(&self, set: u64, shown: &[Shown], away: &[u64]) {
+        let Some(store) = &self.rescue else { return };
+        let gone = away.iter().map(|id| Shown {
+            id: *id,
+            turn: 0,
+            keep: false,
+        });
+        let all = shown.iter().copied().map(|s| (s, false));
+        let mut seen = HashSet::new();
+        let mut edits = Vec::new();
+        let map = self.pages.lock().unwrap_or_else(|p| p.into_inner());
+        for (s, away) in all.chain(gone.map(|s| (s, true))) {
+            let Some(p) = map.get(&s.id) else { continue };
+            let whole = p.own.len() == 1;
+            for key in &p.own {
+                // the same page before it was cut
+                if !seen.insert(key.clone()) {
+                    continue;
+                }
+                let frame = p.raw.as_ref().and_then(|r| r.frame).filter(|_| whole);
+                edits.push((
+                    key.clone(),
+                    Edit {
+                        set,
+                        pos: edits.len() as u32,
+                        turn: (whole && !away).then_some(s.turn),
+                        keep: s.keep,
+                        away,
+                        frame: frame.map(|f| (f.angle, f.quad)),
+                        sheet: p.sheet,
+                        back: p.side == "back",
+                        part: p.part,
+                        part_name: p.part_name.as_deref().map(str::to_owned),
+                    },
+                ));
+            }
+        }
+        drop(map);
+        if let Err(e) = store.put_edits(edits) {
+            self.log.warn(format!(
+                "rescue: the order of the pages is not kept on the disk: {e}"
+            ));
+        }
+    }
+
+    /// `pages`, just opened from `lost`, as they were when Lectoscan ended: in their order,
+    /// turned, cut and put together as somebody did. Those nobody touched come last.
+    fn redo(&self, pages: Vec<PageInfo>, lost: &[Lost]) -> Vec<PageInfo> {
+        let edits: HashMap<&Key, &Edit> = lost
+            .iter()
+            .filter_map(|l| Some((&l.key, l.edit.as_ref()?)))
+            .collect();
+        if edits.is_empty() {
+            return pages;
+        }
+        let edit_of = |id: u64| {
+            let map = self.pages.lock().unwrap_or_else(|p| p.into_inner());
+            let own = map.get(&id)?.own.first()?;
+            edits.get(own).copied()
+        };
+        let mut pages: Vec<(Option<&Edit>, PageInfo)> = pages
+            .into_iter()
+            .map(|p| match edit_of(p.id) {
+                Some(e) => (Some(e), self.redo_page(p, e)),
+                None => (None, p),
+            })
+            .collect();
+        pages.sort_by_key(|(e, _)| e.map_or((u64::MAX, 0), |e| (e.set, e.pos)));
+        // nothing chosen to be saved is no choice: a page is never lost by it
+        if !pages.iter().any(|(_, p)| p.keep.unwrap_or(true)) {
+            pages.iter_mut().for_each(|(_, p)| p.keep = None);
+        }
+
+        // which pages are one sheet and one document, in numbers of this run
+        let scan = self.scans.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        let mut sheets = HashMap::new();
+        let mut parts = HashMap::new();
+        let mut numbers = self.parts.lock().unwrap_or_else(|p| p.into_inner());
+        let mut map = self.pages.lock().unwrap_or_else(|p| p.into_inner());
+        for (e, info) in &mut pages {
+            let (Some(e), Some(held)) = (*e, map.get_mut(&info.id)) else {
+                continue;
+            };
+            let next = sheets.len() as u32 + 1;
+            let sheet = *sheets.entry((e.set, e.sheet)).or_insert(next);
+            let part = *parts.entry((e.set, e.part)).or_insert_with(|| {
+                numbers.1 += 1;
+                numbers.1
+            });
+            numbers.0 = part;
+            held.sheet = (scan, sheet);
+            held.side = if e.back { "back" } else { "front" };
+            held.part = part;
+            held.part_name = e.part_name.as_deref().map(Arc::from);
+            info.sheet = sheet;
+            info.side = held.side;
+        }
+        pages.into_iter().map(|(_, p)| p).collect()
+    }
+
+    fn redo_page(&self, p: PageInfo, e: &Edit) -> PageInfo {
+        let mut new = p.clone();
+        if let Some((angle, quad)) = e.frame {
+            match self.recrop(p.id, lectoscan_doc::edit::Frame { angle, quad }) {
+                Ok(cut) => {
+                    // its file belongs to the new page
+                    let mut map = self.pages.lock().unwrap_or_else(|p| p.into_inner());
+                    map.remove(&p.id);
+                    new = PageInfo {
+                        rotate: p.rotate,
+                        blank: p.blank,
+                        ..cut
+                    };
+                }
+                Err(e) => self
+                    .log
+                    .warn(format!("rescue: a page could not be cut again: {e}")),
+            }
+        }
+        new.rotate = e.turn.unwrap_or(new.rotate);
+        new.keep = Some(e.keep);
+        new
     }
 
     /// Deletes the files of pages that are not needed any more.
@@ -190,6 +360,7 @@ impl Core {
         let s = self.settings();
         let mut lost = self.lost();
         let error = cut_short(&lost);
+        let all = lost.clone();
         let mut pages = Vec::new();
         while !lost.is_empty() {
             let rest = lost.split_off(scan_len(&lost));
@@ -197,26 +368,34 @@ impl Core {
             lost = rest;
         }
         ScanResult {
-            pages,
+            pages: self.redo(pages, &all),
             error,
             profile: s.profile,
         }
     }
 
-    /// Opens the oldest scan of them, prepared with the profile it was made with (the active one
+    /// Opens the oldest scan of them, with the others somebody looked at together with it, prepared with the profile it was made with (the active one
     /// when that is gone), for saving it by itself; `None` when there is none. Pages that made
     /// Lectoscan crash before are left where they are; call [`rescue_done`](Self::rescue_done) when
     /// all are saved. Blocks while it prepares.
     pub fn rescue_next(&self) -> Option<ScanResult> {
         let store = self.rescue.as_ref()?;
-        for tried in self.scans_lost() {
-            let key = &tried[0].key;
-            if !store.try_folder(key) {
+        let set_of = |scan: &[Lost]| scan.iter().find_map(|l| Some(l.edit.as_ref()?.set));
+        let scans = self.scans_lost();
+        for (i, first) in scans.iter().enumerate() {
+            let set = set_of(first);
+            let mine: Vec<&Vec<Lost>> = match set {
+                Some(_) => scans.iter().filter(|s| set_of(s) == set).collect(),
+                None => vec![&scans[i]],
+            };
+            if !mine.iter().all(|s| store.try_folder(&s[0].key)) {
                 continue;
             }
             let mut s = self.settings();
-            s.select(&tried[0].note.profile);
-            let pages = self.rescue_scan(&tried, &s);
+            s.select(&first[0].note.profile);
+            let pages = mine.iter().flat_map(|l| self.rescue_scan(l, &s)).collect();
+            let tried: Vec<Lost> = mine.into_iter().flatten().cloned().collect();
+            let pages = self.redo(pages, &tried);
             if !pages.is_empty() {
                 return Some(ScanResult {
                     pages,
@@ -263,7 +442,12 @@ impl Core {
         let scanner = first.note.scanner.as_deref().and_then(known_model);
         let dpi = first.note.dpi;
         let mut prep = Prep::of(s, dpi);
-        prep.crop &= !first.note.sane;
+        prep.crop &= !first.note.sane && !first.note.added;
+        if first.note.added {
+            prep.orient = false;
+            prep.separators = false;
+            prep.documents = false;
+        }
         if let Some(m) = scanner {
             prep.upside_down = m.upside_down;
             prep.feeder_after_paper = m.feeder_after_paper;
