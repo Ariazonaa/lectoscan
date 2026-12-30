@@ -3192,7 +3192,7 @@ impl Core {
         // a resolution the model does not take becomes the nearest one it takes (the iX2500 has
         // no 600 dpi); the pages are prepared at the resolution they come in
         let settings = ScanSettings {
-            dpi: session.model().nearest_dpi(settings.dpi),
+            dpi: session.abilities().nearest_dpi(settings.dpi),
             ..settings
         };
         progress(ScanProgress::Scanning);

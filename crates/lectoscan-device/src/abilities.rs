@@ -48,6 +48,13 @@ impl Abilities {
         }
     }
 
+    /// The resolution it takes that is closest to `dpi`, the finer of two as close.
+    pub fn nearest_dpi(&self, dpi: u16) -> u16 {
+        let near = self.dpis.iter().copied();
+        near.min_by_key(|d| (d.abs_diff(dpi), u16::MAX - d))
+            .unwrap_or(dpi)
+    }
+
     /// Whether looking at the scanner while nobody scans tells anything.
     pub fn worth_asking(&self) -> bool {
         self.button || self.tells_paper
@@ -68,6 +75,9 @@ mod tests {
             assert_eq!(a.both_sides, m.duplex, "{}", m.name);
             assert_eq!(a.background, Background::ScanSnap);
             assert!(!a.dpis.is_empty());
+            for dpi in [75, 150, 200, 250, 300, 400, 600, 1200] {
+                assert_eq!(a.nearest_dpi(dpi), m.nearest_dpi(dpi), "{} {dpi}", m.name);
+            }
         }
     }
 }

@@ -14,13 +14,19 @@ pub struct AirScanLink {
 }
 
 fn abilities(c: &Capabilities) -> Abilities {
-    let mut dpis: Vec<u16> = [&c.feeder, &c.both_sides, &c.glass]
+    // what every place to scan from takes: which one it will be shows when the scan starts, and
+    // the pages are prepared at the resolution asked for
+    let mut lists = [&c.feeder, &c.both_sides, &c.glass]
         .into_iter()
         .flatten()
-        .next()
-        .map(|i| i.resolutions.list())
-        .unwrap_or_default();
+        .map(|i| i.resolutions.list());
+    let mut dpis = lists.next().unwrap_or_default();
     dpis.retain(|d| *d >= 100);
+    for l in lists {
+        if dpis.iter().any(|d| l.contains(d)) {
+            dpis.retain(|d| l.contains(d));
+        }
+    }
     let feeder = c.feeder.is_some() || c.both_sides.is_some();
     Abilities {
         glass: c.glass.is_some(),
@@ -104,7 +110,8 @@ mod tests {
         };
         let a = abilities(&c);
         assert!(a.glass && a.feeder && !a.both_sides && !a.button && a.worth_asking());
-        assert_eq!(*a.dpis, [200, 300], "what the feeder takes");
+        assert_eq!(*a.dpis, [300], "what feeder and glass take");
+        assert_eq!(a.nearest_dpi(600), 300);
         c.feeder = None;
         let a = abilities(&c);
         assert!(
