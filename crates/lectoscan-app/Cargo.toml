@@ -49,6 +49,7 @@ qrcode = { version = "0.15", default-features = false }
 ab_glyph = "0.2"
 lectoscan-net = { path = "../lectoscan-net", features = ["fake"] }
 lectoscan-usb = { path = "../lectoscan-usb", features = ["fake"] }
+lectoscan-airscan = { path = "../lectoscan-airscan", features = ["fake"] }
 # an AirScan scanner to scan with: our own server and a simulated ScanSnap behind it
 lectoscan-escl = { path = "../lectoscan-escl" }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread"] }

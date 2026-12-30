@@ -2242,6 +2242,7 @@ name = "lectoscan-airscan"
 version = "0.10.0"
 dependencies = [
  "image",
+ "lectoscan-airscan",
  "lectoscan-app",
  "lectoscan-escl",
  "lectoscan-net",
@@ -2463,6 +2464,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "image",
+ "lectoscan-airscan",
  "lectoscan-app",
  "lectoscan-automation",
  "lectoscan-doc",

@@ -619,7 +619,9 @@ function render() {
   renderProfiles();
 
   const scanBtn = $('scanBtn');
-  scanBtn.textContent = wait ? T('scan.now') : scanning ? T('scan.running') : has ? T('scan.add') : T('scan.start');
+  // a page from the glass: the next one is laid on by hand
+  const more = ui.conn && ui.conn.glass ? T('scan.next_page') : T('scan.add');
+  scanBtn.textContent = wait ? T('scan.now') : scanning ? T('scan.running') : has ? more : T('scan.start');
   scanBtn.disabled = !wait && (scanning || c.state === 'not_paired');
   $('scanCancel').hidden = !wait;
 

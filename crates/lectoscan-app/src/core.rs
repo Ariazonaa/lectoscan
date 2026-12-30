@@ -574,6 +574,10 @@ pub struct Core {
     paperless_timeout: Duration,
     /// The documents saved last (see [`crate::history`]).
     history: Arc<Mutex<History>>,
+    /// The connected scanner has a glass.
+    has_glass: AtomicBool,
+    /// The last scan was the page on it.
+    from_glass: AtomicBool,
     /// When another maker's network scanner was last asked whether paper is in.
     other_asked: Mutex<Option<Instant>>,
     /// The raw scans kept of them; `None` where the user cannot choose that (see
@@ -1249,6 +1253,8 @@ impl Core {
             paperless_timeout: paperless::UPLOAD_TIMEOUT,
             history: Arc::new(Mutex::new(History::load(&dirs.base))),
             raw_scans: None,
+            has_glass: AtomicBool::new(false),
+            from_glass: AtomicBool::new(false),
             other_asked: Mutex::new(None),
             rescue: None,
             rescue_scans: AtomicU64::new(0),
@@ -1397,9 +1403,17 @@ impl Core {
         Ok(())
     }
 
+    /// Whether the last scan was the page on a scanner's glass: whoever scanned it may lay on the
+    /// next one, so it should wait for more instead of becoming a document of its own.
+    pub fn from_glass(&self) -> bool {
+        self.from_glass.load(Ordering::SeqCst)
+    }
+
     /// Lets go of the connection and of what the last scanner told about itself.
     async fn forget_scanner(&self) {
         self.shutdown().await;
+        self.has_glass.store(false, Ordering::SeqCst);
+        self.from_glass.store(false, Ordering::SeqCst);
         *self.usb_model.lock().unwrap_or_else(|p| p.into_inner()) = None;
         *self.device.lock().unwrap_or_else(|p| p.into_inner()) = None;
         *self.counters.lock().unwrap_or_else(|p| p.into_inner()) = None;
@@ -2400,6 +2414,8 @@ impl Core {
         };
         self.log
             .info(format!("connected through {way}: {}", chosen.label));
+        let glass = link.abilities().glass;
+        self.has_glass.store(glass, Ordering::SeqCst);
         *self.device.lock().unwrap_or_else(|p| p.into_inner()) = link.device().cloned();
         *self.usb_model.lock().unwrap_or_else(|p| p.into_inner()) = Some(link.model());
         self.profile_missing.store(false, Ordering::SeqCst);
@@ -3102,12 +3118,14 @@ impl Core {
 
     /// Whether paper is in the feeder, as the last status poll said (`None` before the first, and
     /// while the scanner is left alone, see [`with_rest`](Self::with_rest)).
+    /// A scanner with a glass can scan without: then only paper is said, never "no paper".
     pub fn paper_loaded(&self) -> Option<bool> {
         let rest = self.rest.as_ref();
         if rest.is_some_and(|r| r.lock().unwrap_or_else(|p| p.into_inner()).quiet) {
             return None;
         }
         match self.paper.load(Ordering::SeqCst) {
+            1 if self.has_glass.load(Ordering::SeqCst) => None,
             1 => Some(false),
             2 => Some(true),
             _ => None,
@@ -3246,6 +3264,8 @@ impl Core {
             self.log.warn(format!("USB scan: {w}"));
         }
         tracker.scan_over();
+        self.from_glass
+            .store(session.from_glass(), Ordering::SeqCst);
         if outcome.is_ok() && session.take_button_press() {
             self.pressed_early.store(true, Ordering::SeqCst);
         }

@@ -42,3 +42,4 @@ zip = { version = "9", default-features = false }
 # the made-up sheets of the web interface test (in the tree through lectoscan-doc)
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 lectoscan-net = { path = "../../crates/lectoscan-net", features = ["fake"] }
+lectoscan-airscan = { path = "../../crates/lectoscan-airscan", features = ["fake"] }

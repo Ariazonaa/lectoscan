@@ -58,6 +58,7 @@
   "scan.cut_off": "Sheet {sheets} was not scanned to the end, a part is missing. All pages are kept. Put the sheet in straight and in the middle and scan it again",
   "scan.start": "Scan",
   "scan.add": "Scan more",
+  "scan.next_page": "Next page",
   "scan.running": "Scanning …",
   "scan.waiting": "Scanning in {n} s, put the paper in now",
   "scan.now": "Scan now",

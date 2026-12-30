@@ -506,6 +506,82 @@ async fn another_makers_scanner_is_chosen_by_its_address() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Pages laid on a glass one by one wait for each other, also when nobody asked to look first.
+#[tokio::test(flavor = "multi_thread")]
+async fn pages_from_the_glass_wait_for_the_next_one() {
+    let page = |level: u8| {
+        let img = image::GrayImage::from_fn(1240, 1754, |x, y| {
+            let print = (150..1100).contains(&x) && (200..1500).contains(&y) && (y / 12) % 4 == 0;
+            image::Luma([if print { level } else { 250 }])
+        });
+        let mut out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut out)
+            .encode_image(&img)
+            .unwrap();
+        out
+    };
+    let printer = lectoscan_airscan::fake::Printer::start(lectoscan_airscan::fake::State {
+        pages: [10, 60, 110].map(page).into(),
+        ..Default::default()
+    })
+    .await;
+    let mut rig = start("glass").await;
+    rig.sign_in().await;
+    let at = json!({"address": printer.address()});
+    let o = rig.post("/api/others/search", &at).await.json();
+    let choice = json!({"name": o["list"][0]["name"], "paper": "a4"});
+    assert_eq!(rig.post("/api/others", &choice).await.status, 200);
+    assert_eq!(
+        rig.post("/api/connect", &json!({})).await.json()["ok"],
+        true
+    );
+    let profile = rig.core.settings().profile;
+    let pages = async |rig: &Rig, n: usize| {
+        for _ in 0..200 {
+            let d = rig.get("/api/draft").await;
+            if d.status == 200 && d.json()["leaves"].as_array().is_some_and(|l| l.len() == n) {
+                return d.json();
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("no draft with {n} pages");
+    };
+    // the first one without asking to look at it, the others as the page adds them
+    for n in 1..=3 {
+        let scan = json!({"profile": profile, "review": n > 1});
+        for _ in 0..100 {
+            if rig.post("/api/scan", &scan).await.status == 200 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        pages(&rig, n).await;
+        assert_eq!(rig.get("/api/state").await.json()["glass"], true);
+    }
+    assert_eq!(rig.get("/api/documents").await.json(), json!([]));
+    let version = pages(&rig, 3).await["version"].clone();
+    let save = json!({"name": "", "version": version});
+    for _ in 0..100 {
+        if rig.post("/api/draft/save", &save).await.status == 200 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    for _ in 0..200 {
+        let d = rig.get("/api/documents").await.json();
+        if d.as_array().is_some_and(|d| !d.is_empty()) {
+            assert_eq!(
+                (d.as_array().unwrap().len(), &d[0]["pages"]),
+                (1, &json!(3))
+            );
+            rig.stop().await;
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("nothing saved");
+}
+
 /// Two sheets scanned to be looked at first; the sides in the draft.
 async fn review(rig: &Rig) -> Value {
     let sheet = image::RgbImage::from_fn(1240, 1754, |x, y| {

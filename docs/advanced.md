@@ -389,7 +389,8 @@ Kyocera and a Xerox device; if yours works or does not, please write an issue.
 - Service: `lectoscan-service --sane 192.168.1.20` (or `LECTOSCAN_SANE`). It is remembered; `off` goes back to
   the ScanSnap. The scanner has to be on the first time.
 - In Docker the search only works with `--network host`. Otherwise type the address.
-- The feeder is used when paper is in it, else the glass (one page per scan).
+- The feeder is used when paper is in it, else the glass: lay on a page, scan, lay on the next one, press
+  *Next page*, and save at the end. All pages become one PDF.
 - Their own Scan button does not work. A profile that scans as soon as paper is in does, when the scanner tells
   that paper is in its feeder.
 - Pages are not cut to the paper yet. Choose the paper size in the same place (`sane_paper` in settings.json:

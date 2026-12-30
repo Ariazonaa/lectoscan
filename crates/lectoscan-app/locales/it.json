@@ -58,6 +58,7 @@
   "scan.cut_off": "Foglio {sheets}: la scansione non è arrivata fino in fondo, manca una parte. Tutte le pagine sono conservate. Inserisci il foglio dritto e al centro, poi scansionalo di nuovo",
   "scan.start": "Scansiona",
   "scan.add": "Scansiona altro",
+  "scan.next_page": "Pagina successiva",
   "scan.running": "Scansione in corso…",
   "scan.waiting": "Scansione tra {n} s, inserisci ora la carta",
   "scan.now": "Scansiona ora",

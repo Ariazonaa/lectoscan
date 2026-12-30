@@ -58,6 +58,7 @@
   "scan.cut_off": "La hoja {sheets} no se escaneó hasta el final; falta una parte. Se conservan todas las páginas. Coloque la hoja recta y centrada y vuelva a escanearla",
   "scan.start": "Escanear",
   "scan.add": "Escanear más",
+  "scan.next_page": "Página siguiente",
   "scan.running": "Escaneando…",
   "scan.waiting": "Se escaneará en {n} s. Coloque el papel ahora",
   "scan.now": "Escanear ahora",

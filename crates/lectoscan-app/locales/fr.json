@@ -58,6 +58,7 @@
   "scan.cut_off": "Feuille {sheets} : la numérisation n’est pas allée jusqu’au bout, il manque une partie. Toutes les pages sont conservées. Remettez la feuille bien droite et au milieu, puis numérisez-la à nouveau",
   "scan.start": "Numériser",
   "scan.add": "Numériser d’autres pages",
+  "scan.next_page": "Page suivante",
   "scan.running": "Numérisation…",
   "scan.waiting": "Numérisation dans {n} s, chargez le papier maintenant",
   "scan.now": "Numériser maintenant",

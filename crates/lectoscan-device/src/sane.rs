@@ -46,6 +46,7 @@ pub struct SaneLink {
     paper: Paper,
     model: &'static Model,
     device: Inquiry,
+    from_glass: bool,
 }
 
 impl SaneLink {
@@ -64,10 +65,11 @@ impl SaneLink {
                 revision: String::new(),
             },
             scanner,
+            from_glass: false,
         })
     }
 
-    async fn scan(&self, settings: ScanSettings, on_page: OnPage<'_>) -> Result<(), Error> {
+    async fn scan(&mut self, settings: ScanSettings, on_page: OnPage<'_>) -> Result<(), Error> {
         let stop = StopOnDrop(Arc::default());
         let (cancel, scanner, paper) = (stop.0.clone(), self.scanner.clone(), self.paper);
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
@@ -80,9 +82,8 @@ impl SaneLink {
         while let Some(p) = rx.recv().await {
             on_page(p);
         }
-        match job.await.map_err(|_| gone())?? {
-            End::FeederEmpty | End::Glass | End::Cancelled => Ok(()),
-        }
+        self.from_glass = job.await.map_err(|_| gone())?? == End::Glass;
+        Ok(())
     }
 }
 
@@ -108,6 +109,10 @@ impl Other for SaneLink {
             counters: false,
             background: Background::Unknown,
         }
+    }
+
+    fn from_glass(&self) -> bool {
+        self.from_glass
     }
 
     fn scan_each<'a>(&'a mut self, settings: ScanSettings, on_page: OnPage<'a>) -> Scanning<'a> {

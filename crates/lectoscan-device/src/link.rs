@@ -43,6 +43,10 @@ pub trait Other: Send + Sync {
     fn paper_loaded(&mut self) -> Telling<'_> {
         Box::pin(async { Ok(None) })
     }
+    /// Whether the last scan was the page on the glass: the next one has to be laid on.
+    fn from_glass(&self) -> bool {
+        false
+    }
 }
 
 fn unknown(s: &dyn Other, what: &'static str) -> Error {
@@ -61,6 +65,14 @@ impl Link {
     /// Whether it is another maker's, not a ScanSnap.
     pub fn is_other(&self) -> bool {
         matches!(self, Link::Other(_))
+    }
+
+    /// Whether the last scan was a page on the glass.
+    pub fn from_glass(&self) -> bool {
+        match self {
+            Link::Other(s) => s.from_glass(),
+            Link::Net(_) | Link::Usb(_) => false,
+        }
     }
 
     /// What it can do.

@@ -1,6 +1,6 @@
 //! A network scanner of any maker through AirScan (eSCL).
 
-use lectoscan_airscan::{Area, Capabilities, Scanner};
+use lectoscan_airscan::{Area, Capabilities, Scanner, Source};
 use lectoscan_net::{Error, Inquiry, Model, ScanSettings};
 
 use crate::sane::model_of;
@@ -11,6 +11,7 @@ pub struct AirScanLink {
     area: Area,
     model: &'static Model,
     device: Inquiry,
+    from_glass: bool,
 }
 
 fn abilities(c: &Capabilities) -> Abilities {
@@ -56,6 +57,7 @@ impl AirScanLink {
             },
             area,
             scanner,
+            from_glass: false,
         })
     }
 }
@@ -76,8 +78,13 @@ impl Other for AirScanLink {
     fn scan_each<'a>(&'a mut self, settings: ScanSettings, on_page: OnPage<'a>) -> Scanning<'a> {
         Box::pin(async move {
             let r = self.scanner.scan_each(settings, self.area, on_page);
-            r.await.map(|_| ())
+            self.from_glass = r.await? == Source::Glass;
+            Ok(())
         })
+    }
+
+    fn from_glass(&self) -> bool {
+        self.from_glass
     }
 
     fn paper_loaded(&mut self) -> Telling<'_> {

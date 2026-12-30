@@ -7,6 +7,10 @@ publish.workspace = true
 rust-version.workspace = true
 description = "Scans with network scanners of any maker that speak eSCL (AirScan)"
 
+[features]
+# a made-up printer, for tests
+fake = ["tokio/net", "tokio/io-util"]
+
 [dependencies]
 lectoscan-proto = { path = "../lectoscan-proto" }
 # the pages and errors are the same as a ScanSnap's
@@ -21,6 +25,7 @@ roxmltree = "0.21"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "io-util"] }
+lectoscan-airscan = { path = ".", features = ["fake"] }
 # Lectoscan's own eSCL server with a simulated scanner behind it
 lectoscan-escl = { path = "../lectoscan-escl" }
 lectoscan-app = { path = "../lectoscan-app" }

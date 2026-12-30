@@ -8,6 +8,8 @@
 //! Kyocera and a Xerox device); not with a real scanner yet.
 
 mod caps;
+#[cfg(feature = "fake")]
+pub mod fake;
 mod find;
 mod http;
 mod scan;

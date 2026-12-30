@@ -895,6 +895,7 @@ impl Site {
             "text": core.last_connection().map(|c| core.connection_text(&c)),
             "model": core.model().map(|m| m.name),
             "paper": status.paper,
+            "glass": core.from_glass(),
             "paired": core.is_set_up(),
             "last": status.last_scan.map(|d| d.id),
             "live": live,
@@ -926,15 +927,6 @@ impl Site {
         core.log().info("web interface: scan asked for");
         // its own task: closing the browser does not cut the scan or its saving short
         let (hub, id) = (self.hub.clone(), id.to_owned());
-        if !f.review {
-            tokio::spawn(async move {
-                let _work = work;
-                if let Ok(r) = hub.scan_only(Job::Profile(id), Source::Web).await {
-                    hub.save_behind(r, Source::Web).await;
-                }
-            });
-            return json(&json!({}));
-        }
         let site = self.clone();
         tokio::spawn(async move {
             let _work = work;
@@ -944,6 +936,11 @@ impl Site {
             if r.pages.is_empty() {
                 // only tells why
                 hub.save_scan(r, Source::Web).await;
+                return;
+            }
+            // a page on the glass is rarely all: it waits for the next one
+            if !f.review && !hub.core().from_glass() {
+                hub.save_behind(r, Source::Web).await;
                 return;
             }
             let drop_blank = hub.core().bound_profile(&r.profile).0.drop_blank;

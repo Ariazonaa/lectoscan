@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use lectoscan_airscan::fake::State;
 use lectoscan_app::core::{AppDirs, Connection, Core, Poll, save_order};
 use lectoscan_app::i18n::{t, tf};
 use lectoscan_app::secrets::MemoryStore;
@@ -174,6 +175,50 @@ async fn paper_put_in_starts_a_scan_when_a_profile_wants_it() {
     assert!(polls(&core, Duration::from_secs(12)).await);
     core.shutdown().await;
     printer.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pages_laid_on_the_glass_one_by_one_become_one_pdf() {
+    let printer = lectoscan_airscan::fake::Printer::start(State {
+        feeder: Some("ScannerAdfEmpty"),
+        pages: [10, 60, 110].map(side).into(),
+        ..State::default()
+    })
+    .await;
+    let (core, dir) = app("glass");
+    let entry = SaneScanner::in_network(&printer.address(), "", "Made-up Jet");
+    core.choose_sane(Some(entry)).await.unwrap();
+    core.connect().await;
+    assert!(!core.from_glass());
+    let mut doc = core.scan(Trigger::Pc).await;
+    assert_eq!((doc.error.clone(), doc.pages.len()), (None, 1));
+    assert!(core.from_glass());
+    for _ in 0..2 {
+        let more = core.scan(Trigger::Pc).await;
+        lectoscan_app::feeder::append(&mut doc, more);
+    }
+    let sheets: Vec<u32> = doc.pages.iter().map(|p| p.sheet).collect();
+    assert_eq!(sheets, [1, 2, 3]);
+    core.save_pdf(&save_order(&doc.pages, false), None)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read_dir(dir.join("out")).unwrap().count(), 1);
+
+    // an empty feeder does not lock the Scan button: there is the glass
+    let mut s = core.settings();
+    s.profiles[0].scan_on_paper = true;
+    core.set_settings(s).unwrap();
+    assert_eq!(core.poll().await, Ok(Poll::Idle));
+    assert_eq!(core.paper_loaded(), None);
+    // a stack in the feeder is a document of its own again
+    let mut st = printer.state();
+    st.feeder = Some("ScannerAdfLoaded");
+    st.pages = [10, 60].map(side).into();
+    drop(st);
+    let r = core.scan(Trigger::Pc).await;
+    assert_eq!((r.error, r.pages.len()), (None, 2));
+    assert!(!core.from_glass());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

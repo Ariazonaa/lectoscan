@@ -196,6 +196,7 @@ function showState() {
   const go = $('scan');
   go.disabled = live.running || !st.connected || st.paper === false || st.draft !== null;
   $('draftMore').disabled = live.running || !st.connected || st.paper === false;
+  $('draftMore').textContent = st.glass ? T('scan.next_page') : T('web.review_more');
   $('draftSave').disabled = live.running || !!draft && !draft.leaves.some((l) => l.keep);
   $('draftDrop').disabled = live.running;
   if (st.draft !== draftSeen) loadDraft();
