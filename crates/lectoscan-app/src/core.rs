@@ -577,7 +577,7 @@ pub struct Core {
     /// The connected scanner has a glass.
     has_glass: AtomicBool,
     /// The last scan was the page on it.
-    from_glass: AtomicBool,
+    on_glass: AtomicBool,
     /// When another maker's network scanner was last asked whether paper is in.
     other_asked: Mutex<Option<Instant>>,
     /// The raw scans kept of them; `None` where the user cannot choose that (see
@@ -1254,7 +1254,7 @@ impl Core {
             history: Arc::new(Mutex::new(History::load(&dirs.base))),
             raw_scans: None,
             has_glass: AtomicBool::new(false),
-            from_glass: AtomicBool::new(false),
+            on_glass: AtomicBool::new(false),
             other_asked: Mutex::new(None),
             rescue: None,
             rescue_scans: AtomicU64::new(0),
@@ -1405,15 +1405,15 @@ impl Core {
 
     /// Whether the last scan was the page on a scanner's glass: whoever scanned it may lay on the
     /// next one, so it should wait for more instead of becoming a document of its own.
-    pub fn from_glass(&self) -> bool {
-        self.from_glass.load(Ordering::SeqCst)
+    pub fn on_glass(&self) -> bool {
+        self.on_glass.load(Ordering::SeqCst)
     }
 
     /// Lets go of the connection and of what the last scanner told about itself.
     async fn forget_scanner(&self) {
         self.shutdown().await;
         self.has_glass.store(false, Ordering::SeqCst);
-        self.from_glass.store(false, Ordering::SeqCst);
+        self.on_glass.store(false, Ordering::SeqCst);
         *self.usb_model.lock().unwrap_or_else(|p| p.into_inner()) = None;
         *self.device.lock().unwrap_or_else(|p| p.into_inner()) = None;
         *self.counters.lock().unwrap_or_else(|p| p.into_inner()) = None;
@@ -3264,8 +3264,7 @@ impl Core {
             self.log.warn(format!("USB scan: {w}"));
         }
         tracker.scan_over();
-        self.from_glass
-            .store(session.from_glass(), Ordering::SeqCst);
+        self.on_glass.store(session.on_glass(), Ordering::SeqCst);
         if outcome.is_ok() && session.take_button_press() {
             self.pressed_early.store(true, Ordering::SeqCst);
         }

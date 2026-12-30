@@ -46,7 +46,7 @@ pub struct SaneLink {
     paper: Paper,
     model: &'static Model,
     device: Inquiry,
-    from_glass: bool,
+    on_glass: bool,
 }
 
 impl SaneLink {
@@ -65,7 +65,7 @@ impl SaneLink {
                 revision: String::new(),
             },
             scanner,
-            from_glass: false,
+            on_glass: false,
         })
     }
 
@@ -82,7 +82,7 @@ impl SaneLink {
         while let Some(p) = rx.recv().await {
             on_page(p);
         }
-        self.from_glass = job.await.map_err(|_| gone())?? == End::Glass;
+        self.on_glass = job.await.map_err(|_| gone())?? == End::Glass;
         Ok(())
     }
 }
@@ -111,8 +111,8 @@ impl Other for SaneLink {
         }
     }
 
-    fn from_glass(&self) -> bool {
-        self.from_glass
+    fn on_glass(&self) -> bool {
+        self.on_glass
     }
 
     fn scan_each<'a>(&'a mut self, settings: ScanSettings, on_page: OnPage<'a>) -> Scanning<'a> {

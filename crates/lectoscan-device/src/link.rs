@@ -44,7 +44,7 @@ pub trait Other: Send + Sync {
         Box::pin(async { Ok(None) })
     }
     /// Whether the last scan was the page on the glass: the next one has to be laid on.
-    fn from_glass(&self) -> bool {
+    fn on_glass(&self) -> bool {
         false
     }
 }
@@ -68,9 +68,9 @@ impl Link {
     }
 
     /// Whether the last scan was a page on the glass.
-    pub fn from_glass(&self) -> bool {
+    pub fn on_glass(&self) -> bool {
         match self {
-            Link::Other(s) => s.from_glass(),
+            Link::Other(s) => s.on_glass(),
             Link::Net(_) | Link::Usb(_) => false,
         }
     }

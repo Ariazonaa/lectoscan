@@ -11,7 +11,7 @@ pub struct AirScanLink {
     area: Area,
     model: &'static Model,
     device: Inquiry,
-    from_glass: bool,
+    on_glass: bool,
 }
 
 fn abilities(c: &Capabilities) -> Abilities {
@@ -57,7 +57,7 @@ impl AirScanLink {
             },
             area,
             scanner,
-            from_glass: false,
+            on_glass: false,
         })
     }
 }
@@ -78,13 +78,13 @@ impl Other for AirScanLink {
     fn scan_each<'a>(&'a mut self, settings: ScanSettings, on_page: OnPage<'a>) -> Scanning<'a> {
         Box::pin(async move {
             let r = self.scanner.scan_each(settings, self.area, on_page);
-            self.from_glass = r.await? == Source::Glass;
+            self.on_glass = r.await? == Source::Glass;
             Ok(())
         })
     }
 
-    fn from_glass(&self) -> bool {
-        self.from_glass
+    fn on_glass(&self) -> bool {
+        self.on_glass
     }
 
     fn paper_loaded(&mut self) -> Telling<'_> {

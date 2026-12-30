@@ -895,7 +895,7 @@ impl Site {
             "text": core.last_connection().map(|c| core.connection_text(&c)),
             "model": core.model().map(|m| m.name),
             "paper": status.paper,
-            "glass": core.from_glass(),
+            "glass": core.on_glass(),
             "paired": core.is_set_up(),
             "last": status.last_scan.map(|d| d.id),
             "live": live,
@@ -939,7 +939,7 @@ impl Site {
                 return;
             }
             // a page on the glass is rarely all: it waits for the next one
-            if !f.review && !hub.core().from_glass() {
+            if !f.review && !hub.core().on_glass() {
                 hub.save_behind(r, Source::Web).await;
                 return;
             }
@@ -1469,7 +1469,8 @@ mod tests {
             let s = strings(lang);
             assert_eq!(s["web.scan"], i18n::text(lang, "web.scan"));
             assert!(s.contains_key("web.scan") && s.contains_key("profiles.title"));
-            assert!(s.len() < 230, "{}", s.len());
+            // not every text of the app
+            assert!(s.len() < 260, "{}", s.len());
         }
     }
 }

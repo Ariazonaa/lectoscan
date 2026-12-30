@@ -190,10 +190,10 @@ async fn pages_laid_on_the_glass_one_by_one_become_one_pdf() {
     let entry = SaneScanner::in_network(&printer.address(), "", "Made-up Jet");
     core.choose_sane(Some(entry)).await.unwrap();
     core.connect().await;
-    assert!(!core.from_glass());
+    assert!(!core.on_glass());
     let mut doc = core.scan(Trigger::Pc).await;
     assert_eq!((doc.error.clone(), doc.pages.len()), (None, 1));
-    assert!(core.from_glass());
+    assert!(core.on_glass());
     for _ in 0..2 {
         let more = core.scan(Trigger::Pc).await;
         lectoscan_app::feeder::append(&mut doc, more);
@@ -212,13 +212,14 @@ async fn pages_laid_on_the_glass_one_by_one_become_one_pdf() {
     assert_eq!(core.poll().await, Ok(Poll::Idle));
     assert_eq!(core.paper_loaded(), None);
     // a stack in the feeder is a document of its own again
-    let mut st = printer.state();
-    st.feeder = Some("ScannerAdfLoaded");
-    st.pages = [10, 60].map(side).into();
-    drop(st);
+    {
+        let mut st = printer.state();
+        st.feeder = Some("ScannerAdfLoaded");
+        st.pages = [10, 60].map(side).into();
+    }
     let r = core.scan(Trigger::Pc).await;
     assert_eq!((r.error, r.pages.len()), (None, 2));
-    assert!(!core.from_glass());
+    assert!(!core.on_glass());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

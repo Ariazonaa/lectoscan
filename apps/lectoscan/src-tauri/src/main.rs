@@ -458,7 +458,7 @@ fn publish(app: &AppHandle, c: &Connection, scanning: bool) {
         waiting,
         saving,
         collect,
-        glass: st.core.from_glass(),
+        glass: st.core.on_glass(),
         device: device_view(&st.core),
         // only looked at while busy or not selected (ScanSnap Home takes the panel's choice when it
         // connects): a few ms for the process list
@@ -479,7 +479,7 @@ fn set_scanning(app: &AppHandle, scanning: bool) {
     v.scanning = scanning;
     // the counters are read again after a scan
     v.device = device_view(&st.core);
-    v.glass = st.core.from_glass();
+    v.glass = st.core.on_glass();
     v.progress = scanning.then_some(ScanProgress::Scanning);
     if scanning {
         v.waiting = None;
