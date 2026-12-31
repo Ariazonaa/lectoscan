@@ -524,6 +524,8 @@ pub struct Core {
     session: tokio::sync::Mutex<Option<Link>>,
     /// The USB ports looked at before the network; `None`: Wi-Fi only.
     usb: Option<Arc<dyn Port>>,
+    /// The running programs that talk to a scanner on USB too.
+    rivals: Box<dyn Fn() -> Vec<String> + Send + Sync>,
     /// Address and serial number (or model, see [`who`]) of the scanners the last search found.
     found: Mutex<Vec<(Ipv4Addr, String)>>,
     /// The scanner is used over USB (its model there), or was last.
@@ -1235,6 +1237,7 @@ impl Core {
             usb: (usb::SUPPORTED && fixed.is_none())
                 .then(|| Arc::new(usb::System) as Arc<dyn Port>),
             found: Mutex::default(),
+            rivals: Box::new(crate::scansnap_home::rivals),
             usb_model: Mutex::new(None),
             fixed,
             settings: Arc::new(Mutex::new(settings)),
@@ -1328,6 +1331,31 @@ impl Core {
     pub fn with_usb(mut self, port: Arc<dyn Port>) -> Core {
         self.usb = Some(port);
         self
+    }
+
+    /// Takes these programs for the ones that talk to a scanner on USB too (tests).
+    pub fn with_rivals(mut self, rivals: impl Fn() -> Vec<String> + Send + Sync + 'static) -> Core {
+        self.rivals = Box::new(rivals);
+        self
+    }
+
+    /// The message for an error on USB. When the scanner does not answer, or not to what it was
+    /// asked, and another program talks to it too, that one is named: the answers get mixed up.
+    fn usb_error(&self, e: &Error) -> String {
+        let error = net_error(e);
+        if !matches!(e, Error::Timeout(_) | Error::Protocol(_)) {
+            return error;
+        }
+        match (self.rivals)().first() {
+            Some(file) => tf(
+                "usb.rival",
+                &[
+                    ("error", error.trim_end_matches('.')),
+                    ("program", crate::scansnap_home::rival_name(file)),
+                ],
+            ),
+            None => error,
+        }
     }
 
     /// Whether a scanner is plugged in over USB that this system's app can use: it needs no
@@ -2514,7 +2542,7 @@ impl Core {
             Err(Error::Unreachable(e)) if e.kind() == std::io::ErrorKind::ResourceBusy => {
                 return Some(Connection::Busy);
             }
-            Err(e) => return Some(Connection::Failed(net_error(&e))),
+            Err(e) => return Some(Connection::Failed(self.usb_error(&e))),
         };
         let mut link = Link::Usb(Box::new(link));
         let model = link.model();
@@ -2523,7 +2551,7 @@ impl Core {
                 "connected over USB: {} {}, firmware {}",
                 d.vendor, d.product, d.revision
             ));
-            let rivals = crate::scansnap_home::rivals();
+            let rivals = (self.rivals)();
             if !rivals.is_empty() {
                 // the answers to its commands and ours would mix
                 self.log.warn(format!(
@@ -2994,10 +3022,15 @@ impl Core {
                 })
             }
             Err(e) => {
+                let usb = slot.as_ref().is_some_and(Link::is_usb);
                 *slot = None;
                 self.log
                     .warn(format!("status poll failed, connecting again: {e}"));
-                Err(net_error(&e))
+                Err(if usb {
+                    self.usb_error(&e)
+                } else {
+                    net_error(&e)
+                })
             }
         }
     }
@@ -3236,6 +3269,13 @@ impl Core {
             };
         }
         let _flag = ScanFlag(&self.scanning);
+        let how = match start {
+            Start::Button => "panel button",
+            Start::Pc => "from the PC",
+            Start::Paper => "paper in the feeder",
+        };
+        // before the scanner is reached: that may take long, or never end
+        self.log.info(format!("scan asked for ({how})"));
         self.pressed_early.store(false, Ordering::SeqCst);
         let mut slot = self.session.lock().await;
         let state = self.open_into(&mut slot).await;
@@ -3261,11 +3301,7 @@ impl Core {
         let double_feed = s.active().is_none_or(|p| p.double_feed);
         self.log.info(format!(
             "scan started ({}): {}, {} dpi, {}, {}{}",
-            match start {
-                Start::Button => "panel button",
-                Start::Pc => "from the PC",
-                Start::Paper => "paper in the feeder",
-            },
+            how,
             profile_place(&s),
             s.dpi,
             s.color_mode().log_name(),
@@ -3388,13 +3424,15 @@ impl Core {
                 } else {
                     self.log.error(format!("scan failed: {e}"));
                 }
-                let wifi_on = matches!(&e, Error::Scanner(s) if s.is_wifi_on())
-                    && slot.as_ref().is_some_and(Link::is_usb);
+                let usb = slot.as_ref().is_some_and(Link::is_usb);
+                let wifi_on = usb && matches!(&e, Error::Scanner(s) if s.is_wifi_on());
                 if wifi_on || matches!(e, Error::Unreachable(_) | Error::Timeout(_)) {
                     *slot = None;
                 }
                 Some(if other && matches!(e, Error::Unreachable(_)) {
                     sane_error(&e, self.model().map_or("SANE", |m| m.name))
+                } else if usb {
+                    self.usb_error(&e)
                 } else {
                     net_error(&e)
                 })

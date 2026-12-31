@@ -1051,6 +1051,7 @@
   "net.double_feed_kept": "Han entrado dos hojas a la vez: las páginas ya escaneadas se conservan. Vuelva a colocar las hojas y siga escaneando",
   "net.fault": "El escáner informa de un fallo interno: apáguelo, vuelva a encenderlo y escanee de nuevo. Si se repite, limpie el cristal y los rodillos",
   "net.wifi_on": "El escáner solo escanea por USB con su Wi-Fi desactivado: desactívelo en los ajustes del escáner",
+  "usb.rival": "{error}. {program} está en ejecución y también se comunica con el escáner: ciérrelo (icono junto al reloj), apague y encienda el escáner y vuelva a intentarlo.",
   "usb.not_plugged": "El {model} no está conectado por USB ahora mismo. Puede elegir otro en Ajustes > Escáner.",
   "usb.no_access": "Sin acceso al escáner en el puerto USB: falta la regla udev para Lectoscan (consulte la guía)",
   "sane.title": "Otros escáneres",

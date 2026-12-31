@@ -88,7 +88,7 @@ impl UsbScanner {
 /// Asks a scanner who it is and what it can do.
 fn introduce<P: Pipe>(wire: &mut Wire<P>) -> Result<(Inquiry, Capabilities), Error> {
     let mut ask = |cdb: &[u8], len: usize| -> Result<Vec<u8>, Error> {
-        Ok(accept(wire, |w| w.get(cdb, len))?.data)
+        Ok(accept(wire, |w| w.ask(cdb, len))?.data)
     };
     let device = parse_inquiry(&ask(&cdb::inquiry(), 96)?)
         .ok_or_else(|| Error::Protocol("the scanner does not name itself".into()))?;
@@ -226,7 +226,7 @@ impl<P: Pipe> UsbScanner<P> {
 
     /// The raw hardware status, 12 bytes.
     pub fn status(&mut self) -> Result<Vec<u8>, Error> {
-        Ok(accept(&mut self.wire, |w| w.get(&cdb::status(), 12))?.data)
+        Ok(accept(&mut self.wire, |w| w.ask(&cdb::status(), 12))?.data)
     }
 
     /// Which model it is.
@@ -239,7 +239,7 @@ impl<P: Pipe> UsbScanner<P> {
     pub fn hardware_status(&mut self) -> Result<lectoscan_proto::status::Status, Error> {
         let mut data = Vec::new();
         if self.long_status {
-            match accept(&mut self.wire, |w| w.get(&cdb::long_status(), 32)) {
+            match accept(&mut self.wire, |w| w.ask(&cdb::long_status(), 32)) {
                 Ok(r) => data = r.data,
                 Err(Error::Scanner(s)) if s.key == 5 => self.long_status = false,
                 Err(e) => return Err(e),
@@ -289,7 +289,7 @@ impl<P: Pipe> UsbScanner<P> {
                 what: "scanning over USB without colour",
             });
         }
-        let status = self.patiently(|w| w.get(&cdb::status(), 12))?.data;
+        let status = self.patiently(|w| w.ask(&cdb::status(), 12))?.data;
         if !paper(&status)? {
             self.free_panel();
             return Err(Error::FeederEmpty);

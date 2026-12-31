@@ -3,6 +3,8 @@
 
 use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::time::Duration;
 
 use lectoscan_proto::classic::{UsbModel, usb_model};
@@ -141,6 +143,34 @@ fn only_one() -> io::Result<OwnedHandle> {
     }
 }
 
+/// How long the driver may take to open the device file.
+const OPENS: Duration = Duration::from_secs(10);
+
+/// Runs `f`, which cannot be cancelled, on a thread of its own and waits at most `limit`. As long
+/// as an earlier one `hangs`, no further one is started.
+fn in_time<T: Send + 'static>(
+    hangs: &'static AtomicBool,
+    limit: Duration,
+    f: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    if hangs.swap(true, Ordering::SeqCst) {
+        return Err(io::ErrorKind::TimedOut.into());
+    }
+    let (tx, rx) = mpsc::channel();
+    let started = std::thread::Builder::new().spawn(move || {
+        let r = f();
+        hangs.store(false, Ordering::SeqCst);
+        // nobody waits any more: what it opened is closed again
+        let _ = tx.send(r);
+    });
+    if let Err(e) = started {
+        hangs.store(false, Ordering::SeqCst);
+        return Err(e);
+    }
+    rx.recv_timeout(limit)
+        .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))
+}
+
 /// Takes over a handle Windows has just made.
 fn owned(h: HANDLE) -> io::Result<OwnedHandle> {
     if h.is_null() || h == INVALID_HANDLE_VALUE {
@@ -154,18 +184,22 @@ impl DriverPipe {
     /// Opens the device file; busy while another Lectoscan has it. Other programs are not
     /// noticed: the driver does not tell.
     pub fn open(found: &DriverFound) -> io::Result<DriverPipe> {
+        static HANGS: AtomicBool = AtomicBool::new(false);
         let only = only_one()?;
-        // SAFETY: the path ends in 0; no other pointers
-        let file = owned(unsafe {
-            CreateFileW(
-                found.path.as_ptr(),
-                GENERIC_READ | GENERIC_WRITE,
-                FILE_SHARE_READ | FILE_SHARE_WRITE,
-                std::ptr::null(),
-                OPEN_EXISTING,
-                FILE_FLAG_OVERLAPPED,
-                std::ptr::null_mut(),
-            )
+        let path = found.path.clone();
+        let file = in_time(&HANGS, OPENS, move || {
+            // SAFETY: the path ends in 0; no other pointers
+            owned(unsafe {
+                CreateFileW(
+                    path.as_ptr(),
+                    GENERIC_READ | GENERIC_WRITE,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    std::ptr::null(),
+                    OPEN_EXISTING,
+                    FILE_FLAG_OVERLAPPED,
+                    std::ptr::null_mut(),
+                )
+            })
         })?;
         // SAFETY: an unnamed event, reset by hand
         let done = owned(unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) })?;
@@ -418,6 +452,31 @@ mod tests {
         // nothing is sent once the driver kept a transfer
         pipe.stuck = true;
         assert!(pipe.write(b"x", Duration::ZERO).is_err());
+    }
+
+    #[test]
+    fn a_driver_that_does_not_come_back_is_not_waited_for() {
+        static HANGS: AtomicBool = AtomicBool::new(false);
+        let short = Duration::from_millis(50);
+        let long = Duration::from_secs(5);
+        assert_eq!(in_time(&HANGS, long, || Ok(1)).unwrap(), 1);
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let e = in_time(&HANGS, short, move || {
+            let _ = wait.recv();
+            Ok(2)
+        });
+        assert_eq!(e.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        // the first one still hangs: no second one behind it
+        let e = in_time(&HANGS, long, || -> io::Result<i32> {
+            panic!("asked again")
+        });
+        assert_eq!(e.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        // it came back after all
+        drop(go);
+        while HANGS.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(in_time(&HANGS, long, || Ok(3)).unwrap(), 3);
     }
 
     #[test]

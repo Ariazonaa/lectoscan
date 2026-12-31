@@ -43,6 +43,8 @@ pub struct State {
     pub garbles: Option<u8>,
     /// Never answers this opcode.
     pub silent: Option<u8>,
+    /// The longest anything was waited for.
+    pub longest: Duration,
     /// Pulled out: every transfer fails.
     pub gone: bool,
     /// The user ID on its profiles; empty: it has no profiles.
@@ -372,8 +374,9 @@ impl State {
 }
 
 impl Pipe for Fake {
-    fn write(&mut self, data: &[u8], _: Duration) -> io::Result<()> {
+    fn write(&mut self, data: &[u8], limit: Duration) -> io::Result<()> {
         let mut s = self.state();
+        s.longest = s.longest.max(limit);
         if s.gone {
             return Err(io::ErrorKind::NotConnected.into());
         }
@@ -402,8 +405,9 @@ impl Pipe for Fake {
         Ok(())
     }
 
-    fn read(&mut self, len: usize, _: Duration) -> io::Result<Vec<u8>> {
+    fn read(&mut self, len: usize, limit: Duration) -> io::Result<Vec<u8>> {
         let mut s = self.state();
+        s.longest = s.longest.max(limit);
         if s.gone {
             return Err(io::ErrorKind::NotConnected.into());
         }

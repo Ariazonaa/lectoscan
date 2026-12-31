@@ -338,3 +338,63 @@ async fn the_chosen_scanner_is_used_and_no_other() {
     assert_eq!(core.settings().use_scanner, "wifi");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A scanner whose driver does not come back while connecting.
+struct Hangs(std::sync::Mutex<std::sync::mpsc::Receiver<()>>);
+
+impl Port for Hangs {
+    fn present(&self) -> bool {
+        true
+    }
+
+    fn open(&self) -> Option<Result<UsbScanner, Error>> {
+        let _ = self.0.lock().unwrap().recv();
+        None
+    }
+}
+
+#[tokio::test]
+async fn the_log_tells_of_a_scan_that_still_waits_for_the_scanner() {
+    let dir = temp("asked");
+    let (go, wait) = std::sync::mpsc::channel();
+    let port = Arc::new(Hangs(std::sync::Mutex::new(wait)));
+    let core = Arc::new(Core::new(AppDirs { base: dir.clone() }).with_usb(port));
+    let scan = tokio::spawn({
+        let core = core.clone();
+        async move { core.scan(Trigger::Pc).await }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let log = std::fs::read_to_string(dir.join("logs").join("lectoscan.log")).unwrap_or_default();
+    drop(go);
+    let _ = scan.await;
+    assert!(log.contains("scan asked for (from the PC)"), "{log}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_that_talks_to_the_scanner_too_is_named_when_it_does_not_answer() {
+    for (running, named) in [
+        ("PfuSsMon.exe", Some("ScanSnap Manager")),
+        ("PfuSshMain.exe", Some("ScanSnap Home")),
+        ("", None),
+    ] {
+        let mut state = sheets(1);
+        state.silent = Some(0x31);
+        let (core, _, dir) = plugged("rival", state);
+        let rivals: Vec<_> = (!running.is_empty())
+            .then(|| running.to_owned())
+            .into_iter()
+            .collect();
+        let core = core.with_rivals(move || rivals.clone());
+        let error = core.scan(Trigger::Pc).await.error.unwrap();
+        match named {
+            Some(name) => assert!(error.contains(name), "{error}"),
+            None => assert!(!error.contains("ScanSnap "), "{error}"),
+        }
+        // no paper is no reason to look for others
+        let (core, _, dir2) = plugged("rival-empty", sheets(0));
+        let core = core.with_rivals(|| vec!["PfuSsMon.exe".into()]);
+        let error = core.scan(Trigger::Pc).await.error.unwrap();
+        assert!(!error.contains("ScanSnap "), "{error}");
+        let _ = (std::fs::remove_dir_all(dir), std::fs::remove_dir_all(dir2));
+    }
+}

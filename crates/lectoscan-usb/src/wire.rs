@@ -28,6 +28,9 @@ impl<P: Pipe + ?Sized> Pipe for Box<P> {
 /// Limit for each part of a command, as the SANE backend has it.
 const LIMIT: Duration = Duration::from_secs(30);
 
+/// Limit for a question the scanner answers from memory, without moving anything.
+const BRIEF: Duration = Duration::from_secs(10);
+
 /// Nothing came for this long: nothing is left to read.
 const QUIET: Duration = Duration::from_millis(300);
 /// For reading what is left, in all.
@@ -71,6 +74,7 @@ pub(crate) struct Reply {
 pub(crate) struct Wire<P> {
     pipe: P,
     broken: bool,
+    limit: Duration,
 }
 
 impl<P: Pipe> Wire<P> {
@@ -78,7 +82,16 @@ impl<P: Pipe> Wire<P> {
         Wire {
             pipe,
             broken: false,
+            limit: LIMIT,
         }
+    }
+
+    /// Like [`get`](Self::get) for a question that needs no long wait.
+    pub fn ask(&mut self, cdb: &[u8], len: usize) -> Result<Reply, Error> {
+        self.limit = BRIEF;
+        let reply = self.get(cdb, len);
+        self.limit = LIMIT;
+        reply
     }
 
     /// Reads and drops what the scanner still wants to send, then starts afresh.
@@ -156,15 +169,15 @@ impl<P: Pipe> Wire<P> {
         let envelope = command_envelope(cdb)
             .ok_or_else(|| Error::Protocol("command too long for USB".into()))?;
         let sent = |e| failed(e, Step::SendScsi);
-        self.pipe.write(&envelope, LIMIT).map_err(sent)?;
+        self.pipe.write(&envelope, self.limit).map_err(sent)?;
         if !out.is_empty() {
-            self.pipe.write(out, LIMIT).map_err(sent)?;
+            self.pipe.write(out, self.limit).map_err(sent)?;
         }
         let answer = |e| failed(e, Step::ScsiReply);
         let mut data = Vec::new();
         let mut status = None;
         if len > 0 {
-            data = self.pipe.read(len, LIMIT).map_err(answer)?;
+            data = self.pipe.read(len, self.limit).map_err(answer)?;
             status = cut_status(&mut data, len);
             if data.len() > len {
                 return Err(Error::Protocol(format!(
@@ -175,7 +188,7 @@ impl<P: Pipe> Wire<P> {
         }
         let status = match status {
             Some(s) => s,
-            None => self.pipe.read(STATUS_LEN, LIMIT).map_err(answer)?,
+            None => self.pipe.read(STATUS_LEN, self.limit).map_err(answer)?,
         };
         let code = status_byte(&status)
             .ok_or_else(|| Error::Protocol(format!("no status: {} bytes", status.len())))?;

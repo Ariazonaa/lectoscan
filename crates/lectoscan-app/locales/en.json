@@ -1051,6 +1051,7 @@
   "net.double_feed_kept": "Two sheets were pulled in at once: the pages so far are kept. Put the sheets back and continue scanning",
   "net.fault": "The scanner reports a fault in itself: switch it off and on, then scan again. If it comes back, clean the glass and the rollers",
   "net.wifi_on": "The scanner only scans over USB while its Wi-Fi is off: switch it off in the settings on the scanner",
+  "usb.rival": "{error}. {program} is running and talks to the scanner too: quit it (icon next to the clock), switch the scanner off and on, then try again.",
   "usb.not_plugged": "The {model} is not plugged in over USB right now. You can choose another one under Settings > Scanner.",
   "usb.no_access": "No access to the scanner on the USB port: the udev rule for Lectoscan is missing (see the guide)",
   "sane.title": "Other scanners",

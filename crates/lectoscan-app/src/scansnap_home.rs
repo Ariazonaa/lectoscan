@@ -57,6 +57,15 @@ pub fn rivals() -> Vec<String> {
     found
 }
 
+/// What a person calls one of the [`rivals`].
+pub fn rival_name(file: &str) -> &'static str {
+    if file.eq_ignore_ascii_case(MANAGER) {
+        "ScanSnap Manager"
+    } else {
+        "ScanSnap Home"
+    }
+}
+
 /// File names of the running programs whose file lies directly in `dir`, sorted, each once.
 pub fn running_in(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = imp::processes_in(dir)

@@ -543,6 +543,18 @@ fn a_scanner_that_is_busy_for_a_moment_is_waited_for() {
     }
 }
 
+/// Someone waits for these: a scanner that says nothing must not hold up the app for minutes.
+#[test]
+fn connecting_and_looking_at_the_status_wait_only_briefly() {
+    let (fake, mut s) = open(with(&[(10, 10)]));
+    s.hardware_status().unwrap();
+    s.paper_loaded().unwrap();
+    assert!(fake.state().longest <= std::time::Duration::from_secs(10));
+    // a sheet takes its time
+    assert_eq!(scan(&mut s, SETTINGS).0.len(), 2);
+    assert_eq!(fake.state().longest, std::time::Duration::from_secs(30));
+}
+
 #[test]
 fn too_little_paper_is_an_empty_feeder() {
     let (_, mut s) = open(State {

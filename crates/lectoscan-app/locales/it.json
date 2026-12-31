@@ -1051,6 +1051,7 @@
   "net.double_feed_kept": "Sono stati trascinati due fogli insieme: le pagine già scansionate sono conservate. Inserisci di nuovo i fogli e continua la scansione",
   "net.fault": "Lo scanner segnala un guasto interno: spegnilo e riaccendilo, poi scansiona di nuovo. Se il problema si ripresenta, pulisci il vetro e i rulli",
   "net.wifi_on": "Lo scanner scansiona tramite USB solo se il suo Wi-Fi è disattivato: disattivalo nelle impostazioni sullo scanner",
+  "usb.rival": "{error}. {program} è in esecuzione e comunica anch’esso con lo scanner: chiudilo (icona accanto all’orologio), spegni e riaccendi lo scanner, poi riprova.",
   "usb.not_plugged": "Il {model} non è collegato via USB in questo momento. Puoi sceglierne un altro in Impostazioni > Scanner.",
   "usb.no_access": "Nessun accesso allo scanner sulla porta USB: manca la regola udev per Lectoscan (vedi la guida)",
   "sane.title": "Altri scanner",
