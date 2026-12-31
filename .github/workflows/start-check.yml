@@ -1,4 +1,4 @@
-# The installer opened by hand over an older version, as people do it: does it stay, what does it show?
+# Installs a test build on Windows and starts it. Server 2022 is the closest to Windows 10 there is here.
 name: Start check
 on:
   push:
@@ -6,54 +6,33 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
-  installer:
+  start:
     strategy:
       fail-fast: false
       matrix:
         os: [windows-2022, windows-2025]
-        before: [none, v0.11.0]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - name: Open the installer
+      - name: Install over the published version and start
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          BEFORE: ${{ matrix.before }}
+          RUN: "52991702526"
         run: |
-          New-Item -ItemType Directory -Force out, new, old | Out-Null
-          gh release download v0.11.1 -R $env:GITHUB_REPOSITORY -p '*x64-setup.exe' -D new
-          $setup = Get-ChildItem new\*-setup.exe
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          Add-Type 'using System; using System.Runtime.InteropServices; public class U { [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); }'
-          function Shot($name) {
-            $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
-            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-            [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $bmp.Save("$PWD\out\$name.png")
-          }
-          function Open-Setup($name) {
-            "::group::$name"
-            $began = Get-Date
-            $p = Start-Process $setup.FullName -PassThru
-            for ($i = 0; $i -lt 24; $i++) { Start-Sleep -Milliseconds 500; $p.Refresh(); if ($p.HasExited) { break } }
-            if ($p.HasExited) { "ENDED after $([int]((Get-Date) - $began).TotalMilliseconds) ms, code $($p.ExitCode)" } else { "still open: '$($p.MainWindowTitle)'"; [U]::SetForegroundWindow($p.MainWindowHandle) | Out-Null; Start-Sleep 1; Shot $name; Stop-Process $p -Force }
-            Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $began; Level = 1, 2, 3 } -ErrorAction SilentlyContinue | ForEach-Object { "$($_.ProviderName) $($_.Id): $($_.Message.Substring(0, [Math]::Min(400, $_.Message.Length)))" }
-            "::endgroup::"
-          }
-          if ($env:BEFORE -ne 'none') {
-            gh release download $env:BEFORE -R $env:GITHUB_REPOSITORY -p '*x64-setup.exe' -D old
-            Start-Process (Get-ChildItem old\*-setup.exe).FullName -ArgumentList '/S' -Wait
-            Open-Setup 'over-old'
-            # and while the old one runs
-            $app = "$env:LOCALAPPDATA\Lectoscan\lectoscan-app.exe"
-            Start-Process $app; Start-Sleep 8
-            Open-Setup 'over-running'
-          } else { Open-Setup 'fresh' }
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: installer-${{ matrix.os }}-${{ matrix.before }}
-          path: out/*
-          if-no-files-found: ignore
+          gh release download v0.11.1 -R $env:GITHUB_REPOSITORY -p '*x64-setup.exe' -D old
+          Start-Process (Get-ChildItem old\*-setup.exe).FullName -ArgumentList '/S' -Wait
+          $app = "$env:LOCALAPPDATA\Lectoscan\lectoscan-app.exe"
+          "before: $((Get-FileHash $app).Hash.Substring(0, 16))"
+          gh run download $env:RUN -R $env:GITHUB_REPOSITORY -n app -D new
+          $setup = Get-ChildItem new -Recurse -Filter *-setup.exe | Select-Object -First 1
+          "setup: $($setup.Name) $((Get-FileHash $setup.FullName).Hash)"
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          "after: $((Get-FileHash $app).Hash.Substring(0, 16))"
+          $p = Start-Process $app -PassThru
+          Start-Sleep 15; $p.Refresh()
+          if ($p.HasExited) { "ENDED code $($p.ExitCode)" } else { "still running, window '$($p.MainWindowTitle)', $((Get-Process msedgewebview2 -ErrorAction SilentlyContinue).Count) web view processes" }
+          Get-Content "$env:APPDATA\Lectoscan\logs\lectoscan.log"
