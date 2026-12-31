@@ -7,7 +7,8 @@ There is nothing to pair.
 |---|---|
 | iX1600 | Tried on a real scanner |
 | iX1500, iX1400, iX1300, iX500, iX100 | Should work, nobody has tried it yet |
-| S1500, S500M | Tried on real scanners, on Windows with the WinUSB driver |
+| S1500 | Tried on real scanners, on Windows with the ScanSnap driver and with WinUSB |
+| S500M | Tried on a real scanner, on Windows with the WinUSB driver |
 | S1500M, S500, S510, S510M | Should work, nobody has tried it yet |
 
 **On an iX1600, switch Wi-Fi off on the scanner.** It refuses to scan over USB while Wi-Fi is on. If Wi-Fi
@@ -22,10 +23,12 @@ app, or set it up over Wi-Fi once. With an address set by hand (`--ip`), USB is 
 ## Windows
 
 Windows fetches Fujitsu's small USB driver by itself when the scanner is plugged in for the first time
-(this needs internet). ScanSnap Home is not needed. If it is installed, quit it before you scan: the driver
-lets two programs talk to the scanner at once, and their commands would mix.
+(this needs internet). ScanSnap Home is not needed. If it or ScanSnap Manager is installed, quit it before you
+scan: the driver lets two programs talk to the scanner at once, and their commands would mix. ScanSnap Manager
+starts with Windows and stays next to the clock: right-click its icon there and choose **Exit**. Then switch
+the scanner off and on.
 
-For the old S models Windows 11 may find no driver. Then put WinUSB on the scanner with
+The old S models work with the driver of ScanSnap Manager. Without it, Windows 11 may find none. Then put WinUSB on the scanner with
 [Zadig](https://zadig.akeo.ie/): choose the ScanSnap there, WinUSB, then **Install Driver**. ScanSnap Manager
 does not find the scanner any more after that, until you remove the driver in the Device Manager.
 
