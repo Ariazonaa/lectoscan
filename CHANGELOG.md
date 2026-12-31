@@ -3,7 +3,7 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
-## Unreleased
+## 0.11.3
 
 ### Better
 - USB on Windows: when ScanSnap Manager or ScanSnap Home is running, Lectoscan says so before and during the scan, not only after it has failed.
