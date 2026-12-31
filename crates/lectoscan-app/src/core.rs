@@ -2523,6 +2523,14 @@ impl Core {
                 "connected over USB: {} {}, firmware {}",
                 d.vendor, d.product, d.revision
             ));
+            let rivals = crate::scansnap_home::rivals();
+            if !rivals.is_empty() {
+                // the answers to its commands and ours would mix
+                self.log.warn(format!(
+                    "another program that uses the scanner is running: {}",
+                    rivals.join(", ")
+                ));
+            }
             *self.device.lock().unwrap_or_else(|p| p.into_inner()) = Some(d.clone());
         }
         if !model.tested {

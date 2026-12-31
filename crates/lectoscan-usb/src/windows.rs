@@ -112,6 +112,12 @@ enum Way {
 /// `usbscan.h`: ends what runs on an endpoint.
 const IOCTL_CANCEL_IO: u32 = 0x8000 << 16 | 0x801 << 2;
 
+/// `usbscan.h`: sets how long the driver itself waits, `USBSCAN_TIMEOUT` (read, write, event) in
+/// seconds. By default that is 120, and it may not give a transfer back before (issue #13).
+const IOCTL_SET_TIMEOUT: u32 = 0x8000 << 16 | 0x80b << 2;
+/// A little more than a command waits, so that the program notices first.
+const DRIVER_WAITS: u32 = 35;
+
 /// How long the driver may take to give back a cancelled transfer.
 const GIVE_BACK: Duration = Duration::from_secs(2);
 
@@ -158,12 +164,15 @@ impl DriverPipe {
         })?;
         // SAFETY: an unnamed event, reset by hand
         let done = owned(unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) })?;
-        Ok(DriverPipe {
+        let pipe = DriverPipe {
             file,
             done,
             _only: Some(only),
             stuck: false,
-        })
+        };
+        // refused, it is as before
+        pipe.tell(IOCTL_SET_TIMEOUT, [DRIVER_WAITS; 3]);
+        Ok(pipe)
     }
 
     /// Moves `data` in or out, at most for `limit`; returns it with the number of bytes moved.
@@ -235,36 +244,54 @@ impl DriverPipe {
 
     /// Asks the driver itself to end what runs on this endpoint.
     fn cancel_pipe(&self, way: Way) {
+        self.tell(IOCTL_CANCEL_IO, [way as u32]);
+    }
+
+    /// Tells the driver something; whether it took it.
+    fn tell<const N: usize>(&self, code: u32, what: [u32; N]) -> bool {
         // SAFETY: an unnamed event, reset by hand
         let Ok(asked) = owned(unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) })
         else {
-            return;
+            return false;
         };
-        // both stay for ever: the driver has shown that it may not give them back
-        let pipe: &'static mut i32 = Box::leak(Box::new(way as i32));
-        let o: &'static mut OVERLAPPED = Box::leak(Box::new(OVERLAPPED {
+        let file = self.file.as_raw_handle();
+        // on the heap: a driver that does not answer keeps both
+        let what = Box::new(what);
+        let mut o = Box::new(OVERLAPPED {
             hEvent: asked.as_raw_handle(),
             ..Default::default()
-        }));
-        // SAFETY: input of the size given, no output; both live for ever
-        unsafe {
-            let done = DeviceIoControl(
-                self.file.as_raw_handle(),
-                IOCTL_CANCEL_IO,
-                std::ptr::from_mut(pipe).cast(),
-                size_of::<i32>() as u32,
+        });
+        // SAFETY: input of the size given, no output; both live until it is done or for ever
+        let done = unsafe {
+            DeviceIoControl(
+                file,
+                code,
+                std::ptr::from_ref(&*what).cast(),
+                size_of::<[u32; N]>() as u32,
                 std::ptr::null_mut(),
                 0,
                 std::ptr::null_mut(),
-                o,
-            );
-            // refused, there is nothing to wait for
-            let pending =
-                io::Error::last_os_error().raw_os_error() == Some(ERROR_IO_PENDING as i32);
-            if done != 0 || pending {
-                WaitForSingleObject(asked.as_raw_handle(), GIVE_BACK.as_millis() as u32);
-            }
+                &mut *o,
+            )
+        };
+        if done != 0 {
+            return true;
         }
+        if io::Error::last_os_error().raw_os_error() != Some(ERROR_IO_PENDING as i32) {
+            return false;
+        }
+        // SAFETY: the event is open
+        let ended = unsafe {
+            WaitForSingleObject(asked.as_raw_handle(), GIVE_BACK.as_millis() as u32)
+                == WAIT_OBJECT_0
+        };
+        if !ended {
+            std::mem::forget((what, o));
+            return false;
+        }
+        let mut moved = 0;
+        // SAFETY: the same handle and structure, and it has ended
+        unsafe { GetOverlappedResult(file, &*o, &mut moved, 0) != 0 }
     }
 }
 
@@ -362,7 +389,7 @@ mod tests {
         scanner.read_exact(&mut got).unwrap();
         assert_eq!(&got, b"command");
         // the driver itself is asked: a pipe in memory does not know the question
-        pipe.cancel_pipe(Way::In);
+        assert!(!pipe.tell(IOCTL_CANCEL_IO, [Way::In as u32]));
         // pulled out
         drop(scanner);
         assert!(pipe.read(13, Duration::from_secs(5)).is_err());
@@ -372,8 +399,9 @@ mod tests {
     }
 
     #[test]
-    fn microsofts_number_for_ending_a_transfer() {
+    fn microsofts_numbers() {
         assert_eq!(IOCTL_CANCEL_IO, 0x8000_2004);
+        assert_eq!(IOCTL_SET_TIMEOUT, 0x8000_202c);
     }
 
     #[test]

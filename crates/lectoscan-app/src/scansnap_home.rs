@@ -36,6 +36,27 @@ pub fn running() -> bool {
     !running_in(&default_dir()).is_empty()
 }
 
+/// The program of ScanSnap Manager that keeps talking to the scanner, beside the folder of ScanSnap
+/// Home in `Driver`. It stays in the notification area when its window is closed.
+const MANAGER: &str = "PfuSsMon.exe";
+
+/// The running programs that talk to a scanner on USB too (Windows, whose scanner driver lets
+/// several in): ScanSnap Home's and ScanSnap Manager's.
+pub fn rivals() -> Vec<String> {
+    if !cfg!(windows) {
+        return Vec::new();
+    }
+    let home = default_dir();
+    let mut found = running_in(&home);
+    let manager = running_in(&home.with_file_name("Driver"));
+    found.extend(
+        manager
+            .into_iter()
+            .filter(|n| n.eq_ignore_ascii_case(MANAGER)),
+    );
+    found
+}
+
 /// File names of the running programs whose file lies directly in `dir`, sorted, each once.
 pub fn running_in(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = imp::processes_in(dir)
