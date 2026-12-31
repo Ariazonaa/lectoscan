@@ -624,6 +624,9 @@ fn crop_planned(rgb: &RgbImage) -> Option<(RgbImage, Paper)> {
 
 /// [`crop_planned`] for a scan without fill.
 fn crop_scanned(rgb: &RgbImage) -> Option<(RgbImage, Paper)> {
+    if let Some(found) = crate::backing::cut(rgb) {
+        return Some(found);
+    }
     if let Some(found) = crate::carrier::cut(rgb) {
         return Some(found);
     }
@@ -713,6 +716,9 @@ fn photo_planned(rgb: &RgbImage) -> Option<(RgbImage, Paper)> {
 
 /// [`photo_planned`] for a scan without fill.
 fn photo_scanned(rgb: &RgbImage) -> Option<(RgbImage, Paper)> {
+    if let Some(found) = crate::backing::cut(rgb) {
+        return Some(found);
+    }
     if let Some(found) = crate::carrier::cut(rgb) {
         return Some(found);
     }
@@ -954,7 +960,7 @@ pub fn paper_cut(rgb: &RgbImage) -> Option<Paper> {
         paper_before_fill(&part)?;
         return Some(lower(paper_cut(&part)?, top));
     }
-    if let Some(paper) = crate::carrier::paper(rgb) {
+    if let Some(paper) = crate::backing::paper(rgb).or_else(|| crate::carrier::paper(rgb)) {
         return Some(paper);
     }
     Some(plan(rgb)?.0)

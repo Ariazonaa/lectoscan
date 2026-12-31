@@ -33,6 +33,10 @@ const MARGIN: f32 = 1.5;
 /// edge, which reads as a plausible number when the page is turned onto its side; and digits
 /// say little about which way is up (0, 1 and 8 look the same turned, 6 and 9 swap).
 const MIN_LETTERS: usize = 8;
+/// Where the best reading is not [`MARGIN`] better: letters in words one could say aloud it needs,
+/// and how many times more than any other turn. A price list with post codes: 310 to 82.
+const MIN_SPOKEN: usize = 40;
+const SPOKEN_MARGIN: f32 = 2.5;
 /// The four clockwise turns tried.
 const TURNS: [u16; 4] = [0, 90, 180, 270];
 
@@ -188,8 +192,39 @@ fn decide(read: &[Vec<String>]) -> Option<u16> {
     scores.sort_by_key(|s| std::cmp::Reverse(s.0));
     let (best, words, turn) = scores[0];
     let second = scores.get(1).map_or(0, |s| s.0);
-    (best >= MIN_SCORE && best as f32 >= MARGIN * second as f32 && letters(words) >= MIN_LETTERS)
-        .then_some(turn)
+    let clear = best as f32 >= MARGIN * second as f32
+        || spoken(words) >= MIN_SPOKEN
+            && scores[1..]
+                .iter()
+                .all(|s| spoken(words) as f32 >= SPOKEN_MARGIN * spoken(s.1) as f32);
+    (best >= MIN_SCORE && clear && letters(words) >= MIN_LETTERS).then_some(turn)
+}
+
+/// The letters in the words one could say aloud. Codes and amounts read upside down nearly as well
+/// as upright; words with vowels and consonants in turn hardly come out of that.
+fn spoken(words: &[String]) -> usize {
+    words
+        .iter()
+        .filter(|w| plausible_chars(w) > 0)
+        .map(|w| {
+            w.trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase()
+                .chars()
+                .collect::<Vec<_>>()
+        })
+        .filter(|w| w.len() >= 4 && w.iter().all(|c| c.is_alphabetic()))
+        .filter(|w| {
+            let vowel = |c: &char| "aeiouyäöüáàâéèêëíìîïóòôúùûæøåœ".contains(*c);
+            let longest = |v: bool| {
+                let runs = w.split(|c| vowel(c) != v);
+                runs.map(<[char]>::len).max().unwrap_or(0)
+            };
+            (1..=3).contains(&longest(true))
+                && (1..=4).contains(&longest(false))
+                && (0..w.len()).all(|i| w[i] != 'q' || w.get(i + 1) == Some(&'u'))
+        })
+        .map(|w| w.len())
+        .sum()
 }
 
 /// The letters in the words that look like real words.
@@ -288,6 +323,36 @@ mod tests {
             words(&[]),
         ];
         assert_eq!(decide(&read), None);
+    }
+
+    /// A price list full of codes and amounts: upside down it reads nearly as well.
+    #[test]
+    fn real_words_decide_where_codes_and_amounts_read_both_ways() {
+        let codes = [
+            "H3N", "36H", "50-75", "26.50", "0-25", "HVH", "XVH", "061-4",
+        ]
+        .repeat(12);
+        let upright = [
+            &codes[..],
+            &["Gewicht", "Stunden", "Zuschlag", "Lieferung"].repeat(3),
+        ];
+        let turned = [
+            &codes[..],
+            &["OSZE", "SEIZ", "atpuen", "aqouen", "sntdlns"].repeat(2),
+        ];
+        let read = |a: &[&str]| words(a);
+        let (up, down) = (read(&upright.concat()), read(&turned.concat()));
+        assert!((score(&up) as f32) < super::MARGIN * score(&down) as f32);
+        let none = || words(&[]);
+        assert_eq!(
+            decide(&[down.clone(), none(), up.clone(), none()]),
+            Some(180)
+        );
+        assert_eq!(decide(&[up.clone(), none(), down.clone(), none()]), Some(0));
+        // without such words, or with as many both ways, it stays open
+        let codes = read(&codes);
+        assert_eq!(decide(&[codes.clone(), none(), codes, none()]), None);
+        assert_eq!(decide(&[up.clone(), none(), up, none()]), None);
     }
 
     #[test]

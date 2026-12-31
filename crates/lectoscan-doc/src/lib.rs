@@ -1,5 +1,6 @@
 //! Documents from scanned pages.
 
+mod backing;
 pub mod blank;
 pub mod card;
 pub mod carrier;
