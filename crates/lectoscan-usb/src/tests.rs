@@ -92,6 +92,74 @@ fn filled_up_reads_do_not_become_image() {
     assert_eq!((pages[0].height, pages[1].height), (700, 300));
 }
 
+/// An S1500 on Windows 10 (issue #13): "250381 bytes instead of 250368".
+#[test]
+fn a_status_in_the_same_read_as_the_image_is_no_error() {
+    let mut glued = 0;
+    for dpi in [150, 200, 300, 600] {
+        // the last read of a side ends anywhere, also with a full packet
+        for lines in [512, 700, 1024] {
+            let settings = ScanSettings { dpi, ..SETTINGS };
+            let state = || State {
+                driver: true,
+                ..with(&[(lines, lines), (lines, 40)])
+            };
+            let (fake, mut s) = open(state());
+            let (pages, end) = scan(&mut s, settings);
+            assert_eq!(end.unwrap(), End::FeederEmpty, "{dpi} dpi, {lines} lines");
+            glued += fake.state().glued;
+            // the same image as without the driver
+            let (_, mut plain) = open(State {
+                driver: false,
+                ..state()
+            });
+            let (want, _) = scan(&mut plain, settings);
+            assert_eq!(pages.len(), 4);
+            for (a, b) in pages.iter().zip(&want) {
+                assert_eq!((a.width, a.height), (b.width, b.height));
+                assert!(
+                    a.jpeg == b.jpeg,
+                    "{dpi} dpi, {lines} lines, sheet {}",
+                    a.sheet
+                );
+            }
+        }
+    }
+    assert!(glued > 0, "it never happened here");
+}
+
+#[test]
+fn a_refusal_without_a_data_part_is_understood() {
+    for op in [0x12, 0xc2] {
+        let (_, mut s) = open(State {
+            bare_refusals: true,
+            faults: vec![(op, if op == 0x12 { 9 } else { 0 }, ATTENTION)],
+            ..with(&[(40, 40)])
+        });
+        assert!(s.hardware_status().is_ok(), "{op:02x}");
+        assert_eq!(scan(&mut s, SETTINGS).0.len(), 2);
+    }
+}
+
+#[test]
+fn a_scan_that_broke_off_lets_go_of_the_sheet() {
+    // an answer nobody can make sense of in the middle of the image
+    let (fake, mut s) = open(with(&[(1700, 1690)]));
+    fake.state().garbles = Some(0x28);
+    let (pages, end) = scan(&mut s, SETTINGS);
+    assert!(matches!(end, Err(Error::Protocol(_))), "{end:?}");
+    assert!(pages.is_empty());
+    let log = fake.state().log.clone();
+    let stopped = log.iter().rposition(|&op| op == 0xf1);
+    assert!(
+        stopped > log.iter().rposition(|&op| op == 0x28),
+        "told to stop"
+    );
+    // and it can go on
+    fake.state().sheets.push_back((40, 40));
+    assert_eq!(scan(&mut s, SETTINGS).0.len(), 2);
+}
+
 #[test]
 fn a_side_that_ends_first_does_not_cut_the_other() {
     for sheet in [(10, 1500), (1500, 10), (900, 1500)] {

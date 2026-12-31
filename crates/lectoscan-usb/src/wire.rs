@@ -33,6 +33,20 @@ const QUIET: Duration = Duration::from_millis(300);
 /// For reading what is left, in all.
 const DRAIN_LIMIT: Duration = Duration::from_secs(5);
 
+/// A full packet of USB 2: only one that is not full ends a transfer.
+const FULL_PACKET: usize = 512;
+
+/// Takes the status off the end of `data`, if it came in the same read. Windows' scanner driver
+/// asks for more than is meant; when the data ends with a full packet (or there is none), nothing
+/// ends the read and the status follows in it. `len`: how much data was asked for.
+fn cut_status(data: &mut Vec<u8>, len: usize) -> Option<Vec<u8>> {
+    let at = data.len().checked_sub(STATUS_LEN)?;
+    let code = status_byte(&data[at..])?;
+    // too much data is a sure sign; less than asked for, the status has to be a possible one
+    let glued = at == len || at < len && at % FULL_PACKET == 0 && matches!(code, 0 | 2 | 8);
+    glued.then(|| data.split_off(at))
+}
+
 /// How the scanner answered a command.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Status {
@@ -148,8 +162,10 @@ impl<P: Pipe> Wire<P> {
         }
         let answer = |e| failed(e, Step::ScsiReply);
         let mut data = Vec::new();
+        let mut status = None;
         if len > 0 {
             data = self.pipe.read(len, LIMIT).map_err(answer)?;
+            status = cut_status(&mut data, len);
             if data.len() > len {
                 return Err(Error::Protocol(format!(
                     "{} bytes instead of {len}",
@@ -157,7 +173,10 @@ impl<P: Pipe> Wire<P> {
                 )));
             }
         }
-        let status = self.pipe.read(STATUS_LEN, LIMIT).map_err(answer)?;
+        let status = match status {
+            Some(s) => s,
+            None => self.pipe.read(STATUS_LEN, LIMIT).map_err(answer)?,
+        };
         let code = status_byte(&status)
             .ok_or_else(|| Error::Protocol(format!("no status: {} bytes", status.len())))?;
         Ok((code, data))
@@ -169,5 +188,42 @@ fn failed(e: io::Error, step: Step) -> Error {
         Error::Timeout(step)
     } else {
         Error::Unreachable(e)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn status(code: u8) -> Vec<u8> {
+        let mut s = vec![0; STATUS_LEN];
+        (s[0], s[9]) = (0x53, code);
+        s
+    }
+
+    #[test]
+    fn the_status_is_cut_off_only_where_it_can_be() {
+        // as reported: 250381 bytes instead of 250368
+        let len = 250_368;
+        let mut data = [vec![0x53; len], status(0)].concat();
+        assert_eq!(cut_status(&mut data, len), Some(status(0)));
+        assert_eq!(data.len(), len);
+        // the end of a side with a full packet, and no data at all
+        for real in [512, 0] {
+            let mut data = [vec![7; real], status(2)].concat();
+            assert_eq!(cut_status(&mut data, len), Some(status(2)));
+            assert_eq!(data.len(), real);
+        }
+        // image that looks like it: not after a full packet, or no status there is
+        for mut data in [
+            [vec![7; 500], status(0)].concat(),
+            [vec![7; 512], status(0x53)].concat(),
+            vec![0x53; len],
+            vec![0x53; 5],
+        ] {
+            let before = data.clone();
+            assert_eq!(cut_status(&mut data, len), None);
+            assert_eq!(data, before);
+        }
     }
 }

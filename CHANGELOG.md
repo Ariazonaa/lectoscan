@@ -8,6 +8,9 @@ release notes, which the app also shows in its update note.
 ### Better
 - Windows: the command line tool opened with a double click says where the app is, instead of closing at once.
 
+### Fixed
+- USB on Windows with the scanner's own driver (seen with an S1500): a scan could stop with "protocol error: … bytes instead of …", and nothing went on after that (#13). A scan that breaks off now lets go of the sheet.
+
 ## 0.11.1
 
 ### Better

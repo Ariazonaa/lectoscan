@@ -310,6 +310,10 @@ impl<P: Pipe> UsbScanner<P> {
                 read += 1;
                 on_page(p);
             });
+            if self.wire.is_broken() && matches!(result, Err(Error::Protocol(_))) {
+                // it still answers: told to stop it lets go of the sheet
+                let _ = self.wire.drain();
+            }
             if !self.wire.is_broken() {
                 // after a whole scan too. The first error counts, not one about stopping
                 let _ = self.wire.put(&cdb::end_job(), &[]);

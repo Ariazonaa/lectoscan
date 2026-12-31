@@ -30,8 +30,17 @@ pub struct State {
     pub ends_early: bool,
     /// Answers to give instead of doing a command: opcode, how many times to pass, sense.
     pub faults: Vec<(u8, usize, Sense)>,
+    /// Behind Windows' scanner driver on USB 2: more is asked for than is meant, in steps of 1024,
+    /// and only a packet that is not full (512) ends a read. What comes next is in it too.
+    pub driver: bool,
+    /// How often that happened.
+    pub glued: usize,
+    /// A refused read has no data part at all.
+    pub bare_refusals: bool,
     /// Loses this many bytes of the first image read.
     pub loses: usize,
+    /// Answers this opcode once with a status that is none.
+    pub garbles: Option<u8>,
     /// Never answers this opcode.
     pub silent: Option<u8>,
     /// Pulled out: every transfer fails.
@@ -126,7 +135,7 @@ impl State {
     fn refuse(&mut self, s: Sense, reads: bool) {
         self.inner.sense = sense(s);
         // a read still has its data part
-        self.answer(reads.then(Vec::new), 2);
+        self.answer((reads && !self.bare_refusals).then(Vec::new), 2);
     }
 
     fn run(&mut self, out: &[u8]) {
@@ -139,6 +148,10 @@ impl State {
         }
         if self.silent == Some(op) {
             return;
+        }
+        if self.garbles == Some(op) {
+            self.garbles = None;
+            return self.inner.replies.extend([Vec::new(), vec![0x55; 13]]);
         }
         if op != 0x03
             && let Some(i) = self.faults.iter().position(|f| f.0 == op)
@@ -392,8 +405,20 @@ impl Pipe for Fake {
         if let Some(d) = s.unread.pop_front() {
             return Ok(d);
         }
-        let d = s.inner.replies.pop_front().ok_or(io::ErrorKind::TimedOut)?;
+        let mut d = s.inner.replies.pop_front().ok_or(io::ErrorKind::TimedOut)?;
         assert!(d.len() <= len);
+        if s.driver {
+            let room = len.next_multiple_of(1024);
+            // an empty transfer is a packet that is not full
+            while !d.is_empty() && d.len().is_multiple_of(512) && d.len() < room {
+                let Some(next) = s.inner.replies.pop_front() else {
+                    // nothing ends the read
+                    return Err(io::ErrorKind::TimedOut.into());
+                };
+                d.extend(next);
+                s.glued += 1;
+            }
+        }
         Ok(d)
     }
 }
