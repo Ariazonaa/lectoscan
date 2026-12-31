@@ -26,3 +26,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg"] }
 [target.'cfg(windows)'.dependencies]
 # scanners that have Windows' own scanner driver (already in the tree)
 windows-sys = { version = "0.61", features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Threading"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# a pipe in memory in place of the scanner
+windows-sys = { version = "0.61", features = ["Win32_System_Pipes"] }

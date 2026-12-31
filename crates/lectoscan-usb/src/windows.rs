@@ -18,7 +18,9 @@ use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, ReadFile,
     WriteFile,
 };
-use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
+use windows_sys::Win32::System::IO::{
+    CancelIoEx, DeviceIoControl, GetOverlappedResult, OVERLAPPED,
+};
 use windows_sys::Win32::System::Threading::{CreateEventW, CreateMutexW, WaitForSingleObject};
 use windows_sys::core::{GUID, w};
 
@@ -95,8 +97,23 @@ fn ids(path: &str) -> Option<(u16, u16)> {
 pub struct DriverPipe {
     file: OwnedHandle,
     done: OwnedHandle,
-    _only: OwnedHandle,
+    _only: Option<OwnedHandle>,
+    /// The driver did not give a transfer back: nothing more is sent.
+    stuck: bool,
 }
+
+/// Which way a transfer goes, as `PIPE_TYPE` in Microsoft's `usbscan.h` numbers it.
+#[derive(Debug, Clone, Copy)]
+enum Way {
+    In = 1,
+    Out = 2,
+}
+
+/// `usbscan.h`: ends what runs on an endpoint.
+const IOCTL_CANCEL_IO: u32 = 0x8000 << 16 | 0x801 << 2;
+
+/// How long the driver may take to give back a cancelled transfer.
+const GIVE_BACK: Duration = Duration::from_secs(2);
 
 /// Makes this the only Lectoscan at the scanner while the handle lives: the driver lets several
 /// programs in, and their commands would mix.
@@ -144,39 +161,60 @@ impl DriverPipe {
         Ok(DriverPipe {
             file,
             done,
-            _only: only,
+            _only: Some(only),
+            stuck: false,
         })
     }
 
-    /// Starts a transfer with `start` and waits for its end, at most `limit`; the bytes moved.
-    /// The buffer behind `start` has to live until this returns.
+    /// Moves `data` in or out, at most for `limit`; returns it with the number of bytes moved.
     fn transfer(
         &mut self,
+        mut data: Vec<u8>,
+        way: Way,
         limit: Duration,
-        start: impl FnOnce(HANDLE, *mut OVERLAPPED) -> i32,
-    ) -> io::Result<usize> {
+    ) -> io::Result<(Vec<u8>, usize)> {
+        if self.stuck {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
         let file = self.file.as_raw_handle();
-        let mut o = OVERLAPPED {
+        // on the heap: a driver that never gives the transfer back keeps both
+        let mut o = Box::new(OVERLAPPED {
             hEvent: self.done.as_raw_handle(),
             ..Default::default()
+        });
+        let len = u32::try_from(data.len()).map_err(io::Error::other)?;
+        // SAFETY: `data` holds `len` bytes; it and `o` live until the transfer has ended, or for
+        // ever (below)
+        let started = unsafe {
+            match way {
+                Way::In => ReadFile(file, data.as_mut_ptr(), len, std::ptr::null_mut(), &mut *o),
+                Way::Out => WriteFile(file, data.as_ptr(), len, std::ptr::null_mut(), &mut *o),
+            }
         };
-        if start(file, &mut o) == 0 {
+        if started == 0 {
             let e = io::Error::last_os_error();
             if e.raw_os_error() != Some(ERROR_IO_PENDING as i32) {
                 return Err(e);
             }
         }
-        let ms = u32::try_from(limit.as_millis()).unwrap_or(u32::MAX - 1);
-        // SAFETY: the event lives as long as `self`
-        let late = unsafe { WaitForSingleObject(o.hEvent, ms) } != WAIT_OBJECT_0;
+        let late = !self.over(limit);
         if late {
             // SAFETY: the transfer started above on this handle
-            unsafe { CancelIoEx(file, &o) };
+            unsafe { CancelIoEx(file, &*o) };
+            if !self.over(GIVE_BACK) {
+                self.cancel_pipe(way);
+                if !self.over(GIVE_BACK) {
+                    // Windows may still write into both. Waiting on would hang the program for
+                    // good, also when it is to end (issue #13)
+                    self.stuck = true;
+                    std::mem::forget((data, o));
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+            }
         }
         let mut moved = 0;
-        // also after a cancel: Windows uses `o` and the buffer until the transfer has ended
-        // SAFETY: the same handle and structure the transfer was started with
-        let ok = unsafe { GetOverlappedResult(file, &o, &mut moved, 1) };
+        // SAFETY: the same handle and structure the transfer was started with, which has ended
+        let ok = unsafe { GetOverlappedResult(file, &*o, &mut moved, 0) };
         if ok == 0 {
             let e = io::Error::last_os_error();
             return Err(if late {
@@ -185,17 +223,54 @@ impl DriverPipe {
                 e
             });
         }
-        Ok(moved as usize)
+        Ok((data, moved as usize))
+    }
+
+    /// Waits until the transfer has ended, at most `limit`.
+    fn over(&self, limit: Duration) -> bool {
+        let ms = u32::try_from(limit.as_millis()).unwrap_or(u32::MAX - 1);
+        // SAFETY: the event lives as long as `self`
+        unsafe { WaitForSingleObject(self.done.as_raw_handle(), ms) == WAIT_OBJECT_0 }
+    }
+
+    /// Asks the driver itself to end what runs on this endpoint.
+    fn cancel_pipe(&self, way: Way) {
+        // SAFETY: an unnamed event, reset by hand
+        let Ok(asked) = owned(unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) })
+        else {
+            return;
+        };
+        // both stay for ever: the driver has shown that it may not give them back
+        let pipe: &'static mut i32 = Box::leak(Box::new(way as i32));
+        let o: &'static mut OVERLAPPED = Box::leak(Box::new(OVERLAPPED {
+            hEvent: asked.as_raw_handle(),
+            ..Default::default()
+        }));
+        // SAFETY: input of the size given, no output; both live for ever
+        unsafe {
+            let done = DeviceIoControl(
+                self.file.as_raw_handle(),
+                IOCTL_CANCEL_IO,
+                std::ptr::from_mut(pipe).cast(),
+                size_of::<i32>() as u32,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                o,
+            );
+            // refused, there is nothing to wait for
+            let pending =
+                io::Error::last_os_error().raw_os_error() == Some(ERROR_IO_PENDING as i32);
+            if done != 0 || pending {
+                WaitForSingleObject(asked.as_raw_handle(), GIVE_BACK.as_millis() as u32);
+            }
+        }
     }
 }
 
 impl Pipe for DriverPipe {
     fn write(&mut self, data: &[u8], limit: Duration) -> io::Result<()> {
-        let len = u32::try_from(data.len()).map_err(io::Error::other)?;
-        // SAFETY: `data` outlives the transfer, which has ended when `transfer` returns
-        let moved = self.transfer(limit, |file, o| unsafe {
-            WriteFile(file, data.as_ptr(), len, std::ptr::null_mut(), o)
-        })?;
+        let (data, moved) = self.transfer(data.to_vec(), Way::Out, limit)?;
         if moved != data.len() {
             return Err(io::ErrorKind::WriteZero.into());
         }
@@ -203,13 +278,8 @@ impl Pipe for DriverPipe {
     }
 
     fn read(&mut self, len: usize, limit: Duration) -> io::Result<Vec<u8>> {
-        let mut data = vec![0; len.next_multiple_of(PACKET)];
-        let whole = u32::try_from(data.len()).map_err(io::Error::other)?;
-        let to = data.as_mut_ptr();
-        // SAFETY: `data` outlives the transfer, which has ended when `transfer` returns
-        let moved = self.transfer(limit, |file, o| unsafe {
-            ReadFile(file, to, whole, std::ptr::null_mut(), o)
-        })?;
+        let room = vec![0; len.next_multiple_of(PACKET)];
+        let (mut data, moved) = self.transfer(room, Way::In, limit)?;
         data.truncate(moved);
         Ok(data)
     }
@@ -234,6 +304,76 @@ mod tests {
         assert_eq!(only_one().unwrap_err().kind(), io::ErrorKind::ResourceBusy);
         drop(first);
         assert!(only_one().is_ok());
+    }
+
+    /// Two ends of a pipe in memory, the first as if it were the scanner's device file.
+    fn pair() -> (DriverPipe, std::fs::File) {
+        use std::os::windows::ffi::OsStrExt as _;
+        use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
+        use windows_sys::Win32::System::Pipes::CreateNamedPipeW;
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let name = format!(r"\\.\pipe\lectoscan-usb-test-{}-{n}", std::process::id());
+        let wide: Vec<u16> = std::ffi::OsStr::new(&name)
+            .encode_wide()
+            .chain([0])
+            .collect();
+        // SAFETY: the name ends in 0; no other pointers
+        let ours = unsafe {
+            CreateNamedPipeW(
+                wide.as_ptr(),
+                PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+                0,
+                1,
+                4096,
+                4096,
+                0,
+                std::ptr::null(),
+            )
+        };
+        let theirs = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .open(&name)
+            .unwrap();
+        let pipe = DriverPipe {
+            file: owned(ours).unwrap(),
+            // SAFETY: an unnamed event, reset by hand
+            done: owned(unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) }).unwrap(),
+            _only: None,
+            stuck: false,
+        };
+        (pipe, theirs)
+    }
+
+    #[test]
+    fn a_transfer_ends_in_time_and_the_next_one_works() {
+        use std::io::{Read as _, Write as _};
+        let (mut pipe, mut scanner) = pair();
+        let began = std::time::Instant::now();
+        let quiet = pipe.read(13, Duration::from_millis(50)).unwrap_err();
+        assert_eq!(quiet.kind(), io::ErrorKind::TimedOut);
+        assert!(began.elapsed() < Duration::from_secs(1));
+        assert!(!pipe.stuck, "it was given back");
+        scanner.write_all(b"status").unwrap();
+        assert_eq!(pipe.read(13, Duration::from_secs(5)).unwrap(), b"status");
+        pipe.write(b"command", Duration::from_secs(5)).unwrap();
+        let mut got = [0; 7];
+        scanner.read_exact(&mut got).unwrap();
+        assert_eq!(&got, b"command");
+        // the driver itself is asked: a pipe in memory does not know the question
+        pipe.cancel_pipe(Way::In);
+        // pulled out
+        drop(scanner);
+        assert!(pipe.read(13, Duration::from_secs(5)).is_err());
+        // nothing is sent once the driver kept a transfer
+        pipe.stuck = true;
+        assert!(pipe.write(b"x", Duration::ZERO).is_err());
+    }
+
+    #[test]
+    fn microsofts_number_for_ending_a_transfer() {
+        assert_eq!(IOCTL_CANCEL_IO, 0x8000_2004);
     }
 
     #[test]
