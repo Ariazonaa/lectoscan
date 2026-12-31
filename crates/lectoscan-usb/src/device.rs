@@ -25,13 +25,22 @@ pub struct Found {
 
 /// The known scanners connected now.
 pub fn find() -> io::Result<Vec<Found>> {
-    Ok(nusb::list_devices()
-        .wait()?
-        .filter_map(|device| {
-            let model = usb_model(device.vendor_id(), device.product_id())?;
-            Some(Found { model, device })
-        })
-        .collect())
+    unbroken(|| {
+        Ok(nusb::list_devices()
+            .wait()?
+            .filter_map(|device| {
+                let model = usb_model(device.vendor_id(), device.product_id())?;
+                Some(Found { model, device })
+            })
+            .collect())
+    })
+}
+
+/// `ask`, whose panic is only an error: every device plugged in is asked, whatever it is, and one
+/// that answers in an unexpected way must not end the program (issue #13).
+fn unbroken<T>(ask: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(ask))
+        .unwrap_or_else(|_| Err(io::Error::other("listing the USB devices failed")))
 }
 
 /// The known scanners that have the driver WinUSB, which people put on scanners Windows has no
@@ -134,6 +143,15 @@ impl Pipe for UsbPipe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_panic_in_the_usb_library_is_only_an_error() {
+        let e = unbroken::<()>(|| panic!("a device answers in its own way")).unwrap_err();
+        assert_eq!(e.to_string(), "listing the USB devices failed");
+        assert_eq!(unbroken(|| Ok(3)).unwrap(), 3);
+        // whatever is plugged in here
+        find().unwrap();
+    }
 
     #[test]
     fn a_scanner_the_system_left_unconfigured_gets_its_first_configuration() {

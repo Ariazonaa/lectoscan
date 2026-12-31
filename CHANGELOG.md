@@ -14,6 +14,7 @@ release notes, which the app also shows in its update note.
 - Service with an iX1600: the scanner is left alone after two minutes, so its display can go off. Not with the API or MQTT on, and in Docker only with the host's network.
 
 ### Fixed
+- Windows: on some computers Lectoscan ended right after the start, because of how one of the USB devices plugged in answers (#13).
 - Service: a scan asked for by Home Assistant while the service stops is no longer cut off. It is saved whole, or refused.
 
 ## 0.11.0

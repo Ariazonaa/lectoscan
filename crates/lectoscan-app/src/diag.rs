@@ -722,6 +722,12 @@ pub fn light_taskbar() -> bool {
     os::light_taskbar()
 }
 
+/// Whether programs are to be light (Windows: the app mode); `None` where that is not known before
+/// a window is there.
+pub fn light_apps() -> Option<bool> {
+    os::light_apps()
+}
+
 #[cfg(windows)]
 mod os {
     use std::ffi::OsStr;
@@ -804,6 +810,17 @@ mod os {
         ) == Some(1)
     }
 
+    pub(super) fn light_apps() -> Option<bool> {
+        // without the value (before it was ever changed) programs are light
+        Some(
+            number_in(
+                HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                "AppsUseLightTheme",
+            ) != Some(0),
+        )
+    }
+
     pub(super) fn name() -> Option<String> {
         let product = text("ProductName")?;
         let build = text("CurrentBuild").unwrap_or_default();
@@ -834,6 +851,10 @@ mod os {
     /// The menu bar icon is a template image that macOS draws in the menu bar's own colour.
     pub(super) fn light_taskbar() -> bool {
         false
+    }
+
+    pub(super) fn light_apps() -> Option<bool> {
+        None
     }
 
     /// `macOS 15.2 (build 24C101)` from `sw_vers`.
@@ -877,6 +898,10 @@ pub(crate) fn mac_name(
 mod os {
     pub(super) fn light_taskbar() -> bool {
         false
+    }
+
+    pub(super) fn light_apps() -> Option<bool> {
+        None
     }
 
     /// `PRETTY_NAME` from `/etc/os-release` and the kernel version.

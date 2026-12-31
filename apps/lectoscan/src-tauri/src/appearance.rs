@@ -5,6 +5,7 @@
 //! has drawn anything. All of it is set before a window shows, so none opens with a flash of the
 //! other appearance.
 
+use lectoscan_app::diag;
 use lectoscan_app::settings::Appearance;
 use tauri::window::Color;
 use tauri::{AppHandle, Emitter, Manager, Theme, WebviewWindow, WebviewWindowBuilder};
@@ -58,10 +59,16 @@ fn chosen(app: &AppHandle) -> Appearance {
     app.state::<AppState>().core.settings().appearance
 }
 
+/// The theme a new window gets, if that is known already: the chosen one's, or on Windows the
+/// system's.
+fn first(choice: Appearance, light_apps: Option<bool>) -> Option<Theme> {
+    theme(choice).or_else(|| light_apps.map(|l| if l { Theme::Light } else { Theme::Dark }))
+}
+
 /// Whether a new window has to stay hidden until [`settle`]: which background the system's
 /// theme asks for is known only once the window exists.
 pub fn unsettled(app: &AppHandle) -> bool {
-    theme(chosen(app)).is_none()
+    first(chosen(app), diag::light_apps()).is_none()
 }
 
 /// Gives a new window its appearance; [`settle`] follows once it is built.
@@ -72,7 +79,10 @@ pub fn dress<'a, M: Manager<tauri::Wry>>(
     let choice = chosen(app);
     window
         .theme(theme(choice))
-        .background_color(background(choice, Theme::Dark))
+        .background_color(background(
+            choice,
+            first(choice, diag::light_apps()).unwrap_or(Theme::Dark),
+        ))
         .initialization_script(page_script(
             choice,
             &app.state::<AppState>().core.settings().accent,
@@ -199,6 +209,16 @@ mod tests {
         );
         assert_eq!(follow(Appearance::Black, Theme::Dark), Follow::Nothing);
         assert_eq!(follow(Appearance::Warm, Theme::Light), Follow::Nothing);
+    }
+
+    #[test]
+    fn a_new_window_is_shown_at_once_when_the_systems_theme_is_known() {
+        let system = Appearance::System;
+        assert_eq!(first(system, Some(true)), Some(Theme::Light));
+        assert_eq!(first(system, Some(false)), Some(Theme::Dark));
+        assert_eq!(first(system, None), None);
+        assert_eq!(first(Appearance::Black, Some(true)), Some(Theme::Dark));
+        assert_eq!(diag::light_apps().is_some(), cfg!(windows));
     }
 
     #[test]

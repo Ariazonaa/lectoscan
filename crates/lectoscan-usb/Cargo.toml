@@ -19,7 +19,7 @@ serde_json.workspace = true
 # the blocking calls run on threads of their own
 tokio = { workspace = true, features = ["sync"] }
 # USB without a C library (MIT OR Apache-2.0)
-nusb = "0.2.10"
+nusb = "0.2.11"
 # the raw image becomes a JPEG page (already in the tree through lectoscan-doc)
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 

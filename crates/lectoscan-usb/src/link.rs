@@ -90,7 +90,9 @@ impl Port for System {
 #[cfg(windows)]
 impl Port for System {
     fn present(&self) -> bool {
-        !plugged_in().is_empty()
+        // the other devices are asked only when there is none with that driver
+        crate::find_with_driver().is_ok_and(|f| !f.is_empty())
+            || crate::find_with_winusb().is_ok_and(|f| !f.is_empty())
     }
 
     fn open(&self) -> Option<Result<UsbScanner, Error>> {

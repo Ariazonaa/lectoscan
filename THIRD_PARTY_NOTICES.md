@@ -7436,7 +7436,7 @@ Used by:
 - [futures-lite 2.7.0](https://github.com/smol-rs/futures-lite)
 - [itoa 1.0.19](https://github.com/dtolnay/itoa)
 - [linux-raw-sys 0.12.1](https://github.com/sunfishcode/linux-raw-sys)
-- [nusb 0.2.10](https://github.com/kevinmehall/nusb)
+- [nusb 0.2.11](https://github.com/kevinmehall/nusb)
 - [once_cell 1.21.4](https://github.com/matklad/once_cell)
 - [ordered-stream 0.2.0](https://github.com/danieldg/ordered-stream)
 - [parking 2.2.1](https://github.com/smol-rs/parking)

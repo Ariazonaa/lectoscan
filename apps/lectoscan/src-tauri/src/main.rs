@@ -1624,8 +1624,9 @@ fn status(st: State<'_, AppState>) -> StateView {
 /// Whether the window can go straight to scanning: this computer is paired, or a scanner is
 /// plugged in over USB, which needs no setup.
 #[tauri::command]
-fn is_set_up(st: State<'_, AppState>) -> bool {
-    st.core.is_set_up()
+async fn is_set_up(st: State<'_, AppState>) -> Result<bool, String> {
+    // asks every USB device: not on the main thread, where that would hold up the windows
+    raw_scans::blocking(&st.core, Core::is_set_up).await
 }
 
 /// Scans for the main window. The pages reach it like a button scan's (see [`to_main`]), not as
