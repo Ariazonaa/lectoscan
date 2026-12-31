@@ -567,7 +567,7 @@ button:not(:disabled):active { scale: .97; filter: brightness(1.15); }
 .banner { background: var(--warn); box-shadow: var(--warn-edge), var(--lift); }
 .banner #bannerText { overflow-wrap: anywhere; }
 
-.scanning { display: flex; flex-direction: column; align-items: center; gap: 16px; }
+.scanning { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 16px; }
 .sheet { position: relative; width: 210px; aspect-ratio: 210 / 297; background: var(--panel); border-radius: 12px; overflow: hidden; box-shadow: var(--panel-edge), var(--lift); }
 .sweep { position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--accent-ink); box-shadow: 0 0 34px 12px var(--glow); animation: sweep 1.2s ease-in-out infinite alternate; }
 @keyframes sweep { from { top: 0; } to { top: calc(100% - 2px); } }
