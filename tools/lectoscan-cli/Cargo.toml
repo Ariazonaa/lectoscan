@@ -23,6 +23,10 @@ time = { version = "0.3", features = ["local-offset"] }
 tokio = { workspace = true, features = ["signal"] }
 serde_json.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+# whether the tool was opened with a double click (already in the tree)
+windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
+
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 lectoscan-net = { path = "../../crates/lectoscan-net", features = ["fake"] }

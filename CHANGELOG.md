@@ -3,6 +3,11 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
+## Unreleased
+
+### Better
+- Windows: the command line tool opened with a double click says where the app is, instead of closing at once.
+
 ## 0.11.1
 
 ### Better

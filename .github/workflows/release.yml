@@ -365,7 +365,15 @@ jobs:
                "linux-x86_64-deb": $deb, "linux-x86_64-rpm": $rpm,
                "darwin-aarch64": $mac, "darwin-aarch64-app": $mac,
                "darwin-x86_64": $mac, "darwin-x86_64-app": $mac }}' > latest.json
-          printf '%s\n' "$notes" > notes.md
+          # the page lists some 24 files: which one is it? (not in the app's update note)
+          dmg=$(ls *.dmg)
+          {
+            echo "**Download:** [Windows]($(url "$exe")) · [Mac]($(url "$dmg")) · Linux: [AppImage]($(url "$appimage")), [deb]($(url "$deb")), [rpm]($(url "$rpm"))"
+            echo
+            echo "Raspberry Pi, NAS and Docker: [the service](https://lectoscan.com/scansnap-raspberry-pi.html). \`lectoscan-cli\` is the command line tool, not the app."
+            echo
+            printf '%s\n' "$notes"
+          } > notes.md
           cp ../THIRD_PARTY_NOTICES.md .
           cat latest.json
       - name: Draft release (published by hand)

@@ -1366,13 +1366,60 @@ async fn real_main(cli: &Cli) -> u8 {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
+    if double_clicked(std::env::args_os().len(), console_programs()) {
+        println!("{NO_APP}");
+        let _ = std::io::stdin().read_line(&mut String::new());
+        return ExitCode::SUCCESS;
+    }
     let cli = Cli::parse();
     ExitCode::from(real_main(&cli).await)
+}
+
+/// For people who took this for the app: its window would close before they can read anything.
+const NO_APP: &str = "This is Lectoscan's command line tool. It has no window of its own.
+
+You want the app? Get it here: https://lectoscan.com/#download
+On Windows that is the file ending in \"-setup.exe\".
+
+Press Enter to close this window.";
+
+/// Whether the tool was opened from the desktop: with nothing to do, in a console window that
+/// Windows made for it alone.
+fn double_clicked(arguments: usize, programs: Option<u32>) -> bool {
+    arguments <= 1 && programs == Some(1)
+}
+
+/// How many programs use the console window; `None` without one, and where that says nothing.
+fn console_programs() -> Option<u32> {
+    #[cfg(windows)]
+    {
+        let mut ids = [0u32; 2];
+        // SAFETY: a buffer with its length; more programs than fit are only counted.
+        let n = unsafe {
+            windows_sys::Win32::System::Console::GetConsoleProcessList(
+                ids.as_mut_ptr(),
+                ids.len() as u32,
+            )
+        };
+        (n > 0).then_some(n)
+    }
+    #[cfg(not(windows))]
+    None
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_double_click_gets_the_way_to_the_app() {
+        assert!(double_clicked(1, Some(1)));
+        // from a shell, with something to do, or from a script without a console
+        assert!(!double_clicked(1, Some(2)));
+        assert!(!double_clicked(2, Some(1)));
+        assert!(!double_clicked(1, None));
+        assert!(NO_APP.contains("lectoscan.com/#download"));
+    }
 
     #[test]
     fn names_from_the_scanner_lose_control_characters() {
