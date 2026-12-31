@@ -17,6 +17,8 @@ permissions:
 
 jobs:
   image:
+    # a test version must never become `latest`
+    if: ${{ !github.event.release.prerelease }}
     runs-on: ubuntu-latest
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
