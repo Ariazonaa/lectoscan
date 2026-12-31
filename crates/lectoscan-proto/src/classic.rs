@@ -144,7 +144,8 @@ pub const USB_MODELS: &[UsbModel] = &[
     },
     UsbModel {
         name: "ScanSnap iX500",
-        ids: &[(0x04c5, 0x132b)],
+        // the second one: iX500EE
+        ids: &[(0x04c5, 0x132b), (0x04c5, 0x13f3)],
         early: true,
         panel: false,
         old: false,

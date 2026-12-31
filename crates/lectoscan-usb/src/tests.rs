@@ -525,6 +525,34 @@ fn an_s500_has_nothing_to_notice_double_feeds_with() {
     }
 }
 
+/// It says so with an error code instead of the busy status: asked again, nothing is lost.
+#[test]
+fn a_scanner_that_is_busy_for_a_moment_is_waited_for() {
+    for busy in [(2, 0, 0), (3, 0x80, 0x32), NOT_YET] {
+        // paper, window, lamp, scan, feed, image
+        for op in [0xc2, 0x24, 0xf1, 0x1b, 0x31, 0x28] {
+            let (_, mut s) = open(State {
+                faults: vec![(op, 0, busy), (op, 0, busy)],
+                ..with(&[(40, 40), (50, 30)])
+            });
+            let (pages, end) = scan(&mut s, SETTINGS);
+            assert_eq!(end.unwrap(), End::FeederEmpty, "{op:02x} {busy:?}");
+            let heights: Vec<u32> = pages.iter().map(|p| p.height).collect();
+            assert_eq!(heights, [40, 40, 50, 30], "{op:02x} {busy:?}");
+        }
+    }
+}
+
+#[test]
+fn too_little_paper_is_an_empty_feeder() {
+    let (_, mut s) = open(State {
+        faults: vec![(0x31, 1, (3, 0x80, 0x30))],
+        ..with(&[(40, 40), (40, 40)])
+    });
+    let (pages, end) = scan(&mut s, SETTINGS);
+    assert_eq!((pages.len(), end.unwrap()), (2, End::FeederEmpty));
+}
+
 /// Windows' scanner driver hands on two answers in one read now and then: nothing of the above may
 /// depend on which driver the scanner has.
 #[test]
@@ -545,6 +573,8 @@ fn all_of_it_again_behind_windows_scanner_driver() {
         wifi_left_on_is_said_in_words,
         a_double_feed_is_an_error_and_its_sheet_is_not_handed_on,
         no_scan_without_the_double_feed_detection_asked_for,
+        a_scanner_that_is_busy_for_a_moment_is_waited_for,
+        too_little_paper_is_an_empty_feeder,
         waits_for_an_image_that_is_not_there_yet,
         a_change_reported_first_is_no_error,
         lost_image_data_is_an_error_and_never_a_shorter_page,

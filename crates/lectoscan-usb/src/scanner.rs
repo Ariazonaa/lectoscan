@@ -156,6 +156,11 @@ impl Image {
     }
 }
 
+/// Whether a hardware status tells of paper in the feeder.
+fn paper(status: &[u8]) -> Result<bool, Error> {
+    classic::paper_loaded(status).ok_or_else(|| Error::Protocol("status too short".into()))
+}
+
 /// Whether the sense data is only a remark: the end of the paper or a short read.
 fn harmless(s: &Sense) -> bool {
     s.key == 0
@@ -165,11 +170,6 @@ fn harmless(s: &Sense) -> bool {
 /// this one was not carried out.
 fn attention(s: &Sense) -> bool {
     s.key == 6
-}
-
-/// "No image data yet", in SANE's list of sense codes.
-fn not_yet(s: &Sense) -> bool {
-    s.key == 3 && s.asc == 0x80 && s.ascq == 0x13
 }
 
 impl<P: Pipe> UsbScanner<P> {
@@ -268,8 +268,7 @@ impl<P: Pipe> UsbScanner<P> {
 
     /// Whether there is paper in the feeder.
     pub fn paper_loaded(&mut self) -> Result<bool, Error> {
-        classic::paper_loaded(&self.status()?)
-            .ok_or_else(|| Error::Protocol("status too short".into()))
+        paper(&self.status()?)
     }
 
     /// Scans until the feeder is empty and hands on each page once its sheet is read. Pages come
@@ -290,7 +289,8 @@ impl<P: Pipe> UsbScanner<P> {
                 what: "scanning over USB without colour",
             });
         }
-        if !self.paper_loaded()? {
+        let status = self.patiently(|w| w.get(&cdb::status(), 12))?.data;
+        if !paper(&status)? {
             self.free_panel();
             return Err(Error::FeederEmpty);
         }
@@ -564,21 +564,31 @@ impl<P: Pipe> UsbScanner<P> {
     }
 
     fn must(&mut self, cdb: &[u8], out: &[u8]) -> Result<(), Error> {
-        accept(&mut self.wire, |w| w.put(cdb, out)).map(|_| ())
+        self.patiently(|w| w.put(cdb, out)).map(|_| ())
+    }
+
+    /// Asks again as long as the scanner is busy, up to the usual limit.
+    fn patiently(
+        &mut self,
+        mut run: impl FnMut(&mut Wire<P>) -> Result<Reply, Error>,
+    ) -> Result<Reply, Error> {
+        let start = Instant::now();
+        loop {
+            match accept(&mut self.wire, &mut run) {
+                Err(Error::Busy) if start.elapsed() < self.patience.limit => {
+                    std::thread::sleep(self.patience.poll);
+                }
+                done => return done,
+            }
+        }
     }
 
     /// Pulls in a sheet and starts reading it; `false` if there is none.
     fn feed(&mut self, sides: &[Side]) -> Result<bool, Error> {
         let ids: Vec<u8> = sides.iter().map(|&s| classic::window_id(s)).collect();
-        let start = Instant::now();
-        while let Err(e) = self.must(&cdb::feed(), &[]) {
-            match e {
-                Error::Scanner(s) if s.is_feeder_empty() => return Ok(false),
-                Error::Busy if start.elapsed() < self.patience.limit => {
-                    std::thread::sleep(self.patience.poll);
-                }
-                e => return Err(e),
-            }
+        match self.must(&cdb::feed(), &[]) {
+            Err(Error::Scanner(s)) if s.is_feeder_empty() => return Ok(false),
+            fed => fed?,
         }
         if !self.model.early {
             for _ in 0..3 {
@@ -642,7 +652,7 @@ impl<P: Pipe> UsbScanner<P> {
 
     /// The size of a side's image: what the scanner says, else what was asked for.
     fn start_image(&mut self, area: &Area, side: Side) -> Result<Image, Error> {
-        let r = accept(&mut self.wire, |w| w.get(&cdb::read_size(side), 32));
+        let r = self.patiently(|w| w.get(&cdb::read_size(side), 32));
         let (width, height) = match r {
             Ok(r) => classic::parse_pixel_size(&r.data).unwrap_or((area.width, area.height)),
             Err(Error::Scanner(s)) if s.key == 5 => (area.width, area.height),
@@ -680,7 +690,7 @@ impl<P: Pipe> UsbScanner<P> {
                 image.short = false;
                 false
             }
-            Status::Check { sense, .. } if not_yet(&sense) || attention(&sense) => {
+            Status::Check { sense, .. } if sense.is_busy() || attention(&sense) => {
                 // whatever came with it is no image data
                 return Ok((false, false));
             }
@@ -702,7 +712,7 @@ impl<P: Pipe> UsbScanner<P> {
         match r.status {
             Status::Good => Ok(true),
             Status::Busy => Ok(false),
-            Status::Check { sense, .. } if not_yet(&sense) => Ok(false),
+            Status::Check { sense, .. } if sense.is_busy() => Ok(false),
             Status::Check { sense, .. } if sense.key == 3 || sense.is_fault() => {
                 Err(Error::Scanner(sense))
             }
@@ -722,6 +732,7 @@ fn accept<P: Pipe>(
         match &r.status {
             Status::Good => return Ok(r),
             Status::Busy => return Err(Error::Busy),
+            Status::Check { sense, .. } if sense.is_busy() => return Err(Error::Busy),
             Status::Check { sense, .. } if harmless(sense) => return Ok(r),
             Status::Check { sense, .. } if attention(sense) && again => again = false,
             Status::Check { sense, .. } => return Err(Error::Scanner(*sense)),

@@ -10,6 +10,8 @@ release notes, which the app also shows in its update note.
 
 ### Fixed
 - USB on Windows with the scanner's own driver (seen with an S1500): a scan could stop with "protocol error: … bytes instead of …", and nothing went on after that (#13). A scan that breaks off now lets go of the sheet, and Lectoscan no longer hangs when the driver does.
+- USB: a scanner that is busy for a moment is waited for instead of ending the scan with an error.
+- USB: the iX500EE is recognised as an iX500. Not tried on a real one yet.
 
 ## 0.11.1
 

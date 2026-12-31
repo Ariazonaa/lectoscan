@@ -65,9 +65,20 @@ pub struct Sense {
 }
 
 impl Sense {
-    /// Feeder empty: key 3, ASC 0x80, ASCQ 0x03.
+    /// Feeder empty: key 3, ASC 0x80, ASCQ 0x03; 0x30 is "not enough paper" in the list of codes of
+    /// the SANE `fujitsu` backend.
     pub fn is_feeder_empty(&self) -> bool {
-        self.key == 3 && self.asc == 0x80 && self.ascq == 0x03
+        self.key == 3 && self.asc == 0x80 && matches!(self.ascq, 0x03 | 0x30)
+    }
+
+    /// Busy for a moment, the same can be asked again: key 2 without more ("not ready"), or key 3,
+    /// ASC 0x80 with ASCQ 0x13 (no image data yet) or 0x32 (paused), by that list.
+    pub fn is_busy(&self) -> bool {
+        match self.key {
+            2 => self.asc == 0 && self.ascq == 0,
+            3 => self.asc == 0x80 && matches!(self.ascq, 0x13 | 0x32),
+            _ => false,
+        }
     }
 
     /// Paper jam: key 3, ASC 0x80, ASCQ 0x01.
