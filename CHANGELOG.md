@@ -7,6 +7,7 @@ release notes, which the app also shows in its update note.
 
 ### Better
 - Windows: the command line tool opened with a double click says where the app is, instead of closing at once.
+- The command line tool is now called `command-line-tool-…` among the downloads, before `lectoscan-cli-…`. It was often taken for the app.
 - USB on Windows: when the scanner does not answer and ScanSnap Manager or ScanSnap Home is running, the message says so. Connecting gives up after about half a minute instead of several.
 - Cropping and straightening also work on a grey, black or coloured background, such as the S1500's. Before, the page stayed as scanned there.
 - Lists full of numbers and codes are turned upright more often.

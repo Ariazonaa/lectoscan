@@ -118,14 +118,14 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           cargo auditable build --release --locked -p lectoscan-cli
-          mkdir -p cli && cp target/release/lectoscan.exe "cli/lectoscan-cli-$VERSION-windows-x86_64.exe"
+          mkdir -p cli && cp target/release/lectoscan.exe "cli/command-line-tool-$VERSION-windows-x86_64.exe"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
           path: |
             target/release/bundle/nsis/*-setup.exe
             target/release/bundle/nsis/*-setup.exe.sig
-            cli/lectoscan-cli-*
+            cli/command-line-tool-*
           if-no-files-found: error
 
   linux:
@@ -187,7 +187,7 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           cargo auditable build --release --locked -p lectoscan-cli
-          mkdir -p cli && cp target/release/lectoscan "cli/lectoscan-cli-$VERSION-linux-x86_64"
+          mkdir -p cli && cp target/release/lectoscan "cli/command-line-tool-$VERSION-linux-x86_64"
       - name: Headless service for x86_64 and 64-bit ARM (Raspberry Pi, NAS)
         env:
           VERSION: ${{ needs.version.outputs.version }}
@@ -209,7 +209,7 @@ jobs:
             target/release/bundle/appimage/*.AppImage
             target/release/bundle/appimage/*.AppImage.sig
             target/release/bundle/appimage/*.AppImage.zsync
-            cli/lectoscan-cli-*
+            cli/command-line-tool-*
             cli/lectoscan-service-*
           if-no-files-found: error
 
@@ -294,7 +294,7 @@ jobs:
             done
           done
           mkdir -p cli
-          lipo -create -output "cli/lectoscan-cli-$VERSION-macos-universal" \
+          lipo -create -output "cli/command-line-tool-$VERSION-macos-universal" \
             target/aarch64-apple-darwin/release/lectoscan target/x86_64-apple-darwin/release/lectoscan
           lipo -create -output "cli/lectoscan-service-$VERSION-macos-universal" \
             target/aarch64-apple-darwin/release/lectoscan-service target/x86_64-apple-darwin/release/lectoscan-service
@@ -306,7 +306,7 @@ jobs:
             target/universal-apple-darwin/release/bundle/dmg/*.dmg
             target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
             target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
-            cli/lectoscan-cli-*
+            cli/command-line-tool-*
             cli/lectoscan-service-*
           if-no-files-found: error
 
@@ -370,7 +370,7 @@ jobs:
           {
             echo "**Download:** [Windows]($(url "$exe")) · [Mac]($(url "$dmg")) · Linux: [AppImage]($(url "$appimage")), [deb]($(url "$deb")), [rpm]($(url "$rpm"))"
             echo
-            echo "Raspberry Pi, NAS and Docker: [the service](https://lectoscan.com/scansnap-raspberry-pi.html). \`lectoscan-cli\` is the command line tool, not the app."
+            echo "Raspberry Pi, NAS and Docker: [the service](https://lectoscan.com/scansnap-raspberry-pi.html). \`command-line-tool\` is for scripts, it is not the app."
             echo
             printf '%s\n' "$notes"
           } > notes.md
@@ -383,5 +383,5 @@ jobs:
         run: |
           cd dist
           gh release create "v$VERSION" --draft --title "Lectoscan $VERSION" --notes-file notes.md \
-            ./*-setup.exe ./*.AppImage ./*.zsync ./*.deb ./*.rpm $(find . -name '*.flatpak') ./*.dmg ./*.app.tar.gz ./*.sig ./*.cdx.json ./lectoscan-cli-* ./lectoscan-service-* THIRD_PARTY_NOTICES.md \
+            ./*-setup.exe ./*.AppImage ./*.zsync ./*.deb ./*.rpm $(find . -name '*.flatpak') ./*.dmg ./*.app.tar.gz ./*.sig ./*.cdx.json ./command-line-tool-* ./lectoscan-service-* THIRD_PARTY_NOTICES.md \
             latest.json
