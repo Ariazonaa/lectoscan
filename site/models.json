@@ -55,7 +55,7 @@
     "model": "S1500",
     "status": "supported",
     "dialect": "USB",
-    "note": "Tested by a user on Windows with the WinUSB driver: scanning from the app, Scan button, both sides. USB only."
+    "note": "Tested by users on Windows, with the ScanSnap driver and with WinUSB: both sides, scanning from the app. USB only."
   },
   {
     "model": "S500M",

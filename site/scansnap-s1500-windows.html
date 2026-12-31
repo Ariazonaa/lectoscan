@@ -7,13 +7,13 @@
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#2f6bff">
   <title>ScanSnap S1500 on Windows without ScanSnap Manager | Lectoscan</title>
-  <meta name="description" content="Use a ScanSnap S1500 or S500M on Windows with free, open-source Lectoscan: install the WinUSB driver, plug in the USB cable and scan to searchable PDFs.">
+  <meta name="description" content="Use a ScanSnap S1500 or S500M on Windows with free, open-source Lectoscan, with the ScanSnap driver or WinUSB, and scan to searchable PDFs.">
   <link rel="canonical" href="https://lectoscan.com/scansnap-s1500-windows.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Lectoscan">
   <meta property="og:locale" content="en_US">
   <meta property="og:title" content="ScanSnap S1500 on Windows without ScanSnap Manager | Lectoscan">
-  <meta property="og:description" content="Use a ScanSnap S1500 or S500M on Windows with free, open-source Lectoscan: install the WinUSB driver, plug in the USB cable and scan to searchable PDFs.">
+  <meta property="og:description" content="Use a ScanSnap S1500 or S500M on Windows with free, open-source Lectoscan, with the ScanSnap driver or WinUSB, and scan to searchable PDFs.">
   <meta property="og:url" content="https://lectoscan.com/scansnap-s1500-windows.html">
   <meta property="og:image" content="https://lectoscan.com/og/scansnap-s1500-windows.png">
   <meta property="og:image:width" content="1200">
@@ -21,7 +21,7 @@
   <meta property="og:image:alt" content="Lectoscan: ScanSnap S1500 on Windows">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="ScanSnap S1500 on Windows without ScanSnap Manager | Lectoscan">
-  <meta name="twitter:description" content="Use a ScanSnap S1500 or S500M on Windows with free, open-source Lectoscan: install the WinUSB driver, plug in the USB cable and scan to searchable PDFs.">
+  <meta name="twitter:description" content="Use a ScanSnap S1500 or S500M on Windows with free, open-source Lectoscan, with the ScanSnap driver or WinUSB, and scan to searchable PDFs.">
   <meta name="twitter:image" content="https://lectoscan.com/og/scansnap-s1500-windows.png">
   <meta name="twitter:image:alt" content="Lectoscan: ScanSnap S1500 on Windows">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -52,14 +52,22 @@
     <div class="reading">
       <nav class="toc" aria-label="On this page">
         <strong>On this page</strong>
-        <a href="#driver">Install the driver</a>
+        <a href="#manager">With ScanSnap Manager installed</a>
+        <a href="#driver">Without a driver</a>
         <a href="#scan">Scan</a>
         <a href="#models">Other old models</a>
         <a href="#back">Go back to ScanSnap Manager</a>
       </nav>
       <article class="article">
-        <h2 id="driver">Install the WinUSB driver</h2>
-        <p>Windows may find no driver for the S1500. In that case, use Zadig, a free tool:</p>
+        <h2 id="manager">With ScanSnap Manager installed</h2>
+        <p>Lectoscan can use the driver that came with ScanSnap Manager. A user scans with an S1500 that way on Windows 10. The two programs must not run at the same time:</p>
+        <ol>
+          <li>Right-click the ScanSnap Manager icon next to the clock, maybe behind the small arrow, and choose <strong>Exit</strong>. It starts again with Windows.</li>
+          <li>Switch the scanner off and on.</li>
+          <li><a href="#scan">Scan with Lectoscan</a>, version 0.11.2 or newer.</li>
+        </ol>
+        <h2 id="driver">Without a driver: install WinUSB</h2>
+        <p>Without ScanSnap Manager, Windows may find no driver for the S1500. In that case, use Zadig, a free tool:</p>
         <ol>
           <li>Plug in the scanner and open its cover, so that it is on.</li>
           <li>Download <a href="https://zadig.akeo.ie/">Zadig</a> and start it.</li>
