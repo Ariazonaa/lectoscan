@@ -45,7 +45,16 @@ jobs:
       - name: Assemble the site
         run: bash tools/site/assemble.sh _site
       - name: Links, headings and languages are right
-        run: python3 tools/site/check.py _site
+        run: |
+          python3 tools/site/check.py _site
+          python3 -m unittest tools/site/indexnow_test.py
+      # before it goes online: what differs from the pages there now
+      - name: Changed pages, for the search engines
+        run: python3 tools/site/indexnow.py changed _site | tee changed.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: changed
+          path: changed.txt
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: _site
@@ -63,3 +72,16 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  # Bing (and with it DuckDuckGo) and others hear of the changed pages, see tools/site/indexnow.py
+  tell:
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: changed
+      - run: python3 tools/site/indexnow.py tell site changed.txt
