@@ -29,6 +29,7 @@ struct Plug {
     scanner: Fake,
     unplugged: AtomicBool,
     denied: AtomicBool,
+    shared: AtomicBool,
 }
 
 impl Port for Plug {
@@ -45,6 +46,10 @@ impl Port for Plug {
             return Some(Err(Error::Unreachable(e)));
         }
         Some(self.scanner.connect())
+    }
+
+    fn shared(&self) -> bool {
+        self.shared.load(Ordering::SeqCst)
     }
 
     fn names(&self) -> Vec<&'static str> {
@@ -387,7 +392,8 @@ async fn a_program_that_talks_to_the_scanner_too_is_named_when_it_does_not_answe
         let core = core.with_rivals(move || rivals.clone());
         let error = core.scan(Trigger::Pc).await.error.unwrap();
         match named {
-            Some(name) => assert!(error.contains(name), "{error}"),
+            // the cause comes first
+            Some(name) => assert!(error.starts_with(name), "{error}"),
             None => assert!(!error.contains("ScanSnap "), "{error}"),
         }
         // no paper is no reason to look for others
@@ -397,4 +403,27 @@ async fn a_program_that_talks_to_the_scanner_too_is_named_when_it_does_not_answe
         assert!(!error.contains("ScanSnap "), "{error}");
         let _ = (std::fs::remove_dir_all(dir), std::fs::remove_dir_all(dir2));
     }
+}
+
+/// Said before a scan, not after a long wait; and only where both programs reach the scanner.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_that_talks_to_the_scanner_too_is_named_before_the_scan() {
+    let hint = |shared: bool, unplugged: bool, running: &'static str| {
+        let (core, plug, dir) = plugged("rival-before", sheets(1));
+        plug.shared.store(shared, Ordering::SeqCst);
+        plug.unplugged.store(unplugged, Ordering::SeqCst);
+        let core = core.with_rivals(move || {
+            let running = (!running.is_empty()).then(|| running.to_owned());
+            running.into_iter().collect()
+        });
+        let hint = core.usb_rival();
+        let _ = std::fs::remove_dir_all(dir);
+        hint
+    };
+    let said = hint(true, false, "PfuSsMon.exe").unwrap();
+    assert!(said.starts_with("ScanSnap Manager"), "{said}");
+    assert_eq!(hint(true, false, ""), None);
+    // WinUSB lets only one program in; without the scanner nothing gets in the way
+    assert_eq!(hint(false, false, "PfuSsMon.exe"), None);
+    assert_eq!(hint(true, true, "PfuSsMon.exe"), None);
 }

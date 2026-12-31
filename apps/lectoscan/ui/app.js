@@ -528,6 +528,8 @@ function render() {
   const offline = !scanning && !has && !ui.saved && c.state !== 'connected';
   $('msgOffline').hidden = !offline;
   if (offline) {
+    $('offlineIcon').classList.toggle('ic-wifi', !c.rival);
+    $('offlineIcon').classList.toggle('ic-page', !!c.rival);
     // ScanSnap Home holding the scanner and a missing profile can be fixed from here; another
     // user selected on the panel (not_selected) only at the scanner
     const ssh = (c.state === 'busy' || c.state === 'not_selected') && c.scansnap_home;
@@ -555,6 +557,11 @@ function render() {
   const prep = preparing(c);
   $('sweep').hidden = !!wait;
   $('scanningText').textContent = wait ? T('scan.waiting', wait) : prep ? T('scan.preparing', prep) : T('scan.running');
+  // another program at the scanner: said at once, the scan may only fail after a long wait
+  for (const id of ['emptyRival', 'scanningRival']) {
+    $(id).hidden = !c.rival;
+    $(id).textContent = c.rival || '';
+  }
   $('preview').hidden = !has;
   $('msgSaved').hidden = !(ui.saved && !has && !scanning);
   if (ui.saved) {
@@ -590,7 +597,8 @@ function render() {
   $('msgEmpty').hidden = !(!offline && !scanning && !has && !ui.saved);
   renderUpdate();
   renderDevice();
-  $('banner').hidden = !ui.banner;
+  // the screen for a scanner that is away says the same already
+  $('banner').hidden = !ui.banner || (offline && ui.banner === $('offlineText').textContent);
   $('bannerText').textContent = ui.banner;
   // continue scanning: the pages here wait for more paper (Scan adds them, Finish saves)
   $('collectBar').hidden = !(ui.conn && ui.conn.collect === 'main' && has && !scanning);

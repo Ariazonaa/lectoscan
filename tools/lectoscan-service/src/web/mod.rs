@@ -916,6 +916,7 @@ impl Site {
             "connection": status.connection,
             "connected": status.connected,
             "text": core.last_connection().map(|c| core.connection_text(&c)),
+            "rival": core.usb_rival(),
             "model": core.model().map(|m| m.name),
             "paper": status.paper,
             "glass": core.on_glass(),

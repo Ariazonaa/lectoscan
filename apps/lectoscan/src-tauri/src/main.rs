@@ -99,6 +99,8 @@ struct StateView {
     /// "Continue scanning": a document waits for more paper in the `quick` or the `main`
     /// window; `None` otherwise.
     collect: Option<&'static str>,
+    /// Another program talks to the scanner too (see `Core::usb_rival`): what to do about it.
+    rival: Option<String>,
     /// The last scan was the page on a glass: the Scan button is for the next one.
     glass: bool,
     /// The scanner's feeder reads one side only: the backs need a scan of their own.
@@ -504,6 +506,7 @@ fn publish(app: &AppHandle, c: &Connection, scanning: bool) {
         waiting,
         saving,
         collect,
+        rival: st.core.usb_rival(),
         glass: st.core.on_glass(),
         one_side: st.core.one_side(),
         device: device_view(&st.core),
@@ -526,6 +529,7 @@ fn set_scanning(app: &AppHandle, scanning: bool) {
     v.scanning = scanning;
     // the counters are read again after a scan
     v.device = device_view(&st.core);
+    v.rival = st.core.usb_rival();
     v.glass = st.core.on_glass();
     v.one_side = st.core.one_side();
     v.progress = scanning.then_some(ScanProgress::Scanning);
@@ -3896,6 +3900,7 @@ fn main() {
                 saving: false,
                 device: None,
                 collect: None,
+                rival: None,
                 glass: false,
                 one_side: false,
                 conn: None,

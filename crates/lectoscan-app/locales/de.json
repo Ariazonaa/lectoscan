@@ -1051,7 +1051,7 @@
   "net.double_feed_kept": "Zwei Blätter auf einmal eingezogen: die Seiten bis dahin bleiben erhalten. Die Blätter wieder einlegen und weiterscannen",
   "net.fault": "Der Scanner meldet einen Defekt am Gerät: aus- und wieder einschalten, dann erneut scannen. Kommt es wieder, Glas und Rollen reinigen",
   "net.wifi_on": "Per USB scannt der Scanner nur, wenn sein WLAN aus ist: am Scanner in den Einstellungen ausschalten",
-  "usb.rival": "{error}. {program} läuft und spricht auch mit dem Scanner: bitte beenden (Symbol neben der Uhr), den Scanner aus- und wieder einschalten und erneut versuchen.",
+  "usb.rival": "{program} läuft und spricht auch mit dem Scanner. Bitte beenden (Symbol neben der Uhr), dann den Scanner aus- und wieder einschalten.",
   "usb.not_plugged": "Der {model} ist gerade nicht am USB angeschlossen. Unter Einstellungen > Scanner kannst du einen anderen wählen.",
   "usb.no_access": "Kein Zugriff auf den Scanner am USB-Anschluss: Die udev-Regel für Lectoscan fehlt (siehe Anleitung)",
   "sane.title": "Andere Scanner",

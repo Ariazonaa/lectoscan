@@ -3,6 +3,14 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
+## Unreleased
+
+### Better
+- USB on Windows: when ScanSnap Manager or ScanSnap Home is running, Lectoscan says so before and during the scan, not only after it has failed.
+
+### Fixed
+- Cropping and straightening on a dark background: also for a page that lies so far askew that it runs out of the scan, or whose edge is wavy (#13).
+
 ## 0.11.2
 
 ### Better

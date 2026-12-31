@@ -207,8 +207,9 @@ function showState() {
     : live.total ? T('web.page_of', { n: Math.min(live.done + 1, live.total), total: live.total }) : T('web.scanning');
   const p = all.profiles.find((x) => x.id === picked);
   const to = p ? T('web.saved_to', { folder: goesTo(p) }) : '';
-  $('hint').textContent = live.running ? to
+  $('hint').textContent = live.running ? st.rival || to
     : !st.connected ? st.text || T('common.searching')
+      : st.rival ? st.rival
       : st.paper === false ? T('web.insert_paper') : to;
   $('toPair').hidden = st.paired || st.connected;
   const r = st.rescued;

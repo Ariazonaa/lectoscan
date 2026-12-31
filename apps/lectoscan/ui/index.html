@@ -68,7 +68,7 @@
           </div>
 
           <div class="msg" id="msgOffline" hidden>
-            <div class="hero warn ic-wifi" aria-hidden="true"></div>
+            <div class="hero warn ic-wifi" id="offlineIcon" aria-hidden="true"></div>
             <div class="big" id="offlineTitle" data-i18n="offline.not_found"></div>
             <div class="sub" id="offlineText"></div>
             <div class="row">
@@ -83,12 +83,14 @@
             <div class="hero ic-page" aria-hidden="true"></div>
             <div class="big" data-i18n="empty.title"></div>
             <div class="sub" data-i18n="empty.text"></div>
+            <div class="sub err" id="emptyRival" role="status" hidden></div>
             <button type="button" class="link" id="addFirst" data-i18n="empty.add"></button>
           </div>
 
           <div class="scanning" id="scanning" hidden>
             <div class="sheet"><div class="sweep" id="sweep"></div></div>
             <div class="sub" id="scanningText" role="status" data-i18n="scan.running"></div>
+            <div class="sub err" id="scanningRival" role="status" hidden></div>
           </div>
 
           <div class="preview" id="preview" hidden>

@@ -1051,7 +1051,7 @@
   "net.double_feed_kept": "Deux feuilles ont été entraînées en même temps : les pages déjà numérisées sont conservées. Remettez les feuilles en place et continuez la numérisation",
   "net.fault": "Le scanner signale une panne interne : éteignez-le et rallumez-le, puis numérisez de nouveau. Si le problème revient, nettoyez la vitre et les rouleaux",
   "net.wifi_on": "Le scanner ne numérise par USB que si son Wi-Fi est désactivé : désactivez-le dans les paramètres du scanner",
-  "usb.rival": "{error}. {program} est en cours d’exécution et communique aussi avec le scanner : quittez-le (icône près de l’horloge), éteignez et rallumez le scanner, puis réessayez.",
+  "usb.rival": "{program} est en cours d’exécution et communique aussi avec le scanner. Quittez-le (icône près de l’horloge), puis éteignez et rallumez le scanner.",
   "usb.not_plugged": "Le {model} n’est pas branché en USB pour le moment. Vous pouvez en choisir un autre sous Paramètres > Scanner.",
   "usb.no_access": "Pas d’accès au scanner sur le port USB : la règle udev pour Lectoscan est absente (voir le guide)",
   "sane.title": "Autres scanners",

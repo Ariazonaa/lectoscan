@@ -37,6 +37,11 @@ pub trait Port: Send + Sync {
     fn names(&self) -> Vec<&'static str> {
         Vec::new()
     }
+    /// Whether other programs can talk to a scanner there at the same time as this one, as
+    /// Windows' scanner driver allows it.
+    fn shared(&self) -> bool {
+        false
+    }
     /// Connects to the one of this name; `None` if it is not there.
     fn open_named(&self, name: &str) -> Option<Result<UsbScanner, Error>> {
         self.names().contains(&name).then(|| self.open())?
@@ -93,6 +98,10 @@ impl Port for System {
         // the other devices are asked only when there is none with that driver
         crate::find_with_driver().is_ok_and(|f| !f.is_empty())
             || crate::find_with_winusb().is_ok_and(|f| !f.is_empty())
+    }
+
+    fn shared(&self) -> bool {
+        crate::find_with_driver().is_ok_and(|f| !f.is_empty())
     }
 
     fn open(&self) -> Option<Result<UsbScanner, Error>> {

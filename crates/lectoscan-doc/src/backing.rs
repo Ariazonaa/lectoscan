@@ -3,7 +3,7 @@
 //!
 //! The scan's outermost pixels tell the backing's colour. Coming from each side, the paper begins
 //! where it is no darker than that and of another colour, and those places have to lie on four straight lines at right
-//! angles. Cut is only what is plain backing: with anything else beside the paper the scan stays
+//! angles. Two of them may be wavy or lie outside the scan: the others tell the turn. Cut is only what is plain backing: with anything else beside the paper the scan stays
 //! whole.
 
 use image::{Rgb, RgbImage, imageops};
@@ -31,6 +31,10 @@ const OFF_LINE_MM: f32 = 0.6;
 /// and then its ends are not square to its sides.
 const MAX_TURN: f32 = 12.0;
 const SAME_TURN: f32 = 0.8;
+/// How far a side that is not straight may go in and out (mm), and how far a corner of the paper may
+/// lie outside the scan.
+const WAVES_MM: f32 = 10.0;
+const OUTSIDE_MM: f32 = 8.0;
 /// Shortest side of paper looked for (mm).
 const MIN_SIDE_MM: f32 = 25.0;
 /// The paper's shadow reaches this far (mm).
@@ -50,6 +54,12 @@ struct Line {
 fn luma(p: Rgb<u8>) -> f32 {
     let [r, g, b] = p.0.map(f32::from);
     0.299 * r + 0.587 * g + 0.114 * b
+}
+
+fn is_plain(p: Rgb<u8>, backing: Rgb<u8>) -> bool {
+    p.0.iter()
+        .zip(backing.0)
+        .all(|(&a, b)| (i32::from(a) - i32::from(b)).abs() <= NOISE)
 }
 
 fn median(v: &mut [f32]) -> Option<f32> {
@@ -104,6 +114,9 @@ struct Found {
     paper: Paper,
     /// Left, right, top and bottom in the reduced scan, where the cut begins.
     lines: [Line; 4],
+    /// Where the paper begins along each side that is not straight.
+    wavy: [Option<Vec<f32>>; 4],
+    backing: Rgb<u8>,
     /// Pixels of the scan for one of the reduced scan.
     scale: (f32, f32),
     colour: Rgb<u8>,
@@ -133,7 +146,22 @@ pub(crate) fn cut(rgb: &RgbImage) -> Option<(RgbImage, Paper)> {
         let (u, v) = (i as f32 + 0.5 - w, j as f32 + 0.5 - h);
         let x = (p.cx + u * c - v * s) / f.scale.0;
         let y = (p.cy + u * s + v * c) / f.scale.1;
-        if (0..4).any(|k| inside(&f.lines[k], k, x, y) < 0.0) {
+        // between the waves only what is plain backing: nothing on the paper is painted over
+        let waved = || {
+            is_plain(*px, f.backing)
+                && f.wavy.iter().enumerate().any(|(k, from)| {
+                    let (along, at) = if k < 2 { (y, x) } else { (x, y) };
+                    let from = from.as_ref().and_then(|v| v.get(along.max(0.0) as usize));
+                    from.is_some_and(|&b| {
+                        if k.is_multiple_of(2) {
+                            at < b + 2.0
+                        } else {
+                            at > b - 2.0
+                        }
+                    })
+                })
+        };
+        if (0..4).any(|k| inside(&f.lines[k], k, x, y) < 0.0) || waved() {
             *px = f.colour;
         }
     }
@@ -169,11 +197,7 @@ fn find(rgb: &RgbImage) -> Option<Found> {
     if base > NOT_WHITE {
         return None;
     }
-    let plain = |p: Rgb<u8>| {
-        p.0.iter()
-            .zip(backing.0)
-            .all(|(&a, b)| (i32::from(a) - i32::from(b)).abs() <= NOISE)
-    };
+    let plain = |p: Rgb<u8>| is_plain(p, backing);
     let light = |x: u32, y: u32| {
         let p = *small.get_pixel(x, y);
         !plain(p) && luma(p) >= base - SHADED
@@ -201,27 +225,96 @@ fn find(rgb: &RgbImage) -> Option<Found> {
         })
     };
     let least = (MIN_SIDE_MM * PER_MM) as usize;
+    let places: [Vec<(f32, f32)>; 4] = std::array::from_fn(|k| {
+        (0..if k < 2 { h } else { w })
+            .filter_map(|i| Some((i as f32 + 0.5, begins(i, k)?)))
+            .collect()
+    });
+    // where the paper runs out of the scan there is no edge
+    let ends = [0.0, w as f32, 0.0, h as f32];
+    let free = |k: usize| -> Vec<(f32, f32)> {
+        let shown = |p: &&(f32, f32)| (p.1 - ends[k]).abs() > 1.5;
+        places[k].iter().filter(shown).copied().collect()
+    };
+    let turn_of = |l: &Line, k: usize| {
+        let t = l.slope.atan().to_degrees();
+        if k < 2 { -t } else { t }
+    };
+    let straight: [Option<Line>; 4] =
+        std::array::from_fn(|k| line(&free(k), OFF_LINE_MM * PER_MM, least));
+    // the longer sides tell the turn best
+    let pair = |a: usize| {
+        let t: Vec<f32> = (a..a + 2)
+            .filter_map(|k| Some(turn_of(straight[k].as_ref()?, k)))
+            .collect();
+        (!t.is_empty()).then(|| t.iter().sum::<f32>() / t.len() as f32)
+    };
+    let turn = if h > w {
+        pair(0).or_else(|| pair(2))
+    } else {
+        pair(2).or_else(|| pair(0))
+    }?;
+    if turn.abs() > MAX_TURN {
+        return None;
+    }
+    let straight: [Option<Line>; 4] =
+        std::array::from_fn(|k| straight[k].filter(|l| (turn_of(l, k) - turn).abs() <= SAME_TURN));
+    if straight.iter().flatten().count() < 2 {
+        return None;
+    }
+    // a wavy or creased side, or one out of the scan, is cut at its outermost place
     let mut lines = [Line {
         at: 0.0,
         slope: 0.0,
     }; 4];
-    let mut turns = [0.0; 4];
+    let mut wavy: [Option<Vec<f32>>; 4] = Default::default();
     for k in 0..4 {
-        let places: Vec<(f32, f32)> = (0..if k < 2 { h } else { w })
-            .filter_map(|i| Some((i as f32 + 0.5, begins(i, k)?)))
+        if let Some(l) = straight[k] {
+            lines[k] = l;
+            continue;
+        }
+        let slope = (if k < 2 { -turn } else { turn }).to_radians().tan();
+        // past the paper's corner the other sides are seen
+        let next = if k < 2 { 2 } else { 0 };
+        let on = |p: &&(f32, f32)| {
+            let (x, y) = if k < 2 { (p.1, p.0) } else { (p.0, p.1) };
+            (next..next + 2).all(|n| straight[n].is_none_or(|l| inside(&l, n, x, y) > 2.0))
+        };
+        let seen: Vec<(f32, f32)> = places[k].iter().filter(on).copied().collect();
+        let mut off: Vec<f32> = seen.iter().map(|p| p.1 - slope * p.0).collect();
+        off.sort_by(f32::total_cmp);
+        let mut shown: Vec<f32> = free(k)
+            .iter()
+            .filter(on)
+            .map(|p| p.1 - slope * p.0)
             .collect();
-        lines[k] = line(&places, OFF_LINE_MM * PER_MM, least)?;
-        let turn = lines[k].slope.atan().to_degrees();
-        turns[k] = if k < 2 { -turn } else { turn };
-    }
-    // the longer sides tell the turn best
-    let turn = if h > w {
-        (turns[0] + turns[1]) / 2.0
-    } else {
-        (turns[2] + turns[3]) / 2.0
-    };
-    if turn.abs() > MAX_TURN || turns.iter().any(|t| (t - turn).abs() > SAME_TURN) {
-        return None;
+        shown.sort_by(f32::total_cmp);
+        if off.len() < least {
+            return None;
+        }
+        if let (Some(a), Some(b)) = (
+            shown.get(shown.len() / 50),
+            shown.iter().nth_back(shown.len() / 50),
+        ) && b - a > WAVES_MM * PER_MM
+        {
+            return None;
+        }
+        let at = if k.is_multiple_of(2) {
+            off[0]
+        } else {
+            off[off.len() - 1]
+        };
+        lines[k] = Line { at, slope };
+        let mut from = vec![ends[k]; if k < 2 { h } else { w } as usize];
+        for p in &seen {
+            from[p.0 as usize] = p.1;
+        }
+        // up to the corners as next to them
+        if let (Some(a), Some(b)) = (seen.first(), seen.last()) {
+            from[..a.0 as usize].fill(a.1);
+            from[b.0 as usize..].fill(b.1);
+        }
+        wavy[k] = Some(from);
     }
     let (s, c) = turn.to_radians().sin_cos();
     let corner = |side: Line, end: Line| {
@@ -236,7 +329,7 @@ fn find(rgb: &RgbImage) -> Option<Found> {
             corner(lines[1], lines[3]),
         ]
     };
-    let out = 2.0 * PER_MM;
+    let out = OUTSIDE_MM * PER_MM;
     if corners(&lines)
         .iter()
         .any(|&(x, y)| x < -out || y < -out || x > w as f32 + out || y > h as f32 + out)
@@ -275,7 +368,7 @@ fn find(rgb: &RgbImage) -> Option<Found> {
         return None;
     }
     for (k, (all, paper)) in strip.into_iter().enumerate() {
-        if paper as f32 >= 0.99 * all as f32 {
+        if wavy[k].is_none() && paper as f32 >= 0.99 * all as f32 {
             lines[k].at += INSIDE_MM * PER_MM * if k.is_multiple_of(2) { 1.0 } else { -1.0 };
         }
     }
@@ -297,6 +390,8 @@ fn find(rgb: &RgbImage) -> Option<Found> {
             cy: (u * s + v * c) * ky,
         },
         lines,
+        wavy,
+        backing,
         scale: (kx, ky),
         colour: Rgb(colours.each_mut().map(|v| median(v).unwrap_or(255.0) as u8)),
     })
@@ -382,6 +477,36 @@ mod tests {
         for (x, y) in (0..w).flat_map(|x| [(x, h - 2), (x, h - 12)]) {
             let l = luma(*out.get_pixel(x, y));
             assert!(l > 215.0, "{l} at {x},{y} of {w}x{h}");
+        }
+    }
+
+    /// Askew enough to run out of the scan at the top right and at the bottom left, with a wavy
+    /// leading edge: an S1500 has only a few millimetres beside the paper.
+    #[test]
+    fn a_sheet_that_runs_out_of_the_scan_and_has_a_wavy_end_is_cut_straight() {
+        for deg in [-1.3, -2.0, 1.6] {
+            let img = scan(S1500, deg, |u, v| {
+                let wave = 34.0 + 34.0 * (u / 210.0).sin();
+                (v > -20.0 && v < wave).then_some(S1500)
+            });
+            let (out, p) = cut(&img).unwrap_or_else(|| panic!("{deg}"));
+            assert!((p.angle - deg).abs() < 0.15, "{} for {deg}", p.angle);
+            // nothing of the sheet is lost
+            assert!(
+                p.width > SHEET.0 - 22.0 && p.height > SHEET.1 - 22.0,
+                "{p:?}"
+            );
+            assert!(
+                p.width < SHEET.0 + 40.0 && p.height < SHEET.1 + 12.0,
+                "{p:?}"
+            );
+            // no backing stays in the waves (below them the bars have soft edges as grey as that)
+            let left = out.enumerate_pixels().filter(|(_, y, p)| {
+                let [r, g, b] = p.0.map(i32::from);
+                *y < 150 && (r - 170).abs() < 9 && (g - 187).abs() < 9 && (b - 188).abs() < 9
+            });
+            let n = left.count();
+            assert!(n < 400, "{n} pixels of backing for {deg}");
         }
     }
 

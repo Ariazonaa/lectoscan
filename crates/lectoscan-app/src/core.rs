@@ -526,6 +526,8 @@ pub struct Core {
     usb: Option<Arc<dyn Port>>,
     /// The running programs that talk to a scanner on USB too.
     rivals: Box<dyn Fn() -> Vec<String> + Send + Sync>,
+    /// The last answer of [`usb_rival`](Core::usb_rival).
+    rival_seen: Mutex<Option<(Instant, Option<String>)>>,
     /// Address and serial number (or model, see [`who`]) of the scanners the last search found.
     found: Mutex<Vec<(Ipv4Addr, String)>>,
     /// The scanner is used over USB (its model there), or was last.
@@ -1198,6 +1200,9 @@ fn profile_place(s: &Settings) -> String {
     }
 }
 
+/// How long the answer of [`Core::usb_rival`] counts: the window asks for it all the time.
+const RIVAL_AGAIN: Duration = Duration::from_secs(3);
+
 impl Core {
     /// A core that searches the scanner on the network.
     pub fn new(dirs: AppDirs) -> Core {
@@ -1238,6 +1243,7 @@ impl Core {
                 .then(|| Arc::new(usb::System) as Arc<dyn Port>),
             found: Mutex::default(),
             rivals: Box::new(crate::scansnap_home::rivals),
+            rival_seen: Mutex::new(None),
             usb_model: Mutex::new(None),
             fixed,
             settings: Arc::new(Mutex::new(settings)),
@@ -1340,22 +1346,39 @@ impl Core {
     }
 
     /// The message for an error on USB. When the scanner does not answer, or not to what it was
-    /// asked, and another program talks to it too, that one is named: the answers get mixed up.
+    /// asked, and another program talks to it too, that comes first: the answers get mixed up.
     fn usb_error(&self, e: &Error) -> String {
         let error = net_error(e);
         if !matches!(e, Error::Timeout(_) | Error::Protocol(_)) {
             return error;
         }
-        match (self.rivals)().first() {
-            Some(file) => tf(
-                "usb.rival",
-                &[
-                    ("error", error.trim_end_matches('.')),
-                    ("program", crate::scansnap_home::rival_name(file)),
-                ],
-            ),
+        match self.rival_hint() {
+            Some(hint) => format!("{hint} ({})", error.trim_end_matches('.')),
             None => error,
         }
+    }
+
+    fn rival_hint(&self) -> Option<String> {
+        let file = (self.rivals)().into_iter().next()?;
+        let program = crate::scansnap_home::rival_name(&file);
+        Some(tf("usb.rival", &[("program", program)]))
+    }
+
+    /// What to say before a scan on USB when another program talks to the scanner too; `None`
+    /// when nothing gets in the way. Looked up at most every few seconds.
+    pub fn usb_rival(&self) -> Option<String> {
+        let mut last = self.rival_seen.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some((at, hint)) = &*last
+            && at.elapsed() < RIVAL_AGAIN
+        {
+            return hint.clone();
+        }
+        let shared = self.usb.as_ref().is_some_and(|p| p.shared());
+        let hint = (shared && self.sane().is_none() && self.usb_present())
+            .then(|| self.rival_hint())
+            .flatten();
+        *last = Some((Instant::now(), hint.clone()));
+        hint
     }
 
     /// Whether a scanner is plugged in over USB that this system's app can use: it needs no
