@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2022, windows-2025]
-        version: [v0.11.2]
+        version: [v0.11.3]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -28,11 +28,11 @@ jobs:
           (Get-CimInstance Win32_OperatingSystem | ForEach-Object { "$($_.Caption) $($_.Version)" })
           New-Item -ItemType Directory -Force out | Out-Null
           # the build of the draft release, which nobody else can see yet
-          gh run download 53025501265 -R $env:GITHUB_REPOSITORY -n windows -D dl
+          gh run download 53056206082 -R $env:GITHUB_REPOSITORY -n windows -D dl
           $setup = Get-ChildItem dl -Recurse -Filter *-setup.exe | Select-Object -First 1
           "setup: $($setup.Name) $((Get-FileHash $setup.FullName).Hash)"
           # over the published version, as an update does
-          gh release download v0.11.1 -R $env:GITHUB_REPOSITORY -p '*x64-setup.exe' -D old
+          gh release download v0.11.2 -R $env:GITHUB_REPOSITORY -p '*x64-setup.exe' -D old
           Start-Process (Get-ChildItem old\*-setup.exe).FullName -ArgumentList '/S' -Wait
           "before: $((Get-Item "$env:LOCALAPPDATA\Lectoscan\lectoscan-app.exe").VersionInfo.ProductVersion)"
           Start-Process $setup.FullName -ArgumentList '/S' -Wait
