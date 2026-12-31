@@ -3,11 +3,13 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
-## Unreleased
+## 0.11.2
 
 ### Better
 - Windows: the command line tool opened with a double click says where the app is, instead of closing at once.
 - USB on Windows: when the scanner does not answer and ScanSnap Manager or ScanSnap Home is running, the message says so. Connecting gives up after about half a minute instead of several.
+- Cropping and straightening also work on a grey, black or coloured background, such as the S1500's. Before, the page stayed as scanned there.
+- Lists full of numbers and codes are turned upright more often.
 
 ### Fixed
 - USB on Windows with the scanner's own driver (seen with an S1500): a scan could stop with "protocol error: … bytes instead of …", and nothing went on after that (#13). A scan that breaks off now lets go of the sheet, and Lectoscan no longer hangs when the driver does.

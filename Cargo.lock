@@ -2239,7 +2239,7 @@ dependencies = [
 
 [[package]]
 name = "lectoscan-airscan"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "image",
  "lectoscan-airscan",
@@ -2257,7 +2257,7 @@ dependencies = [
 
 [[package]]
 name = "lectoscan-app"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "ab_glyph",
  "dirs 6.0.0",
@@ -2288,7 +2288,7 @@ dependencies = [
 
 [[package]]
 name = "lectoscan-automation"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "getrandom 0.4.4",
  "http-body-util",
@@ -2309,7 +2309,7 @@ dependencies = [
 
 [[package]]
 name = "lectoscan-cli"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "ab_glyph",
  "clap",
@@ -2329,7 +2329,7 @@ dependencies = [
 
 [[package]]
 name = "lectoscan-desktop"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "auto-launch",
  "block2",
@@ -2358,7 +2358,7 @@ dependencies = [
 
 [[package]]
 name = "lectoscan-device"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "lectoscan-airscan",
  "lectoscan-net",
@@ -2370,7 +2370,7 @@ dependencies = [
 
 [[package]]
 name = "lectoscan-doc"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "ab_glyph",
  "aes",
@@ -2398,7 +2398,7 @@ dependencies = [
 
 [[package]]
 name = "lectoscan-escl"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "http-body-util",
  "hyper",
@@ -2418,7 +2418,7 @@ dependencies = [
 
 [[package]]
 name = "lectoscan-net"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "if-addrs",
  "lectoscan-net",
@@ -2436,7 +2436,7 @@ dependencies = [
 
 [[package]]
 name = "lectoscan-proto"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "aes",
  "base64 0.23.1",
@@ -2448,7 +2448,7 @@ dependencies = [
 
 [[package]]
 name = "lectoscan-sane"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "image",
  "lectoscan-net",
@@ -2461,7 +2461,7 @@ dependencies = [
 
 [[package]]
 name = "lectoscan-service"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "clap",
  "crc32fast",
@@ -2486,7 +2486,7 @@ dependencies = [
 
 [[package]]
 name = "lectoscan-usb"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "image",
  "lectoscan-net",
