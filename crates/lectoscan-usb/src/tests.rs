@@ -524,3 +524,44 @@ fn an_s500_has_nothing_to_notice_double_feeds_with() {
         assert_eq!(fake.state().double_feed, asked, "{product:04x}");
     }
 }
+
+/// Windows' scanner driver hands on two answers in one read now and then: nothing of the above may
+/// depend on which driver the scanner has.
+#[test]
+fn all_of_it_again_behind_windows_scanner_driver() {
+    crate::fake::BEHIND_DRIVER.set(true);
+    for again in [
+        reads_every_sheet_with_both_sides_and_the_right_colours,
+        filled_up_reads_do_not_become_image,
+        a_refusal_without_a_data_part_is_understood,
+        a_scan_that_broke_off_lets_go_of_the_sheet,
+        a_side_that_ends_first_does_not_cut_the_other,
+        a_sheet_as_long_as_the_window_ends_without_a_remark,
+        simplex_asks_for_the_front_only,
+        the_order_of_the_commands,
+        the_ix500_gets_its_extra_settings,
+        an_empty_feeder_starts_nothing,
+        a_jam_keeps_the_sheets_before_it_and_stops_the_scan,
+        wifi_left_on_is_said_in_words,
+        a_double_feed_is_an_error_and_its_sheet_is_not_handed_on,
+        no_scan_without_the_double_feed_detection_asked_for,
+        waits_for_an_image_that_is_not_there_yet,
+        a_change_reported_first_is_no_error,
+        lost_image_data_is_an_error_and_never_a_shorter_page,
+        after_a_timeout_nothing_more_is_sent,
+        stopping_keeps_the_sheets_that_are_done,
+        a_resolution_the_scanner_does_not_have,
+        the_long_status_has_the_button_and_the_wifi,
+        a_scanner_that_only_knows_the_short_status,
+        signs_in_so_that_the_panel_unlocks_its_button,
+        waits_for_a_scanner_that_just_woke_up,
+        a_scanner_without_profiles_or_panel_still_scans,
+        drops_what_a_program_before_left_unread,
+        colours_in_every_order_a_scanner_may_want,
+        an_s1500_is_asked_for_the_short_status_and_tells_of_its_button_twice,
+        an_s500_has_nothing_to_notice_double_feeds_with,
+    ] {
+        again();
+    }
+    crate::fake::BEHIND_DRIVER.set(false);
+}

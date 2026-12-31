@@ -29,7 +29,8 @@ use crate::wire::Pipe;
 /// The interface class of still image devices.
 const IMAGE: GUID = GUID::from_u128(0x6bdd1fc6_810f_11d0_bec7_08002be2092f);
 
-/// The bulk packets of USB 3 are the largest ones; whole packets have to be asked for.
+/// The bulk packets of USB 3 are the largest ones; whole packets have to be asked for. For a scanner
+/// whose own size is not known: with a larger one than its own, more can come than is meant.
 const PACKET: usize = 1024;
 
 /// A known scanner with that driver.
@@ -100,6 +101,8 @@ pub struct DriverPipe {
     _only: Option<OwnedHandle>,
     /// The driver did not give a transfer back: nothing more is sent.
     stuck: bool,
+    /// The size of a full packet from the scanner.
+    packet: usize,
 }
 
 /// Which way a transfer goes, as `PIPE_TYPE` in Microsoft's `usbscan.h` numbers it.
@@ -115,6 +118,8 @@ const IOCTL_CANCEL_IO: u32 = 0x8000 << 16 | 0x801 << 2;
 /// `usbscan.h`: sets how long the driver itself waits, `USBSCAN_TIMEOUT` (read, write, event) in
 /// seconds. By default that is 120, and it may not give a transfer back before (issue #13).
 const IOCTL_SET_TIMEOUT: u32 = 0x8000 << 16 | 0x80b << 2;
+/// `usbscan.h`: the packet sizes, `CHANNEL_INFO` (event, read, write).
+const IOCTL_GET_CHANNEL_ALIGN_RQST: u32 = 0x8000 << 16 | 0x805 << 2;
 /// A little more than a command waits, so that the program notices first.
 const DRIVER_WAITS: u32 = 35;
 
@@ -164,14 +169,18 @@ impl DriverPipe {
         })?;
         // SAFETY: an unnamed event, reset by hand
         let done = owned(unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) })?;
-        let pipe = DriverPipe {
+        let mut pipe = DriverPipe {
             file,
             done,
             _only: Some(only),
             stuck: false,
+            packet: PACKET,
         };
         // refused, it is as before
         pipe.tell(IOCTL_SET_TIMEOUT, [DRIVER_WAITS; 3]);
+        if let Some([_, read, _]) = pipe.ask(IOCTL_GET_CHANNEL_ALIGN_RQST, []) {
+            pipe.packet = packet(read);
+        }
         Ok(pipe)
     }
 
@@ -249,49 +258,61 @@ impl DriverPipe {
 
     /// Tells the driver something; whether it took it.
     fn tell<const N: usize>(&self, code: u32, what: [u32; N]) -> bool {
+        self.ask::<N, 0>(code, what).is_some()
+    }
+
+    /// Asks the driver something; `None` when it does not answer or with less than asked for.
+    fn ask<const N: usize, const M: usize>(&self, code: u32, what: [u32; N]) -> Option<[u32; M]> {
         // SAFETY: an unnamed event, reset by hand
-        let Ok(asked) = owned(unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) })
-        else {
-            return false;
-        };
+        let asked = owned(unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) });
+        let asked = asked.ok()?;
         let file = self.file.as_raw_handle();
-        // on the heap: a driver that does not answer keeps both
+        // on the heap: a driver that does not answer keeps all of it
         let what = Box::new(what);
+        let mut answer = Box::new([0u32; M]);
         let mut o = Box::new(OVERLAPPED {
             hEvent: asked.as_raw_handle(),
             ..Default::default()
         });
-        // SAFETY: input of the size given, no output; both live until it is done or for ever
+        // SAFETY: input and output of the sizes given; all live until it is done or for ever
         let done = unsafe {
             DeviceIoControl(
                 file,
                 code,
                 std::ptr::from_ref(&*what).cast(),
                 size_of::<[u32; N]>() as u32,
-                std::ptr::null_mut(),
-                0,
+                std::ptr::from_mut(&mut *answer).cast(),
+                size_of::<[u32; M]>() as u32,
                 std::ptr::null_mut(),
                 &mut *o,
             )
         };
-        if done != 0 {
-            return true;
-        }
-        if io::Error::last_os_error().raw_os_error() != Some(ERROR_IO_PENDING as i32) {
-            return false;
-        }
-        // SAFETY: the event is open
-        let ended = unsafe {
-            WaitForSingleObject(asked.as_raw_handle(), GIVE_BACK.as_millis() as u32)
-                == WAIT_OBJECT_0
-        };
-        if !ended {
-            std::mem::forget((what, o));
-            return false;
+        if done == 0 {
+            if io::Error::last_os_error().raw_os_error() != Some(ERROR_IO_PENDING as i32) {
+                return None;
+            }
+            // SAFETY: the event is open
+            let ended = unsafe {
+                WaitForSingleObject(asked.as_raw_handle(), GIVE_BACK.as_millis() as u32)
+                    == WAIT_OBJECT_0
+            };
+            if !ended {
+                std::mem::forget((what, answer, o));
+                return None;
+            }
         }
         let mut moved = 0;
         // SAFETY: the same handle and structure, and it has ended
-        unsafe { GetOverlappedResult(file, &*o, &mut moved, 0) != 0 }
+        let ok = unsafe { GetOverlappedResult(file, &*o, &mut moved, 0) != 0 };
+        (ok && moved as usize == size_of::<[u32; M]>()).then_some(*answer)
+    }
+}
+
+/// The size of a full packet as the driver tells it, if that can be one.
+fn packet(told: u32) -> usize {
+    match told {
+        64 | 512 | 1024 => told as usize,
+        _ => PACKET,
     }
 }
 
@@ -305,7 +326,7 @@ impl Pipe for DriverPipe {
     }
 
     fn read(&mut self, len: usize, limit: Duration) -> io::Result<Vec<u8>> {
-        let room = vec![0; len.next_multiple_of(PACKET)];
+        let room = vec![0; len.next_multiple_of(self.packet)];
         let (mut data, moved) = self.transfer(room, Way::In, limit)?;
         data.truncate(moved);
         Ok(data)
@@ -369,6 +390,7 @@ mod tests {
             done: owned(unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) }).unwrap(),
             _only: None,
             stuck: false,
+            packet: PACKET,
         };
         (pipe, theirs)
     }
@@ -402,6 +424,9 @@ mod tests {
     fn microsofts_numbers() {
         assert_eq!(IOCTL_CANCEL_IO, 0x8000_2004);
         assert_eq!(IOCTL_SET_TIMEOUT, 0x8000_202c);
+        assert_eq!(IOCTL_GET_CHANNEL_ALIGN_RQST, 0x8000_2014);
+        assert_eq!([packet(512), packet(1024), packet(64)], [512, 1024, 64]);
+        assert_eq!([packet(0), packet(7), packet(u32::MAX)], [PACKET; 3]);
     }
 
     #[test]

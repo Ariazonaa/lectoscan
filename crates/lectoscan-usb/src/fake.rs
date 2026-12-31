@@ -96,6 +96,11 @@ pub struct Inner {
     taken: [usize; 2],
 }
 
+thread_local! {
+    /// Every scanner in this thread behaves as with [`State::driver`].
+    pub static BEHIND_DRIVER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// The scanner; clones are the same one, so a test can look at it and change it while it is open.
 #[derive(Clone, Default)]
 pub struct Fake(Arc<Mutex<State>>);
@@ -407,7 +412,7 @@ impl Pipe for Fake {
         }
         let mut d = s.inner.replies.pop_front().ok_or(io::ErrorKind::TimedOut)?;
         assert!(d.len() <= len);
-        if s.driver {
+        if s.driver || BEHIND_DRIVER.get() {
             let room = len.next_multiple_of(1024);
             // an empty transfer is a packet that is not full
             while !d.is_empty() && d.len().is_multiple_of(512) && d.len() < room {
