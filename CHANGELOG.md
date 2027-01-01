@@ -3,7 +3,7 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
-## Unreleased
+## 0.11.4
 
 ### Fixed
 - Cropping on a dark background: also when a wide shadow lies above the page (#13).
