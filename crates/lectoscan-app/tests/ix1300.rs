@@ -92,7 +92,7 @@ async fn the_setup_says_to_use_scansnap_home_first_and_then_connects() {
     });
     assert!(
         text.contains(
-            "ScanSnap iX1300 (VENS, reserved with the host ID ScanSnap Home registered, support new"
+            "ScanSnap iX1300 (VENS, reserved with the host ID ScanSnap Home registered, tested on a real device"
         ),
         "{text}"
     );

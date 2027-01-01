@@ -222,7 +222,7 @@ pub const IX1500: Model = Model {
     short: "iX1500",
     dialect: Dialect::Ssnr,
     api: Api::Ssnr,
-    tested: false,
+    tested: true,
     connect: Connect::Ix1500,
     pairing: Pairing::Ix1500,
     json_length: JsonLength::Exact,
@@ -312,8 +312,8 @@ pub const IX2500: Model = Model {
     counters: false,
 };
 
-/// The ScanSnap iX1300, from ix1300-wifi's `PROTOCOL.md` and scansnap-vens (untested with
-/// Lectoscan). The fields of the `ssNR` tunnel (connect, pairing, JSON, VPD, blocks, keep-alive)
+/// The ScanSnap iX1300, from ix1300-wifi's `PROTOCOL.md` and scansnap-vens (tested by a
+/// user). The fields of the `ssNR` tunnel (connect, pairing, JSON, VPD, blocks, keep-alive)
 /// do not apply to it: its sessions and scans run through [`crate::ix1300`].
 pub const IX1300: Model = Model {
     name: "ScanSnap iX1300",
@@ -321,7 +321,7 @@ pub const IX1300: Model = Model {
     // PROTOCOL.md 4 and 5.2: the `VENS` key, the 144-byte search reply
     dialect: Dialect::Vens,
     api: Api::VensNew,
-    tested: false,
+    tested: true,
     connect: Connect::Ix1600,
     pairing: Pairing::Ix1600,
     json_length: JsonLength::PlusHeader,
@@ -409,7 +409,7 @@ pub const IX500: Model = Model {
 };
 
 /// The ScanSnap iX100, from scansnack's iX100 write-up (pull request #31, commit `63fb953`,
-/// `docs/protocol-ix100.md`; untested with Lectoscan): simplex, one sheet at a time, only the
+/// `docs/protocol-ix100.md`; tested by a user): simplex, one sheet at a time, only the
 /// captured 300 dpi blocks. As [`IX500`], the `ssNR` fields do not apply.
 pub const IX100: Model = Model {
     name: "ScanSnap iX100",
@@ -417,7 +417,7 @@ pub const IX100: Model = Model {
     // protocol-ix100.md "Discovery": the iX500 layout, 132 B
     dialect: Dialect::Vens,
     api: Api::VensOld,
-    tested: false,
+    tested: true,
     connect: Connect::Ix1600,
     pairing: Pairing::Ix1600,
     json_length: JsonLength::PlusHeader,
@@ -461,6 +461,7 @@ pub const IX100: Model = Model {
 pub const IX110: Model = Model {
     name: "ScanSnap iX110",
     short: "iX110",
+    tested: false,
     ..IX100
 };
 
@@ -661,7 +662,7 @@ mod tests {
         assert_eq!(IX1300.button, ButtonSignal::Udp);
         assert_eq!(
             (IX1300.tested, IX1300.counters, IX1300.panel_choice),
-            (false, false, false)
+            (true, false, false)
         );
         assert_eq!((IX1300.upside_down, IX1300.duplex), (true, true));
         assert_eq!(IX1300.max_dpi(), 600);
@@ -691,7 +692,7 @@ mod tests {
             assert_eq!(Model::by_name(text), Some(m), "{text}");
             assert_eq!(m.dialect, Dialect::Vens);
             assert_eq!(m.api, Api::VensOld);
-            assert_eq!(m.tested, *m == IX500, "{text}");
+            assert_eq!(m.tested, *m != IX110, "{text}");
         }
         assert_eq!(
             (IX500.duplex, IX100.duplex, IX110.duplex),
@@ -713,7 +714,7 @@ mod tests {
         assert_eq!((IX1600.scan_height, IX1500.scan_height), (0x45A4, 0x44DC));
         assert_eq!(IX1600.button, ButtonSignal::Status);
         assert_eq!(IX1500.button, ButtonSignal::Udp);
-        assert_eq!((IX1600.tested, IX1500.tested), (true, false));
+        assert_eq!((IX1600.tested, IX1500.tested), (true, true));
         // over USB: what somebody has scanned with
         let tried: Vec<&str> = ON_USB
             .iter()

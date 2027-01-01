@@ -8,9 +8,8 @@
   {
     "model": "iX1500",
     "status": "supported",
-    "tested": false,
     "dialect": "ssNR",
-    "note": "The code uses the protocol documented by scansnack. Tests use a simulated scanner."
+    "note": "Tested by a user with the Docker service: pairing, Scan button, both sides, Paperless-ngx and WebDAV. The scanner does not tell which profile was chosen on its touch panel: the active one is used."
   },
   {
     "model": "iX2500",

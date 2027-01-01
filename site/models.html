@@ -66,7 +66,7 @@
       <thead><tr><th scope="col">Model</th><th scope="col">Status</th><th scope="col">Protocol</th><th scope="col">Notes</th></tr></thead>
       <tbody id="model-rows">
         <tr><th scope="row">iX1600</th><td class="tested">Tested</td><td>ssNR</td><td>Pairing, profiles and scanning from the panel and PC have all been tested on an iX1600.</td></tr>
-        <tr><th scope="row">iX1500</th><td>Not tested yet</td><td>ssNR</td><td>The code uses the protocol documented by scansnack. Tests use a simulated scanner.</td></tr>
+        <tr><th scope="row">iX1500</th><td class="tested">Tested</td><td>ssNR</td><td>Tested by a user with the Docker service: pairing, Scan button, both sides, Paperless-ngx and WebDAV. The scanner does not tell which profile was chosen on its touch panel: the active one is used.</td></tr>
         <tr><th scope="row">iX2500</th><td class="tested">Tested</td><td>ssNR, HTTPS</td><td>Tested by a user with the Docker service on a Raspberry Pi: pairing, Scan button, both sides. The profiles do not show on the touch panel yet. 400 dpi at most.</td></tr>
         <tr><th scope="row">iX1300</th><td class="tested">Tested</td><td>VENS</td><td>Tested by a user: both feeders, Paperless-ngx, Home Assistant and the jam warning. Set it up once with ScanSnap Home. It detects double feeds by length only.</td></tr>
         <tr><th scope="row">iX500</th><td class="tested">Tested</td><td>VENS</td><td>Tested by a user with the Docker service: Scan button, both sides, gray, 600 dpi, Paperless-ngx and Home Assistant. 150 dpi is not tested yet. Asks for the scanner's Wi-Fi password if it is not the factory one.</td></tr>
@@ -88,7 +88,7 @@
     <section class="band split">
       <h2>Models tested in simulation</h2>
       <div class="article">
-        <p>The iX1500 and iX110 have only been tested in simulation. Lectoscan assumes the iX110 works like the iX100.</p>
+        <p>The iX110 has only been tested in simulation. Lectoscan assumes it works like the iX100.</p>
         <p>If you own one of them, please fill in the <a href="https://github.com/Ariazonaa/lectoscan/issues/new?template=scanner-report.yml">scanner report form</a>. Reports of things that failed help too.</p>
         <p><a href="/scansnap-ix500.html">Use the iX500 without ScanSnap Home</a>. <a href="/guide.html#ix500">Set up an iX100 or iX110</a> on 2.4 GHz Wi-Fi.</p>
         <h3 id="ix2500">Does the iX2500 need confirmation?</h3>

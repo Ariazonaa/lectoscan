@@ -118,7 +118,7 @@ host-started scans did; Lectoscan solved this (C2 byte 14).
   (**code**, user reports). Lectoscan's user-list code must tolerate both.
 - Code changes: make `F1` optional, accept 0x90 VPD, per-model E9/D4 heights, listen for the UDP button
   datagram in `watch.rs` in addition to C2.
-- **Built (2026-12-19), untested on a real device:** `lectoscan_proto::model::IX1500` holds every
+- **Built (2026-12-19), works on a real device (firmware `AB00`, issue #18, 2027-01-01):** `lectoscan_proto::model::IX1500` holds every
   difference with its place in scansnack (`docs/protocol-ix1500.md` and `src/scansnap/adapters/ix1500/`
   at commit `cf3464f`): connect sequence (scan channel A with INQUIRY, VPD 0x90, `E7`, `C2`;
   `0x13`, `0x0100`, `0x0210`, `0x11`; then channel B with `C2` only; keep-alive flag `0x1000` with its

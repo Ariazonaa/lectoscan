@@ -61,7 +61,7 @@ async fn the_model_is_named_in_the_status_and_the_diagnostics() {
         webview: None,
     });
     assert!(
-        text.contains("ScanSnap iX1500 (ssNR, support new, not tested on a real device yet)"),
+        text.contains("ScanSnap iX1500 (ssNR, tested on a real device)"),
         "{text}"
     );
     assert!(
