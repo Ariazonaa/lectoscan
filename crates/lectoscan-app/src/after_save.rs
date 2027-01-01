@@ -685,7 +685,14 @@ pub mod win {
             .iter()
             .map(|f| super::Launch::Run {
                 program: program.clone(),
-                args: vec!["/a".into(), f.clone().into_os_string()],
+                args: vec![
+                    "/c".into(),
+                    "ipm.note".into(),
+                    "/m".into(),
+                    mail_to(super::subject(std::slice::from_ref(f)).as_str()).into(),
+                    "/a".into(),
+                    f.clone().into_os_string(),
+                ],
                 wait: false,
             })
             .collect()
@@ -707,6 +714,19 @@ pub mod win {
             unsafe { CoUninitialize() };
         }
         r
+    }
+
+    /// What follows `/m`: no recipient, only the subject, written as in a `mailto:` link.
+    fn mail_to(subject: &str) -> String {
+        let mut out = String::from("?subject=");
+        for b in subject.bytes() {
+            if b.is_ascii_alphanumeric() || b"-_.".contains(&b) {
+                out.push(b.into());
+            } else {
+                out.push_str(&format!("%{b:02X}"));
+            }
+        }
+        out
     }
 
     /// Opens a new message with `files` attached. A single file goes to Outlook itself where that is

@@ -510,7 +510,14 @@ mod mapi {
         let files = [PathBuf::from(r"D:\Scans\Rechnung März.pdf")];
         let expected = [Launch::Run {
             program: exe.clone(),
-            args: vec!["/a".into(), files[0].clone().into_os_string()],
+            args: vec![
+                "/c".into(),
+                "ipm.note".into(),
+                "/m".into(),
+                "?subject=Rechnung%20M%C3%A4rz".into(),
+                "/a".into(),
+                files[0].clone().into_os_string(),
+            ],
             wait: false,
         }];
         for client in [Some("Microsoft Outlook"), None] {
