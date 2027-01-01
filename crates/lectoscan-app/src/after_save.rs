@@ -438,7 +438,7 @@ impl Runner for System {
             #[cfg(windows)]
             Launch::Print(file) => win::print(file),
             #[cfg(windows)]
-            Launch::Mail { subject, files } => win::send_mail(&win::Mail::new(subject, files)),
+            Launch::Mail { subject, files } => win::new_mail(subject, files),
             #[cfg(not(windows))]
             Launch::Print(_) | Launch::Mail { .. } => Err(t("after.not_here")),
             #[cfg(target_os = "macos")]
@@ -539,8 +539,7 @@ pub mod win {
     };
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     use windows_sys::Win32::System::Mapi::{
-        LPMAPISENDMAILW, MAPI_DIALOG, MAPI_E_FAILURE, MAPI_E_NOT_SUPPORTED, MAPI_LOGON_UI,
-        MAPI_USER_ABORT, MapiFileDescW, MapiMessageW,
+        LPMAPISENDMAILW, MAPI_DIALOG, MAPI_LOGON_UI, MAPI_USER_ABORT, MapiFileDescW, MapiMessageW,
     };
     use windows_sys::Win32::System::Registry::{
         HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW,
@@ -629,22 +628,32 @@ pub mod win {
         }
     }
 
-    /// Whether a mail program is registered for Simple MAPI: the default value of
-    /// `Software\Clients\Mail`, for the user or the machine. Without one the system's stub
-    /// would only show its own error box.
-    pub fn mail_client() -> bool {
+    /// The mail program registered for Simple MAPI: the default value of `Software\Clients\Mail`,
+    /// for the user or the machine. Without one the system's stub would only show its own error
+    /// box.
+    fn mail_client() -> Option<String> {
         [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
             .into_iter()
-            .any(|root| default_value_len(root, r"Software\Clients\Mail") > 1)
+            .find_map(|root| default_value(root, r"Software\Clients\Mail"))
     }
 
-    /// The length in UTF-16 units (with the NUL) of the default value of `key` under `root`;
-    /// 0 when there is none.
-    fn default_value_len(root: HKEY, key: &str) -> usize {
+    /// Where classic Outlook is installed.
+    fn outlook() -> Option<PathBuf> {
+        const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\App Paths\OUTLOOK.EXE";
+        [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
+            .into_iter()
+            .filter_map(|root| default_value(root, KEY))
+            .map(|p| PathBuf::from(p.trim_matches('"')))
+            .find(|p| p.is_file())
+    }
+
+    /// The default value of `key` under `root`; `None` when there is none or it is empty.
+    fn default_value(root: HKEY, key: &str) -> Option<String> {
         let key = wide(OsStr::new(key));
-        let mut size: u32 = 0;
-        // SAFETY: `key` is NUL-terminated UTF-16; a null value name reads the default value;
-        // with no buffer the call only reports the needed size in bytes into `size`.
+        let mut value = [0u16; 1024];
+        let mut size = size_of_val(&value) as u32;
+        // SAFETY: `key` is NUL-terminated UTF-16; a null value name reads the default value into
+        // `value`, whose size in bytes is given.
         let status = unsafe {
             RegGetValueW(
                 root,
@@ -652,11 +661,34 @@ pub mod win {
                 std::ptr::null(),
                 RRF_RT_REG_SZ,
                 std::ptr::null_mut(),
-                std::ptr::null_mut(),
+                value.as_mut_ptr().cast(),
                 &mut size,
             )
         };
-        if status != 0 { 0 } else { size as usize / 2 }
+        let text = value.split(|&c| c == 0).next().unwrap_or_default();
+        (status == 0 && !text.is_empty()).then(|| String::from_utf16_lossy(text))
+    }
+
+    /// The other way to a new message, when Simple MAPI brought none: Outlook started with the
+    /// file (`/a`, one message per file). Only where Outlook is the mail program or none is
+    /// named: another one stays the user's choice.
+    pub fn through_outlook(
+        client: Option<&str>,
+        outlook: Option<PathBuf>,
+        files: &[PathBuf],
+    ) -> Vec<super::Launch> {
+        let own = client.is_none_or(|c| c.to_lowercase().contains("outlook"));
+        let Some(program) = outlook.filter(|_| own) else {
+            return Vec::new();
+        };
+        files
+            .iter()
+            .map(|f| super::Launch::Run {
+                program: program.clone(),
+                args: vec!["/a".into(), f.clone().into_os_string()],
+                wait: false,
+            })
+            .collect()
     }
 
     /// COM for the calling thread while `f` runs: the shell's verbs and some mail programs
@@ -677,12 +709,28 @@ pub mod win {
         r
     }
 
-    /// Opens a new message in the default mail program with `mail`'s attachments (the call
-    /// returns when the user sent or closed it). No mail program: says so.
-    pub fn send_mail(mail: &Mail) -> Result<(), String> {
-        if !mail_client() {
-            return Err(t("after.no_mail"));
+    /// Opens a new message with `files` attached: in the default mail program, else in Outlook
+    /// itself. Some Outlooks answer Simple MAPI with an error only (seen with Microsoft 365).
+    pub fn new_mail(subject: &str, files: &[PathBuf]) -> Result<(), String> {
+        let client = mail_client();
+        let error = match client
+            .as_ref()
+            .map(|_| send_mail(&Mail::new(subject, files)))
+        {
+            Some(Ok(())) => return Ok(()),
+            Some(Err(e)) => e,
+            None => t("after.no_mail"),
+        };
+        let other = through_outlook(client.as_deref(), outlook(), files);
+        if other.is_empty() {
+            return Err(error);
         }
+        super::run_all(&super::System, &other)
+    }
+
+    /// Opens a new message in the default mail program with `mail`'s attachments (the call
+    /// returns when the user sent or closed it).
+    fn send_mail(mail: &Mail) -> Result<(), String> {
         let lib = wide(OsStr::new("mapi32.dll"));
         // SAFETY: `lib` is NUL-terminated UTF-16; a null handle means it is not there.
         let module = unsafe { LoadLibraryW(lib.as_ptr()) };
@@ -703,10 +751,8 @@ pub mod win {
             return Err(t("after.no_mail"));
         };
         // SAFETY: the message and every string it points to live in `mail` for the call.
-        let code = with_com(|| unsafe { send(0, 0, mail.message(), FLAGS, 0) });
-        match code {
+        match with_com(|| unsafe { send(0, 0, mail.message(), FLAGS, 0) }) {
             0 | MAPI_USER_ABORT => Ok(()),
-            MAPI_E_FAILURE | MAPI_E_NOT_SUPPORTED => Err(t("after.no_mail")),
             code => Err(tf("after.mail_failed", &[("code", &code.to_string())])),
         }
     }

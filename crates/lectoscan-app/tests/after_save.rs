@@ -488,7 +488,8 @@ fn the_subject_is_the_file_names() {
 mod mapi {
     use std::path::PathBuf;
 
-    use lectoscan_app::after_save::win::{FLAGS, Mail, NO_POSITION};
+    use lectoscan_app::after_save::Launch;
+    use lectoscan_app::after_save::win::{FLAGS, Mail, NO_POSITION, through_outlook};
     use windows_sys::Win32::System::Mapi::{MAPI_DIALOG, MAPI_LOGON_UI};
 
     /// The UTF-16 string at `p`, up to its NUL.
@@ -501,6 +502,23 @@ mod mapi {
             }
             String::from_utf16_lossy(std::slice::from_raw_parts(p, len))
         }
+    }
+
+    #[test]
+    fn outlook_opens_the_message_itself_when_mapi_brings_none() {
+        let exe = PathBuf::from(r"C:\Program Files\Microsoft Office\root\Office16\OUTLOOK.EXE");
+        let files = [PathBuf::from(r"D:\Scans\Rechnung März.pdf")];
+        let expected = [Launch::Run {
+            program: exe.clone(),
+            args: vec!["/a".into(), files[0].clone().into_os_string()],
+            wait: false,
+        }];
+        for client in [Some("Microsoft Outlook"), None] {
+            assert_eq!(through_outlook(client, Some(exe.clone()), &files), expected);
+        }
+        // another mail program is the user's choice; without Outlook there is no other way
+        assert!(through_outlook(Some("eM Client"), Some(exe), &files).is_empty());
+        assert!(through_outlook(None, None, &files).is_empty());
     }
 
     #[test]

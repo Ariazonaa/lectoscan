@@ -3,6 +3,13 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
+## Unreleased
+
+### Fixed
+- Cropping on a dark background: also when a wide shadow lies above the page (#13).
+- A post code or another short code is no longer taken for the sender.
+- Windows, "Send by e-mail": when Outlook does not take the message the usual way, it is started with the file (#13). Not tried with every Outlook yet.
+
 ## 0.11.3
 
 ### Better
