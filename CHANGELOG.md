@@ -3,7 +3,7 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
-## Unreleased
+## 0.12.0
 
 ### New
 - A scan can be cancelled, in the app and in the web interface. Over Wi-Fi a ScanSnap pulls its stack through by itself: what is already running is read to the end, so no page gets lost.
