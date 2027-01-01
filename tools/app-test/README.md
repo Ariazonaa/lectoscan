@@ -95,6 +95,8 @@ the folded fields and the hint line of the small window.
 or taken shortcut) and the profile editor's *Detect double feeds* switch the same way.
 `mock/scan-wait.mjs` checks the waiting time before a scan: the countdown in both windows, *Scan now*,
 cancelling, and the choice in the profile editor.
+`mock/cancel.mjs` checks cancelling a running scan in both windows: one click, a second and a late
+one, no page yet, pages kept, and the backs of a stack.
 `mock/airscan.mjs` checks the AirScan card (off by default, on and off at once, a taken or wrong
 port, not announced, each system's firewall hint); no server is started. In the app itself AirScan
 listens on 127.0.0.1 only and announces nothing while the test scanner is on.

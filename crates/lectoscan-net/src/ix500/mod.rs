@@ -44,7 +44,7 @@ use tokio::task::JoinHandle;
 use crate::session::{
     CMD_T, MAX_PAGE_BYTES, MAX_SHEETS, Page, QUICK_T, first_forgets, registration_time,
 };
-use crate::{Endpoint, Error, Identity};
+use crate::{Endpoint, Error, Identity, Stop};
 use wire::Channel;
 
 /// Limit for `E0` (feed) and `READ`.
@@ -745,11 +745,20 @@ impl Ix500 {
         Ok(())
     }
 
+    /// Closes a job a dropped scan left open.
+    pub(crate) async fn release(&mut self) -> Result<(), Error> {
+        if self.job_open {
+            self.close_job().await?;
+        }
+        Ok(())
+    }
+
     /// Scans every sheet; each page goes to `on_page` as soon as its sheet is read. The job is
     /// always released afterwards.
-    pub(crate) async fn scan_each(
+    pub(crate) async fn scan_until(
         &mut self,
         settings: ScanSettings,
+        stop: &Stop,
         on_page: &mut (dyn FnMut(Page) + Send),
     ) -> Result<(), Error> {
         if self.lost() {
@@ -767,8 +776,8 @@ impl Ix500 {
         let presses = self.notices.as_ref().map(|n| n.presses.clone());
         let on_page = &mut first_forgets(presses, on_page);
         let result = match self.variant {
-            Variant::Ix500 => self.run_ix500(settings, on_page).await,
-            Variant::Ix100 => self.run_ix100(settings, on_page).await,
+            Variant::Ix500 => self.run_ix500(settings, stop, on_page).await,
+            Variant::Ix100 => self.run_ix100(settings, stop, on_page).await,
         };
         let _ = self.close_job().await;
         if result.is_err() {
@@ -802,8 +811,11 @@ impl Ix500 {
     }
 
     /// `E0`: `Ok(true)` when a sheet was fed, `Ok(false)` for an empty feeder after `sheet`
-    /// sheets ([`Error::FeederEmpty`] before the first).
-    async fn feed(&mut self, sheet: u32) -> Result<bool, Error> {
+    /// sheets ([`Error::FeederEmpty`] before the first), nothing fed once `stop` is asked for.
+    async fn feed(&mut self, sheet: u32, stop: &Stop) -> Result<bool, Error> {
+        if stop.asked() {
+            return Err(Error::Cancelled);
+        }
         if sheet >= MAX_SHEETS {
             return Err(Error::Protocol(format!(
                 "more than {MAX_SHEETS} sheets in one scan; scan stopped"
@@ -814,6 +826,7 @@ impl Ix500 {
             .cmd(&lectoscan_proto::scsi::cdb::feed(), 0, &[], FEED_T)
             .await?;
         if r.status == 0 {
+            stop.heard();
             return Ok(true);
         }
         let sense = self.sense().await?;
@@ -829,15 +842,16 @@ impl Ix500 {
     async fn run_ix500(
         &mut self,
         settings: ScanSettings,
+        stop: &Stop,
         on_page: &mut (dyn FnMut(Page) + Send),
     ) -> Result<(), Error> {
         self.start_job(settings).await?;
         let mut index = 0u8;
         let mut sheet = 0u32;
-        while self.feed(sheet).await? {
+        while self.feed(sheet, stop).await? {
             sheet += 1;
-            let mut front = self.read_image(false, index).await?;
-            let mut back = self.read_image(true, index.wrapping_add(1)).await?;
+            let mut front = self.read_image(false, index, stop).await?;
+            let mut back = self.read_image(true, index.wrapping_add(1), stop).await?;
             let size = self.image_size(index.wrapping_add(1)).await?;
             self.c2().await?;
             let front_size = page_size(&mut front, size)?;
@@ -858,28 +872,32 @@ impl Ix500 {
     async fn run_ix100(
         &mut self,
         settings: ScanSettings,
+        stop: &Stop,
         on_page: &mut (dyn FnMut(Page) + Send),
     ) -> Result<(), Error> {
         self.start_job(settings).await?;
         let mut sheet = 0u32;
-        while self.feed(sheet).await? {
+        while self.feed(sheet, stop).await? {
             sheet += 1;
-            let mut jpeg = self.read_image(false, 0).await?;
+            let mut jpeg = self.read_image(false, 0, stop).await?;
             self.c2().await?;
             let size = self.image_size(0).await?;
             self.c2().await?;
             let size = page_size(&mut jpeg, size)?;
             on_page(page(Side::Front, sheet, jpeg, size));
-            if !self.next_sheet().await? {
+            if !self.next_sheet(stop).await? {
                 break;
             }
         }
         Ok(())
     }
 
-    async fn next_sheet(&mut self) -> Result<bool, Error> {
+    async fn next_sheet(&mut self, stop: &Stop) -> Result<bool, Error> {
         let deadline = tokio::time::Instant::now() + self.sheet_wait;
         loop {
+            if stop.asked() {
+                return Err(Error::Cancelled);
+            }
             if self.c2().await?.paper_loaded() {
                 return Ok(true);
             }
@@ -893,7 +911,7 @@ impl Ix500 {
     /// One side, chunk by chunk: every READ answers `[index, chunk]` and a part of the JPEG; the
     /// last one comes with CHECK CONDITION and EOM (scansnack `scanner.py` `_read_image`). The
     /// iX100's payload is searched for the JPEG markers (`ix100/scanner.py` `_extract_jpeg`).
-    async fn read_image(&mut self, back: bool, index: u8) -> Result<Vec<u8>, Error> {
+    async fn read_image(&mut self, back: bool, index: u8, stop: &Stop) -> Result<Vec<u8>, Error> {
         let mut jpeg = Vec::new();
         for chunk in 0..=u8::MAX {
             let r = self
@@ -925,6 +943,7 @@ impl Ix500 {
                 }
                 Variant::Ix100 => {}
             }
+            stop.heard();
             add_chunk(&mut jpeg, &r.data[2..])?;
             if sense.is_some() {
                 if self.variant == Variant::Ix100 {

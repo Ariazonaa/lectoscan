@@ -19,7 +19,7 @@ use lectoscan_doc::tone::Tone;
 use lectoscan_doc::{PdfDate, PdfMeta, PdfPage, Protection, TextLine, write_pdf_with};
 use lectoscan_net::{
     Counters, Endpoint, Error, Identity, Inquiry, Model, Page, PanelProfile, ScanSettings, Session,
-    Trigger, Trust,
+    Stop, Trigger, Trust,
 };
 use lectoscan_proto::model::Api;
 use lectoscan_proto::scsi::Side;
@@ -296,6 +296,34 @@ pub struct ScanResult {
     /// Id of the profile whose values the scan used (the active one when it started); saving
     /// a button scan uses it even when another profile is chosen meanwhile.
     pub profile: String,
+    /// The person cancelled it. Without pages that is no error; with pages `error` says that
+    /// those are kept.
+    pub cancelled: bool,
+}
+
+impl ScanResult {
+    /// A scan that brought nothing.
+    fn nothing(error: Option<String>, profile: String) -> ScanResult {
+        ScanResult {
+            pages: Vec::new(),
+            error,
+            profile,
+            cancelled: false,
+        }
+    }
+}
+
+/// How a scan starts that the person can cancel (see [`Core::scan_until`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScanBy {
+    /// From the computer, with the active profile.
+    Pc,
+    /// The Scan button on the scanner.
+    Button,
+    /// Paper was put into the feeder (see [`Core::paper_profile`]).
+    Paper,
+    /// From the computer, with the profile of this id.
+    Profile(String),
 }
 
 /// Scan values asked for by another program, such as an eSCL/AirScan client (see
@@ -506,6 +534,27 @@ impl From<Trigger> for Start {
     }
 }
 
+/// How long connecting goes on once the person cancelled the scan: in this time it usually ends
+/// by itself, and the connection is there for the next scan.
+const CONNECT_GRACE: Duration = Duration::from_secs(3);
+/// How long a scanner that went silent in a cancelled scan is asked to let go of it, before the
+/// connection is given up.
+const RELEASE_WAIT: Duration = Duration::from_secs(15);
+const RELEASE_AGAIN: Duration = Duration::from_secs(1);
+/// The page counters after a cancelled scan: the person waits to go on.
+const COUNTERS_CANCELLED: Duration = Duration::from_secs(2);
+
+const CANCELLED_EARLY: &str = "scan cancelled before a page was scanned";
+
+/// The connection while somebody uses it.
+type Slot = tokio::sync::OwnedMutexGuard<Option<Link>>;
+
+/// Whether an error after the person cancelled says more than that: what the scanner itself
+/// reports does, a connection that ended does not.
+fn worth_telling(e: &Error) -> bool {
+    matches!(e, Error::Scanner(s) if !s.is_feeder_empty()) || matches!(e, Error::Overlap { .. })
+}
+
 /// Resets the scan flag when a scan ends, also when its future is dropped.
 struct ScanFlag<'a>(&'a AtomicBool);
 
@@ -521,7 +570,7 @@ pub struct Core {
     /// Fixed address and ports (tests, or a scanner set by hand); `None` means search.
     fixed: Option<Endpoint>,
     settings: Arc<Mutex<Settings>>,
-    session: tokio::sync::Mutex<Option<Link>>,
+    session: Arc<tokio::sync::Mutex<Option<Link>>>,
     /// The USB ports looked at before the network; `None`: Wi-Fi only.
     usb: Option<Arc<dyn Port>>,
     /// The running programs that talk to a scanner on USB too.
@@ -538,6 +587,9 @@ pub struct Core {
     /// The Scan button was pressed while a scan's last pages arrived or were saved: for the next
     /// stack, if there is one (see [`Core::poll`]).
     pressed_early: AtomicBool,
+    /// A scan started with the Scan button was cancelled and may not have reached the scanner,
+    /// which then still shows the press.
+    press_cancelled: AtomicBool,
     /// Whether the scanner is left alone while nobody uses it (see [`Core::with_rest`]).
     rest: Option<Mutex<Rest>>,
     /// Paper in the feeder as the last status poll said: 0 not polled yet, 1 no, 2 yes.
@@ -1247,10 +1299,11 @@ impl Core {
             usb_model: Mutex::new(None),
             fixed,
             settings: Arc::new(Mutex::new(settings)),
-            session: tokio::sync::Mutex::new(None),
+            session: Arc::new(tokio::sync::Mutex::new(None)),
             identity_preview: Mutex::new(None),
             scanning: AtomicBool::new(false),
             pressed_early: AtomicBool::new(false),
+            press_cancelled: AtomicBool::new(false),
             rest: None,
             paper: AtomicU8::new(0),
             paper_watch: Mutex::new(PaperWatch::new()),
@@ -3004,7 +3057,21 @@ impl Core {
             }
             *asked = Some(Instant::now());
         }
-        match s.look().await {
+        let mut look = s.look().await;
+        if self.press_cancelled.swap(false, Ordering::SeqCst)
+            && let Ok((_, pressed @ true)) = &mut look
+        {
+            // a scan that is stopped before its first sheet answers the press
+            self.log
+                .info("the press of the Scan button belongs to the cancelled scan");
+            let stop = Stop::default();
+            stop.ask();
+            let _ = s
+                .scan_until(ScanSettings::DEFAULT, Trigger::Button, &stop, |_| {})
+                .await;
+            *pressed = false;
+        }
+        match look {
             Ok((loaded, pressed)) => {
                 let now = if loaded { 2 } else { 1 };
                 let before = self.paper.swap(now, Ordering::SeqCst);
@@ -3195,7 +3262,34 @@ impl Core {
         trigger: Trigger,
         progress: impl Fn(ScanProgress) + Send + Sync + 'static,
     ) -> ScanResult {
-        self.scan_in(Start::from(trigger), progress, None).await
+        self.scan_in(Start::from(trigger), progress, None, &Stop::default())
+            .await
+    }
+
+    /// Scans everything in the feeder until the person asks for `stop`, which belongs to this scan
+    /// only: asked early it counts from the start, asked late it does nothing. The sheet being
+    /// read is finished and the pages so far are kept (see [`ScanResult::cancelled`]); a scanner
+    /// that delivers no more is waited for some seconds only, and is told to let go of the scan
+    /// afterwards. `None` when there is no such profile.
+    pub async fn scan_until(
+        &self,
+        by: ScanBy,
+        stop: &Stop,
+        progress: impl Fn(ScanProgress) + Send + Sync + 'static,
+    ) -> Option<ScanResult> {
+        let (start, values) = match by {
+            ScanBy::Pc => (Start::Pc, None),
+            ScanBy::Button => (Start::Button, None),
+            ScanBy::Paper => (Start::Paper, None),
+            ScanBy::Profile(id) => {
+                let mut s = self.settings();
+                if !s.select(&id) {
+                    return None;
+                }
+                (Start::Pc, Some(s))
+            }
+        };
+        Some(self.scan_in(start, progress, values, stop).await)
     }
 
     /// Scans everything in the feeder from the PC with `values` instead of the settings' scan
@@ -3203,7 +3297,8 @@ impl Core {
     /// (cut, turned, cleaned) and held like any scan's, see [`ScanValues`].
     pub async fn scan_values(&self, values: ScanValues) -> ScanResult {
         let s = values.settings(&self.settings());
-        self.scan_in(Start::Pc, |_| {}, Some(s)).await
+        self.scan_in(Start::Pc, |_| {}, Some(s), &Stop::default())
+            .await
     }
 
     /// Scans everything in the feeder from the PC with the profile `id` instead of the active
@@ -3214,11 +3309,8 @@ impl Core {
         id: &str,
         progress: impl Fn(ScanProgress) + Send + Sync + 'static,
     ) -> Option<ScanResult> {
-        let mut s = self.settings();
-        if !s.select(id) {
-            return None;
-        }
-        Some(self.scan_in(Start::Pc, progress, Some(s)).await)
+        let by = ScanBy::Profile(id.to_owned());
+        self.scan_until(by, &Stop::default(), progress).await
     }
 
     /// The profile that paper put into the feeder scans with (see [`poll`](Self::poll)): the
@@ -3247,7 +3339,8 @@ impl Core {
         &self,
         progress: impl Fn(ScanProgress) + Send + Sync + 'static,
     ) -> ScanResult {
-        self.scan_in(Start::Paper, progress, None).await
+        self.scan_in(Start::Paper, progress, None, &Stop::default())
+            .await
     }
 
     /// Whether a scan runs right now (from the PC, the button or an eSCL client).
@@ -3271,12 +3364,62 @@ impl Core {
         }
     }
 
+    /// The person cancelled a scan before the scanner was told of it.
+    fn cancelled_early(&self, start: Start) -> ScanResult {
+        self.log.info(CANCELLED_EARLY);
+        // the paper is still in: it does not start the next scan by itself
+        self.paper_watch().scan_ended(false);
+        if matches!(start, Start::Button) {
+            self.press_cancelled.store(true, Ordering::SeqCst);
+        }
+        ScanResult {
+            cancelled: true,
+            ..ScanResult::nothing(None, self.settings().profile)
+        }
+    }
+
+    /// Tells the scanner of a cancelled scan nobody waits for any more to let go of it, behind the
+    /// person's back. Until that is done the connection is in use: no status poll gets in
+    /// between, and the next scan waits for it.
+    fn release_behind(&self, mut slot: Slot) {
+        let log = self.log.clone();
+        tokio::spawn(async move {
+            let until = tokio::time::Instant::now() + RELEASE_WAIT;
+            loop {
+                let Some(link) = slot.as_mut() else { return };
+                let done = if matches!(link, Link::Net(_)) {
+                    tokio::time::timeout_at(until, link.release())
+                        .await
+                        .unwrap_or(Err(Error::Busy))
+                } else {
+                    // ends by itself; given up, the scanner could not be opened again
+                    link.release().await
+                };
+                match done {
+                    Ok(()) => {
+                        log.info("the scanner let go of the cancelled scan");
+                        return;
+                    }
+                    Err(e) if tokio::time::Instant::now() + RELEASE_AGAIN >= until => {
+                        log.warn(format!(
+                            "the scanner did not let go of the cancelled scan, connecting again: {e}"
+                        ));
+                        *slot = None;
+                        return;
+                    }
+                    Err(_) => tokio::time::sleep(RELEASE_AGAIN).await,
+                }
+            }
+        });
+    }
+
     /// [`scan_with`](Self::scan_with) with `values` in place of the settings when given.
     async fn scan_in(
         &self,
         start: Start,
         progress: impl Fn(ScanProgress) + Send + Sync + 'static,
         values: Option<Settings>,
+        stop: &Stop,
     ) -> ScanResult {
         let trigger = start.trigger();
         if self
@@ -3285,11 +3428,7 @@ impl Core {
             .is_err()
         {
             self.log.warn("scan refused: another scan runs");
-            return ScanResult {
-                pages: Vec::new(),
-                error: Some(t("error.scan_running")),
-                profile: self.settings().profile,
-            };
+            return ScanResult::nothing(Some(t("error.scan_running")), self.settings().profile);
         }
         let _flag = ScanFlag(&self.scanning);
         let how = match start {
@@ -3300,25 +3439,46 @@ impl Core {
         // before the scanner is reached: that may take long, or never end
         self.log.info(format!("scan asked for ({how})"));
         self.pressed_early.store(false, Ordering::SeqCst);
-        let mut slot = self.session.lock().await;
-        let state = self.open_into(&mut slot).await;
-        self.note_connection(&state);
-        let Some(session) = slot.as_mut() else {
-            self.log
-                .warn(format!("scan not started: {}", connection_log(&state)));
-            return ScanResult {
-                pages: Vec::new(),
-                error: Some(connection_message(&state)),
-                profile: self.settings().profile,
-            };
+        let mut slot: Slot = tokio::select! {
+            biased;
+            slot = self.session.clone().lock_owned() => slot,
+            // nothing was asked of the scanner yet
+            () = stop.wait() => return self.cancelled_early(start),
         };
-        if trigger == Trigger::Button && !self.follow_panel(session).await {
-            return ScanResult {
-                pages: Vec::new(),
-                error: Some(t("scanfolder.scans_itself")),
-                profile: self.settings().profile,
+        let connecting = async {
+            let state = self.open_into(&mut slot).await;
+            self.note_connection(&state);
+            let Some(session) = slot.as_mut() else {
+                if !stop.asked() {
+                    self.log
+                        .warn(format!("scan not started: {}", connection_log(&state)));
+                }
+                return Err(connection_message(&state));
             };
+            if trigger == Trigger::Button && !self.follow_panel(session).await {
+                return Err(t("scanfolder.scans_itself"));
+            }
+            Ok(())
+        };
+        let connected = tokio::select! {
+            biased;
+            r = connecting => Some(r),
+            () = async {
+                stop.wait().await;
+                tokio::time::sleep(CONNECT_GRACE).await;
+            } => None,
+        };
+        // a button scan goes on as far as the first sheet: that answers the press
+        let goes_on = matches!(connected, Some(Ok(()))) && trigger == Trigger::Button;
+        if stop.asked() && !goes_on {
+            return self.cancelled_early(start);
         }
+        if let Some(Err(why)) = connected {
+            return ScanResult::nothing(Some(why), self.settings().profile);
+        }
+        let Some(session) = slot.as_mut() else {
+            return ScanResult::nothing(Some(t("error.not_connected")), self.settings().profile);
+        };
         let s = values.unwrap_or_else(|| self.settings());
         // the scanner's double feed detection: the profile's choice, on without a profile
         let double_feed = s.active().is_none_or(|p| p.double_feed);
@@ -3355,7 +3515,9 @@ impl Core {
             dpi: session.abilities().nearest_dpi(settings.dpi),
             ..settings
         };
-        progress(ScanProgress::Scanning);
+        if !stop.asked() {
+            progress(ScanProgress::Scanning);
+        }
         // each page is prepared as soon as its sheet is read, while the scanner feeds the next
         let tracker = Arc::new(Tracker::new(progress));
         let prep = Prep {
@@ -3381,29 +3543,51 @@ impl Core {
         };
         let mut arrived = 0usize;
         let mut keeper = self.keeper(&s, settings.dpi, session.model());
-        let outcome = session
-            .scan_each(settings, trigger, |page| {
-                if let Some(k) = &mut keeper {
-                    k.page(&page);
-                }
-                // a send fails only when the workers are gone; the scan then brings nothing
-                let page = ToPrepare {
-                    page,
-                    opt: prep,
-                    frame: None,
-                };
-                let _ = tx.send((arrived, page));
-                arrived += 1;
-                tracker.arrived();
-            })
-            .await;
+        let scan = session.scan_until(settings, trigger, stop, |page| {
+            if let Some(k) = &mut keeper {
+                k.page(&page);
+            }
+            // a send fails only when the workers are gone; the scan then brings nothing
+            let page = ToPrepare {
+                page,
+                opt: prep,
+                frame: None,
+            };
+            let _ = tx.send((arrived, page));
+            arrived += 1;
+            tracker.arrived();
+        });
+        let outcome = tokio::select! {
+            biased;
+            r = scan => Some(r),
+            () = stop.overdue() => None,
+        };
+        // the scan is over when it was cancelled in time; else the scanner is told afterwards
+        let (outcome, broken) = match outcome {
+            None => {
+                self.log
+                    .warn("the scanner delivers no more, the cancelled scan is not waited for");
+                (Err(Error::Cancelled), true)
+            }
+            Some(Err(e))
+                if stop.asked() && !matches!(e, Error::Cancelled) && !worth_telling(&e) =>
+            {
+                self.log.info(format!("the cancelled scan ended with: {e}"));
+                let empty = matches!(e, Error::FeederEmpty);
+                (Err(Error::Cancelled), !empty)
+            }
+            Some(r) => (r, false),
+        };
+        let cancelled = matches!(outcome, Err(Error::Cancelled));
         drop(tx);
         let kept = match keeper {
             Some(k) => k.done(outcome.is_ok()).await,
             None => Default::default(),
         };
-        for w in session.take_warnings() {
-            self.log.warn(format!("USB scan: {w}"));
+        if !broken {
+            for w in session.take_warnings() {
+                self.log.warn(format!("USB scan: {w}"));
+            }
         }
         tracker.scan_over();
         self.on_glass.store(session.on_glass(), Ordering::SeqCst);
@@ -3435,6 +3619,10 @@ impl Core {
         }
         let error = match outcome {
             Ok(()) => None,
+            Err(Error::Cancelled) if arrived == 0 => {
+                self.log.info(CANCELLED_EARLY);
+                None
+            }
             Err(cause) if arrived > 0 => {
                 self.log
                     .warn(format!("scan stopped after {arrived} pages: {cause}"));
@@ -3462,13 +3650,25 @@ impl Core {
             }
         };
         // the counters moved with the sheets fed; the job is released by now
-        if arrived > 0
-            && !other
-            && let Some(session) = slot.as_mut()
-        {
-            self.read_counters(session).await;
+        if broken {
+            if trigger == Trigger::Button {
+                self.press_cancelled.store(true, Ordering::SeqCst);
+            }
+            self.release_behind(slot);
+        } else {
+            if arrived > 0
+                && !other
+                && let Some(session) = slot.as_mut()
+            {
+                let read = self.read_counters(session);
+                if cancelled {
+                    let _ = tokio::time::timeout(COUNTERS_CANCELLED, read).await;
+                } else {
+                    read.await;
+                }
+            }
+            drop(slot);
         }
-        drop(slot);
         let prepared = match self.while_watching(workers).await {
             Ok(p) => p,
             Err(e) => {
@@ -3514,7 +3714,7 @@ impl Core {
                 ));
             }
         }
-        if !(pages.is_empty() && error.is_some()) {
+        if !(pages.is_empty() && (error.is_some() || cancelled)) {
             // a scan that brought nothing has its line above already
             self.log.info(scan_summary(&pages));
         }
@@ -3522,6 +3722,7 @@ impl Core {
             pages,
             error,
             profile: s.profile,
+            cancelled,
         }
     }
 

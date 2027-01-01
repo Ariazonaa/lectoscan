@@ -43,7 +43,7 @@ use lectoscan_app::after_save::{self, AfterSave, Launch, Os, Runner as _};
 use lectoscan_app::backup::{BackupInfo, ImportOutcome};
 use lectoscan_app::core::{
     AppDirs, AutoDoc, Connection, Core, ImportView, NewSecrets, OcrLanguages, PairOutcome, Poll,
-    ROLLER_SET_SHEETS, SavedParts, ScanProgress, ScanResult, ScannerFolders, TargetChoice,
+    ROLLER_SET_SHEETS, SavedParts, ScanBy, ScanProgress, ScanResult, ScannerFolders, TargetChoice,
     ocr_languages as core_ocr_languages, progress_message, roller_due_soon, save_order,
     targets_text,
 };
@@ -58,8 +58,8 @@ use lectoscan_app::scansnap_home;
 use lectoscan_app::settings::{
     AccentView, AfterButton, Appearance, Language, SanePaper, SaneScanner, Settings,
 };
+use lectoscan_automation::hub::CanCancel;
 use lectoscan_automation::{Event as AutoEvent, Source};
-use lectoscan_net::Trigger;
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -87,6 +87,9 @@ struct StateView {
     /// How far the running scan is (`stage`: `scanning`, or `preparing` with `done` and
     /// `total` pages); `None` without a scan.
     progress: Option<ScanProgress>,
+    /// The running scan can be cancelled (see [`scan_cancel`]); `None` without one, once the
+    /// scanner is done, and for the scan of another device (AirScan).
+    cancel: Option<CanCancel>,
     /// The profile's waiting time before a scan counts down; `None` otherwise.
     waiting: Option<Waiting>,
     /// The scanner is busy and ScanSnap Home runs on this PC (Windows only): the window offers
@@ -485,6 +488,19 @@ fn scansnap_home_dir() -> PathBuf {
     scansnap_home::default_dir()
 }
 
+/// The scan "Cancel" in the windows is for (see [`StateView::cancel`]).
+fn can_cancel(app: &AppHandle) -> Option<CanCancel> {
+    app.try_state::<automation::AutoState>()?.hub.can_cancel()
+}
+
+/// The status text while a scan runs.
+fn scanning_text(cancel: Option<CanCancel>) -> String {
+    match cancel {
+        Some(c) if c.asked => t("scan.cancelling"),
+        _ => t("status.scanning"),
+    }
+}
+
 /// Stores and announces a new connection state (only when it changed).
 fn publish(app: &AppHandle, c: &Connection, scanning: bool) {
     let st = app.state::<AppState>();
@@ -493,16 +509,18 @@ fn publish(app: &AppHandle, c: &Connection, scanning: bool) {
         let v = lock(&st.view);
         (v.progress, v.waiting, v.saving, v.collect)
     };
+    let cancel = can_cancel(app).filter(|_| scanning);
     let view = StateView {
         state: state_name(c),
         text: if scanning {
-            t("status.scanning")
+            scanning_text(cancel)
         } else {
             st.core.connection_text(c)
         },
         conn: Some(c.clone()),
         scanning,
         progress: if scanning { progress } else { None },
+        cancel,
         waiting,
         saving,
         collect,
@@ -533,11 +551,12 @@ fn set_scanning(app: &AppHandle, scanning: bool) {
     v.glass = st.core.on_glass();
     v.one_side = st.core.one_side();
     v.progress = scanning.then_some(ScanProgress::Scanning);
+    v.cancel = can_cancel(app).filter(|_| scanning);
     if scanning {
         v.waiting = None;
     }
     v.text = if scanning {
-        t("status.scanning")
+        scanning_text(v.cancel)
     } else if v.state == "connected" {
         t("status.ready")
     } else {
@@ -574,19 +593,45 @@ fn set_progress(app: &AppHandle, p: ScanProgress) {
             return;
         }
         v.progress = Some(p);
+        v.cancel = can_cancel(app);
+        v.text = scanning_text(v.cancel);
         v.clone()
     };
     let _ = app.emit("scanner-state", v);
     refresh_tray_tip(app);
 }
 
+/// "Cancel" while a scan runs, for the scan with this number only (see `Hub::cancel`): a click
+/// that comes late does nothing.
+#[tauri::command]
+fn scan_cancel(app: AppHandle, id: u64) {
+    if !app.state::<automation::AutoState>().hub.cancel(id) {
+        return;
+    }
+    let v = {
+        let st = app.state::<AppState>();
+        let mut v = lock(&st.view);
+        if !v.scanning {
+            return;
+        }
+        v.cancel = can_cancel(&app);
+        v.text = scanning_text(v.cancel);
+        v.clone()
+    };
+    let _ = app.emit("scanner-state", v);
+    refresh_tray_tip(&app);
+}
+
 /// The tray icon's tooltip: what a running scan does or how long until it starts, else a waiting update, else the name.
 fn tray_tip(app: &AppHandle) -> String {
-    let (progress, waiting) = {
+    let (progress, waiting, cancel) = {
         let st = app.state::<AppState>();
         let v = lock(&st.view);
-        (v.progress, v.waiting)
+        (v.progress, v.waiting, v.cancel)
     };
+    if progress.is_some() && cancel.is_some_and(|c| c.asked) {
+        return tf("tray.busy", &[("status", &t("scan.cancelling"))]);
+    }
     if let Some(p) = progress {
         return tf("tray.busy", &[("status", &progress_message(p))]);
     }
@@ -981,6 +1026,8 @@ async fn on_scan(app: &AppHandle, how: How) {
     };
     // it takes the place of a scan still counting down
     app.state::<AppState>().countdown.cancel();
+    let running = app.state::<automation::AutoState>().hub.cancellable();
+    let running = Arc::new(running);
     set_scanning(app, true);
     show_scan_start(app, core.settings().after_button);
     let before = core.settings().profile;
@@ -990,41 +1037,56 @@ async fn on_scan(app: &AppHandle, how: How) {
         How::More(id) => Some(id.clone()),
         How::Button | How::Paper | How::Hotkey => None,
     };
+    // the profile chosen on the panel is the active one by then
+    let started = move || AutoEvent::ScanStarted {
+        profile: {
+            let s = named.settings();
+            match &fixed {
+                Some(id) => s.profiles.iter().find(|p| p.id == *id),
+                None => s.active(),
+            }
+            .map(|p| p.name.clone())
+            .unwrap_or_default()
+        },
+        source,
+    };
+    let told = Arc::new(AtomicBool::new(false));
+    let (fed, start, tell_it) = (running.clone(), started.clone(), told.clone());
     let progress = move |p| {
+        if matches!(p, ScanProgress::Preparing { .. }) {
+            fed.over();
+        }
         set_progress(&handle, p);
         tell(
             &handle,
             match p {
-                // the profile chosen on the panel is the active one by now
-                ScanProgress::Scanning => AutoEvent::ScanStarted {
-                    profile: {
-                        let s = named.settings();
-                        match &fixed {
-                            Some(id) => s.profiles.iter().find(|p| p.id == *id),
-                            None => s.active(),
-                        }
-                        .map(|p| p.name.clone())
-                        .unwrap_or_default()
-                    },
-                    source,
-                },
+                ScanProgress::Scanning => {
+                    tell_it.store(true, Ordering::SeqCst);
+                    start()
+                }
                 ScanProgress::Preparing { done, total } => AutoEvent::Page { done, total },
             },
         );
     };
-    let result = match how {
-        How::Button => core.scan_with(Trigger::Button, progress).await,
-        How::Paper => core.scan_paper(progress).await,
-        How::Hotkey => core.scan_with(Trigger::Pc, progress).await,
-        How::More(id) => match core.scan_profile(&id, progress).await {
-            Some(r) => r,
-            None => ScanResult {
-                pages: Vec::new(),
-                error: Some(t("profiles.gone")),
-                profile: id,
+    let by = match &how {
+        How::Button => ScanBy::Button,
+        How::Paper => ScanBy::Paper,
+        How::Hotkey => ScanBy::Pc,
+        How::More(id) => ScanBy::Profile(id.clone()),
+    };
+    let result = match core.scan_until(by, running.stop(), progress).await {
+        Some(r) => r,
+        None => ScanResult {
+            pages: Vec::new(),
+            error: Some(t("profiles.gone")),
+            profile: match how {
+                How::More(id) => id,
+                How::Button | How::Paper | How::Hotkey => String::new(),
             },
+            cancelled: false,
         },
     };
+    running.over();
     set_scanning(app, false);
     // the profile the scan was made with, even when the main window chose another one
     // meanwhile; the active one only when it was deleted
@@ -1044,6 +1106,22 @@ async fn on_scan(app: &AppHandle, how: How) {
     if s.profile != before {
         // the scan took the profile chosen on the scanner's panel: the profile bar follows
         let _ = app.emit("settings-changed", &s);
+    }
+    if result.cancelled && pages == 0 {
+        if !told.load(Ordering::SeqCst) {
+            tell(app, started());
+        }
+        cancelled_empty(app, s.after_button);
+        tell(
+            app,
+            AutoEvent::ScanFinished {
+                profile: profile.name,
+                source,
+                pages,
+                documents: 0,
+            },
+        );
+        return;
     }
     let open = lock(&app.state::<AppState>().collect)
         .as_ref()
@@ -1082,6 +1160,31 @@ async fn on_scan(app: &AppHandle, how: How) {
             documents,
         },
     );
+}
+
+/// A scan was cancelled before it brought a page: the windows show again what they did before. The
+/// small window closes when that was nothing; a document collected there waits on for more paper.
+fn cancelled_empty(app: &AppHandle, after: AfterButton) {
+    let st = app.state::<AppState>();
+    if let Some(c) = lock(&st.collect).as_mut() {
+        c.c.more(Instant::now());
+    }
+    if after == AfterButton::MainWindow {
+        return;
+    }
+    let saving = lock(&st.quick).as_ref().map(|q| q.saving);
+    match saving {
+        // it shows the saving all along
+        Some(true) => {}
+        Some(false) => show_quick(app),
+        None => {
+            close_quick(app);
+            // pages it held before this scan went there (see `show_scan_start`)
+            if lock(&st.main).has_pages() && app.get_webview_window("main").is_none() {
+                show_main(app);
+            }
+        }
+    }
 }
 
 /// Whether a scan's pages are saved behind the next scan: the Scan button saves right away and
@@ -1641,13 +1744,23 @@ async fn scan(app: AppHandle, st: State<'_, AppState>) -> Result<(), String> {
     if !wait_first(&app, false).await {
         return Ok(());
     }
+    let running = app.state::<automation::AutoState>().hub.cancellable();
+    let running = Arc::new(running);
     set_scanning(&app, true);
-    let handle = app.clone();
+    let (handle, fed) = (app.clone(), running.clone());
+    let progress = move |p| {
+        if matches!(p, ScanProgress::Preparing { .. }) {
+            fed.over();
+        }
+        set_progress(&handle, p);
+    };
     let r = st
         .core
-        .scan_with(Trigger::Pc, move |p| set_progress(&handle, p))
+        .scan_until(ScanBy::Pc, running.stop(), progress)
         .await;
+    running.over();
     set_scanning(&app, false);
+    let Some(r) = r else { return Ok(()) };
     // "Continue scanning" in the main window: its Scan button adds more paper too
     let more = {
         let mut c = lock(&st.collect);
@@ -2121,7 +2234,7 @@ fn apply_language(app: &AppHandle, choice: Language) {
     let st = app.state::<AppState>();
     let mut v = lock(&st.view).clone();
     v.text = if v.scanning {
-        t("status.scanning")
+        scanning_text(v.cancel)
     } else {
         match &v.conn {
             Some(c) => st.core.connection_text(c),
@@ -3895,6 +4008,7 @@ fn main() {
                 text: t("status.searching"),
                 scanning: false,
                 progress: None,
+                cancel: None,
                 waiting: None,
                 scansnap_home: false,
                 saving: false,
@@ -4090,6 +4204,7 @@ fn main() {
             is_set_up,
             scan,
             scan_wait,
+            scan_cancel,
             save_pdf,
             target_choices,
             part_sizes,
@@ -4267,6 +4382,7 @@ mod tests {
             }],
             error: None,
             profile: "p".into(),
+            cancelled: false,
         };
         let view = |id| QuickView {
             result: scan(id),
@@ -4317,6 +4433,7 @@ mod tests {
             pages: vec![page],
             error: None,
             profile: "p".into(),
+            cancelled: false,
         };
         let mut s = Settings {
             after_button: AfterButton::SaveDirectly,

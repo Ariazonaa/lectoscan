@@ -56,7 +56,7 @@ let log = '';
 function start() {
   const s = spawn(resolve(program), ['--config', dir, '--scans', join(dir, 'scans'), 'run', '--escl', 'off'], {
     env: {
-      ...process.env, LECTOSCAN_FAKE: '1', LECTOSCAN_FAKE_PAPER: '2', LECTOSCAN_FAKE_IMAGES: images, LECTOSCAN_WEB: 'on', LECTOSCAN_WEB_PORT: String(PORT),
+      ...process.env, LECTOSCAN_FAKE: '1', LECTOSCAN_FAKE_PAPER: '2', LECTOSCAN_FAKE_SLOW: '1500', LECTOSCAN_FAKE_IMAGES: images, LECTOSCAN_WEB: 'on', LECTOSCAN_WEB_PORT: String(PORT),
     },
   });
   s.stdout.on('data', (d) => { log += d; });
@@ -229,8 +229,46 @@ try {
   check(await p.locator('#oUse').inputValue() === '', 'a name is no address: the ScanSnap stays');
   await p.fill('#oAt', '');
 
-  // the power goes while pages wait to be looked at: they are saved at the next start
+  // cancelled while the first sheet is fed: it is finished and saved, the second one stays in
   await p.click('#nav [data-go=scan]');
+  await p.waitForFunction(() => !document.getElementById('scan').disabled);
+  check(await p.locator('#scanCancel').isHidden(), 'nothing runs, nothing to cancel');
+  if (await p.isChecked('#review')) await p.uncheck('#review');
+  const sofar = await p.locator('.doc').count();
+  await press('#scan');
+  await p.waitForSelector('#scanCancel:not([hidden])');
+  if (shots) await p.screenshot({ path: join(shots, 'scan-runs.png') });
+  await wait(500);
+  let asked = 0;
+  await p.route('**/api/scan/cancel', (r) => { asked++; return r.continue(); });
+  await p.evaluate(() => { const b = document.getElementById('scanCancel'); b.click(); b.click(); });
+  const now = await p.evaluate(() => [document.getElementById('scanCancel').disabled, document.getElementById('scan').textContent === T('scan.cancelling')]);
+  check(now.every(Boolean), `Cancel: at once it says so and takes no more clicks: ${now}`);
+  if (shots) await p.screenshot({ path: join(shots, 'scan-cancelled.png') });
+  await p.waitForFunction(() => document.getElementById('note').textContent === 'Scan cancelled. The pages so far are kept');
+  await p.waitForFunction((n) => document.querySelectorAll('.doc').length === n + 1, sofar);
+  check(asked === 1 && await p.locator('#scanCancel').isHidden(), `the sheet so far is saved, asked ${asked} time(s)`);
+  await p.unroute('**/api/scan/cancel');
+  // more pages for a scan looked at: Cancel is there too, the pages stay
+  await p.check('#review');
+  await p.waitForFunction(() => !document.getElementById('scan').disabled);
+  await press('#scan');
+  await p.waitForSelector('#draft:not([hidden])');
+  const leaves = await p.locator('#leaves li').count();
+  await p.waitForFunction(() => !document.getElementById('draftMore').disabled);
+  await press('#draftMore');
+  await p.waitForSelector('#draftCancel:not([hidden])');
+  await wait(500);
+  await p.click('#draftCancel');
+  await p.waitForFunction((n) => document.querySelectorAll('#leaves li').length > n, leaves);
+  await p.waitForSelector('#draftCancel', { state: 'hidden' });
+  check(true, 'more pages cancelled: those so far are added');
+  await p.waitForFunction(() => !document.getElementById('draftSave').disabled);
+  await press('#draftSave');
+  await p.waitForSelector('#draft', { state: 'hidden' });
+  await p.waitForFunction((n) => document.querySelectorAll('.doc').length === n + 2, sofar);
+
+  // the power goes while pages wait to be looked at: they are saved at the next start
   await p.waitForFunction(() => !document.getElementById('scan').disabled);
   const saved = await p.locator('.doc').count();
   if (!await p.isChecked('#review')) await p.check('#review');

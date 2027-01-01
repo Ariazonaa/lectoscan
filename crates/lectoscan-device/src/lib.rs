@@ -11,5 +11,5 @@ mod sane;
 
 pub use abilities::{Abilities, Background};
 pub use airscan::AirScanLink;
-pub use link::{Link, OnPage, Other, Scanning, Telling};
+pub use link::{Link, OnPage, Other, Releasing, Scanning, Telling};
 pub use sane::SaneLink;

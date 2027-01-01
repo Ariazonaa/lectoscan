@@ -83,6 +83,10 @@ pub(super) struct V2 {
     task: Option<Value>,
     /// A job runs (between `begin` and `end`): duplex, sheets fed in it.
     job: Option<(bool, u32)>,
+    /// The job was cancelled: only what is scanned ahead still comes.
+    job_cancelled: bool,
+    /// Sheets the scanner has scanned ahead when a job is cancelled.
+    ahead: u32,
     /// `notify` codes received.
     notified: Vec<i64>,
     /// Every request: `METHOD path mode`.
@@ -109,6 +113,8 @@ impl V2 {
             lock: None,
             task: None,
             job: None,
+            job_cancelled: false,
+            ahead: 0,
             notified: Vec::new(),
             calls: Vec::new(),
         }
@@ -223,6 +229,15 @@ async fn conn(acceptor: TlsAcceptor, s: TcpStream, st: Shared) {
         && let Some(d) = delay
     {
         tokio::time::sleep(d).await;
+    }
+    // as `stall_on` for the other models: a feed is `images/info` here, a READ `images`
+    let op = match req.path.rsplit_once("scan-control/") {
+        Some((_, "images/info")) => Some(0xE0),
+        Some((_, "images")) => Some(0x28),
+        _ => None,
+    };
+    while op.is_some() && lock(&st).stall == op {
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let (status, ctype, body) = answer(&st, &req);
     let reason = if status == 200 { "OK" } else { "Error" };
@@ -537,7 +552,12 @@ fn answer(st: &Shared, req: &Req) -> Answer {
                 .as_array()
                 .is_some_and(|w| w.len() == 2);
             g.v2.job = Some((duplex, 0));
+            g.v2.job_cancelled = false;
             ok(json!({"detected": "success"}))
+        }
+        ("POST", "scan-control/") if mode == "cancel" => {
+            g.v2.job_cancelled = true;
+            ok(Value::Null)
         }
         ("POST", "scan-control/") if mode == "notify" => {
             let code = body["parameters"]["notify_data"]["error_code"]
@@ -607,6 +627,12 @@ fn images_info(g: &mut super::State, req: &Req) -> Answer {
         return problem(500, "internal_error", 1, "");
     }
     if sheet == fed_in_job + 1 {
+        if g.v2.job_cancelled {
+            if g.v2.ahead == 0 {
+                return problem(500, "internal_error", 1, "");
+            }
+            g.v2.ahead -= 1;
+        }
         if g.pages == 0 {
             return ok(json!({"metadata": [{"address": {"source": "front"},
                 "other_info": {"end_of_scan": "true", "detected": "038003"}}]}));
@@ -680,6 +706,10 @@ impl FakeHandle {
     /// iX2500: who holds the device lock and for what (1 scan, 2 settings).
     pub fn ix2500_lock(&self) -> Option<(String, u8)> {
         lock(&self.state).v2.lock.clone()
+    }
+    /// iX2500: when a job is cancelled, `n` more sheets are scanned already and can be fetched.
+    pub fn ix2500_scans_ahead(&self, n: u32) {
+        lock(&self.state).v2.ahead = n;
     }
     /// iX2500: the `notify` error codes received.
     pub fn ix2500_notified(&self) -> Vec<i64> {

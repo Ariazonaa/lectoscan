@@ -3,7 +3,7 @@
 use std::io;
 use std::time::Duration;
 
-use lectoscan_net::Error;
+use lectoscan_net::{Error, Stop};
 use reqwest::{Client, Method, Response, StatusCode, Url};
 
 const CONNECT: Duration = Duration::from_secs(5);
@@ -100,7 +100,7 @@ impl Root {
         if r.status() != StatusCode::OK {
             return Err(Error::Rejected(format!("HTTP {}", r.status().as_u16())));
         }
-        let bytes = body(r).await?;
+        let bytes = body(r, None).await?;
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 
@@ -113,13 +113,18 @@ impl Root {
     }
 }
 
-/// The answer's body, whole or an error.
-pub(crate) async fn body(mut r: Response) -> Result<Vec<u8>, Error> {
+/// The answer's body, whole or an error; a page's [`Stop`] hears of every piece.
+pub(crate) async fn body(mut r: Response, page: Option<&Stop>) -> Result<Vec<u8>, Error> {
     let mut all = Vec::new();
     loop {
         let piece = tokio::time::timeout(STALLED, r.chunk());
         match piece.await {
-            Ok(Ok(Some(b))) if all.len() + b.len() <= MOST => all.extend_from_slice(&b),
+            Ok(Ok(Some(b))) if all.len() + b.len() <= MOST => {
+                if let Some(s) = page {
+                    s.heard();
+                }
+                all.extend_from_slice(&b);
+            }
             Ok(Ok(Some(_))) => return Err(Error::Protocol("a page without end".to_owned())),
             Ok(Ok(None)) => return Ok(all),
             Ok(Err(e)) => return Err(unreachable(&e)),

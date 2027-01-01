@@ -3,7 +3,7 @@
 use std::pin::Pin;
 
 use lectoscan_net::{
-    Counters, DEFAULT_POLL, Error, Inquiry, Model, Page, ScanSettings, Session, Trigger,
+    Counters, DEFAULT_POLL, Error, Inquiry, Model, Page, ScanSettings, Session, Stop, Trigger,
 };
 use lectoscan_proto::status::Status;
 use lectoscan_usb::link::{POLL, UsbLink};
@@ -25,6 +25,9 @@ pub type OnPage<'a> = &'a mut (dyn FnMut(Page) + Send);
 /// A scan that runs.
 pub type Scanning<'a> = Pin<Box<dyn Future<Output = Result<(), Error>> + Send + 'a>>;
 
+/// Waiting until the scanner let go of a scan.
+pub type Releasing<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
+
 /// Whether paper is in, when the scanner says so.
 pub type Telling<'a> = Pin<Box<dyn Future<Output = Result<Option<bool>, Error>> + Send + 'a>>;
 
@@ -36,9 +39,19 @@ pub trait Other: Send + Sync {
     /// Its name and firmware as it gives them.
     fn device(&self) -> &Inquiry;
     fn abilities(&self) -> Abilities;
-    /// Scans the feeder, or the glass when there is no feeder or no paper in it. A scan nobody
-    /// waits for any more stops.
-    fn scan_each<'a>(&'a mut self, settings: ScanSettings, on_page: OnPage<'a>) -> Scanning<'a>;
+    /// Scans the feeder, or the glass when there is no feeder or no paper in it. Once `stop` is
+    /// asked for, the sheet being read is finished and the scan ends with [`Error::Cancelled`].
+    /// A scan nobody waits for any more stops at once.
+    fn scan_until<'a>(
+        &'a mut self,
+        settings: ScanSettings,
+        stop: &'a Stop,
+        on_page: OnPage<'a>,
+    ) -> Scanning<'a>;
+    /// Waits until the scanner let go of a scan nobody waited for.
+    fn release(&mut self) -> Releasing<'_> {
+        Box::pin(async {})
+    }
     /// Whether paper is in the feeder; `None` when it does not tell.
     fn paper_loaded(&mut self) -> Telling<'_> {
         Box::pin(async { Ok(None) })
@@ -208,12 +221,38 @@ impl Link {
         &mut self,
         settings: ScanSettings,
         trigger: Trigger,
+        on_page: impl FnMut(Page) + Send,
+    ) -> Result<(), Error> {
+        self.scan_until(settings, trigger, &Stop::default(), on_page)
+            .await
+    }
+
+    /// Like [`scan_each`](Self::scan_each), until `stop` is asked for: the sheet being read is
+    /// finished, no other one is fed, and the scan ends with [`Error::Cancelled`]. After dropping
+    /// this future call [`release`](Self::release).
+    pub async fn scan_until(
+        &mut self,
+        settings: ScanSettings,
+        trigger: Trigger,
+        stop: &Stop,
         mut on_page: impl FnMut(Page) + Send,
     ) -> Result<(), Error> {
         match self {
-            Link::Net(s) => s.scan_each(settings, trigger, on_page).await,
-            Link::Usb(u) => u.scan_each(settings, on_page).await,
-            Link::Other(s) => s.scan_each(settings, &mut on_page).await,
+            Link::Net(s) => s.scan_until(settings, trigger, stop, on_page).await,
+            Link::Usb(u) => u.scan_until(settings, stop, on_page).await,
+            Link::Other(s) => s.scan_until(settings, stop, &mut on_page).await,
+        }
+    }
+
+    /// Makes the scanner let go of a scan whose future was dropped, and waits for that.
+    pub async fn release(&mut self) -> Result<(), Error> {
+        match self {
+            Link::Net(s) => s.release().await,
+            Link::Usb(u) => u.release().await,
+            Link::Other(s) => {
+                s.release().await;
+                Ok(())
+            }
         }
     }
 
@@ -269,7 +308,12 @@ mod tests {
                 background: Background::Unknown,
             }
         }
-        fn scan_each<'a>(&'a mut self, _: ScanSettings, on_page: OnPage<'a>) -> Scanning<'a> {
+        fn scan_until<'a>(
+            &'a mut self,
+            _: ScanSettings,
+            _: &'a Stop,
+            on_page: OnPage<'a>,
+        ) -> Scanning<'a> {
             Box::pin(async move {
                 if self.sheets == 0 {
                     return Err(Error::FeederEmpty);

@@ -189,8 +189,11 @@ document.addEventListener('visibilitychange', () => { if (st && !document.hidden
 function showState() {
   const live = st.live;
   const model = (st.model || 'ScanSnap').replace(/^ScanSnap /, '');
+  if (!live.cancel) cancelled = null;
+  const ending = live.cancel && (live.cancel.asked || live.cancel.id === cancelled);
   $('dot').className = live.running || live.behind ? 'busy' : st.connected ? 'ok' : 'off';
-  $('statusText').textContent = live.saving ? T('web.saving') : live.running ? T('web.model_scanning', { model })
+  $('statusText').textContent = live.saving ? T('web.saving') : ending ? T('scan.cancelling')
+    : live.running ? T('web.model_scanning', { model })
     : live.behind ? T('web.saving')
     : st.connected ? T('web.model_ready', { model }) : T('web.model_away');
   const go = $('scan');
@@ -204,7 +207,12 @@ function showState() {
   if (st.draft !== draftSeen) loadDraft();
   go.textContent = !live.running ? T('web.scan')
     : live.saving ? T('web.saving')
+    : ending ? T('scan.cancelling')
     : live.total ? T('web.page_of', { n: Math.min(live.done + 1, live.total), total: live.total }) : T('web.scanning');
+  for (const id of ['scanCancel', 'draftCancel']) {
+    $(id).hidden = !live.cancel;
+    $(id).disabled = !!ending;
+  }
   const p = all.profiles.find((x) => x.id === picked);
   const to = p ? T('web.saved_to', { folder: goesTo(p) }) : '';
   $('hint').textContent = live.running ? st.rival || to
@@ -258,6 +266,24 @@ act($('scan'), 'note', async () => {
   closeDoc();
   await tick();
 });
+
+let cancelled = null; // the scan this page asked to cancel, until the service says so itself
+
+for (const id of ['scanCancel', 'draftCancel']) {
+  act($(id), 'note', async () => {
+    const scan = st && st.live.cancel;
+    if (!scan) return;
+    cancelled = scan.id;
+    showState();
+    try {
+      await api('POST', 'scan/cancel', { id: scan.id });
+    } catch (e) {
+      cancelled = null;
+      throw e;
+    }
+    await tick();
+  });
+}
 
 // ---- text for finished PDFs ----
 

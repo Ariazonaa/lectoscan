@@ -34,6 +34,7 @@ use lectoscan_app::pdf_text::{self, MAX_PDF, PDF_WAIT};
 use lectoscan_app::profiles::{Destination, Profile};
 use lectoscan_app::settings::{Language, SanePaper, SaneScanner, Settings};
 use lectoscan_app::split::clean_name;
+use lectoscan_automation::hub::CanCancel;
 use lectoscan_automation::{Event, Hub, Job, Source};
 use lectoscan_doc::pdf_view;
 use lectoscan_escl::server::{is_local, listen};
@@ -153,6 +154,8 @@ struct Live {
     saving: bool,
     done: usize,
     total: usize,
+    /// The scan that can be cancelled.
+    cancel: Option<CanCancel>,
     /// Counts the scans ended, so the page notices the next one.
     ended: u64,
     error: Option<String>,
@@ -435,6 +438,13 @@ struct ScanForm {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct CancelForm {
+    /// Of `live.cancel` in the state: a click that comes late never ends the next scan.
+    id: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SaveForm {
     /// Empty: as the profile's pattern says.
     #[serde(default)]
@@ -639,6 +649,11 @@ impl Site {
                     .ok_or_else(gone)?;
                 let data = tokio::fs::read(&file).await.map_err(|_| gone())?;
                 download(&file, &name, data)
+            }
+            ("POST", "/api/scan/cancel") => {
+                let f: CancelForm = body(req).await?;
+                // one that is over already is no error: its pages are there
+                json(&json!({ "cancelled": self.hub.cancel(f.id) }))
             }
             ("GET", "/api/draft") => self.draft(),
             ("POST", "/api/draft") => {
@@ -911,6 +926,7 @@ impl Site {
         // a phone scanning over AirScan is no scan of the hub
         live.running = live.saving || self.hub.is_scanning() || status.scanning;
         live.behind = self.hub.saving();
+        live.cancel = self.hub.can_cancel();
         let draft = self.drafts.look();
         json!({
             "connection": status.connection,

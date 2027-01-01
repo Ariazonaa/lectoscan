@@ -1,13 +1,16 @@
 //! A scan: one job, then page after page until the scanner says there are no more.
 
 use std::io::ErrorKind;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use lectoscan_net::{Error, Page, ScanSettings};
+use lectoscan_net::{Error, Page, ScanSettings, Stop};
 use lectoscan_proto::image::jpeg_size;
 use lectoscan_proto::scsi::{Sense, Side};
 use reqwest::header::LOCATION;
 use reqwest::{Method, StatusCode};
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 
 use crate::caps::{self, Capabilities, Feeder, Input, Status};
 use crate::http::{PAGE, Root, body};
@@ -58,7 +61,11 @@ pub enum Source {
 pub struct Scanner {
     root: Root,
     capabilities: Capabilities,
+    taking_back: TakingBack,
 }
+
+/// The last job while it is taken back.
+type TakingBack = Arc<Mutex<Option<JoinHandle<()>>>>;
 
 /// What asking for a page gave.
 enum Next {
@@ -71,15 +78,43 @@ enum Next {
 struct Job {
     root: Root,
     path: String,
+    taking_back: TakingBack,
 }
 
 impl Drop for Job {
     fn drop(&mut self) {
         let (root, path) = (self.root.clone(), std::mem::take(&mut self.path));
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
-            rt.spawn(async move { root.delete(&path).await });
+            let task = rt.spawn(async move { root.delete(&path).await });
+            *self.taking_back.lock().unwrap_or_else(|p| p.into_inner()) = Some(task);
         }
     }
+}
+
+/// Starts a job.
+async fn start(root: Root, xml: String, taking_back: TakingBack) -> Result<Job, Error> {
+    let r = root.post("ScanJobs", xml).await?;
+    match r.status() {
+        StatusCode::CREATED | StatusCode::OK => {}
+        StatusCode::SERVICE_UNAVAILABLE => {
+            return Err(Error::Unreachable(ErrorKind::ResourceBusy.into()));
+        }
+        StatusCode::CONFLICT => {
+            return Err(Error::Rejected("the scanner refuses these settings".into()));
+        }
+        s => return Err(Error::Rejected(format!("HTTP {}", s.as_u16()))),
+    }
+    let path = r
+        .headers()
+        .get(LOCATION)
+        .and_then(|l| l.to_str().ok())
+        .map(|l| l.trim_end_matches('/').to_owned())
+        .ok_or_else(|| Error::Protocol("the scan job has no address".into()))?;
+    Ok(Job {
+        root,
+        path,
+        taking_back,
+    })
 }
 
 fn sense(ascq: u8) -> Error {
@@ -161,7 +196,23 @@ impl Scanner {
         let root = Root::new(address)?;
         let xml = root.text("ScannerCapabilities").await?;
         let capabilities = caps::capabilities(&xml).map_err(Error::Protocol)?;
-        Ok(Scanner { root, capabilities })
+        Ok(Scanner {
+            root,
+            capabilities,
+            taking_back: TakingBack::default(),
+        })
+    }
+
+    /// Waits until the scanner was told that the last job is over.
+    pub async fn release(&self) {
+        let task = self
+            .taking_back
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take();
+        if let Some(task) = task {
+            let _ = task.await;
+        }
     }
 
     pub fn capabilities(&self) -> &Capabilities {
@@ -211,8 +262,23 @@ impl Scanner {
         &self,
         settings: ScanSettings,
         area: Area,
+        on_page: impl FnMut(Page) + Send,
+    ) -> Result<Source, Error> {
+        self.scan_until(settings, area, &Stop::default(), on_page)
+            .await
+    }
+
+    /// Like [`scan_each`](Self::scan_each), until `stop` is asked for: the sheet being sent is
+    /// finished, the job is taken back, and the scan ends with [`Error::Cancelled`].
+    pub async fn scan_until(
+        &self,
+        settings: ScanSettings,
+        area: Area,
+        stop: &Stop,
         mut on_page: impl FnMut(Page) + Send,
     ) -> Result<Source, Error> {
+        // some say they are busy until then
+        self.release().await;
         let status = self.status().await?;
         if let Some(e) = trouble(status.feeder) {
             return Err(e);
@@ -229,31 +295,29 @@ impl Scanner {
         }
         let input = self.input(source).expect("an input the scanner has");
         let xml = settings_xml(&self.capabilities.version, source, input, settings, area);
-        let r = self.root.post("ScanJobs", xml).await?;
-        match r.status() {
-            StatusCode::CREATED | StatusCode::OK => {}
-            StatusCode::SERVICE_UNAVAILABLE => {
-                return Err(Error::Unreachable(ErrorKind::ResourceBusy.into()));
-            }
-            StatusCode::CONFLICT => {
-                return Err(Error::Rejected("the scanner refuses these settings".into()));
-            }
-            s => return Err(Error::Rejected(format!("HTTP {}", s.as_u16()))),
+        if stop.asked() {
+            return Err(Error::Cancelled);
         }
-        let path = r
-            .headers()
-            .get(LOCATION)
-            .and_then(|l| l.to_str().ok())
-            .map(|l| l.trim_end_matches('/').to_owned())
-            .ok_or_else(|| Error::Protocol("the scan job has no address".into()))?;
-        let job = Job {
-            root: self.root.clone(),
-            path,
-        };
+        // in a task of its own: a job the scanner made is taken back also when nobody waits for
+        // its answer any more
+        let (tx, rx) = oneshot::channel();
+        let (root, taking_back) = (self.root.clone(), self.taking_back.clone());
+        tokio::spawn(async move {
+            let _ = tx.send(start(root, xml, taking_back).await);
+        });
+        let job = rx
+            .await
+            .map_err(|_| Error::Protocol("the scan job did not start".into()))??;
         let turns = matches!(source, Source::Feeder { both_sides: true });
         let mut n = 0u32;
         loop {
-            match self.next(&job).await {
+            // not between the two sides of a sheet
+            if stop.asked() && !(turns && n % 2 == 1) {
+                drop(job);
+                self.release().await;
+                return Err(Error::Cancelled);
+            }
+            match self.next(&job, stop).await {
                 Ok(Next::Page(jpeg)) => {
                     let (width, height) = jpeg_size(&jpeg)
                         .ok_or_else(|| Error::Protocol("a page that is no JPEG".into()))?;
@@ -305,14 +369,14 @@ impl Scanner {
             .is_none_or(|(_, runs)| *runs)
     }
 
-    async fn next(&self, job: &Job) -> Result<Next, Error> {
+    async fn next(&self, job: &Job, stop: &Stop) -> Result<Next, Error> {
         let path = format!("{}/NextDocument", job.path);
         let until = tokio::time::Instant::now() + LONGEST;
         let mut failed = 0;
         loop {
             let got = match self.root.send(Method::GET, &path, None, PAGE).await {
                 Ok(r) => match r.status() {
-                    StatusCode::OK => match body(r).await {
+                    StatusCode::OK => match body(r, Some(stop)).await {
                         Ok(b) if b.is_empty() => {
                             Err(Error::Protocol("a page without content".into()))
                         }
@@ -388,6 +452,7 @@ mod tests {
     fn the_glass_when_the_feeder_is_empty() {
         let has = |b: bool| b.then(|| input(true, true));
         let scanner = |glass, feeder, both| Scanner {
+            taking_back: TakingBack::default(),
             root: Root::new("http://192.0.2.7/eSCL").unwrap(),
             capabilities: Capabilities {
                 name: String::new(),

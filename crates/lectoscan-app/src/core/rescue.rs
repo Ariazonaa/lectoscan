@@ -452,6 +452,7 @@ impl Core {
             pages: self.redo(pages, &all),
             error,
             profile: s.profile,
+            cancelled: false,
         }
     }
 
@@ -482,6 +483,7 @@ impl Core {
                     pages,
                     error: cut_short(&tried),
                     profile: s.profile,
+                    cancelled: false,
                 });
             }
         }

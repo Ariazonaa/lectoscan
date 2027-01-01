@@ -6,7 +6,7 @@ use std::io;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use lectoscan_net::Error;
+use lectoscan_net::{Error, Stop};
 use lectoscan_proto::classic::{ColorOrder, usb_model};
 
 use crate::UsbScanner;
@@ -43,6 +43,10 @@ pub struct State {
     pub garbles: Option<u8>,
     /// Never answers this opcode.
     pub silent: Option<u8>,
+    /// A sheet is stuck: it never gets to the next part of its image.
+    pub stuck: bool,
+    /// The person stops the scan after this many image reads.
+    pub stops: Option<(usize, Stop)>,
     /// The longest anything was waited for.
     pub longest: Duration,
     /// Pulled out: every transfer fails.
@@ -250,7 +254,16 @@ impl State {
                 d[4..8].copy_from_slice(&(self.window_lines() as u32).to_be_bytes());
                 self.answer(Some(d), 0);
             }
-            0x28 => self.read_image(&c),
+            0x28 if self.stuck => self.refuse((3, 0x80, 0x13), true),
+            0x28 => {
+                if let Some((left, stop)) = &mut self.stops {
+                    *left = left.saturating_sub(1);
+                    if *left == 0 {
+                        stop.ask();
+                    }
+                }
+                self.read_image(&c);
+            }
             _ => self.answer(None, 0),
         }
     }

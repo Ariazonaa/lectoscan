@@ -2,7 +2,7 @@
 
 use lectoscan_airscan::fake::{Printer, State};
 use lectoscan_airscan::{Area, Scanner, Source};
-use lectoscan_net::{Error, Page, ScanSettings};
+use lectoscan_net::{Error, Page, ScanSettings, Stop};
 
 /// Smallest JPEG with a size: 8 x 8.
 fn jpeg(n: u8) -> Vec<u8> {
@@ -92,4 +92,56 @@ async fn a_scan_nobody_waits_for_is_taken_back() {
     let short = std::time::Duration::from_millis(600);
     assert!(tokio::time::timeout(short, scan(&s)).await.is_err());
     assert!(p.tidied().await);
+}
+
+#[tokio::test]
+async fn the_person_stops_between_two_pages() {
+    let (p, s) = start(State {
+        strict: true,
+        ..loaded(5)
+    })
+    .await;
+    let stop = Stop::default();
+    let mut pages = 0;
+    let r = s.scan_until(ScanSettings::DEFAULT, Area::A4, &stop, |_| {
+        pages += 1;
+        if pages == 2 {
+            stop.ask();
+        }
+    });
+    assert!(matches!(r.await, Err(Error::Cancelled)));
+    assert_eq!(pages, 2);
+    assert!(!p.state().job, "the job is taken back");
+    let (r, pages) = scan(&s).await;
+    r.unwrap();
+    assert_eq!(pages.len(), 3, "the next scan");
+}
+
+#[tokio::test]
+async fn stopped_before_the_job_there_is_none() {
+    let (p, s) = start(loaded(2)).await;
+    let stop = Stop::default();
+    stop.ask();
+    let r = s.scan_until(ScanSettings::DEFAULT, Area::A4, &stop, |_| panic!("a page"));
+    assert!(matches!(r.await, Err(Error::Cancelled)));
+    assert!(!p.state().asked.iter().any(|a| a.starts_with("POST")));
+}
+
+/// Who waits for a silent printer gives up: the job is taken back before the next scan asks.
+#[tokio::test]
+async fn the_next_scan_waits_until_the_job_is_taken_back() {
+    let (p, s) = start(State {
+        strict: true,
+        silent: true,
+        ..loaded(2)
+    })
+    .await;
+    let short = std::time::Duration::from_millis(400);
+    assert!(tokio::time::timeout(short, scan(&s)).await.is_err());
+    p.state().silent = false;
+    let (r, pages) = scan(&s).await;
+    r.unwrap();
+    assert!(!pages.is_empty());
+    s.release().await;
+    assert!(!p.state().job);
 }

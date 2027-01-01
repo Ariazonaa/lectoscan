@@ -27,7 +27,7 @@ use tokio::task::JoinHandle;
 use crate::ix500::{Access, Ix500};
 use crate::ix1300::Ix1300;
 use crate::ix2500::{Ix2500, Trust};
-use crate::{Endpoint, Error, Identity, ScanChannel, control};
+use crate::{Endpoint, Error, Identity, ScanChannel, Stop, control};
 
 /// Limit for every control call and ordinary SCSI command.
 pub(crate) const CMD_T: Duration = Duration::from_secs(5);
@@ -723,15 +723,23 @@ impl Ssnr {
         })
     }
 
+    /// Closes a job a dropped scan left open (see [`Session::release`]).
+    pub async fn release(&mut self) -> Result<(), Error> {
+        if self.job_open {
+            self.close_job().await?;
+        }
+        Ok(())
+    }
+
     /// Hands each page to `on_page` as soon as its sheet is read, while the scanner feeds the
-    /// next one (see [`Session::scan_each`]).
-    pub async fn scan_each(
+    /// next one (see [`Session::scan_until`]).
+    pub async fn scan_until(
         &mut self,
-        settings: impl Into<ScanSettings>,
+        settings: ScanSettings,
         trigger: Trigger,
-        mut on_page: impl FnMut(Page) + Send,
+        stop: &Stop,
+        on_page: &mut (dyn FnMut(Page) + Send),
     ) -> Result<(), Error> {
-        let settings = settings.into();
         self.ensure_channel().await?; // a dropped status or wait future may have poisoned it
         if self.job_open {
             self.close_job().await?; // an earlier scan future was dropped
@@ -757,7 +765,7 @@ impl Ssnr {
         self.job_open = true;
         let presses = self.button.as_ref().map(|b| b.pending.clone());
         let result = self
-            .run_job(settings, &mut first_forgets(presses, &mut on_page))
+            .run_job(settings, stop, &mut first_forgets(presses, on_page))
             .await;
         let _ = self.close_job().await;
         if result.is_err() {
@@ -830,6 +838,7 @@ impl Ssnr {
     async fn run_job(
         &mut self,
         settings: ScanSettings,
+        stop: &Stop,
         on_page: &mut (dyn FnMut(Page) + Send),
     ) -> Result<(), Error> {
         let model = self.model;
@@ -861,6 +870,11 @@ impl Ssnr {
                     "more than {MAX_SHEETS} sheets in one scan; scan stopped"
                 )));
             }
+            // looked at only here: an iX1600 shows the press of its button until a job ran, so a
+            // scan stopped before its first sheet runs an empty one
+            if stop.asked() {
+                return Err(Error::Cancelled);
+            }
             let r = self.ch()?.cmd(&cdb::feed(), 0, &[], FEED_T).await?;
             if r.status != 0 {
                 let sense = self.sense().await?;
@@ -871,7 +885,8 @@ impl Ssnr {
                 };
             }
             sheet += 1;
-            for page in self.read_sheet(sheet, read_len).await? {
+            stop.heard();
+            for page in self.read_sheet(sheet, read_len, stop).await? {
                 if settings.duplex || page.side == Side::Front {
                     on_page(page);
                 }
@@ -910,7 +925,12 @@ impl Ssnr {
     /// …) as scansnack does on the iX1500, `read_len` bytes at most per chunk. The image info
     /// (the real size) is read for each side as soon as it is done (iX1600), or once per sheet
     /// for the side that ended last and taken for both (iX1500, scansnack `scanner.py`).
-    async fn read_sheet(&mut self, sheet: u32, read_len: u32) -> Result<Vec<Page>, Error> {
+    async fn read_sheet(
+        &mut self,
+        sheet: u32,
+        read_len: u32,
+        stop: &Stop,
+    ) -> Result<Vec<Page>, Error> {
         let sides = [Side::Front, Side::Back];
         let per_side = self.model.info_per_side;
         let mut jpeg: [Vec<u8>; 2] = [Vec::new(), Vec::new()];
@@ -940,6 +960,7 @@ impl Ssnr {
                         r.data.get(..2).unwrap_or_default()
                     )));
                 }
+                stop.heard();
                 add_chunk(&mut jpeg[i], &r.data[2..], MAX_PAGE_BYTES)?;
                 chunk[i] = chunk[i]
                     .checked_add(1)
@@ -1273,16 +1294,42 @@ impl Session {
         &mut self,
         settings: impl Into<ScanSettings>,
         trigger: Trigger,
+        on_page: impl FnMut(Page) + Send,
+    ) -> Result<(), Error> {
+        self.scan_until(settings, trigger, &Stop::default(), on_page)
+            .await
+    }
+
+    /// Like [`scan_each`](Self::scan_each), until `stop` is asked for: the sheet being read is
+    /// finished, no other one is fed, the scanner's job is closed, and the scan ends with
+    /// [`Error::Cancelled`]. When this future is dropped instead, [`release`](Self::release)
+    /// closes the job.
+    pub async fn scan_until(
+        &mut self,
+        settings: impl Into<ScanSettings>,
+        trigger: Trigger,
+        stop: &Stop,
         mut on_page: impl FnMut(Page) + Send,
     ) -> Result<(), Error> {
+        let settings = settings.into();
         match &mut self.inner {
-            Inner::Ssnr(s) => s.scan_each(settings, trigger, on_page).await,
+            Inner::Ssnr(s) => s.scan_until(settings, trigger, stop, &mut on_page).await,
             // a PC scan and a button scan run the same job (snapctl docs/protocol.md 13.1)
-            Inner::Ix2500(s) => s.scan_each(settings.into(), &mut on_page).await,
+            Inner::Ix2500(s) => s.scan_until(settings, stop, &mut on_page).await,
             // no profile to select: a PC scan and a button scan run the same job
-            Inner::Ix500(s) => s.scan_each(settings.into(), &mut on_page).await,
+            Inner::Ix500(s) => s.scan_until(settings, stop, &mut on_page).await,
             // the button only tells the PC to start: both run the same job (PROTOCOL.md 6)
-            Inner::Ix1300(s) => s.scan_each(settings.into(), &mut on_page).await,
+            Inner::Ix1300(s) => s.scan_until(settings, stop, &mut on_page).await,
+        }
+    }
+
+    /// Closes the scanner's job if a scan whose future was dropped left it open.
+    pub async fn release(&mut self) -> Result<(), Error> {
+        match &mut self.inner {
+            Inner::Ssnr(s) => s.release().await,
+            Inner::Ix2500(s) => s.release().await,
+            Inner::Ix500(s) => s.release().await,
+            Inner::Ix1300(s) => s.release().await,
         }
     }
 }

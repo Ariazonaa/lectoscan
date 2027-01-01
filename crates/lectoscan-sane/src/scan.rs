@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use lectoscan_net::{Error, MAX_SHEETS, Page, ScanSettings};
+use lectoscan_net::{Error, MAX_SHEETS, Page, ScanSettings, Stop};
 use lectoscan_proto::scsi::Side;
 
 use crate::device::{Device, Failure};
@@ -52,11 +52,54 @@ pub fn scan_each(
     cancel: &AtomicBool,
     on_page: &mut dyn FnMut(Page),
 ) -> Result<End, Error> {
+    scan_until(d, settings, paper, &Stop::default(), cancel, on_page)
+}
+
+/// Like [`scan_each`], until the person asks for `stop`: that finishes the sheet being read, where
+/// `cancel` lets go of it at once.
+pub fn scan_until(
+    d: &mut dyn Device,
+    settings: ScanSettings,
+    paper: Paper,
+    stop: &Stop,
+    cancel: &AtomicBool,
+    on_page: &mut dyn FnMut(Page),
+) -> Result<End, Error> {
+    scan_parts(d, settings, paper, stop, cancel, &mut |p| {
+        p.hand_on(stop, on_page)
+    })
+}
+
+/// What a running scan tells.
+pub(crate) enum Part {
+    /// A part of a page was read.
+    Reading,
+    Page(Page),
+}
+
+impl Part {
+    pub(crate) fn hand_on(self, stop: &Stop, on_page: &mut dyn FnMut(Page)) {
+        match self {
+            Part::Reading => stop.heard(),
+            Part::Page(p) => on_page(p),
+        }
+    }
+}
+
+/// [`scan_until`], also telling of every part of a page.
+pub(crate) fn scan_parts(
+    d: &mut dyn Device,
+    settings: ScanSettings,
+    paper: Paper,
+    stop: &Stop,
+    cancel: &AtomicBool,
+    on: &mut dyn FnMut(Part),
+) -> Result<End, Error> {
     let sources = Sources::of(d);
     let order = sources.order(settings.duplex);
     for (i, source) in order.iter().enumerate() {
         let real = prepare(d, &sources, *source, settings.dpi, paper)?;
-        let done = run(d, *source, &sources, real, settings, cancel, on_page);
+        let done = run(d, *source, &sources, real, settings, (stop, cancel), on);
         d.cancel();
         match done {
             // nothing in the feeder: the glass is next
@@ -73,13 +116,14 @@ fn run(
     sources: &Sources,
     real: f64,
     settings: ScanSettings,
-    cancel: &AtomicBool,
-    on_page: &mut dyn FnMut(Page),
+    (stop, cancel): (&Stop, &AtomicBool),
+    on: &mut dyn FnMut(Part),
 ) -> Result<End, Error> {
     let backs = sources.brings_backs(source);
     let sides = if backs { 2 } else { 1 };
     for nr in 0..MAX_SHEETS * sides {
-        if cancel.load(Ordering::SeqCst) {
+        // a sheet's back is still read
+        if cancel.load(Ordering::SeqCst) || (nr % sides == 0 && stop.asked()) {
             return Ok(End::Cancelled);
         }
         match d.start() {
@@ -88,16 +132,22 @@ fn run(
             Err(e) => return Err(e.into_error()),
         }
         let back = backs && nr % 2 == 1;
-        let img = image::read(d)?;
+        let read = image::read(d, &mut || {
+            on(Part::Reading);
+            !cancel.load(Ordering::SeqCst)
+        });
+        let Some(img) = read? else {
+            return Ok(End::Cancelled);
+        };
         if !back || settings.duplex {
             let (jpeg, width, height) = image::jpeg(img, real, settings.dpi)?;
-            on_page(Page {
+            on(Part::Page(Page {
                 side: if back { Side::Back } else { Side::Front },
                 sheet: nr / sides + 1,
                 jpeg,
                 width,
                 height,
-            });
+            }));
         }
         if source == Source::Glass {
             return Ok(End::Glass);

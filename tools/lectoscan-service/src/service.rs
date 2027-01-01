@@ -316,7 +316,7 @@ fn note_asking(core: &Core) {
 /// The Scan button was pressed: scan with the profile chosen on the panel and save at once (see
 /// [`Hub::scan`]). A scan that stopped early saves the pages that arrived; what cannot be saved
 /// where the profile says goes into the fallback folder ([`Fallback`]).
-pub async fn on_button(hub: &Hub) {
+pub async fn on_button(hub: &Arc<Hub>) {
     let _ = hub.scan(Job::Button, Source::Button).await;
 }
 

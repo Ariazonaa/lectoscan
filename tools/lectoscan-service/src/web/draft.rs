@@ -207,6 +207,7 @@ mod tests {
             pages: ids.iter().map(page).collect(),
             error: None,
             profile: "p".into(),
+            cancelled: false,
         }
     }
 

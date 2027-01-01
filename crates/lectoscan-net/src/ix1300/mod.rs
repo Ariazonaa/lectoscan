@@ -45,7 +45,7 @@ use tokio::time::Instant;
 
 use crate::error::Step;
 use crate::session::{MAX_PAGE_BYTES, MAX_SHEETS, first_forgets, registration_time};
-use crate::{Endpoint, Error, Identity, Page};
+use crate::{Endpoint, Error, Identity, Page, Stop};
 
 /// Limit for connecting, the greeting and every ordinary command.
 const CMD_T: Duration = Duration::from_secs(5);
@@ -593,13 +593,22 @@ impl Ix1300 {
         }
     }
 
+    /// Closes a job a dropped scan left open.
+    pub(crate) async fn release(&mut self) -> Result<(), Error> {
+        if self.job_open {
+            self.close_job().await?;
+        }
+        Ok(())
+    }
+
     /// Scans every sheet, each page to `on_page` as soon as its sheet is read. The paper path
     /// comes from `C2` before the job: the front slot gets its own `E9` and `D4` values, no paper
     /// is [`Error::FeederEmpty`] without a job (an empty job leaves the scanner in its "after the
     /// last sheet" state; ix1300-wifi `daemon.py` `run_job`).
-    pub(crate) async fn scan_each(
+    pub(crate) async fn scan_until(
         &mut self,
         settings: ScanSettings,
+        stop: &Stop,
         on_page: &mut (dyn FnMut(Page) + Send),
     ) -> Result<(), Error> {
         if let Some(e) = self.ended() {
@@ -620,7 +629,7 @@ impl Ix1300 {
         }
         let presses = Some(self.triggers.presses.clone());
         let result = self
-            .run_job(settings, path, &mut first_forgets(presses, on_page))
+            .run_job(settings, path, stop, &mut first_forgets(presses, on_page))
             .await;
         if self.job_open {
             let _ = self.close_job().await;
@@ -635,6 +644,7 @@ impl Ix1300 {
         &mut self,
         settings: ScanSettings,
         path: PaperPath,
+        stop: &Stop,
         on_page: &mut (dyn FnMut(Page) + Send),
     ) -> Result<(), Error> {
         let dpi = settings.dpi;
@@ -645,6 +655,10 @@ impl Ix1300 {
         self.checked(&cdb::params(), 0, &params).await?;
         // PROTOCOL.md 8.1 reads the status here too; only E0 decides about the paper
         let _ = self.hw_status().await;
+        // no empty job either (see `scan_until`)
+        if stop.asked() {
+            return Err(Error::Cancelled);
+        }
         // if the reply to D5 is lost the scanner may have a job: D6 ends it either way
         self.job_open = true;
         self.checked(&cdb::start_job(), 8, &[0; 8]).await?;
@@ -654,6 +668,9 @@ impl Ix1300 {
                 return Err(Error::Protocol(format!(
                     "more than {MAX_SHEETS} sheets in one scan; scan stopped"
                 )));
+            }
+            if stop.asked() {
+                return Err(Error::Cancelled);
             }
             // always ask for the next sheet: the scanner pulls sheets in early, so the chute
             // bit is no end test (PROTOCOL.md 8.5)
@@ -668,7 +685,8 @@ impl Ix1300 {
                 }
                 Err(e) => return Err(e),
             }
-            let Some(front) = self.read_side(sheet, false).await? else {
+            stop.heard();
+            let Some(front) = self.read_side(sheet, false, stop).await? else {
                 // "no paper" at the first READ of a sheet: the end of the stack (8.5)
                 return if sheet == 0 {
                     Err(Error::FeederEmpty)
@@ -676,7 +694,7 @@ impl Ix1300 {
                     Ok(())
                 };
             };
-            let back = self.read_side(sheet, true).await?.ok_or_else(|| {
+            let back = self.read_side(sheet, true, stop).await?.ok_or_else(|| {
                 Error::Protocol("the back side ended without data (no paper)".into())
             })?;
             sheet += 1;
@@ -693,6 +711,7 @@ impl Ix1300 {
         &mut self,
         index: u32,
         back: bool,
+        stop: &Stop,
     ) -> Result<Option<(Vec<u8>, Option<proto::PixelSize>)>, Error> {
         let page_id = proto::page_id(index, back);
         let mut jpeg = Vec::new();
@@ -717,6 +736,7 @@ impl Ix1300 {
                     tokio::time::sleep(RETRY_PAUSE).await;
                 }
                 GOOD => {
+                    stop.heard();
                     add(&mut jpeg, &r.data, page_id, seq)?;
                     seq = next_seq(seq)?;
                 }

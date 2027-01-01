@@ -20,6 +20,12 @@ pub struct State {
     pub slow: bool,
     /// The connection breaks this often in the middle of a page.
     pub breaks: usize,
+    /// It stays silent when it is asked for a page.
+    pub silent: bool,
+    /// Busy until the job is taken back, also after its last page.
+    pub strict: bool,
+    /// A job was started and not taken back.
+    pub job: bool,
     /// The feeder jams after the last page.
     pub jams: bool,
     /// Pages the running job still has.
@@ -110,6 +116,9 @@ impl Printer {
             }
         }
         let line = head.split(' ').take(2).collect::<Vec<_>>().join(" ");
+        while line.ends_with("/NextDocument") && self.state().silent {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
         let body = String::from_utf8_lossy(&got[rest..]).into_owned();
         let answer = self.answer(line, &body);
         let _ = s.write_all(&answer).await;
@@ -152,13 +161,19 @@ impl Printer {
                         st.feeder
                     };
                     let feeder = feeder.map(|f| format!("<s:AdfState>{f}</s:AdfState>"));
+                    let state = if st.strict && st.job {
+                        "Processing"
+                    } else {
+                        "Idle"
+                    };
                     let xml = format!(
-                        "<s:ScannerStatus xmlns:s='s'><s:State>Idle</s:State>{}</s:ScannerStatus>",
+                        "<s:ScannerStatus xmlns:s='s'><s:State>{state}</s:State>{}</s:ScannerStatus>",
                         feeder.unwrap_or_default()
                     );
                     ("200 OK", "", xml.into_bytes())
                 }
                 "POST /eSCL/ScanJobs" => {
+                    st.job = true;
                     let glass = body.contains(">Platen<");
                     st.left = if glass {
                         1.min(st.pages.len())
@@ -169,7 +184,10 @@ impl Printer {
                     let at = "Location: http://printer.invalid/eSCL/ScanJobs/77/\r\n";
                     ("201 Created", at, Vec::new())
                 }
-                "DELETE /eSCL/ScanJobs/77" => ("200 OK", "", Vec::new()),
+                "DELETE /eSCL/ScanJobs/77" => {
+                    st.job = false;
+                    ("200 OK", "", Vec::new())
+                }
                 _ => ("404 Not Found", "", b"<html>?</html>".to_vec()),
             }
         };

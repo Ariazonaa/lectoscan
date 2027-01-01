@@ -164,6 +164,7 @@ pub fn append(into: &mut ScanResult, more: ScanResult) {
         p
     }));
     into.error = more.error;
+    into.cancelled = more.cancelled;
 }
 
 #[cfg(test)]
@@ -347,11 +348,13 @@ mod tests {
             pages: vec![page(1, 1, "front"), page(2, 1, "back")],
             error: None,
             profile: "p1".into(),
+            cancelled: false,
         };
         let more = ScanResult {
             pages: vec![page(5, 1, "front"), page(6, 2, "front")],
             error: Some("jam".into()),
             profile: "p1".into(),
+            cancelled: false,
         };
         append(&mut doc, more);
         let got: Vec<(u64, u32)> = doc.pages.iter().map(|p| (p.id, p.sheet)).collect();
@@ -364,6 +367,7 @@ mod tests {
                 pages: Vec::new(),
                 error: None,
                 profile: "p1".into(),
+                cancelled: false,
             },
         );
         assert_eq!(doc.pages.len(), 4);

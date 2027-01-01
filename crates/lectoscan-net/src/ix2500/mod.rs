@@ -36,7 +36,7 @@ use tokio::task::JoinHandle;
 
 use self::http::{Reply, Request};
 use self::tls::PinPolicy;
-use crate::{Endpoint, Error, Identity, Page, ScanSettings};
+use crate::{Endpoint, Error, Identity, Page, ScanSettings, Stop};
 
 /// The name the panel lists this computer under (the profile's `destination`, section 7.4).
 pub const PANEL_NAME: &str = "Lectoscan";
@@ -53,6 +53,10 @@ const STATUS_EVERY: Duration = Duration::from_millis(500);
 const INFO_RETRIES: u32 = 3;
 /// Replies without a new page before a scan gives up (snapctl `MAX_IDLE_REPLIES`).
 const MAX_IDLE: u32 = 60;
+/// The same once the person stopped the scan: a sheet passes in less than these.
+const IDLE_CANCELLED: u32 = 3;
+/// Sheets fetched at most after the person stopped the scan.
+const AHEAD: u32 = 5;
 /// Pause between such replies.
 const IDLE_PAUSE: Duration = Duration::from_millis(500);
 
@@ -651,6 +655,8 @@ pub(crate) struct Ix2500 {
     button: Option<bool>,
     /// The last status read and when.
     last: Option<(tokio::time::Instant, Vec<u8>)>,
+    /// A scan took the lock and may not have given it back.
+    job_open: bool,
     _keep_alive: KeepAlive,
 }
 
@@ -716,6 +722,7 @@ impl Ix2500 {
             unnamed,
             button: None,
             last: None,
+            job_open: false,
         })
     }
 
@@ -781,15 +788,35 @@ impl Ix2500 {
         self.api.close_session().await
     }
 
+    /// Ends a job a dropped scan left open.
+    pub(crate) async fn release(&mut self) -> Result<(), Error> {
+        if !self.job_open {
+            return Ok(());
+        }
+        let a = self.api.clone();
+        // a session the scanner dropped meanwhile is opened again
+        self.renewed(|| a.hardware_status()).await?;
+        let _ = a
+            .call_post("cancel", api::CONTROL, &api::cancel(&a.lid))
+            .await;
+        // what the job had not begun yet is refused
+        let _ = end_job(&a).await;
+        a.unlock(api::LOCK_SCAN).await?;
+        self.job_open = false;
+        Ok(())
+    }
+
     /// One scan job (sections 8 to 11): lock, task, begin, the pages, then images delete, end
     /// and unlock, each tried even when an earlier one failed. Pages go to `on_page` as they
     /// arrive. An empty feeder at the start is [`Error::FeederEmpty`], another computer selected
     /// on the panel [`Error::NotSelected`].
-    pub(crate) async fn scan_each(
+    pub(crate) async fn scan_until(
         &mut self,
         settings: ScanSettings,
+        stop: &Stop,
         on_page: &mut (dyn FnMut(Page) + Send),
     ) -> Result<(), Error> {
+        let _ = self.release().await; // an earlier scan future was dropped
         let a = self.api.clone();
         let hw = self.renewed(|| a.hardware_status()).await?;
         if api::locked(&hw) && api::panel_host(&hw).is_some_and(|h| h != self.lid) {
@@ -800,6 +827,10 @@ impl Ix2500 {
         if !self.renewed(|| is_registered(&a)).await? {
             register(&a, &self.ep, &self.id).await?;
         }
+        if stop.asked() {
+            return Err(Error::Cancelled);
+        }
+        self.job_open = true;
         let lock = a
             .post(api::LOCK, &api::lock(&a.lid, api::LOCK_SCAN, &now_text()))
             .await;
@@ -808,26 +839,32 @@ impl Ix2500 {
                 Ok(_) => {}
                 // section 8.2: the scan lock is refused while another computer is selected
                 Err(p) if p.error_code == Some(api::NOT_PERMITTED) => {
+                    self.job_open = false;
                     return Err(Error::NotSelected);
                 }
-                Err(p) => return Err(rejected("scan lock", &p)),
+                Err(p) => {
+                    self.job_open = false;
+                    return Err(rejected("scan lock", &p));
+                }
             },
             Err(e) => {
                 // the request may have reached the scanner: release what it may have taken
-                let _ = a.unlock(api::LOCK_SCAN).await;
+                self.job_open = a.unlock(api::LOCK_SCAN).await.is_err();
                 return Err(e);
             }
         }
         let mut job = Job {
             api: &a,
             settings,
+            stop,
             began: false,
+            cancelled: None,
             pages: 0,
         };
         let result = job.run(on_page).await;
         let mut cleanup: Option<Error> = None;
         if job.began {
-            if result.is_err() {
+            if result.is_err() && job.cancelled != Some(true) {
                 let _ = a
                     .call_post(
                         "notify",
@@ -836,33 +873,43 @@ impl Ix2500 {
                     )
                     .await;
             }
-            if let Err(e) = a
-                .call_post(
-                    "images delete",
-                    api::IMAGES_POST,
-                    &api::images_delete(&a.lid),
-                )
-                .await
-            {
-                cleanup.get_or_insert(e);
-            }
-            if let Err(e) = a.call_post("end", api::CONTROL, &api::end(&a.lid)).await {
+            if let Err(e) = end_job(&a).await {
                 cleanup.get_or_insert(e);
             }
         }
-        if let Err(e) = a.unlock(api::LOCK_SCAN).await {
-            cleanup.get_or_insert(e);
+        match a.unlock(api::LOCK_SCAN).await {
+            Ok(()) => self.job_open = false,
+            Err(e) => {
+                cleanup.get_or_insert(e);
+            }
         }
         result?;
         cleanup.map_or(Ok(()), Err)
     }
 }
 
+/// Deletes the images of a job and ends it, the second also when the first failed; the first
+/// error.
+async fn end_job(a: &Api) -> Result<(), Error> {
+    let deleted = a
+        .call_post(
+            "images delete",
+            api::IMAGES_POST,
+            &api::images_delete(&a.lid),
+        )
+        .await;
+    let ended = a.call_post("end", api::CONTROL, &api::end(&a.lid)).await;
+    deleted.and(ended).map(drop)
+}
+
 /// One scan job's progress.
 struct Job<'a> {
     api: &'a Api,
     settings: ScanSettings,
+    stop: &'a Stop,
     began: bool,
+    /// The scanner was told that the person stopped the scan; whether it took that.
+    cancelled: Option<bool>,
     pages: u32,
 }
 
@@ -875,7 +922,19 @@ fn sense_error(s: lectoscan_proto::scsi::Sense, first: bool) -> Error {
 }
 
 impl Job<'_> {
+    /// The job, until `stop` is asked for. The scanner feeds by itself and scans ahead into its
+    /// memory, so it is told to stop, and the sheets that went through already are fetched: up to
+    /// [`AHEAD`], in case it does not stop after all.
     async fn run(&mut self, on_page: &mut (dyn FnMut(Page) + Send)) -> Result<(), Error> {
+        let result = self.fetch(on_page).await;
+        if self.cancelled.is_some() {
+            // whatever ended it: that there are no more pages is what was asked for
+            return Err(Error::Cancelled);
+        }
+        result
+    }
+
+    async fn fetch(&mut self, on_page: &mut (dyn FnMut(Page) + Send)) -> Result<(), Error> {
         let a = self.api;
         let duplex = self.settings.duplex;
         // section 9.1, step 3: the official client reads this before the first batch
@@ -887,6 +946,9 @@ impl Job<'_> {
         });
         a.call_post("scan task", api::TASK, &api::task_register(&a.lid, task))
             .await?;
+        if self.stop.asked() {
+            return Err(Error::Cancelled);
+        }
         let begun = a.post(api::CONTROL, &api::begin(&a.lid)).await;
         // a begin that may have reached the scanner counts as started for the cleanup
         self.began = true;
@@ -901,7 +963,20 @@ impl Job<'_> {
         let step = if duplex { 2 } else { 1 };
         let mut block = 1u32;
         let mut idle = 0u32;
+        let mut ahead = 0u32;
         loop {
+            if self.stop.asked() {
+                if self.cancelled.is_none() {
+                    let told = a
+                        .call_post("cancel", api::CONTROL, &api::cancel(&a.lid))
+                        .await;
+                    self.cancelled = Some(told.is_ok());
+                    idle = 0;
+                }
+                if ahead >= AHEAD || idle > IDLE_CANCELLED {
+                    return Ok(());
+                }
+            }
             if block > api::LAST_BLOCK {
                 return Err(Error::Protocol(format!(
                     "no end of the scan after {} image blocks",
@@ -957,6 +1032,7 @@ impl Job<'_> {
                     .ok_or_else(|| Error::Protocol(format!("page {fetch}: no JPEG")))?;
                 let sheet = if duplex { fetch.div_ceil(2) } else { fetch };
                 self.pages += 1;
+                self.stop.heard();
                 on_page(Page {
                     side,
                     sheet,
@@ -969,6 +1045,7 @@ impl Job<'_> {
                 return Ok(());
             }
             if consumed {
+                ahead += u32::from(self.cancelled.is_some());
                 block += step;
                 idle = 0;
             } else {

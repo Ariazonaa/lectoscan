@@ -1,0 +1,211 @@
+//! A scan the person stops, in every dialect: the sheet being read is finished, no other one is
+//! fed, the scanner's job is closed, and the next scan brings the sheets that are left.
+
+use std::time::Duration;
+
+use lectoscan_net::fake::{FakeApproval, FakeHandle, FakeModel, FakeScanner};
+use lectoscan_net::ix500::Access;
+use lectoscan_net::{Error, Identity, ScanSettings, Session, Stop, Trigger, Trust, ix2500};
+
+const MODELS: [FakeModel; 6] = [
+    FakeModel::Ix1600,
+    FakeModel::Ix1500,
+    FakeModel::Ix500,
+    FakeModel::Ix100,
+    FakeModel::Ix1300,
+    FakeModel::Ix2500,
+];
+
+const SETTINGS: ScanSettings = ScanSettings {
+    color: true,
+    dpi: 300,
+    duplex: false,
+    double_feed: true,
+};
+
+fn identity() -> Identity {
+    Identity {
+        host_id: 0x1122334455667788u64.to_be_bytes(),
+        host_mac: [2, 0, 0, 0, 0, 1],
+        host_port: 0,
+        user_id: "aaaabbbbccccddddeeeeffff00001111".into(),
+        prof_id: "99998888777766665555444433332222".into(),
+    }
+}
+
+async fn open(model: FakeModel, test: &str) -> (FakeHandle, Session) {
+    let (ep, h) = FakeScanner::start_as(model).await;
+    let access = Access::none().with_sheet_wait(Duration::from_millis(200));
+    let mut trust = Trust::none();
+    if model == FakeModel::Ix2500 {
+        h.ix2500_approval(FakeApproval::After(1));
+        let dir =
+            std::env::temp_dir().join(format!("lectoscan-cancel-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        trust = Trust::file(dir.join("ix2500.json"));
+        ix2500::pair(ep, &identity(), &trust).await.unwrap();
+        // read by the session when it opens, not needed after
+        let s = Session::open_full(ep, identity(), None, &trust, &access)
+            .await
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        return (h, s);
+    }
+    let s = Session::open_full(ep, identity(), None, &trust, &access)
+        .await
+        .unwrap();
+    (h, s)
+}
+
+/// Scans what is left; the sheet numbers.
+async fn rest(s: &mut Session) -> Vec<u32> {
+    let pages = s.scan(SETTINGS, Trigger::Pc).await.unwrap();
+    pages.iter().map(|p| p.sheet).collect()
+}
+
+#[tokio::test]
+async fn between_two_sheets_no_other_sheet_is_fed() {
+    for model in MODELS {
+        let (h, mut s) = open(model, "between").await;
+        h.pages(5);
+        let stop = Stop::default();
+        let mut sheets = Vec::new();
+        let r = s
+            .scan_until(SETTINGS, Trigger::Pc, &stop, |p| {
+                sheets.push(p.sheet);
+                if p.sheet == 2 {
+                    stop.ask();
+                }
+            })
+            .await;
+        assert!(matches!(r, Err(Error::Cancelled)), "{model:?}: {r:?}");
+        assert_eq!((sheets, h.pages_left()), (vec![1, 2], 3), "{model:?}");
+        assert_eq!(rest(&mut s).await, [1, 2, 3], "{model:?}: the next scan");
+    }
+}
+
+#[tokio::test]
+async fn the_sheet_being_read_is_finished() {
+    for model in MODELS {
+        let (h, mut s) = open(model, "sheet").await;
+        h.pages(4);
+        h.feed_delay(Duration::from_millis(400));
+        let stop = Stop::default();
+        let mut sheets = Vec::new();
+        let (r, ()) = tokio::join!(
+            s.scan_until(SETTINGS, Trigger::Pc, &stop, |p| sheets.push(p.sheet)),
+            async {
+                while h.sheets_fed() == 0 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                stop.ask();
+            }
+        );
+        assert!(matches!(r, Err(Error::Cancelled)), "{model:?}: {r:?}");
+        // the fake iX2500 counts a sheet when it can be fetched, and the next one is on its way
+        let done = if model == FakeModel::Ix2500 { 2 } else { 1 };
+        let all: Vec<u32> = (1..=4).collect();
+        assert_eq!(sheets, all[..done], "{model:?}");
+        assert_eq!(h.pages_left() as usize, 4 - done, "{model:?}");
+        h.feed_delay(Duration::ZERO);
+        assert_eq!(rest(&mut s).await, all[..4 - done], "{model:?}");
+    }
+}
+
+#[tokio::test]
+async fn stopped_before_the_first_sheet_nothing_is_fed() {
+    for model in MODELS {
+        let (h, mut s) = open(model, "before").await;
+        h.pages(2);
+        let stop = Stop::default();
+        stop.ask();
+        let r = s
+            .scan_until(SETTINGS, Trigger::Button, &stop, |_| panic!("a page"))
+            .await;
+        assert!(matches!(r, Err(Error::Cancelled)), "{model:?}: {r:?}");
+        assert_eq!((h.sheets_fed(), h.pages_left()), (0, 2), "{model:?}");
+        assert_eq!(rest(&mut s).await, [1, 2], "{model:?}: the next scan");
+    }
+}
+
+/// The iX1600 shows the press of its button until a job ran: without one the cancelled scan
+/// would start again by itself.
+#[tokio::test]
+async fn a_cancelled_button_scan_answers_the_press() {
+    let (h, mut s) = open(FakeModel::Ix1600, "button").await;
+    h.pages(2);
+    h.button_after(Duration::ZERO);
+    assert!(s.status().await.unwrap().button_requested());
+    let stop = Stop::default();
+    stop.ask();
+    let r = s.scan_until(SETTINGS, Trigger::Button, &stop, |_| {}).await;
+    assert!(matches!(r, Err(Error::Cancelled)), "{r:?}");
+    assert!(!s.status().await.unwrap().button_requested());
+}
+
+/// A scanner that goes silent in the middle of a sheet: who waits gives up, and the job is closed
+/// as soon as the scanner answers again.
+#[tokio::test]
+async fn after_a_dropped_scan_the_job_is_closed() {
+    for model in MODELS {
+        let (h, mut s) = open(model, "silent").await;
+        h.pages(4);
+        let mut sheets = Vec::new();
+        let stop = Stop::default();
+        let dropped = tokio::time::timeout(
+            Duration::from_secs(1),
+            s.scan_until(SETTINGS, Trigger::Pc, &stop, |p| {
+                sheets.push(p.sheet);
+                h.stall_on(0x28);
+            }),
+        )
+        .await;
+        assert!(dropped.is_err(), "{model:?}: {dropped:?}");
+        assert_eq!(sheets, [1], "{model:?}");
+        h.clear_stall();
+        s.release().await.unwrap();
+        if model == FakeModel::Ix2500 {
+            assert_eq!(h.ix2500_lock(), None, "the scan lock is free");
+            assert!(h.ix2500_task().is_none(), "the job ended");
+        } else {
+            let last = h.cdbs().last().unwrap()[0];
+            assert_eq!(last, 0xD6, "{model:?}");
+        }
+        let left = h.pages_left();
+        assert!(left >= 2, "{model:?}: {left}");
+        let n = rest(&mut s).await.len();
+        assert_eq!(n as u32, left, "{model:?}: the next scan");
+        // nothing is open any more: releasing again tells the scanner nothing
+        let before = (h.cdbs().len(), h.ix2500_calls().len());
+        s.release().await.unwrap();
+        assert_eq!(
+            (h.cdbs().len(), h.ix2500_calls().len()),
+            before,
+            "{model:?}"
+        );
+    }
+}
+
+/// The iX2500 scans ahead into its memory: those sheets have gone through already.
+#[tokio::test]
+async fn sheets_the_ix2500_scanned_ahead_are_fetched() {
+    let (h, mut s) = open(FakeModel::Ix2500, "ahead").await;
+    h.pages(6);
+    h.ix2500_scans_ahead(2);
+    let stop = Stop::default();
+    let mut sheets = Vec::new();
+    let r = s
+        .scan_until(SETTINGS, Trigger::Pc, &stop, |p| {
+            sheets.push(p.sheet);
+            stop.ask();
+        })
+        .await;
+    assert!(matches!(r, Err(Error::Cancelled)), "{r:?}");
+    assert_eq!((sheets, h.pages_left()), (vec![1, 2, 3], 3));
+    assert!(
+        h.ix2500_notified().is_empty(),
+        "no error is told for a cancelled scan"
+    );
+    assert_eq!(rest(&mut s).await, [1, 2, 3]);
+}

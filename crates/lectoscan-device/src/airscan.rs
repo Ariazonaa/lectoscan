@@ -1,10 +1,10 @@
 //! A network scanner of any maker through AirScan (eSCL).
 
 use lectoscan_airscan::{Area, Capabilities, Input, Resolutions, Scanner, Source};
-use lectoscan_net::{Error, Inquiry, Model, ScanSettings};
+use lectoscan_net::{Error, Inquiry, Model, ScanSettings, Stop};
 
 use crate::sane::model_of;
-use crate::{Abilities, Background, OnPage, Other, Scanning, Telling};
+use crate::{Abilities, Background, OnPage, Other, Releasing, Scanning, Telling};
 
 pub struct AirScanLink {
     scanner: Scanner,
@@ -111,12 +111,21 @@ impl Other for AirScanLink {
         abilities(self.scanner.capabilities())
     }
 
-    fn scan_each<'a>(&'a mut self, settings: ScanSettings, on_page: OnPage<'a>) -> Scanning<'a> {
+    fn scan_until<'a>(
+        &'a mut self,
+        settings: ScanSettings,
+        stop: &'a Stop,
+        on_page: OnPage<'a>,
+    ) -> Scanning<'a> {
         Box::pin(async move {
-            let r = self.scanner.scan_each(settings, self.area, on_page);
+            let r = self.scanner.scan_until(settings, self.area, stop, on_page);
             self.on_glass = r.await? == Source::Glass;
             Ok(())
         })
+    }
+
+    fn release(&mut self) -> Releasing<'_> {
+        Box::pin(self.scanner.release())
     }
 
     fn on_glass(&self) -> bool {

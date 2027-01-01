@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use lectoscan_app::core::{AppDirs, Core};
+use lectoscan_app::i18n::t;
 use lectoscan_app::secrets::MemoryStore;
 use lectoscan_automation::api::{self, Config, Running};
 use lectoscan_automation::hub::Forget;
@@ -508,5 +509,54 @@ async fn a_client_that_hangs_up_stops_its_pdf() {
         "{:?}, four pages took {four:?}",
         took(started)
     );
+    rig.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_scan_answers_and_ends_without_a_failure() {
+    let rig = start("cancel").await;
+    let mut events = rig.hub.subscribe();
+    let scan = async |pages: u32| {
+        let ((), r) = tokio::join!(
+            async {
+                while rig.hub.can_cancel().is_none() || rig.h.sheets_fed() < pages {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                let id = rig.hub.can_cancel().unwrap().id;
+                assert!(rig.hub.cancel(id));
+            },
+            rig.scan("")
+        );
+        // as for every scan that brought nothing
+        assert_eq!(r.status, if pages == 0 { 503 } else { 200 });
+        r.json()
+    };
+    // no page yet, not even connected
+    rig.h.pages(4);
+    rig.h.stall_control(0x11);
+    let o = scan(0).await;
+    assert_eq!((&o["pages"], &o["documents"]), (&json!(0), &json!([])));
+    assert_eq!(o["error"], t("scan.cancelled"));
+    let mut told = Vec::new();
+    while let Ok(e) = events.try_recv() {
+        told.push(e.name());
+    }
+    assert_eq!(told, ["scan_started", "scan_finished"]);
+    let s = rig.get("/api/v1/status").await.json();
+    assert_eq!(s["scanning"], false);
+    assert!(rig.hub.can_cancel().is_none() && !rig.hub.is_scanning());
+
+    // with pages it is a scan that stopped early: they are saved
+    rig.h.stall_control(0);
+    rig.h.feed_delay(Duration::from_millis(300));
+    let o = scan(2).await;
+    let sheets = rig.h.sheets_fed();
+    assert!((2..4).contains(&sheets), "{sheets}");
+    assert_eq!(o["pages"], 2 * sheets);
+    assert_eq!(o["error"], t("scan.cancelled_kept"));
+    assert_eq!(o["documents"].as_array().unwrap().len(), 1);
+    assert_eq!(rig.pdfs().len(), 1);
+    assert_eq!(rig.core.held_pages(), 0);
+    assert!(rig.hub.can_cancel().is_none() && !rig.hub.is_scanning());
     rig.stop().await;
 }

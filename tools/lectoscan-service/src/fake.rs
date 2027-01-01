@@ -7,6 +7,7 @@
 //! - `LECTOSCAN_FAKE_DROP=<n>`: the n-th of those scans loses the connection after its first sheet.
 //! - `LECTOSCAN_FAKE_PAPER=<n>`: after every scan the feeder is loaded with n sheets again (for
 //!   scanning from AirScan clients; 0 leaves it empty).
+//! - `LECTOSCAN_FAKE_SLOW=<ms>`: how long a sheet takes (for cancelling a scan).
 //!
 //! - `LECTOSCAN_FAKE_MODEL=ix2500`: it plays an iX2500 (HTTPS with a test certificate; the
 //!   "touch panel" approves pairing at once).
@@ -72,6 +73,9 @@ pub async fn start(config: &Path) -> Option<Endpoint> {
     }
     if let Some(n) = number("LECTOSCAN_FAKE_PAPER") {
         h.refill(&[u32::try_from(n).unwrap_or(u32::MAX)]);
+    }
+    if let Some(ms) = number("LECTOSCAN_FAKE_SLOW") {
+        h.feed_delay(Duration::from_millis(ms));
     }
     let every = number("LECTOSCAN_FAKE_BUTTON").filter(|s| *s > 0);
     let drop_on = number("LECTOSCAN_FAKE_DROP");

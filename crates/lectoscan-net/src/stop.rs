@@ -1,0 +1,141 @@
+//! Stopping a scan that runs.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use tokio::sync::watch;
+
+/// How long a scanner may deliver nothing once the person wants the scan stopped. A sheet on its
+/// way sends data several times a second; the pause between two parts is longest while the sheet
+/// is pulled in at 600 dpi, some seconds.
+pub const SILENT: Duration = Duration::from_secs(6);
+/// A sheet is waited for no longer than this, however busily the scanner delivers it.
+pub const LONGEST: Duration = Duration::from_secs(60);
+
+/// The person's wish to stop one scan: whoever starts a scan makes one, hands a clone to the scan
+/// and keeps the other. It belongs to that scan only, so asking late stops nothing else.
+///
+/// The scan looks at it before each sheet and then ends with [`Error::Cancelled`](crate::Error::Cancelled);
+/// the sheet being read is finished. Who waits for the scan gives up when [`overdue`](Self::overdue)
+/// says that the scanner delivers no more.
+#[derive(Debug, Clone)]
+pub struct Stop(Arc<Inner>);
+
+#[derive(Debug)]
+struct Inner {
+    /// When it was asked first.
+    asked: watch::Sender<Option<Instant>>,
+    /// When the scanner last delivered something.
+    heard: Mutex<Option<Instant>>,
+}
+
+impl Default for Stop {
+    fn default() -> Self {
+        Stop(Arc::new(Inner {
+            asked: watch::Sender::new(None),
+            heard: Mutex::new(None),
+        }))
+    }
+}
+
+impl Stop {
+    /// Asks the scan to stop; `false` when that was asked before.
+    pub fn ask(&self) -> bool {
+        self.0.asked.send_if_modified(|a| {
+            let first = a.is_none();
+            a.get_or_insert_with(Instant::now);
+            first
+        })
+    }
+
+    /// Whether the scan is to stop.
+    pub fn asked(&self) -> bool {
+        self.0.asked.borrow().is_some()
+    }
+
+    /// Waits until the scan is to stop.
+    pub async fn wait(&self) {
+        // the sender lives as long as `self`
+        let _ = self.0.asked.subscribe().wait_for(Option::is_some).await;
+    }
+
+    /// The scanner delivered a part of a page.
+    pub fn heard(&self) {
+        *self.0.heard.lock().unwrap_or_else(|p| p.into_inner()) = Some(Instant::now());
+    }
+
+    /// Waits until the scan is to stop and the scanner then delivers nothing for [`SILENT`], or
+    /// is not done after [`LONGEST`].
+    pub async fn overdue(&self) {
+        self.overdue_after(SILENT, LONGEST).await;
+    }
+
+    async fn overdue_after(&self, silent: Duration, longest: Duration) {
+        self.wait().await;
+        loop {
+            let asked = self.0.asked.borrow().unwrap_or_else(Instant::now);
+            let heard = *self.0.heard.lock().unwrap_or_else(|p| p.into_inner());
+            let until = (heard.map_or(asked, |h| h.max(asked)) + silent).min(asked + longest);
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            tokio::time::sleep(left).await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn only_the_first_wish_counts_and_every_clone_sees_it() {
+        let a = Stop::default();
+        let b = a.clone();
+        assert!(!b.asked());
+        let waits = tokio::spawn({
+            let b = b.clone();
+            async move { b.wait().await }
+        });
+        tokio::task::yield_now().await;
+        assert!(a.ask());
+        assert!(!b.ask(), "a second click changes nothing");
+        assert!(b.asked());
+        waits.await.unwrap();
+        b.wait().await;
+        assert!(!Stop::default().asked(), "the next scan has its own");
+    }
+
+    #[tokio::test]
+    async fn a_scanner_that_delivers_gets_more_time_but_not_for_ever() {
+        let ms = Duration::from_millis;
+        let s = Stop::default();
+        assert!(
+            tokio::time::timeout(ms(100), s.overdue_after(ms(10), ms(20)))
+                .await
+                .is_err(),
+            "nobody asked"
+        );
+        s.ask();
+        let t = Instant::now();
+        s.overdue_after(ms(150), ms(5000)).await;
+        assert!(t.elapsed() < ms(1000), "{:?}", t.elapsed());
+
+        let s = Stop::default();
+        s.ask();
+        let busy = tokio::spawn({
+            let s = s.clone();
+            async move {
+                loop {
+                    s.heard();
+                    tokio::time::sleep(ms(20)).await;
+                }
+            }
+        });
+        let t = Instant::now();
+        s.overdue_after(ms(300), ms(1000)).await;
+        assert!(t.elapsed() >= ms(950), "{:?}", t.elapsed());
+        busy.abort();
+    }
+}

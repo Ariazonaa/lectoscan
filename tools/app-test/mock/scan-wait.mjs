@@ -109,7 +109,7 @@ async function main(browser, lang) {
   check((await calls(p, 'scan')).length === 1 && (await calls(p, 'scan_wait'))[0].start === true, `${lang} main: pressed again, starts at once`);
   await state(p, { waiting: null, scanning: true });
   check((await button.textContent()) === t['scan.running'] && !(await button.isEnabled()), `${lang} main: then it scans as always`);
-  check(!(await p.locator('#scanCancel').isVisible()) && await p.locator('#sweep').isVisible(), `${lang} main: no cancel while scanning`);
+  check(!(await p.locator('#scanCancel').isVisible()) && await p.locator('#sweep').isVisible(), `${lang} main: no cancel for a scan that is not this computer's`);
   await state(p, { scanning: false });
   await p.evaluate(() => window.__endScan());
 

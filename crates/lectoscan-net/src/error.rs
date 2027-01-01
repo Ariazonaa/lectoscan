@@ -30,6 +30,9 @@ pub enum Error {
     /// No paper in the feeder.
     #[error("no paper in the feeder")]
     FeederEmpty,
+    /// The person stopped the scan (see [`Stop`](crate::Stop)).
+    #[error("the scan was cancelled")]
+    Cancelled,
     /// A scan stopped after at least one complete sheet; `pages` holds the sheets that are done.
     #[error("scan stopped after {} pages: {cause}", .pages.len())]
     Partial {

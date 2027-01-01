@@ -19,7 +19,7 @@ mod linux {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
-    use lectoscan_net::{Error, ScanSettings};
+    use lectoscan_net::{Error, ScanSettings, Stop};
     use lectoscan_sane::{End, Paper, Scanner, devices, helper_pid};
 
     fn signal(name: &str) {
@@ -79,6 +79,18 @@ mod linux {
         let stop = AtomicBool::new(true);
         let end = s.scan_each(settings, Paper::A4, &stop, |_| ()).unwrap();
         assert!(matches!(end, End::Cancelled | End::Glass), "{end:?}");
+
+        // the person stops it: no page, and no other scan is stopped by that
+        let (stop, no) = (Stop::default(), AtomicBool::new(false));
+        stop.ask();
+        let end = s
+            .scan_until(settings, Paper::A4, &stop, &no, |_| ())
+            .unwrap();
+        assert!(matches!(end, End::Cancelled | End::Glass), "{end:?}");
+        let mut pages = 0;
+        s.scan_each(settings, Paper::A4, &no, |_| pages += 1)
+            .unwrap();
+        assert!(pages > 0);
 
         // it crashes while nobody uses it: nobody notices
         signal("-ABRT");

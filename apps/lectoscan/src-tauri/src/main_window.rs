@@ -172,6 +172,7 @@ mod tests {
             pages: Vec::new(),
             error: Some(format!("scan {n}")),
             profile: String::new(),
+            cancelled: false,
         }
     }
 

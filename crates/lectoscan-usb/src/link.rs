@@ -7,9 +7,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use lectoscan_net::{Error, Inquiry, Model, Page, ScanSettings};
+use lectoscan_net::{Error, Inquiry, Model, Page, ScanSettings, Stop};
 use lectoscan_proto::status::Status;
 use lectoscan_proto::users::SelectedProfile;
+
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 
 use crate::{End, UsbScanner};
 
@@ -143,8 +146,10 @@ fn gone() -> Error {
 
 /// A connection over USB.
 pub struct UsbLink {
-    /// Away while a call runs; not back if the caller stopped waiting for it.
+    /// Away while a call runs.
     scanner: Option<UsbScanner>,
+    /// The call that runs, or that nobody waited for to the end: it gives the scanner back.
+    running: Option<JoinHandle<UsbScanner>>,
     model: &'static Model,
     device: Inquiry,
     /// The Scan button was down at the last look: one press is reported once.
@@ -202,6 +207,7 @@ impl UsbLink {
             model,
             device: scanner.device().clone(),
             scanner: Some(scanner),
+            running: None,
             button: false,
             asleep: false,
             signed_in: Instant::now(),
@@ -215,19 +221,36 @@ impl UsbLink {
         Some(Ok((link, wifi)))
     }
 
+    /// Waits for the scanner when a call nobody waited for still has it.
+    async fn back(&mut self) -> Result<(), Error> {
+        if let Some(job) = &mut self.running {
+            let s = job.await;
+            self.running = None;
+            self.scanner = Some(s.map_err(|_| gone())?);
+        }
+        Ok(())
+    }
+
+    /// Waits until the scanner let go of the sheet of a scan nobody waits for any more.
+    pub async fn release(&mut self) -> Result<(), Error> {
+        self.back().await
+    }
+
     /// Runs `f` on a thread of its own.
     async fn call<T: Send + 'static>(
         &mut self,
         f: impl FnOnce(&mut UsbScanner) -> T + Send + 'static,
     ) -> Result<T, Error> {
+        self.back().await?;
         let mut s = self.scanner.take().ok_or_else(gone)?;
-        let job = tokio::task::spawn_blocking(move || {
-            let r = f(&mut s);
-            (s, r)
-        });
-        let (s, r) = job.await.map_err(|_| gone())?;
-        self.scanner = Some(s);
-        Ok(r)
+        let (tx, rx) = oneshot::channel();
+        self.running = Some(tokio::task::spawn_blocking(move || {
+            let _ = tx.send(f(&mut s));
+            s
+        }));
+        let r = rx.await;
+        self.back().await?;
+        r.map_err(|_| gone())
     }
 
     /// The profile chosen on the touch panel.
@@ -277,27 +300,44 @@ impl UsbLink {
     pub async fn scan_each(
         &mut self,
         settings: ScanSettings,
+        on_page: impl FnMut(Page) + Send,
+    ) -> Result<(), Error> {
+        self.scan_until(settings, &Stop::default(), on_page).await
+    }
+
+    /// Like [`scan_each`](Self::scan_each), until `stop` is asked for: the sheet being read is
+    /// finished, and the scan ends with [`Error::Cancelled`].
+    pub async fn scan_until(
+        &mut self,
+        settings: ScanSettings,
+        stop: &Stop,
         mut on_page: impl FnMut(Page) + Send,
     ) -> Result<(), Error> {
+        self.back().await?;
         let mut s = self.scanner.take().ok_or_else(gone)?;
-        let stop = StopOnDrop(Arc::default());
-        let cancel = stop.0.clone();
+        let dropped = StopOnDrop(Arc::default());
+        let cancel = dropped.0.clone();
+        let stop = stop.clone();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let job = tokio::task::spawn_blocking(move || {
-            let done = s.scan_each(settings, &cancel, |p| {
+        let (end, ended) = oneshot::channel();
+        self.running = Some(tokio::task::spawn_blocking(move || {
+            let _ = end.send(s.scan_until(settings, &stop, &cancel, |p| {
                 let _ = tx.send(p);
-            });
-            (s, done)
-        });
+            }));
+            s
+        }));
         // ends when the scan has: the sender goes with it
         while let Some(p) = rx.recv().await {
             on_page(p);
         }
-        let (s, done) = job.await.map_err(|_| gone())?;
-        self.warnings = s.warnings().to_vec();
-        self.scanner = Some(s);
-        done.map(|end| match end {
-            End::FeederEmpty | End::Cancelled => (),
-        })
+        let done = ended.await;
+        self.back().await?;
+        if let Some(s) = &self.scanner {
+            self.warnings = s.warnings().to_vec();
+        }
+        match done.map_err(|_| gone())?? {
+            End::FeederEmpty => Ok(()),
+            End::Cancelled => Err(Error::Cancelled),
+        }
     }
 }

@@ -316,6 +316,15 @@ pub fn begin(local_id: &str) -> Value {
     )
 }
 
+/// `scan-control/` `cancel` (section 9 names it). UNVERIFIED: the body, taken to be as that of
+/// [`end`].
+pub fn cancel(local_id: &str) -> Value {
+    write_body(
+        "cancel",
+        Some(json!({ "connector_id": connector_id(local_id) })),
+    )
+}
+
 /// `scan-control/` `end` (section 9.4, step 2).
 pub fn end(local_id: &str) -> Value {
     write_body(

@@ -3,12 +3,15 @@
 use std::sync::atomic::AtomicBool;
 
 use image::GenericImageView as _;
-use lectoscan_net::{Error, Page, ScanSettings};
+use lectoscan_net::{Error, Page, ScanSettings, Stop};
 use lectoscan_proto::scsi::Side;
 
 use crate::device::{Constraint, Device, Failure, Format, Kind, Opt, Parameters, Unit, Value};
 use crate::options::{Source, mode, resolution, source};
-use crate::{End, Found, Paper, abilities, is_missing, label, scan_each, tell_apart, wanted};
+use crate::scan::{Part, scan_parts};
+use crate::{
+    End, Found, Paper, abilities, is_missing, label, scan_each, scan_until, tell_apart, wanted,
+};
 
 struct Fake {
     options: Vec<(Opt, Value)>,
@@ -267,6 +270,69 @@ fn stopping_ends_before_the_next_sheet() {
         stop.store(true, std::sync::atomic::Ordering::SeqCst);
     });
     assert_eq!((end.unwrap(), n), (End::Cancelled, 1));
+}
+
+#[test]
+fn the_person_stops_and_the_sheet_is_finished() {
+    let mut d = mfp(5);
+    let (stop, never) = (Stop::default(), AtomicBool::new(false));
+    let mut sides = Vec::new();
+    let page = &mut |p: Page| {
+        stop.ask();
+        sides.push((p.sheet, p.side));
+    };
+    let end = scan_until(
+        &mut d,
+        ScanSettings::DEFAULT,
+        Paper::A4,
+        &stop,
+        &never,
+        page,
+    );
+    assert_eq!(end.unwrap(), End::Cancelled);
+    assert_eq!(
+        sides,
+        [(1, Side::Front), (1, Side::Back)],
+        "its back comes too"
+    );
+    assert_eq!((d.images, d.cancelled), (2, 1));
+    // the glass is not scanned in place of an empty feeder either
+    let mut d = mfp(0);
+    let stop = Stop::default();
+    stop.ask();
+    let none = &mut |_: Page| panic!("a page");
+    let end = scan_until(
+        &mut d,
+        ScanSettings::DEFAULT,
+        Paper::A4,
+        &stop,
+        &never,
+        none,
+    );
+    assert_eq!((end.unwrap(), d.images), (End::Cancelled, 0));
+}
+
+#[test]
+fn a_scan_nobody_waits_for_ends_in_the_middle_of_a_page() {
+    let mut d = mfp(5);
+    let (stop, gone) = (Stop::default(), AtomicBool::new(false));
+    let mut reads = 0;
+    let end = scan_parts(
+        &mut d,
+        ScanSettings::DEFAULT,
+        Paper::A4,
+        &stop,
+        &gone,
+        &mut |p| {
+            assert!(matches!(p, Part::Reading), "a page");
+            reads += 1;
+            if reads == 2 {
+                gone.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        },
+    );
+    assert_eq!((end.unwrap(), reads), (End::Cancelled, 2));
+    assert_eq!(d.cancelled, 1, "the driver lets go of the sheet");
 }
 
 #[test]

@@ -33,6 +33,7 @@ const ui = {
   folder: '',         // target folder for the current document ('' = standard folder)
   nameTouched: false,
   busy: false,        // scan from this window running
+  cancelled: 0,       // the scan Cancel was clicked for, until the app says so itself
   saving: false,      // save from this window running
   savingLong: false,  // …for a moment already: the button says so
   fixing: '',         // 'ssh' or 'profile' while that button's work runs
@@ -256,6 +257,18 @@ function preparing(c) {
 // The profile's waiting time before a scan: { n: seconds left }, null while none counts down.
 function waitingFor(c) { return c.waiting && !c.scanning ? { n: c.waiting.left } : null; }
 
+// The running scan was cancelled and ends soon (asked here, or the app says so).
+function cancelling(c) { return !!(c.scanning && c.cancel && (c.cancel.asked || c.cancel.id === ui.cancelled)); }
+
+function cancelScan() {
+  const c = ui.conn;
+  if (waitingFor(c)) { invoke('scan_wait', { start: false }).catch(() => {}); return; }
+  if (!c.cancel || cancelling(c)) return;
+  ui.cancelled = c.cancel.id;
+  render();
+  invoke('scan_cancel', { id: c.cancel.id }).catch(() => { ui.cancelled = 0; render(); });
+}
+
 function renderStatus() {
   const c = ui.conn;
   const wait = waitingFor(c);
@@ -268,6 +281,7 @@ function renderStatus() {
   };
   const prep = preparing(c);
   $('statusText').textContent = wait ? T('scan.waiting', wait)
+    : cancelling(c) ? T('scan.cancelling')
     : prep ? T('status.preparing', prep)
     : scanning ? T('status.scanning')
     : c.saving ? (ui.settings && ui.settings.ocr ? T('status_short.reading_text') : T('status_short.saving'))
@@ -556,7 +570,7 @@ function render() {
   $('scanning').hidden = !(scanning && !has);
   const prep = preparing(c);
   $('sweep').hidden = !!wait;
-  $('scanningText').textContent = wait ? T('scan.waiting', wait) : prep ? T('scan.preparing', prep) : T('scan.running');
+  $('scanningText').textContent = wait ? T('scan.waiting', wait) : cancelling(c) ? T('scan.cancelling') : prep ? T('scan.preparing', prep) : T('scan.running');
   // another program at the scanner: said at once, the scan may only fail after a long wait
   for (const id of ['emptyRival', 'scanningRival']) {
     $(id).hidden = !c.rival;
@@ -639,9 +653,10 @@ function render() {
   const scanBtn = $('scanBtn');
   // a page from the glass: the next one is laid on by hand
   const more = ui.conn && ui.conn.glass ? T('scan.next_page') : T('scan.add');
-  scanBtn.textContent = wait ? T('scan.now') : scanning ? T('scan.running') : has ? more : T('scan.start');
+  scanBtn.textContent = wait ? T('scan.now') : cancelling(c) ? T('scan.cancelling') : scanning ? T('scan.running') : has ? more : T('scan.start');
   scanBtn.disabled = !wait && (scanning || c.state === 'not_paired');
-  $('scanCancel').hidden = !wait;
+  $('scanCancel').hidden = !wait && !(c.scanning && c.cancel);
+  $('scanCancel').disabled = cancelling(c);
   const backs = has && !wait && !scanning && !!ui.fronts && !!(ui.conn && ui.conn.one_side) && !!(ui.settings && ui.settings.duplex);
   $('backs').hidden = !backs;
 
@@ -797,10 +812,11 @@ function movePage(from, to) {
 }
 
 // the backs of a stack, scanned after its fronts on a feeder that reads one side
-async function sortBacksIn(fronts, backs) {
+async function sortBacksIn(fronts, backs, cancelled) {
   const order = await invoke('pair_backs', { fronts, backs }).catch(() => null);
   if (!order) {
-    ui.banner = T('scan.backs_differ', { fronts: fronts.length, backs: backs.length });
+    // after a cancelled scan the numbers differ as a matter of course
+    if (!cancelled) ui.banner = T('scan.backs_differ', { fronts: fronts.length, backs: backs.length });
     return;
   }
   const at = ui.pages.findIndex((p) => p.id === fronts[0]);
@@ -817,7 +833,8 @@ function addPages(result) {
   const got = (result.pages || []).map((p) => p.id);
   const fronts = ui.backs;
   ui.backs = null;
-  ui.fronts = got.length && !fronts ? got : null;
+  // cancelled before the first page: the backs can still come
+  if (got.length || !result.cancelled) ui.fronts = got.length && !fronts ? got : null;
   if (result.pages && result.pages.length) {
     if (wasEmpty) ui.saved = null;
     // the scan suggests a turn when the text lies upside down or sideways
@@ -826,7 +843,7 @@ function addPages(result) {
   }
   ui.banner = result.error || '';
   render();
-  if (fronts && got.length) sortBacksIn(fronts, got).then(render);
+  if (fronts && got.length) sortBacksIn(fronts, got, result.cancelled).then(render);
 }
 
 // the stack was turned over: its backs go behind the fronts of the last scan
@@ -4090,7 +4107,7 @@ function recentRow(e) {
 function wire() {
   $('scanBtn').onclick = () => { ui.backs = null; doScan(); };
   $('backsBtn').onclick = scanBacks;
-  $('scanCancel').onclick = () => { invoke('scan_wait', { start: false }).catch(() => {}); };
+  $('scanCancel').onclick = cancelScan;
   $('collectFinish').onclick = save;
   $('bannerAgain').onclick = () => { ui.banner = ''; doScan(); };
   $('bannerClose').onclick = () => { ui.banner = ''; render(); };

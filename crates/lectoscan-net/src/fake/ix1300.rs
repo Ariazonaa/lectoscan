@@ -202,6 +202,10 @@ pub(super) async fn scan_conn(mut s: TcpStream, st: Shared) {
         let cdb = head[48..48 + cdb_len].to_vec();
         let (answer, delay) = {
             let mut g = lock(&st);
+            if g.stall.is_some() && g.stall == cdb.first().copied() {
+                g.cdbs.push(cdb);
+                continue; // stays silent, the connection stays open
+            }
             let mut f = head.to_vec();
             f.extend_from_slice(&out);
             g.frames.push((true, f));

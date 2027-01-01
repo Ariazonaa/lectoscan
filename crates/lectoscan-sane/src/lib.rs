@@ -22,12 +22,12 @@ mod tests;
 
 pub use device::{Constraint, Device, Failure, Format, Kind, Opt, Parameters, Unit, Value};
 pub use options::Paper;
-pub use scan::{Abilities, End, abilities, scan_each};
+pub use scan::{Abilities, End, abilities, scan_each, scan_until};
 
 use std::io;
 use std::sync::atomic::AtomicBool;
 
-use lectoscan_net::{Error, Page, ScanSettings};
+use lectoscan_net::{Error, Page, ScanSettings, Stop};
 
 /// Whether this system has SANE at all.
 pub const SUPPORTED: bool = cfg!(target_os = "linux");
@@ -109,11 +109,12 @@ mod direct {
         name: &str,
         settings: ScanSettings,
         paper: Paper,
+        stop: &Stop,
         cancel: &AtomicBool,
-        on_page: &mut dyn FnMut(Page),
+        on: &mut dyn FnMut(scan::Part),
     ) -> Result<End, Error> {
         let mut d = ffi::Open::new(name).map_err(Failure::into_error)?;
-        scan_each(&mut d, settings, paper, cancel, on_page)
+        scan::scan_parts(&mut d, settings, paper, stop, cancel, on)
     }
 }
 
@@ -129,8 +130,9 @@ mod direct {
         _: &str,
         _: ScanSettings,
         _: Paper,
+        _: &Stop,
         _: &AtomicBool,
-        _: &mut dyn FnMut(Page),
+        _: &mut dyn FnMut(scan::Part),
     ) -> Result<End, Error> {
         Err(Failure::NotInstalled.into_error())
     }
@@ -181,14 +183,27 @@ impl Scanner {
         settings: ScanSettings,
         paper: Paper,
         cancel: &AtomicBool,
+        on_page: impl FnMut(Page),
+    ) -> Result<End, Error> {
+        self.scan_until(settings, paper, &Stop::default(), cancel, on_page)
+    }
+
+    /// Like [`scan_each`](Self::scan_each), until the person asks for `stop`; see [`scan_until`].
+    pub fn scan_until(
+        &self,
+        settings: ScanSettings,
+        paper: Paper,
+        stop: &Stop,
+        cancel: &AtomicBool,
         mut on_page: impl FnMut(Page),
     ) -> Result<End, Error> {
+        let on = &mut |p: scan::Part| p.hand_on(stop, &mut on_page);
         #[cfg(target_os = "linux")]
         if helper::used()
-            && let Some(r) = helper::scan(&self.name, settings, paper, cancel, &mut on_page)
+            && let Some(r) = helper::scan(&self.name, settings, paper, stop, cancel, on)
         {
             return r;
         }
-        direct::scan(&self.name, settings, paper, cancel, &mut on_page)
+        direct::scan(&self.name, settings, paper, stop, cancel, on)
     }
 }

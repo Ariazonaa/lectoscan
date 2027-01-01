@@ -4,11 +4,13 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use lectoscan_net::{Error, Inquiry, Model, ScanSettings};
+use lectoscan_net::{Error, Inquiry, Model, ScanSettings, Stop};
 use lectoscan_proto::model;
 use lectoscan_sane::{End, Paper, Scanner};
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 
-use crate::{Abilities, Background, OnPage, Other, Scanning};
+use crate::{Abilities, Background, OnPage, Other, Releasing, Scanning};
 
 /// Sets the flag when dropped: a scan nobody waits for any more stops.
 struct StopOnDrop(Arc<AtomicBool>);
@@ -47,6 +49,8 @@ pub struct SaneLink {
     model: &'static Model,
     device: Inquiry,
     on_glass: bool,
+    /// The scan that runs, or that nobody waited for to the end.
+    running: Option<JoinHandle<()>>,
 }
 
 impl SaneLink {
@@ -66,23 +70,46 @@ impl SaneLink {
             },
             scanner,
             on_glass: false,
+            running: None,
         })
     }
 
-    async fn scan(&mut self, settings: ScanSettings, on_page: OnPage<'_>) -> Result<(), Error> {
-        let stop = StopOnDrop(Arc::default());
-        let (cancel, scanner, paper) = (stop.0.clone(), self.scanner.clone(), self.paper);
+    /// Waits for the scan nobody waited for.
+    async fn back(&mut self) {
+        if let Some(job) = &mut self.running {
+            let _ = job.await;
+            self.running = None;
+        }
+    }
+
+    async fn scan(
+        &mut self,
+        settings: ScanSettings,
+        stop: &Stop,
+        on_page: OnPage<'_>,
+    ) -> Result<(), Error> {
+        self.back().await;
+        let dropped = StopOnDrop(Arc::default());
+        let (cancel, scanner, paper) = (dropped.0.clone(), self.scanner.clone(), self.paper);
+        let stop = stop.clone();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let job = tokio::task::spawn_blocking(move || {
-            scanner.scan_each(settings, paper, &cancel, |p| {
+        let (end, ended) = oneshot::channel();
+        self.running = Some(tokio::task::spawn_blocking(move || {
+            let r = scanner.scan_until(settings, paper, &stop, &cancel, |p| {
                 let _ = tx.send(p);
-            })
-        });
+            });
+            let _ = end.send(r);
+        }));
         // ends when the scan has: the sender goes with it
         while let Some(p) = rx.recv().await {
             on_page(p);
         }
-        self.on_glass = job.await.map_err(|_| gone())?? == End::Glass;
+        let end = ended.await;
+        self.back().await;
+        match end.map_err(|_| gone())?? {
+            End::Cancelled => return Err(Error::Cancelled),
+            end => self.on_glass = end == End::Glass,
+        }
         Ok(())
     }
 }
@@ -127,7 +154,16 @@ impl Other for SaneLink {
         self.on_glass
     }
 
-    fn scan_each<'a>(&'a mut self, settings: ScanSettings, on_page: OnPage<'a>) -> Scanning<'a> {
-        Box::pin(self.scan(settings, on_page))
+    fn scan_until<'a>(
+        &'a mut self,
+        settings: ScanSettings,
+        stop: &'a Stop,
+        on_page: OnPage<'a>,
+    ) -> Scanning<'a> {
+        Box::pin(self.scan(settings, stop, on_page))
+    }
+
+    fn release(&mut self) -> Releasing<'_> {
+        Box::pin(self.back())
     }
 }

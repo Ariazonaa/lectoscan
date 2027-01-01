@@ -15,11 +15,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use lectoscan_net::{Error, Page, ScanSettings};
+use lectoscan_net::{Error, Page, ScanSettings, Stop};
 use lectoscan_proto::scsi::{Sense, Side};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::scan::Part;
 use crate::{Abilities, End, Found, Paper, direct};
 
 const ARG: &str = "--sane-helper";
@@ -31,6 +32,8 @@ const MAX_JPEG: u32 = 1 << 30;
 const STOP_WAIT: Duration = Duration::from_secs(20);
 /// How long a search or asking a scanner may take.
 const ASK_WAIT: Duration = Duration::from_secs(120);
+/// How often the helper tells that it reads a page.
+const READING: Duration = Duration::from_millis(500);
 
 /// Set by [`start`]; without it everything runs in this process.
 static USED: AtomicBool = AtomicBool::new(false);
@@ -47,14 +50,18 @@ enum Ask {
         double_feed: bool,
         paper: Paper,
     },
-    /// Stops the running scan.
+    /// Stops the running scan after its sheet.
     Stop,
+    /// Stops it at once.
+    Abort,
 }
 
 #[derive(Serialize, Deserialize)]
 enum Answer {
     Devices(Vec<(String, String)>),
     Opened(Abilities),
+    /// A page is being read.
+    Reading,
     Page {
         back: bool,
         sheet: u32,
@@ -176,35 +183,41 @@ fn serve() {
     let Ok(mut out) = socket.try_clone() else {
         return;
     };
-    let (tx, rx) = mpsc::channel::<(Ask, Arc<AtomicBool>)>();
+    let (tx, rx) = mpsc::channel::<(Ask, Stop, Arc<AtomicBool>)>();
     std::thread::spawn(move || {
         let mut from = BufReader::new(socket);
-        let mut stop = Arc::new(AtomicBool::new(false));
+        let mut stop = Stop::default();
+        let mut abort = Arc::new(AtomicBool::new(false));
         while let Ok(ask) = receive::<Ask>(&mut from) {
-            if matches!(ask, Ask::Stop) {
-                stop.store(true, Ordering::SeqCst);
-                continue;
-            }
-            stop = Arc::default();
-            if tx.send((ask, stop.clone())).is_err() {
-                return;
+            match ask {
+                Ask::Stop => {
+                    stop.ask();
+                }
+                Ask::Abort => abort.store(true, Ordering::SeqCst),
+                ask => {
+                    stop = Stop::default();
+                    abort = Arc::default();
+                    if tx.send((ask, stop.clone(), abort.clone())).is_err() {
+                        return;
+                    }
+                }
             }
         }
         // Lectoscan is gone: the scanner is let go of, unless its driver hangs
-        stop.store(true, Ordering::SeqCst);
+        abort.store(true, Ordering::SeqCst);
         drop(tx);
         std::thread::sleep(STOP_WAIT);
         std::process::exit(0);
     });
-    for (ask, stop) in rx {
-        let answer = answer(ask, &stop, &mut out);
+    for (ask, stop, abort) in rx {
+        let answer = answer(ask, &stop, &abort, &mut out);
         if send(&mut out, &answer, &[]).is_err() {
             return;
         }
     }
 }
 
-fn answer(ask: Ask, stop: &AtomicBool, out: &mut UnixStream) -> Answer {
+fn answer(ask: Ask, stop: &Stop, abort: &AtomicBool, out: &mut UnixStream) -> Answer {
     let r = match ask {
         Ask::Devices => direct::devices()
             .map(|l| Answer::Devices(l.into_iter().map(|f| (f.name, f.label)).collect())),
@@ -223,21 +236,32 @@ fn answer(ask: Ask, stop: &AtomicBool, out: &mut UnixStream) -> Answer {
                 duplex,
                 double_feed,
             };
-            direct::scan(&name, settings, paper, stop, &mut |p| {
-                let page = Answer::Page {
-                    back: p.side == Side::Back,
-                    sheet: p.sheet,
-                    width: p.width,
-                    height: p.height,
-                    bytes: p.jpeg.len() as u32,
+            let mut told: Option<Instant> = None;
+            direct::scan(&name, settings, paper, stop, abort, &mut |part| {
+                let sent = match part {
+                    Part::Reading if told.is_some_and(|t| t.elapsed() < READING) => return,
+                    Part::Reading => {
+                        told = Some(Instant::now());
+                        send(out, &Answer::Reading, &[])
+                    }
+                    Part::Page(p) => {
+                        let page = Answer::Page {
+                            back: p.side == Side::Back,
+                            sheet: p.sheet,
+                            width: p.width,
+                            height: p.height,
+                            bytes: p.jpeg.len() as u32,
+                        };
+                        send(out, &page, &p.jpeg)
+                    }
                 };
-                if send(out, &page, &p.jpeg).is_err() {
-                    stop.store(true, Ordering::SeqCst);
+                if sent.is_err() {
+                    abort.store(true, Ordering::SeqCst);
                 }
             })
             .map(Answer::Ended)
         }
-        Ask::Stop => return Answer::Ended(End::Cancelled),
+        Ask::Stop | Ask::Abort => return Answer::Ended(End::Cancelled),
     };
     r.unwrap_or_else(|e| Answer::Failed(e.into()))
 }
@@ -289,11 +313,12 @@ impl Running {
     }
 }
 
-/// Asks the helper; `on_page` gets the pages of a scan. `None`: no helper can be started.
+/// Asks the helper; `on` gets the pages of a scan, which ends after its sheet once the [`Stop`] is
+/// asked for, at once when the flag is set. `None`: no helper can be started.
 fn ask(
     what: &Ask,
-    cancel: Option<&AtomicBool>,
-    on_page: &mut dyn FnMut(Page),
+    ends: Option<(&Stop, &AtomicBool)>,
+    on: &mut dyn FnMut(Part),
 ) -> Option<Result<Answer, Error>> {
     let mut slot = HELPER.lock().unwrap_or_else(|p| p.into_inner());
     // one that died while nobody used it does not count
@@ -313,13 +338,17 @@ fn ask(
     let answer = std::thread::scope(|s| {
         s.spawn(|| {
             // a scan takes as long as it takes, until somebody stops it
-            let mut limit = cancel.is_none().then(|| Instant::now() + ASK_WAIT);
-            let mut told = false;
+            let mut limit = ends.is_none().then(|| Instant::now() + ASK_WAIT);
+            let (mut stopped, mut aborted) = (false, false);
             while !over.load(Ordering::SeqCst) {
-                if !told && cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
-                    told = true;
-                    limit = Some(Instant::now() + STOP_WAIT);
+                if !stopped && ends.is_some_and(|(s, _)| s.asked()) {
+                    stopped = true;
                     let _ = send(&mut &killer, &Ask::Stop, &[]);
+                }
+                if !aborted && ends.is_some_and(|(_, a)| a.load(Ordering::SeqCst)) {
+                    aborted = true;
+                    limit = Some(Instant::now() + STOP_WAIT);
+                    let _ = send(&mut &killer, &Ask::Abort, &[]);
                 }
                 if limit.is_some_and(|l| Instant::now() > l) {
                     hung.store(true, Ordering::SeqCst);
@@ -329,7 +358,7 @@ fn ask(
                 std::thread::park_timeout(Duration::from_millis(50));
             }
         });
-        let r = send(&mut writer, what, &[]).and_then(|()| read(reader, on_page));
+        let r = send(&mut writer, what, &[]).and_then(|()| read(reader, on));
         over.store(true, Ordering::SeqCst);
         r
     });
@@ -346,10 +375,11 @@ fn ask(
 }
 
 /// Reads up to the answer that is no page. Nothing comes after it until the next question.
-fn read(from: UnixStream, on_page: &mut dyn FnMut(Page)) -> io::Result<Answer> {
+fn read(from: UnixStream, on: &mut dyn FnMut(Part)) -> io::Result<Answer> {
     let mut from = BufReader::new(from);
     loop {
         match receive(&mut from)? {
+            Answer::Reading => on(Part::Reading),
             Answer::Page {
                 back,
                 sheet,
@@ -362,13 +392,13 @@ fn read(from: UnixStream, on_page: &mut dyn FnMut(Page)) -> io::Result<Answer> {
                 }
                 let mut jpeg = vec![0; bytes as usize];
                 from.read_exact(&mut jpeg)?;
-                on_page(Page {
+                on(Part::Page(Page {
                     side: if back { Side::Back } else { Side::Front },
                     sheet,
                     jpeg,
                     width,
                     height,
-                });
+                }));
             }
             a => return Ok(a),
         }
@@ -402,8 +432,9 @@ pub(crate) fn scan(
     name: &str,
     s: ScanSettings,
     paper: Paper,
+    stop: &Stop,
     cancel: &AtomicBool,
-    on_page: &mut dyn FnMut(Page),
+    on: &mut dyn FnMut(Part),
 ) -> Option<Result<End, Error>> {
     let what = Ask::Scan {
         name: name.to_owned(),
@@ -413,7 +444,7 @@ pub(crate) fn scan(
         double_feed: s.double_feed,
         paper,
     };
-    Some(match ask(&what, Some(cancel), on_page)? {
+    Some(match ask(&what, Some((stop, cancel)), on)? {
         Ok(Answer::Ended(e)) => Ok(e),
         Ok(_) => Err(odd()),
         Err(e) => Err(e),

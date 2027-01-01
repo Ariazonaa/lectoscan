@@ -18,8 +18,12 @@ fn protocol(what: &str) -> Error {
     Error::Protocol(format!("SANE: {what}"))
 }
 
-/// Reads one frame to its end.
-fn frame(d: &mut dyn Device, p: &Parameters) -> Result<Vec<u8>, Error> {
+/// Reads one frame to its end; `None` when `go_on` says no after a part of it.
+fn frame(
+    d: &mut dyn Device,
+    p: &Parameters,
+    go_on: &mut dyn FnMut() -> bool,
+) -> Result<Option<Vec<u8>>, Error> {
     let expected = p.lines.map(|l| l.saturating_mul(p.bytes_per_line));
     if p.bytes_per_line == 0 || expected.is_some_and(|n| n > MAX_BYTES) {
         return Err(protocol("the scanner names an impossible image size"));
@@ -29,8 +33,11 @@ fn frame(d: &mut dyn Device, p: &Parameters) -> Result<Vec<u8>, Error> {
     loop {
         match d.read(&mut buf) {
             Ok(n) => data.extend_from_slice(&buf[..n]),
-            Err(Failure::Eof) => return Ok(data),
+            Err(Failure::Eof) => return Ok(Some(data)),
             Err(e) => return Err(e.into_error()),
+        }
+        if !go_on() {
+            return Ok(None);
         }
         if data.len() > MAX_BYTES {
             return Err(protocol("the image does not end"));
@@ -63,8 +70,12 @@ fn samples(line: &[u8], p: &Parameters, n: usize) -> Result<Vec<u8>, Error> {
     Ok(v)
 }
 
-/// Reads the page that was just started, all frames of it.
-pub(crate) fn read(d: &mut dyn Device) -> Result<RgbImage, Error> {
+/// Reads the page that was just started, all frames of it; `None` when `go_on`, asked after each
+/// part, says no.
+pub(crate) fn read(
+    d: &mut dyn Device,
+    go_on: &mut dyn FnMut() -> bool,
+) -> Result<Option<RgbImage>, Error> {
     let mut rgb: Vec<u8> = Vec::new();
     let mut size = (0usize, 0usize);
     for nr in 0.. {
@@ -75,7 +86,9 @@ pub(crate) fn read(d: &mut dyn Device) -> Result<RgbImage, Error> {
             d.start().map_err(Failure::into_error)?;
         }
         let p = d.parameters().map_err(Failure::into_error)?;
-        let data = frame(d, &p)?;
+        let Some(data) = frame(d, &p, go_on)? else {
+            return Ok(None);
+        };
         let width = p.pixels_per_line;
         let mut lines: Vec<&[u8]> = data.chunks(p.bytes_per_line).collect();
         let mut last = Vec::new();
@@ -133,7 +146,8 @@ pub(crate) fn read(d: &mut dyn Device) -> Result<RgbImage, Error> {
     if h == 0 {
         return Err(Failure::Eof.into_error());
     }
-    RgbImage::from_raw(w, h, rgb).ok_or_else(|| protocol("image size"))
+    let img = RgbImage::from_raw(w, h, rgb).ok_or_else(|| protocol("image size"))?;
+    Ok(Some(img))
 }
 
 /// The page as a JPEG at `dpi`, made smaller or larger when it was scanned at `real`.

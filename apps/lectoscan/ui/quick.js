@@ -47,6 +47,9 @@ let markPages = [];
 // (`behind`: the view and its headings), which comes back when it is cancelled
 let counting = false;
 let behind = null;
+// the running scan "Cancel" is for, and the one it was clicked for
+let running = null;
+let cancelled = 0;
 
 function plural(n) { return n === 1 ? T('pages.one') : T('pages.many', { n }); }
 
@@ -77,9 +80,14 @@ function endCountdown() {
 function showWait(s) {
   const p = s.progress;
   const wait = counts(s);
+  running = s.scanning ? s.cancel : null;
+  const ending = !!running && (running.asked || running.id === cancelled);
   $('sweep').hidden = wait;
   $('waitRow').hidden = !wait;
+  $('scanRow').hidden = !running;
+  $('scanCancel').disabled = ending;
   $('waitText').textContent = wait ? T('scan.waiting', { n: s.waiting.left })
+    : ending ? T('scan.cancelling')
     : s.saving && !s.scanning ? T('file.saving')
     : p && p.stage === 'preparing' ? T('scan.preparing', { done: p.done, total: p.total })
     : T('scan.running');
@@ -379,6 +387,13 @@ $('drop').onclick = () => invoke('quick_discard');
 $('close').onclick = () => invoke('quick_close');
 $('waitNow').onclick = () => invoke('scan_wait', { start: true });
 $('waitCancel').onclick = () => invoke('scan_wait', { start: false });
+$('scanCancel').onclick = () => {
+  if (!running) return;
+  cancelled = running.id;
+  $('scanCancel').disabled = true;
+  $('waitText').textContent = T('scan.cancelling');
+  invoke('scan_cancel', { id: cancelled }).catch(() => { cancelled = 0; $('scanCancel').disabled = false; });
+};
 $('allRecent').onclick = () => invoke('quick_recent');
 $('targetAdd').onclick = async () => {
   const f = await invoke('pick_folder');

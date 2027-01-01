@@ -12,6 +12,7 @@ pub mod ix500;
 pub mod lan;
 mod pair;
 mod session;
+mod stop;
 mod transport;
 mod watch;
 
@@ -27,5 +28,6 @@ pub use pair::{
     PairReport, pair, pair_with_profiles, read_users, rename_user, selected_profile, write_profiles,
 };
 pub use session::{MAX_PAGE_BYTES, MAX_SHEETS, Page, Session, Trigger, model_at};
+pub use stop::Stop;
 pub use transport::{Endpoint, ScanChannel, control, reachable};
 pub use watch::{DEFAULT_POLL, wait_for_button};

@@ -5,6 +5,11 @@ release notes, which the app also shows in its update note.
 
 ## Unreleased
 
+### New
+- A running scan can be cancelled, in the app and in the web interface. The pages so far are kept.
+- Profiles that send by e-mail can name the recipients. The message is only opened, you send it.
+- USB on Windows: a button quits ScanSnap Manager or ScanSnap Home when it gets in the way.
+
 ### Fixed
 - Windows, "Send by e-mail": Outlook is also used when it is chosen in Windows' settings but another program is still registered from before (#13).
 

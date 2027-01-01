@@ -1,12 +1,15 @@
 //! The scan against the simulated scanner.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
-use lectoscan_net::{Error, Page, ScanSettings};
+use lectoscan_net::{Error, Page, ScanSettings, Stop};
 use lectoscan_proto::classic::{ColorOrder, usb_model};
 use lectoscan_proto::scsi::Side;
 
 use crate::fake::{Fake, Sense, Sheet, State};
+use crate::link::{Port, UsbLink};
 use crate::{End, UsbScanner};
 
 const JAM: Sense = (3, 0x80, 0x01);
@@ -339,6 +342,54 @@ fn stopping_keeps_the_sheets_that_are_done() {
     });
     assert_eq!((end.unwrap(), pages), (End::Cancelled, 2));
     assert!(fake.state().log.ends_with(&[0xf1, 0x31, 0x15]));
+}
+
+#[test]
+fn the_person_stops_in_the_middle_of_a_sheet_and_it_is_finished() {
+    let stop = Stop::default();
+    let mut state = with(&[(10, 10), (10, 10), (10, 10)]);
+    state.stops = Some((1, stop.clone()));
+    let (fake, mut s) = open(state);
+    let mut pages = 0;
+    let never = AtomicBool::new(false);
+    let end = s.scan_until(SETTINGS, &stop, &never, |_| pages += 1);
+    assert_eq!((end.unwrap(), pages), (End::Cancelled, 2));
+    assert!(stop.asked());
+    assert_eq!(fake.state().sheets.len(), 2, "no other sheet is fed");
+    assert!(fake.state().log.ends_with(&[0xf1, 0x31, 0x15]));
+    let (pages, end) = scan(&mut s, SETTINGS);
+    assert_eq!((pages.len(), end.unwrap()), (4, End::FeederEmpty));
+}
+
+/// Who waits for a scan that delivers nothing gives up: the scanner lets go of the sheet and is
+/// there for the next scan.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scan_nobody_waits_for_gives_the_scanner_back() {
+    struct Plug(Fake);
+    impl Port for Plug {
+        fn present(&self) -> bool {
+            true
+        }
+        fn open(&self) -> Option<Result<UsbScanner, Error>> {
+            Some(self.0.connect())
+        }
+    }
+    let mut state = with(&[(10, 10), (10, 10), (10, 10)]);
+    state.user_id = "0123456789abcdef0123456789abcdef".into();
+    state.stuck = true;
+    let fake = Fake::new(state);
+    let opened = UsbLink::open(Arc::new(Plug(fake.clone())), None).await;
+    let (mut link, _) = opened.unwrap().unwrap();
+    let stop = Stop::default();
+    let half = Duration::from_millis(500);
+    let scan = link.scan_until(SETTINGS, &stop, |_| panic!("a page"));
+    assert!(tokio::time::timeout(half, scan).await.is_err());
+    link.release().await.unwrap();
+    assert!(fake.state().log.ends_with(&[0xf1, 0x31, 0x15]));
+    fake.state().stuck = false;
+    let mut pages = 0;
+    link.scan_each(SETTINGS, |_| pages += 1).await.unwrap();
+    assert_eq!(pages, 4, "the two sheets left");
 }
 
 #[test]

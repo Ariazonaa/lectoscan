@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use image::ExtendedColorType;
 use image::codecs::jpeg::{JpegEncoder, PixelDensity};
-use lectoscan_net::{Error, Inquiry, MAX_SHEETS, Page, ScanSettings, Step};
+use lectoscan_net::{Error, Inquiry, MAX_SHEETS, Page, ScanSettings, Step, Stop};
 use lectoscan_proto::classic::{
     self, Area, CAPABILITIES_LEN, Capabilities, ColorOrder, UsbModel, cdb, parse_capabilities,
 };
@@ -277,6 +277,18 @@ impl<P: Pipe> UsbScanner<P> {
         &mut self,
         settings: ScanSettings,
         cancel: &AtomicBool,
+        on_page: impl FnMut(Page),
+    ) -> Result<End, Error> {
+        self.scan_until(settings, &Stop::default(), cancel, on_page)
+    }
+
+    /// Like [`scan_each`](Self::scan_each), until the person asks for `stop`: that finishes the
+    /// sheet being read, where `cancel` lets go of it at once.
+    pub fn scan_until(
+        &mut self,
+        settings: ScanSettings,
+        stop: &Stop,
+        cancel: &AtomicBool,
         mut on_page: impl FnMut(Page),
     ) -> Result<End, Error> {
         self.warnings.clear();
@@ -306,7 +318,7 @@ impl<P: Pipe> UsbScanner<P> {
                 ));
             }
             let mut read = 0;
-            let result = self.run(settings, cancel, &mut |p| {
+            let result = self.run(settings, stop, cancel, &mut |p| {
                 read += 1;
                 on_page(p);
             });
@@ -326,7 +338,7 @@ impl<P: Pipe> UsbScanner<P> {
             }
             waited += 1;
             std::thread::sleep(self.waking.poll);
-            if cancel.load(Ordering::SeqCst) {
+            if cancel.load(Ordering::SeqCst) || stop.asked() {
                 self.free_panel();
                 return Ok(End::Cancelled);
             }
@@ -422,6 +434,7 @@ impl<P: Pipe> UsbScanner<P> {
     fn run(
         &mut self,
         settings: ScanSettings,
+        stop: &Stop,
         cancel: &AtomicBool,
         on_page: &mut dyn FnMut(Page),
     ) -> Result<End, Error> {
@@ -436,7 +449,7 @@ impl<P: Pipe> UsbScanner<P> {
         }
         self.prepare(&area, sides, settings.double_feed)?;
         for sheet in 1..=MAX_SHEETS {
-            if cancel.load(Ordering::SeqCst) {
+            if cancel.load(Ordering::SeqCst) || stop.asked() {
                 return Ok(End::Cancelled);
             }
             if !self.feed(sides)? {
@@ -446,7 +459,8 @@ impl<P: Pipe> UsbScanner<P> {
                     Ok(End::FeederEmpty)
                 };
             }
-            let Some(images) = self.read_sheet(&area, sides, cancel)? else {
+            stop.heard();
+            let Some(images) = self.read_sheet(&area, sides, stop, cancel)? else {
                 return Ok(End::Cancelled);
             };
             // both sides first: a sheet is handed on whole or not at all
@@ -608,6 +622,7 @@ impl<P: Pipe> UsbScanner<P> {
         &mut self,
         area: &Area,
         sides: &[Side],
+        stop: &Stop,
         cancel: &AtomicBool,
     ) -> Result<Option<Vec<Image>>, Error> {
         let mut images = Vec::new();
@@ -640,6 +655,7 @@ impl<P: Pipe> UsbScanner<P> {
                 }
             }
             if progress {
+                stop.heard();
                 last = Instant::now();
             } else if last.elapsed() > self.patience.limit {
                 return Err(Error::Timeout(Step::ScsiReply));

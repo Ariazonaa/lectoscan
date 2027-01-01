@@ -4,16 +4,16 @@
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 
 use lectoscan_app::core::{
-    Connection, Core, PageInfo, Saved, ScanProgress, ScanResult, save_order,
+    Connection, Core, PageInfo, Saved, ScanBy, ScanProgress, ScanResult, save_order,
 };
 use lectoscan_app::history::{self, Entry};
 use lectoscan_app::i18n::t;
 use lectoscan_app::profiles::{Destination, Profile};
-use lectoscan_net::Trigger;
+use lectoscan_net::Stop;
 use serde::Serialize;
 use tokio::sync::{Semaphore, broadcast, oneshot, watch};
 
@@ -359,6 +359,46 @@ pub struct Hub {
     held: Mutex<Vec<(ScanResult, Source)>>,
     /// No more scans are begun (see [`Hub::finish`]).
     ending: AtomicBool,
+    /// The scans that can be cancelled, each with its number: one, and for a moment those refused
+    /// because it runs.
+    running: Mutex<Vec<(u64, Stop)>>,
+    last_running: AtomicU64,
+}
+
+/// A scan that can be cancelled while this is there (see [`Hub::cancel`]).
+pub struct Cancellable {
+    hub: Weak<Hub>,
+    id: u64,
+    stop: Stop,
+}
+
+impl Cancellable {
+    /// What ends the scan.
+    pub fn stop(&self) -> &Stop {
+        &self.stop
+    }
+
+    /// The scanner is done: there is nothing left to cancel.
+    pub fn over(&self) {
+        if let Some(hub) = self.hub.upgrade() {
+            lock(&hub.running).retain(|(id, _)| *id != self.id);
+        }
+    }
+}
+
+impl Drop for Cancellable {
+    fn drop(&mut self) {
+        self.over();
+    }
+}
+
+/// The scan that can be cancelled now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct CanCancel {
+    /// Its number for [`Hub::cancel`].
+    pub id: u64,
+    /// Somebody did already: it ends soon.
+    pub asked: bool,
 }
 
 /// Counts a scan until it is saved (see [`Hub::all_saved`]).
@@ -404,7 +444,46 @@ impl Hub {
             jobs: watch::Sender::new(0),
             held: Mutex::default(),
             ending: AtomicBool::new(false),
+            running: Mutex::default(),
+            last_running: AtomicU64::new(0),
         })
+    }
+
+    /// A scan begins that is to end with [`stop`](Cancellable::stop): the hub's own, and those the
+    /// desktop app makes for its windows.
+    pub fn cancellable(self: &Arc<Self>) -> Cancellable {
+        let id = self.last_running.fetch_add(1, Ordering::SeqCst) + 1;
+        let stop = Stop::default();
+        lock(&self.running).push((id, stop.clone()));
+        Cancellable {
+            hub: Arc::downgrade(self),
+            id,
+            stop,
+        }
+    }
+
+    /// The scan through the hub that can be cancelled, from the moment it is asked for until the
+    /// scanner is done.
+    pub fn can_cancel(&self) -> Option<CanCancel> {
+        lock(&self.running).first().map(|(id, stop)| CanCancel {
+            id: *id,
+            asked: stop.asked(),
+        })
+    }
+
+    /// Cancels the scan with this number: the sheet being read is finished and the pages so far
+    /// are saved as those of a scan that stopped early. Returns whether it still ran; no other
+    /// scan is touched.
+    pub fn cancel(&self, id: u64) -> bool {
+        let stop = lock(&self.running)
+            .iter()
+            .find(|(i, _)| *i == id)
+            .map(|(_, s)| s.clone());
+        let Some(stop) = stop else { return false };
+        if stop.ask() {
+            self.core.log().info("the running scan is cancelled");
+        }
+        true
     }
 
     /// Waits until every scan is saved, those asked for meanwhile too. From then on scans are
@@ -612,7 +691,7 @@ impl Hub {
     /// [`Event::ScanFinished`] (the documents saved come through [`history_changed`]).
     ///
     /// [`history_changed`]: Self::history_changed
-    pub async fn scan(&self, job: Job, source: Source) -> Result<Outcome, Refused> {
+    pub async fn scan(self: &Arc<Self>, job: Job, source: Source) -> Result<Outcome, Refused> {
         let _unsaved = Unsaved::new(&self.jobs);
         // looked at after the scan counts: `finish` waits for it or it is refused
         if self.ending.load(Ordering::SeqCst) {
@@ -625,36 +704,25 @@ impl Hub {
     /// Scans as [`scan`](Self::scan) does, telling [`Event::ScanStarted`] and [`Event::Page`],
     /// but keeps the pages (held by the core) instead of saving them: for "Continue scanning",
     /// where several scans become one document. Hand them to [`save_scan`](Self::save_scan).
-    pub async fn scan_only(&self, job: Job, source: Source) -> Result<ScanResult, Refused> {
+    /// It can be cancelled meanwhile (see [`cancel`](Self::cancel)).
+    pub async fn scan_only(
+        self: &Arc<Self>,
+        job: Job,
+        source: Source,
+    ) -> Result<ScanResult, Refused> {
         self.scanning.fetch_add(1, Ordering::SeqCst);
         let _scanning = Scanning(&self.scanning);
-        let events = self.events.clone();
-        let core = self.core.clone();
-        // the profile is known once the scanner is reached (the button follows the panel)
-        let progress = move |p: ScanProgress| {
-            let e = match p {
-                ScanProgress::Scanning => Event::ScanStarted {
-                    profile: core
-                        .settings()
-                        .active()
-                        .map(|p| p.name.clone())
-                        .unwrap_or_default(),
-                    source,
-                },
-                ScanProgress::Preparing { done, total } => Event::Page { done, total },
-            };
-            let _ = events.send(e);
-        };
-        Ok(match &job {
-            Job::Button => self.core.scan_with(Trigger::Button, progress).await,
-            Job::Paper => self.core.scan_paper(progress).await,
+        let (by, name) = match job {
+            // the profile is known once the scanner is reached (the button follows the panel)
+            Job::Button => (ScanBy::Button, None),
+            Job::Paper => (ScanBy::Paper, None),
             Job::Profile(id) => {
                 let Some(name) = self
                     .core
                     .settings()
                     .profiles
                     .iter()
-                    .find(|p| p.id == *id)
+                    .find(|p| p.id == id)
                     .map(|p| p.name.clone())
                 else {
                     return Err(Refused::UnknownProfile);
@@ -662,23 +730,44 @@ impl Hub {
                 if self.core.is_scanning() {
                     return Err(Refused::Busy);
                 }
-                let events = self.events.clone();
-                let named = move |p: ScanProgress| {
-                    let e = match p {
-                        ScanProgress::Scanning => Event::ScanStarted {
-                            profile: name.clone(),
-                            source,
-                        },
-                        ScanProgress::Preparing { done, total } => Event::Page { done, total },
-                    };
-                    let _ = events.send(e);
-                };
-                match self.core.scan_profile(id, named).await {
-                    Some(r) => r,
-                    None => return Err(Refused::UnknownProfile),
-                }
+                (ScanBy::Profile(id), Some(name))
             }
-        })
+        };
+        let running = Arc::new(self.cancellable());
+        let stop = running.stop.clone();
+        let core = self.core.clone();
+        let started = move || Event::ScanStarted {
+            profile: name.clone().unwrap_or_else(|| {
+                let s = core.settings();
+                s.active().map(|p| p.name.clone()).unwrap_or_default()
+            }),
+            source,
+        };
+        let told = Arc::new(AtomicBool::new(false));
+        let (events, start, tell) = (self.events.clone(), started.clone(), told.clone());
+        let fed = running.clone();
+        let progress = move |p: ScanProgress| {
+            let e = match p {
+                ScanProgress::Scanning => {
+                    tell.store(true, Ordering::SeqCst);
+                    start()
+                }
+                ScanProgress::Preparing { done, total } => {
+                    fed.over();
+                    Event::Page { done, total }
+                }
+            };
+            let _ = events.send(e);
+        };
+        let result = self.core.scan_until(by, &stop, progress).await;
+        running.over();
+        let result = result.ok_or(Refused::UnknownProfile)?;
+        // nobody is told of a failure then: without its start the end would be taken for that of
+        // the scan before
+        if result.cancelled && !told.load(Ordering::SeqCst) {
+            self.emit(started());
+        }
+        Ok(result)
     }
 
     /// Saves the pages of `result` with its profile right away, as [`scan`](Self::scan) does;
@@ -733,6 +822,12 @@ impl Hub {
                 .error
                 .clone()
                 .unwrap_or_else(|| t("automation.no_pages"));
+            if result.cancelled {
+                // as somebody wanted it: only who asked for the scan is told
+                outcome.error = Some(t("scan.cancelled"));
+                self.finished(&outcome, source);
+                return outcome;
+            }
             outcome.error = Some(message.clone());
             self.emit(Event::ScanFailed {
                 profile: profile.name.clone(),
@@ -791,6 +886,7 @@ impl Hub {
                 .collect(),
             error: save_error.clone(),
             profile: result.profile.clone(),
+            cancelled: result.cancelled,
         };
         if !waiting.is_empty() && self.keep.also_waiting() {
             // what this does not take either is not lost

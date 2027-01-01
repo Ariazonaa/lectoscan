@@ -1321,3 +1321,106 @@ async fn several_documents_come_as_one_zip_and_can_be_deleted() {
     );
     rig.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scan_is_cancelled_in_the_browser_and_keeps_its_pages() {
+    let mut rig = start("cancel").await;
+    rig.sign_in().await;
+    rig.pair().await;
+    let id = rig.core.settings().profile;
+    let scan = json!({"profile": id, "review": false});
+    let cancel = async |id: &Value| {
+        let r = rig.post("/api/scan/cancel", &json!({ "id": id })).await;
+        assert_eq!(r.status, 200);
+        r.json()["cancelled"] == true
+    };
+    assert!(!cancel(&json!(1)).await, "nothing runs");
+    let s = rig.get("/api/state").await.json();
+    assert_eq!(s["live"]["cancel"], Value::Null);
+    let r = rig
+        .send(
+            "POST",
+            "/api/scan/cancel",
+            "Origin: http://192.0.2.1
+",
+            r#"{"id":1}"#,
+        )
+        .await;
+    assert_eq!(r.status, 403, "only this page");
+
+    // between two sheets
+    rig.h.pages(5);
+    rig.h.feed_delay(Duration::from_millis(400));
+    rig.until("paper", |s| s["paper"] == true).await;
+    assert_eq!(rig.post("/api/scan", &scan).await.status, 200);
+    while rig.h.sheets_fed() < 2 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let s = rig.get("/api/state").await.json();
+    let first = s["live"]["cancel"]["id"].clone();
+    assert_eq!(s["live"]["cancel"]["asked"], false, "{s}");
+    assert!(cancel(&first).await && cancel(&first).await, "twice");
+    let s = rig.get("/api/state").await.json();
+    assert_eq!(s["live"]["cancel"]["asked"], true, "{s}");
+    let s = rig
+        .until("saved", |s| {
+            s["live"]["ended"] == 1 && s["live"]["running"] == false
+        })
+        .await;
+    assert_eq!(s["live"]["error"], t("scan.cancelled_kept"), "{s}");
+    assert_eq!(s["live"]["cancel"], Value::Null);
+    let docs = rig.get("/api/documents").await.json();
+    let sheets = rig.h.sheets_fed();
+    assert!((2..4).contains(&sheets), "{sheets}");
+    assert_eq!(docs[0]["pages"], 2 * sheets, "{docs}");
+
+    // the click that comes late leaves the next scan alone, which brings the rest
+    assert_eq!(rig.post("/api/scan", &scan).await.status, 200);
+    let s = rig
+        .until("the next one", |s| !s["live"]["cancel"].is_null())
+        .await;
+    assert_ne!(s["live"]["cancel"]["id"], first);
+    assert!(!cancel(&first).await, "that one is over");
+    let s = rig.until("saved", |s| s["live"]["ended"] == 2).await;
+    assert_eq!(s["live"]["error"], Value::Null, "{s}");
+    let docs = rig.get("/api/documents").await.json();
+    assert_eq!(docs[0]["pages"], 2 * (5 - sheets), "{docs}");
+
+    // while it connects: no error, nor what was told of the scan before
+    rig.until("idle", |s| s["live"]["running"] == false).await;
+    rig.h.pages(0);
+    assert_eq!(rig.post("/api/scan", &scan).await.status, 200);
+    let s = rig
+        .until("an empty feeder", |s| s["live"]["ended"] == 3)
+        .await;
+    assert!(s["live"]["error"].is_string(), "{s}");
+    rig.h.pages(2);
+    rig.core.shutdown().await;
+    rig.h.stall_control(0x11);
+    assert_eq!(rig.post("/api/scan", &scan).await.status, 200);
+    let s = rig
+        .until("connecting", |s| !s["live"]["cancel"].is_null())
+        .await;
+    assert!(cancel(&s["live"]["cancel"]["id"]).await);
+    let s = rig
+        .until("ready", |s| {
+            s["live"]["ended"] == 4 && s["live"]["running"] == false
+        })
+        .await;
+    assert_eq!(
+        (&s["live"]["error"], &s["live"]["saved"]),
+        (&Value::Null, &json!([])),
+        "{s}"
+    );
+    rig.h.stall_control(0);
+    rig.until("connected", |s| s["connected"] == true).await;
+    assert_eq!(rig.post("/api/scan", &scan).await.status, 200);
+    rig.until("saved", |s| s["live"]["ended"] == 5).await;
+    let docs = rig.get("/api/documents").await.json();
+    assert_eq!(
+        (docs.as_array().unwrap().len(), &docs[0]["pages"]),
+        (3, &json!(4))
+    );
+    assert_eq!(rig.core.held_pages(), 0);
+    rig.stop().await;
+}

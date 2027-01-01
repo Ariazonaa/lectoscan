@@ -15,7 +15,8 @@ pub fn net_error(e: &Error) -> String {
 
 /// The message for an error that stopped a scan after some pages had arrived, in the active
 /// language: as [`net_error`], but a double feed says that the pages so far are kept (after an
-/// overlap the scanner reported in its status, those of the last sheet too).
+/// overlap the scanner reported in its status, those of the last sheet too), and so does a
+/// cancelled scan.
 pub fn net_error_after_pages(e: &Error) -> String {
     net_error_after_pages_in(language(), e)
 }
@@ -39,6 +40,7 @@ pub fn net_error_after_pages_in(lang: Lang, e: &Error) -> String {
                 ("code", &format!("{code:02x}")),
             ],
         ),
+        Error::Cancelled => text(lang, "scan.cancelled_kept"),
         _ => net_error_in(lang, e),
     }
 }
@@ -58,6 +60,7 @@ pub fn net_error_in(lang: Lang, e: &Error) -> String {
         Error::NotSelected => t("net.not_selected"),
         Error::Rejected(detail) => tf("net.rejected", &[("detail", detail)]),
         Error::FeederEmpty => t("net.feeder_empty"),
+        Error::Cancelled => t("scan.cancelled"),
         Error::Partial { pages, cause } if !pages.is_empty() && is_double_feed(cause) => {
             net_error_after_pages_in(lang, cause)
         }
