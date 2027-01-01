@@ -104,7 +104,9 @@ fn nothing(r: &ScanResult, what: &str) {
 
 /// Waits until the scanner let go of a cancelled scan, then takes the next one.
 async fn next(core: &Core, what: &str) -> usize {
-    let r = core.scan(Trigger::Pc).await;
+    // the iX100 does not know when the stack is over
+    let stop = Stop::with_sheet_wait(Duration::from_millis(500));
+    let r = core.scan_until(ScanBy::Pc, &stop, |_| {}).await.unwrap();
     assert!(r.error.is_none() && !r.cancelled, "{what}: {r:?}");
     r.pages.len()
 }

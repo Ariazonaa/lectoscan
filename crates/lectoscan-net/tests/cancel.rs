@@ -325,3 +325,16 @@ async fn the_press_that_started_the_ix100_does_not_finish_it() {
     r.unwrap();
     assert_eq!(sheets, [1, 2]);
 }
+
+/// A phone that scans over the network does not wait as long as a person at the scanner.
+#[tokio::test]
+async fn a_scan_for_somebody_impatient_waits_shorter() {
+    let (h, mut s) = open_ix100().await;
+    h.pages(1);
+    let stop = Stop::with_sheet_wait(Duration::from_millis(300));
+    let t = std::time::Instant::now();
+    s.scan_until(SETTINGS, Trigger::Pc, &stop, |_| {})
+        .await
+        .unwrap();
+    assert!(t.elapsed() < Duration::from_secs(20), "{:?}", t.elapsed());
+}

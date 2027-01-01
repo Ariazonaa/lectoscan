@@ -29,19 +29,37 @@ struct Inner {
     heard: Mutex<Option<Instant>>,
     /// See [`Stop::between`].
     between: watch::Sender<bool>,
+    /// See [`Stop::with_sheet_wait`].
+    sheet_wait: Option<Duration>,
 }
 
 impl Default for Stop {
     fn default() -> Self {
-        Stop(Arc::new(Inner {
-            asked: watch::Sender::new(None),
-            heard: Mutex::new(None),
-            between: watch::Sender::new(false),
-        }))
+        Self::new(None)
     }
 }
 
 impl Stop {
+    fn new(sheet_wait: Option<Duration>) -> Self {
+        Stop(Arc::new(Inner {
+            asked: watch::Sender::new(None),
+            heard: Mutex::new(None),
+            between: watch::Sender::new(false),
+            sheet_wait,
+        }))
+    }
+
+    /// For a scan that waits at most `wait` for another sheet (see [`between`](Self::between)),
+    /// however long the scanner's own wait is: whoever asked for it has no patience.
+    pub fn with_sheet_wait(wait: Duration) -> Self {
+        Self::new(Some(wait))
+    }
+
+    /// See [`with_sheet_wait`](Self::with_sheet_wait).
+    pub(crate) fn sheet_wait(&self) -> Option<Duration> {
+        self.0.sheet_wait
+    }
+
     /// Asks the scan to stop; `false` when that was asked before.
     pub fn ask(&self) -> bool {
         self.0.asked.send_if_modified(|a| {

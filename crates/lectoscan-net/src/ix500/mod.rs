@@ -57,9 +57,10 @@ const COUNTERS_T: Duration = Duration::from_secs(2);
 const HEARTBEAT_EVERY: Duration = Duration::from_secs(10);
 const HEARTBEAT_BURST: u32 = 3;
 const HEARTBEAT_GAP: Duration = Duration::from_millis(500);
-/// How long the iX100 waits for the next sheet after one was read: scansnack's
-/// `NEXT_PAGE_TIMEOUT` ("no reliable end-of-batch signal"; the capture's window of about 10 s).
-pub const NEXT_SHEET_WAIT: Duration = Duration::from_secs(10);
+/// How long the iX100 waits for the next sheet after one was read: it has no reliable signal that
+/// a stack is over (scansnack `protocol-ix100.md`). 10 s were too short for a user (issue #16), and
+/// the Scan button or "Finish" ends the wait at once.
+pub const NEXT_SHEET_WAIT: Duration = Duration::from_secs(30);
 /// How often the feeder and the button are looked at while waiting: a short press must not fall
 /// between two looks.
 const NEXT_SHEET_POLL: Duration = Duration::from_millis(100);
@@ -931,7 +932,10 @@ impl Ix500 {
         if stop.asked() {
             return Err(Error::Cancelled);
         }
-        let deadline = tokio::time::Instant::now() + self.sheet_wait;
+        let wait = stop
+            .sheet_wait()
+            .map_or(self.sheet_wait, |w| w.min(self.sheet_wait));
+        let deadline = tokio::time::Instant::now() + wait;
         loop {
             let st = self.c2().await?;
             let noticed = self.take_button_press();

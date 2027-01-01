@@ -400,7 +400,7 @@ host-started scans did; Lectoscan solved this (C2 byte 14).
   differences: only 300 dpi (other resolutions become 300), the captured `E9`/`D4` blocks sent
   byte for byte, simplex, the scan `D5`, `D8`, `E9`, `D4`, `C2`, `03`, then per sheet `E0`, READ
   (index 0, the JPEG found between its markers), `C2`, image info (`28 00 80 00 00 00 ...`, dpi
-  at 18/20), `C2`; after each sheet up to 10 s for the next one in the feed slot (`C2` byte 3
+  at 18/20), `C2`; after each sheet up to 30 s (AirScan: 10 s) for the next one in the feed slot (`C2` byte 3
   bit 7 clears), then the release `C2`, `D8`, `D6` on a new connection. Pages are turned by 180
   degrees as scansnack's iX100 code does by default (not stated in its write-up).
   **Not supported on the iX100 yet**: other resolutions than 300 dpi, fixed sizes, the page
@@ -408,7 +408,7 @@ host-started scans did; Lectoscan solved this (C2 byte 14).
 - **The Scan button while a job runs** shows only as a pulse in `C2` byte 4 bit 0, no notice is sent; between
   two sheets it finishes the scan, in the middle of a sheet the scanner stops with sense `3/80/20` [28].
 - **What a tester with an iX100 or iX110 should try**: as for the iX500, plus several sheets fed
-  one after the other (within 10 s each), whether the pages come upright, and the Scan button
+  one after the other (within 30 s each), whether the pages come upright, and the Scan button
   while no sheet is in the slot.
 
 ### iX1400 and iX2400: none over the network

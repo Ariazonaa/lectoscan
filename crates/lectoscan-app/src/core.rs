@@ -544,6 +544,9 @@ const RELEASE_AGAIN: Duration = Duration::from_secs(1);
 /// The page counters after a cancelled scan: the person waits to go on.
 const COUNTERS_CANCELLED: Duration = Duration::from_secs(2);
 
+/// How long a scan for a device in the network waits for another sheet (iX100): that device waits for
+/// an answer all the time and may give up.
+const NETWORK_SHEET_WAIT: Duration = Duration::from_secs(10);
 const CANCELLED_EARLY: &str = "scan cancelled before a page was scanned";
 
 /// The connection while somebody uses it.
@@ -3333,8 +3336,8 @@ impl Core {
     /// (cut, turned, cleaned) and held like any scan's, see [`ScanValues`].
     pub async fn scan_values(&self, values: ScanValues) -> ScanResult {
         let s = values.settings(&self.settings());
-        self.scan_in(Start::Pc, |_| {}, Some(s), &Stop::default())
-            .await
+        let stop = Stop::with_sheet_wait(NETWORK_SHEET_WAIT);
+        self.scan_in(Start::Pc, |_| {}, Some(s), &stop).await
     }
 
     /// Scans everything in the feeder from the PC with the profile `id` instead of the active
