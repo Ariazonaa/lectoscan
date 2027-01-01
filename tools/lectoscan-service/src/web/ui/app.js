@@ -191,8 +191,11 @@ function showState() {
   const model = (st.model || 'ScanSnap').replace(/^ScanSnap /, '');
   if (!live.cancel) cancelled = null;
   const ending = live.cancel && (live.cancel.asked || live.cancel.id === cancelled);
+  const between = live.cancel && live.cancel.finish;
+  const endingText = between ? T('scan.finishing') : T('scan.cancelling');
   $('dot').className = live.running || live.behind ? 'busy' : st.connected ? 'ok' : 'off';
-  $('statusText').textContent = live.saving ? T('web.saving') : ending ? T('scan.cancelling')
+  $('statusText').textContent = live.saving ? T('web.saving') : ending ? endingText
+    : between ? T('scan.between')
     : live.running ? T('web.model_scanning', { model })
     : live.behind ? T('web.saving')
     : st.connected ? T('web.model_ready', { model }) : T('web.model_away');
@@ -207,11 +210,12 @@ function showState() {
   if (st.draft !== draftSeen) loadDraft();
   go.textContent = !live.running ? T('web.scan')
     : live.saving ? T('web.saving')
-    : ending ? T('scan.cancelling')
+    : ending ? endingText
     : live.total ? T('web.page_of', { n: Math.min(live.done + 1, live.total), total: live.total }) : T('web.scanning');
   for (const id of ['scanCancel', 'draftCancel']) {
     $(id).hidden = !live.cancel;
     $(id).disabled = !!ending;
+    $(id).textContent = between ? T('collect.finish') : T('common.cancel');
   }
   const p = all.profiles.find((x) => x.id === picked);
   const to = p ? T('web.saved_to', { folder: goesTo(p) }) : '';

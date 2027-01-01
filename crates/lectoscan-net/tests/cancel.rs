@@ -247,3 +247,81 @@ async fn presses_during_a_dropped_scan_are_forgotten() {
         assert!(!s.take_button_press(), "{model:?}");
     }
 }
+
+/// Waits until the scan only waits for another sheet.
+async fn until_between(stop: &Stop) {
+    let mut b = stop.between();
+    let waits = b.wait_for(|b| *b);
+    tokio::time::timeout(Duration::from_secs(10), waits)
+        .await
+        .expect("never between two sheets")
+        .unwrap();
+}
+
+async fn open_ix100() -> (FakeHandle, Session) {
+    let (ep, h) = FakeScanner::start_as(FakeModel::Ix100).await;
+    // long enough that only what the test does ends the wait
+    let access = Access::none().with_sheet_wait(Duration::from_secs(60));
+    let s = Session::open_full(ep, identity(), None, &Trust::none(), &access)
+        .await
+        .unwrap();
+    (h, s)
+}
+
+/// The iX100 cannot tell that the stack is over: pressing its button again does, by the notice it
+/// sends or, where that does not arrive, by its status.
+#[tokio::test]
+async fn a_second_press_finishes_the_ix100s_scan() {
+    for by_status in [false, true] {
+        let (h, mut s) = open_ix100().await;
+        h.pages(2);
+        let stop = Stop::default();
+        let mut sheets = Vec::new();
+        let (r, ()) = tokio::join!(
+            s.scan_until(SETTINGS, Trigger::Button, &stop, |p| sheets.push(p.sheet)),
+            async {
+                until_between(&stop).await;
+                if by_status {
+                    h.ix500_switch(true);
+                } else {
+                    h.button_after(Duration::ZERO);
+                }
+            }
+        );
+        r.unwrap();
+        assert_eq!(sheets, [1, 2]);
+        // the press ended this scan, it starts no other one
+        assert!(!s.status().await.unwrap().button_requested());
+        assert!(!s.take_button_press());
+        h.ix500_switch(false);
+        assert!(!s.status().await.unwrap().button_requested());
+        h.ix500_switch(true);
+        assert!(s.status().await.unwrap().button_requested(), "a new press");
+    }
+}
+
+/// A status that still shows the press the scan began with ends nothing.
+#[tokio::test]
+async fn the_press_that_started_the_ix100_does_not_finish_it() {
+    let (h, mut s) = open_ix100().await;
+    h.pages(1);
+    h.ix500_switch(true);
+    let stop = Stop::default();
+    let mut sheets = Vec::new();
+    let (r, ()) = tokio::join!(
+        s.scan_until(SETTINGS, Trigger::Button, &stop, |p| sheets.push(p.sheet)),
+        async {
+            until_between(&stop).await;
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            assert!(*stop.between().borrow());
+            h.pages(1);
+            let mut b = stop.between();
+            b.wait_for(|b| !*b).await.unwrap();
+            until_between(&stop).await;
+            stop.ask();
+        }
+    );
+    // asked while only the wait was left: the scan is complete, not cancelled
+    r.unwrap();
+    assert_eq!(sheets, [1, 2]);
+}

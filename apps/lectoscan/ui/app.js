@@ -260,6 +260,10 @@ function waitingFor(c) { return c.waiting && !c.scanning ? { n: c.waiting.left }
 // The running scan was cancelled and ends soon (asked here, or the app says so).
 function cancelling(c) { return !!(c.scanning && c.cancel && (c.cancel.asked || c.cancel.id === ui.cancelled)); }
 
+// What is said then. A scan that only waits for another sheet is finished, not cancelled.
+function endingText(c) { return c.cancel.finish ? T('scan.finishing') : T('scan.cancelling'); }
+function between(c) { return !!(c.scanning && c.cancel && c.cancel.finish); }
+
 function cancelScan() {
   const c = ui.conn;
   if (waitingFor(c)) { invoke('scan_wait', { start: false }).catch(() => {}); return; }
@@ -282,7 +286,8 @@ function renderStatus() {
   const prep = preparing(c);
   const ending = ui.fixing === 'ssh' || c.ending;
   $('statusText').textContent = ending ? T('usb.reconnecting') : wait ? T('scan.waiting', wait)
-    : cancelling(c) ? T('scan.cancelling')
+    : cancelling(c) ? endingText(c)
+    : between(c) ? T('scan.between')
     : prep ? T('status.preparing', prep)
     : scanning ? T('status.scanning')
     : c.saving ? (ui.settings && ui.settings.ocr ? T('status_short.reading_text') : T('status_short.saving'))
@@ -587,7 +592,7 @@ function render() {
   $('scanning').hidden = !(scanning && !has);
   const prep = preparing(c);
   $('sweep').hidden = !!wait;
-  $('scanningText').textContent = ending ? T('usb.reconnecting') : wait ? T('scan.waiting', wait) : cancelling(c) ? T('scan.cancelling') : prep ? T('scan.preparing', prep) : T('scan.running');
+  $('scanningText').textContent = ending ? T('usb.reconnecting') : wait ? T('scan.waiting', wait) : cancelling(c) ? endingText(c) : between(c) ? T('scan.between') : prep ? T('scan.preparing', prep) : T('scan.running');
   // another program at the scanner: said at once, the scan may only fail after a long wait
   for (const id of ['emptyRival', 'scanningRival']) {
     $(id).hidden = !c.rival;
@@ -670,10 +675,11 @@ function render() {
   const scanBtn = $('scanBtn');
   // a page from the glass: the next one is laid on by hand
   const more = ui.conn && ui.conn.glass ? T('scan.next_page') : T('scan.add');
-  scanBtn.textContent = wait ? T('scan.now') : cancelling(c) ? T('scan.cancelling') : scanning ? T('scan.running') : has ? more : T('scan.start');
+  scanBtn.textContent = wait ? T('scan.now') : cancelling(c) ? endingText(c) : scanning ? T('scan.running') : has ? more : T('scan.start');
   scanBtn.disabled = !wait && (scanning || ending || c.state === 'not_paired');
   $('scanCancel').hidden = !wait && !(c.scanning && c.cancel);
   $('scanCancel').disabled = cancelling(c);
+  $('scanCancel').textContent = !wait && between(c) ? T('collect.finish') : T('common.cancel');
   const backs = has && !wait && !scanning && !!ui.fronts && !!(ui.conn && ui.conn.one_side) && !!(ui.settings && ui.settings.duplex);
   $('backs').hidden = !backs;
 

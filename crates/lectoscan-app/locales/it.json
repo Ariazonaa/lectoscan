@@ -68,6 +68,8 @@
   "scan.backs_differ": "{fronts} fronti ma {backs} retri: le pagine sono in fondo e non sono state intercalate.",
   "scan.running": "Scansione in corso…",
   "scan.cancelling": "Annullamento della scansione…",
+  "scan.between": "In attesa del foglio successivo…",
+  "scan.finishing": "Conclusione della scansione…",
   "scan.cancelled": "Scansione annullata",
   "scan.cancelled_kept": "Scansione annullata. Le pagine scansionate finora sono conservate",
   "scan.waiting": "Scansione tra {n} s, inserisci ora la carta",

@@ -68,6 +68,8 @@
   "scan.backs_differ": "{fronts} Vorderseiten, aber {backs} Rückseiten: Die Seiten stehen hinten und wurden nicht einsortiert.",
   "scan.running": "Scannt …",
   "scan.cancelling": "Scan wird abgebrochen …",
+  "scan.between": "Wartet auf das nächste Blatt …",
+  "scan.finishing": "Scan wird beendet …",
   "scan.cancelled": "Scan abgebrochen",
   "scan.cancelled_kept": "Scan abgebrochen. Die Seiten bis dahin bleiben erhalten",
   "scan.waiting": "Scannt in {n} s, jetzt Papier einlegen",

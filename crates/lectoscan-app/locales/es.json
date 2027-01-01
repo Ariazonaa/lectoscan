@@ -68,6 +68,8 @@
   "scan.backs_differ": "{fronts} anversos pero {backs} reversos: las páginas están al final y no se han intercalado.",
   "scan.running": "Escaneando…",
   "scan.cancelling": "Cancelando el escaneo…",
+  "scan.between": "Esperando la siguiente hoja…",
+  "scan.finishing": "Finalizando el escaneo…",
   "scan.cancelled": "Escaneo cancelado",
   "scan.cancelled_kept": "Escaneo cancelado. Se conservan las páginas escaneadas hasta ahora",
   "scan.waiting": "Se escaneará en {n} s. Coloque el papel ahora",

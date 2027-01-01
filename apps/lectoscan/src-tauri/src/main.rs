@@ -540,10 +540,20 @@ fn can_cancel(app: &AppHandle) -> Option<CanCancel> {
     app.try_state::<automation::AutoState>()?.hub.can_cancel()
 }
 
+/// What is said once a scan was asked to end.
+fn ending_text(c: CanCancel) -> String {
+    t(if c.finish {
+        "scan.finishing"
+    } else {
+        "scan.cancelling"
+    })
+}
+
 /// The status text while a scan runs.
 fn scanning_text(cancel: Option<CanCancel>) -> String {
     match cancel {
-        Some(c) if c.asked => t("scan.cancelling"),
+        Some(c) if c.asked => ending_text(c),
+        Some(c) if c.finish => t("scan.between"),
         _ => t("status.scanning"),
     }
 }
@@ -678,8 +688,10 @@ fn tray_tip(app: &AppHandle) -> String {
         let v = lock(&st.view);
         (v.progress, v.waiting, v.cancel)
     };
-    if progress.is_some() && cancel.is_some_and(|c| c.asked) {
-        return tf("tray.busy", &[("status", &t("scan.cancelling"))]);
+    if progress.is_some()
+        && let Some(c) = cancel.filter(|c| c.asked)
+    {
+        return tf("tray.busy", &[("status", &ending_text(c))]);
     }
     if let Some(p) = progress {
         return tf("tray.busy", &[("status", &progress_message(p))]);
@@ -1108,10 +1120,10 @@ async fn on_scan(app: &AppHandle, how: How) {
         tell(
             &handle,
             match p {
-                ScanProgress::Scanning => {
-                    tell_it.store(true, Ordering::SeqCst);
-                    start()
-                }
+                // once more after a wait for another sheet: it is the same scan
+                ScanProgress::Scanning if tell_it.swap(true, Ordering::SeqCst) => return,
+                ScanProgress::Scanning => start(),
+                ScanProgress::Between => return,
                 ScanProgress::Preparing { done, total } => AutoEvent::Page { done, total },
             },
         );

@@ -28,7 +28,7 @@ Numbers in square brackets point to the [References](#references).
 | iX2500 | yes, 802.11a/b/g/n/ac/ax, WPA3, "TLS 1.3" [10] | ScanSnap Home | yes, 5", same user selection as iX1500/iX1600 [11] | `ssNR` search, then a JSON API over HTTPS [35] | snapctl [35] | supported since 0.1.3, tested by a user |
 | iX1300 | yes, 802.11a/b/g/n/ac [12] | ScanSnap Home (earlier also ScanSnap Manager [14]) | no, one Scan button | `VENS`, newer layout [5] | ix1300-wifi [5], scansnap-vens [6], panelbeater fork [7] | supported since 0.1.3, untested |
 | iX500 | yes, 802.11b/g/n, 2.4 GHz only [13] | ScanSnap Home now; ScanSnap Manager + ScanSnap Connect Application before [15][16] | no, one Scan button | `VENS`, older layout [2] | scansnack [2], bramheerink/scansnap [17], AirScap [18], Open ScanSnap [36] | supported since 0.1.3, untested |
-| iX100 / iX110 | yes, 802.11b/g/n, 2.4 GHz [19][20] | ScanSnap Home (earlier ScanSnap Manager [14]) | no, one Scan button; battery, simplex, manual feed | `VENS`, with password [3] | scansnack PR #31 (open) [3], hgjazhgj driver [21] | supported since 0.1.3 (iX110 by guess), untested |
+| iX100 / iX110 | yes, 802.11b/g/n, 2.4 GHz [19][20] | ScanSnap Home (earlier ScanSnap Manager [14]) | no, one Scan button; battery, simplex, manual feed | `VENS`, with password [3] | scansnack PR #31 (open) [3], hgjazhgj driver [21] | supported since 0.1.3; the iX100 confirmed by a user with 0.11.4 (issue #15), the iX110 by guess and untested |
 | iX1400 | no, USB only [11] | ScanSnap Home | no | – | – | none over the network |
 | iX2400 | no, USB only [11] | ScanSnap Home | no | – | – | none over the network |
 | S1300i, S1100i | no, USB only [22] | ScanSnap Home [23] | no | – | – | none over the network |
@@ -395,7 +395,7 @@ host-started scans did; Lectoscan solved this (C2 byte 14).
   four digits of the serial in its example name), its tail `fffff1f0` the bias of UTC+1. hgjazhgj's
   driver [21] builds the same 128-byte frame and makes up a random host ID, which suggests the
   iX100 keeps no host table.
-- **Built (2026-12-20), untested on a real device:** `IX100` and `IX110` (the iX110 by guess
+- **Built (2026-12-20); the iX100 works on a real device (issue #15, 2027-01-01):** `IX100` and `IX110` (the iX110 by guess
   exactly like the iX100) in `lectoscan_proto::model`, sharing the iX500's code with these
   differences: only 300 dpi (other resolutions become 300), the captured `E9`/`D4` blocks sent
   byte for byte, simplex, the scan `D5`, `D8`, `E9`, `D4`, `C2`, `03`, then per sheet `E0`, READ
@@ -405,6 +405,8 @@ host-started scans did; Lectoscan solved this (C2 byte 14).
   degrees as scansnack's iX100 code does by default (not stated in its write-up).
   **Not supported on the iX100 yet**: other resolutions than 300 dpi, fixed sizes, the page
   counters, the battery state.
+- **The Scan button while a job runs** shows only as a pulse in `C2` byte 4 bit 0, no notice is sent; between
+  two sheets it finishes the scan, in the middle of a sheet the scanner stops with sense `3/80/20` [28].
 - **What a tester with an iX100 or iX110 should try**: as for the iX500, plus several sheets fed
   one after the other (within 10 s each), whether the pages come upright, and the Scan button
   while no sheet is in the slot.

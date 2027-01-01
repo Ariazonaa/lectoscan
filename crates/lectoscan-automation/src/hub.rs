@@ -399,6 +399,8 @@ pub struct CanCancel {
     pub id: u64,
     /// Somebody did already: it ends soon.
     pub asked: bool,
+    /// It only waits for another sheet: cancelling finishes it, nothing is missing then.
+    pub finish: bool,
 }
 
 /// Counts a scan until it is saved (see [`Hub::all_saved`]).
@@ -468,6 +470,7 @@ impl Hub {
         lock(&self.running).first().map(|(id, stop)| CanCancel {
             id: *id,
             asked: stop.asked(),
+            finish: *stop.between().borrow(),
         })
     }
 
@@ -748,10 +751,10 @@ impl Hub {
         let fed = running.clone();
         let progress = move |p: ScanProgress| {
             let e = match p {
-                ScanProgress::Scanning => {
-                    tell.store(true, Ordering::SeqCst);
-                    start()
-                }
+                // once more after a wait for another sheet: it is the same scan
+                ScanProgress::Scanning if tell.swap(true, Ordering::SeqCst) => return,
+                ScanProgress::Scanning => start(),
+                ScanProgress::Between => return,
                 ScanProgress::Preparing { done, total } => {
                     fed.over();
                     Event::Page { done, total }

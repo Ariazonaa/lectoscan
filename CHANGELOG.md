@@ -8,6 +8,7 @@ release notes, which the app also shows in its update note.
 ### New
 - A running scan can be cancelled, in the app and in the web interface. The pages so far are kept.
 - Profiles that send by e-mail can name the recipients. The message is only opened, you send it.
+- iX100 and iX110: pressing the Scan button again finishes the scan, and so does "Finish" in the app and in the web interface. Until now Lectoscan always waited 10 seconds for another sheet (#15, #16).
 - USB on Windows: a button quits ScanSnap Manager or ScanSnap Home when it gets in the way.
 
 ### Fixed

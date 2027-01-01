@@ -249,6 +249,19 @@ try {
   await p.waitForFunction((n) => document.querySelectorAll('.doc').length === n + 1, sofar);
   check(asked === 1 && await p.locator('#scanCancel').isHidden(), `the sheet so far is saved, asked ${asked} time(s)`);
   await p.unroute('**/api/scan/cancel');
+  // the iX100 waits for another sheet: finished, not cancelled
+  await p.route('**/api/state', async (route) => {
+    const r = await route.fetch();
+    const body = await r.json();
+    body.live = { ...body.live, running: true, cancel: { id: 999, asked: false, finish: true } };
+    await route.fulfill({ response: r, json: body });
+  });
+  await p.waitForFunction(() => document.getElementById('scanCancel').textContent === 'Finish');
+  const waits = await p.locator('#statusText').textContent();
+  check(waits === 'Waiting for the next sheet …', `between two sheets: ${waits}`);
+  await look('between two sheets');
+  await p.unroute('**/api/state');
+  await p.waitForSelector('#scanCancel', { state: 'hidden' });
   // more pages for a scan looked at: Cancel is there too, the pages stay
   await p.check('#review');
   await p.waitForFunction(() => !document.getElementById('scan').disabled);

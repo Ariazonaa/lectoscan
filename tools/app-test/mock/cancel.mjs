@@ -65,7 +65,7 @@ function mockInterface(init) {
 const calls = (p, cmd) => p.evaluate((c) => window.__mock.calls.filter(([n]) => n === c).map(([, a]) => a), cmd);
 const state = (p, change) => p.evaluate((c) => window.__state(c), change);
 const pages = (ids) => ids.map((id) => ({ id, sheet: id, side: 'front', width: 1240, height: 1754, rotate: 0, blank: false }));
-const feeding = (id, asked = false) => ({ waiting: null, scanning: true, progress: { stage: 'scanning' }, cancel: { id, asked } });
+const feeding = (id, asked = false, finish = false) => ({ waiting: null, scanning: true, progress: { stage: finish ? 'between' : 'scanning' }, cancel: { id, asked, finish } });
 const over = { scanning: false, progress: null, cancel: null };
 
 async function open(browser, page, lang, size, more = {}) {
@@ -155,6 +155,18 @@ async function main(browser, lang) {
   check(await said('#bannerText') === t['scan.cancelled_kept'], `${lang}: some of the backs: what is said is that it was cancelled`);
   check(await p.evaluate(() => ui.pages.map((x) => x.id).join()) === '1,2,3,11,12', `${lang}: no page lost`);
 
+  // the iX100 waits for another sheet: that is finished, not cancelled
+  await p.locator('#scanBtn').click();
+  await state(p, feeding(11, false, true));
+  check(await cancel.textContent() === t['collect.finish'] && await said('#statusText') === t['scan.between'], `${lang}: between two sheets it can be finished`);
+  if (shots) await p.screenshot({ path: join(shots, `between-${lang}.png`) });
+  await state(p, feeding(11));
+  check(await cancel.textContent() === t['common.cancel'] && await said('#statusText') === t['status.scanning'], `${lang}: the next sheet came`);
+  await state(p, feeding(11, false, true));
+  await cancel.click();
+  check(await said('#statusText') === t['scan.finishing'] && await cancel.isDisabled(), `${lang}: it says that it ends`);
+  await end(p, { cancelled: false });
+
   // the scanner is done, or a phone scans: nothing to cancel
   await state(p, { scanning: true, progress: { stage: 'preparing', done: 1, total: 4 }, cancel: null });
   check(await cancel.isHidden(), `${lang}: not once the pages are prepared`);
@@ -178,6 +190,14 @@ async function small(browser, lang) {
   if (shots) await p.screenshot({ path: join(shots, `cancelling-small-${lang}.png`) });
   await state(p, feeding(5));
   check(await cancel.isEnabled(), `${lang} small: the next scan is another one`);
+  await state(p, feeding(5, false, true));
+  check(await cancel.textContent() === t['collect.finish'] && await p.locator('#waitText').textContent() === t['scan.between'], `${lang} small: between two sheets it is finished, not cancelled`);
+  if (shots) await p.screenshot({ path: join(shots, `between-small-${lang}.png`) });
+  await state(p, feeding(5));
+  check(await cancel.textContent() === t['common.cancel'], `${lang} small: the next sheet came`);
+  await state(p, feeding(5, false, true));
+  await cancel.click();
+  check(await p.locator('#waitText').textContent() === t['scan.finishing'], `${lang} small: it says that it ends`);
   await state(p, { progress: { stage: 'preparing', done: 1, total: 2 }, cancel: null });
   check(await cancel.isHidden(), `${lang} small: not once the pages are prepared`);
   check(errors.length === 0, `${lang} small: no script errors ${errors.join('; ')}`);

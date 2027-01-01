@@ -560,3 +560,44 @@ async fn a_cancelled_scan_answers_and_ends_without_a_failure() {
     assert!(rig.hub.can_cancel().is_none() && !rig.hub.is_scanning());
     rig.stop().await;
 }
+
+/// The iX100 waits for another sheet: what runs can be finished then, and it is told as one scan
+/// that went well.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scan_finished_between_two_sheets_is_told_once() {
+    let rig = start("finish").await;
+    rig.h.model(lectoscan_net::fake::FakeModel::Ix100);
+    let mut events = rig.hub.subscribe();
+    rig.h.pages(1);
+    // long enough to be seen while it is fed
+    rig.h.feed_delay(Duration::from_millis(300));
+    let between = async |waits: bool| {
+        let limit = std::time::Instant::now() + Duration::from_secs(20);
+        while rig.hub.can_cancel().is_some_and(|c| c.finish) != waits {
+            assert!(
+                std::time::Instant::now() < limit,
+                "never: between two sheets {waits}"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let ((), r) = tokio::join!(
+        async {
+            between(true).await;
+            rig.h.pages(1);
+            between(false).await;
+            between(true).await;
+            assert!(rig.hub.cancel(rig.hub.can_cancel().unwrap().id));
+        },
+        rig.scan("")
+    );
+    let o = r.json();
+    assert_eq!((&o["pages"], &o["error"]), (&json!(2), &json!(null)), "{o}");
+    let mut told = Vec::new();
+    while let Ok(e) = events.try_recv() {
+        told.push(e.name());
+    }
+    let count = |n: &str| told.iter().filter(|t| **t == n).count();
+    assert_eq!((count("scan_started"), count("scan_failed")), (1, 0));
+    rig.stop().await;
+}

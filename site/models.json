@@ -33,9 +33,8 @@
   {
     "model": "iX100",
     "status": "supported",
-    "tested": false,
     "dialect": "VENS",
-    "note": "One side, one sheet at a time, 300 dpi. The code uses the protocol documented by scansnack. Tests use a simulated scanner."
+    "note": "Tested by a user with the Docker service in Home Assistant: pairing, Scan button, several sheets. One side, one sheet at a time, 300 dpi. Press the Scan button again to finish."
   },
   {
     "model": "iX110",

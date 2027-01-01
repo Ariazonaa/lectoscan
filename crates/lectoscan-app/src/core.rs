@@ -3606,10 +3606,18 @@ impl Core {
             arrived += 1;
             tracker.arrived();
         });
-        let outcome = tokio::select! {
-            biased;
-            r = scan => Some(r),
-            () = stop.overdue() => None,
+        let outcome = {
+            let overdue = stop.overdue();
+            tokio::pin!(scan, overdue);
+            let mut between = stop.between();
+            loop {
+                tokio::select! {
+                    biased;
+                    r = &mut scan => break Some(r),
+                    () = &mut overdue => break None,
+                    Ok(()) = between.changed() => tracker.between(*between.borrow_and_update()),
+                }
+            }
         };
         // the scan is over when it was cancelled in time; else the scanner is told afterwards
         let (outcome, broken) = match outcome {
@@ -7764,6 +7772,16 @@ impl Tracker {
         self.state.lock().unwrap_or_else(|p| p.into_inner()).0 += 1;
     }
 
+    /// The scanner waits for another sheet, or got one.
+    fn between(&self, waits: bool) {
+        let _st = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        (self.report)(if waits {
+            ScanProgress::Between
+        } else {
+            ScanProgress::Scanning
+        });
+    }
+
     /// Reports under the lock, so the counts never go backwards.
     fn page_done(&self) {
         let mut st = self.state.lock().unwrap_or_else(|p| p.into_inner());
@@ -7794,6 +7812,9 @@ impl Tracker {
 pub enum ScanProgress {
     /// The scanner feeds and sends pages.
     Scanning,
+    /// All sheets so far are scanned, another one may be put in (see `Stop::between`). Goes back
+    /// to `Scanning` with it.
+    Between,
     /// The scanner is done; `done` of `total` pages are cut, checked and turned.
     Preparing {
         /// Pages ready.
@@ -7807,6 +7828,7 @@ pub enum ScanProgress {
 pub fn progress_message(p: ScanProgress) -> String {
     match p {
         ScanProgress::Scanning => t("scan.running"),
+        ScanProgress::Between => t("scan.between"),
         ScanProgress::Preparing { done, total } => tf(
             "scan.preparing",
             &[("done", &done.to_string()), ("total", &total.to_string())],

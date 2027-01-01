@@ -60,8 +60,9 @@ const HEARTBEAT_GAP: Duration = Duration::from_millis(500);
 /// How long the iX100 waits for the next sheet after one was read: scansnack's
 /// `NEXT_PAGE_TIMEOUT` ("no reliable end-of-batch signal"; the capture's window of about 10 s).
 pub const NEXT_SHEET_WAIT: Duration = Duration::from_secs(10);
-/// How often the feeder is looked at while waiting (`NEXT_PAGE_POLL`).
-const NEXT_SHEET_POLL: Duration = Duration::from_millis(250);
+/// How often the feeder and the button are looked at while waiting: a short press must not fall
+/// between two looks.
+const NEXT_SHEET_POLL: Duration = Duration::from_millis(100);
 /// Copies of one notice arriving within this window count once (scansnack
 /// `scansnap_wifi/notify.py` `REPEAT_WINDOW`: three copies 0.5 s apart; the counter starts at
 /// 1 again after power on).
@@ -340,6 +341,16 @@ impl Notices {
     }
 }
 
+/// The Scan button in the `C2` status. While a job runs the iX100 sends no notice: the bit is set
+/// as long as the button is down (scansnack PR #34, `protocol-ix100.md`, seen on a real one).
+#[derive(Debug, Default)]
+struct Switch {
+    /// The last status showed it up: only then a set bit is a new press.
+    released: bool,
+    /// Pressed since this was last cleared.
+    pressed: bool,
+}
+
 /// What the registration was made with, for the log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Registered {
@@ -537,6 +548,9 @@ pub(crate) struct Ix500 {
     notices: Option<Notices>,
     registered: Registered,
     sheet_wait: Duration,
+    /// A press ended the last scan: the status may go on showing it, and it starts no new one.
+    answered: bool,
+    switch: Switch,
     _heartbeat: Tasks,
 }
 
@@ -577,6 +591,8 @@ impl Ix500 {
             notices,
             registered,
             sheet_wait: access.sheet_wait,
+            answered: false,
+            switch: Switch::default(),
             _heartbeat: heartbeat,
         })
     }
@@ -662,6 +678,9 @@ impl Ix500 {
         if let Some(b) = data.get_mut(14) {
             *b = 0;
         }
+        let on = data.get(4).is_some_and(|b| b & 1 != 0);
+        self.switch.pressed |= on && self.switch.released;
+        self.switch.released = !on;
         Ok(Status(data))
     }
 
@@ -675,7 +694,15 @@ impl Ix500 {
             ));
         }
         self.ensure_channel().await?;
-        self.c2().await
+        let mut st = self.c2().await?;
+        if self.answered {
+            if st.button_requested() {
+                st.0[4] &= !1;
+            } else {
+                self.answered = false;
+            }
+        }
+        Ok(st)
     }
 
     /// The page counters (`D9`; iX500 only).
@@ -774,6 +801,8 @@ impl Ix500 {
         }
         // this scan answers the presses made before it
         self.take_button_press();
+        self.answered = false;
+        self.switch = Switch::default();
         self.job_open = true;
         let presses = self.notices.as_ref().map(|n| n.presses.clone());
         let on_page = &mut first_forgets(presses, on_page);
@@ -881,6 +910,8 @@ impl Ix500 {
         let mut sheet = 0u32;
         while self.feed(sheet, stop).await? {
             sheet += 1;
+            // what was pressed before a sheet was for that sheet
+            self.switch.pressed = false;
             let mut jpeg = self.read_image(false, 0, stop).await?;
             self.c2().await?;
             let size = self.image_size(0).await?;
@@ -894,18 +925,28 @@ impl Ix500 {
         Ok(())
     }
 
+    /// Waits for another sheet; `false` when the stack is over: nobody put one in, the Scan
+    /// button was pressed again, or `stop` was asked for while nothing but the wait was left.
     async fn next_sheet(&mut self, stop: &Stop) -> Result<bool, Error> {
+        if stop.asked() {
+            return Err(Error::Cancelled);
+        }
         let deadline = tokio::time::Instant::now() + self.sheet_wait;
         loop {
-            if stop.asked() {
-                return Err(Error::Cancelled);
-            }
-            if self.c2().await?.paper_loaded() {
+            let st = self.c2().await?;
+            let noticed = self.take_button_press();
+            if st.paper_loaded() {
+                stop.set_between(false);
                 return Ok(true);
             }
-            if tokio::time::Instant::now() >= deadline {
+            if noticed || self.switch.pressed {
+                self.answered = true;
                 return Ok(false);
             }
+            if stop.asked() || tokio::time::Instant::now() >= deadline {
+                return Ok(false);
+            }
+            stop.set_between(true);
             tokio::time::sleep(NEXT_SHEET_POLL).await;
         }
     }

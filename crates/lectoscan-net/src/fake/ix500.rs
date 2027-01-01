@@ -66,6 +66,8 @@ pub(super) struct V1 {
     foreign: u32,
     /// The resolution of the last `E9` block.
     dpi: u16,
+    /// The status shows the Scan button as pressed.
+    switch: bool,
 }
 
 impl V1 {
@@ -83,6 +85,7 @@ impl V1 {
             counter: 0,
             foreign: 0,
             dpi: 300,
+            switch: false,
         }
     }
 
@@ -316,6 +319,9 @@ fn scsi(st: &mut State, cdb: &[u8], in_len: usize) -> Option<(u32, Vec<u8>)> {
             if st.double_feed {
                 d[6] |= 0x01;
             }
+            if st.v1.switch {
+                d[4] |= 0x01;
+            }
             (0, d)
         }
         0xE0 if st.pages > 0 && st.jam_sheet == Some(st.sheets_fed + 1) => {
@@ -537,6 +543,11 @@ impl FakeHandle {
     pub fn ix500_power_off(&self, after: Duration) {
         notify(self.state.clone(), EVENT_POWER_OFF, after);
     }
+    /// iX500/iX100: whether the status shows the Scan button as pressed.
+    pub fn ix500_switch(&self, on: bool) {
+        lock(&self.state).v1.switch = on;
+    }
+
     /// iX500/iX100: the Scan button is pressed `after` from now (a UDP notice to the registered
     /// host).
     pub(super) fn ix500_button(&self, after: Duration) {

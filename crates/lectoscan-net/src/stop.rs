@@ -27,6 +27,8 @@ struct Inner {
     asked: watch::Sender<Option<Instant>>,
     /// When the scanner last delivered something.
     heard: Mutex<Option<Instant>>,
+    /// See [`Stop::between`].
+    between: watch::Sender<bool>,
 }
 
 impl Default for Stop {
@@ -34,6 +36,7 @@ impl Default for Stop {
         Stop(Arc::new(Inner {
             asked: watch::Sender::new(None),
             heard: Mutex::new(None),
+            between: watch::Sender::new(false),
         }))
     }
 }
@@ -57,6 +60,19 @@ impl Stop {
     pub async fn wait(&self) {
         // the sender lives as long as `self`
         let _ = self.0.asked.subscribe().wait_for(Option::is_some).await;
+    }
+
+    /// Whether the scan only waits for somebody to put in another sheet (the iX100 cannot tell
+    /// that a stack is over). Asked to stop then, it ends as complete, not as cancelled.
+    pub fn between(&self) -> watch::Receiver<bool> {
+        self.0.between.subscribe()
+    }
+
+    /// See [`between`](Self::between).
+    pub(crate) fn set_between(&self, waits: bool) {
+        self.0
+            .between
+            .send_if_modified(|b| std::mem::replace(b, waits) != waits);
     }
 
     /// The scanner delivered a part of a page.

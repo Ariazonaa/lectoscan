@@ -386,3 +386,43 @@ async fn a_network_printer_gets_its_job_taken_back() {
     core.shutdown().await;
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The iX100 waits for another sheet after each one: "Finish" ends that wait, and the scan is a
+/// complete one.
+#[tokio::test(flavor = "multi_thread")]
+async fn finishing_the_ix100s_wait_is_no_cancelled_scan() {
+    for press in [false, true] {
+        let (core, h, dir) = net(FakeModel::Ix100, "finish").await;
+        h.pages(1);
+        let stop = Stop::default();
+        let states = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (seen, c, s) = (states.clone(), core.clone(), stop.clone());
+        let scan = tokio::spawn(async move {
+            let told = move |p| seen.lock().unwrap().push(p);
+            c.scan_until(ScanBy::Button, &s, told).await.unwrap()
+        });
+        let between = || states.lock().unwrap().last() == Some(&ScanProgress::Between);
+        until("waits for a sheet", between).await;
+        h.pages(1);
+        until("the second sheet", || h.sheets_fed() == 2).await;
+        until("waits again", between).await;
+        let asked = Instant::now();
+        if press {
+            h.button_after(Duration::ZERO);
+        } else {
+            stop.ask();
+        }
+        let r = scan.await.unwrap();
+        assert!(asked.elapsed() < Duration::from_secs(5), "{asked:?}");
+        assert!(!r.cancelled && r.error.is_none(), "{r:?}");
+        assert_eq!(r.pages.len(), 2);
+        let s = states.lock().unwrap().clone();
+        use ScanProgress::{Between, Scanning};
+        assert_eq!(s[..4], [Scanning, Between, Scanning, Between], "{s:?}");
+        for _ in 0..3 {
+            assert_eq!(core.poll().await, Ok(Poll::Idle), "no scan by itself");
+        }
+        core.shutdown().await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

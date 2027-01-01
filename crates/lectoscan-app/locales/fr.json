@@ -68,6 +68,8 @@
   "scan.backs_differ": "{fronts} rectos mais {backs} versos : les pages sont à la fin et n’ont pas été intercalées.",
   "scan.running": "Numérisation…",
   "scan.cancelling": "Annulation de la numérisation…",
+  "scan.between": "En attente de la feuille suivante…",
+  "scan.finishing": "Fin de la numérisation…",
   "scan.cancelled": "Numérisation annulée",
   "scan.cancelled_kept": "Numérisation annulée. Les pages déjà numérisées sont conservées",
   "scan.waiting": "Numérisation dans {n} s, chargez le papier maintenant",

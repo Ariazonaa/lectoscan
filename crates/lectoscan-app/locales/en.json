@@ -68,6 +68,8 @@
   "scan.backs_differ": "{fronts} fronts but {backs} backs: the pages are at the end and were not sorted in.",
   "scan.running": "Scanning …",
   "scan.cancelling": "Cancelling the scan …",
+  "scan.between": "Waiting for the next sheet …",
+  "scan.finishing": "Finishing the scan …",
   "scan.cancelled": "Scan cancelled",
   "scan.cancelled_kept": "Scan cancelled. The pages so far are kept",
   "scan.waiting": "Scanning in {n} s, put the paper in now",
