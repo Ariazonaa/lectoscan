@@ -489,7 +489,9 @@ mod mapi {
     use std::path::PathBuf;
 
     use lectoscan_app::after_save::Launch;
-    use lectoscan_app::after_save::win::{FLAGS, Mail, NO_POSITION, through_outlook};
+    use lectoscan_app::after_save::win::{
+        FLAGS, Mail, NO_POSITION, outlook_is_mine, through_outlook,
+    };
     use windows_sys::Win32::System::Mapi::{MAPI_DIALOG, MAPI_LOGON_UI};
 
     /// The UTF-16 string at `p`, up to its NUL.
@@ -520,12 +522,28 @@ mod mapi {
             ],
             wait: false,
         }];
-        for client in [Some("Microsoft Outlook"), None] {
-            assert_eq!(through_outlook(client, Some(exe.clone()), &files), expected);
+        assert_eq!(through_outlook(Some(exe), &files), expected);
+        // without Outlook there is no other way
+        assert!(through_outlook(None, &files).is_empty());
+    }
+
+    #[test]
+    fn the_choice_in_windows_settings_tells_whether_outlook_is_the_mail_program() {
+        let chosen = Some("Outlook.URL.mailto.15");
+        // what is registered for Simple MAPI can be left over from another program
+        for client in [None, Some("Microsoft Outlook"), Some("Windows Live Mail")] {
+            assert!(outlook_is_mine(chosen, client), "{client:?}");
         }
-        // another mail program is the user's choice; without Outlook there is no other way
-        assert!(through_outlook(Some("eM Client"), Some(exe), &files).is_empty());
-        assert!(through_outlook(None, None, &files).is_empty());
+        for client in [None, Some("Microsoft Outlook"), Some("eM Client")] {
+            assert!(
+                !outlook_is_mine(Some("eM Client.Url.mailto"), client),
+                "{client:?}"
+            );
+        }
+        // nothing chosen: what is registered counts
+        assert!(outlook_is_mine(None, None));
+        assert!(outlook_is_mine(None, Some("Microsoft Outlook")));
+        assert!(!outlook_is_mine(None, Some("eM Client")));
     }
 
     #[test]

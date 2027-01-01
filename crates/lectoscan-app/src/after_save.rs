@@ -634,31 +634,60 @@ pub mod win {
     fn mail_client() -> Option<String> {
         [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
             .into_iter()
-            .find_map(|root| default_value(root, r"Software\Clients\Mail"))
+            .find_map(|root| value(root, r"Software\Clients\Mail", None))
     }
 
-    /// Where classic Outlook is installed.
+    /// The program chosen for e-mail in Windows' own settings ("Default apps"), by its class.
+    fn mail_choice() -> Option<String> {
+        const KEY: &str =
+            r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\mailto\UserChoice";
+        value(HKEY_CURRENT_USER, KEY, Some("ProgId"))
+    }
+
+    /// Whether classic Outlook is the person's mail program. The choice in Windows' settings counts:
+    /// the one registered for Simple MAPI can be a leftover of a program long gone (issue #13).
+    pub fn outlook_is_mine(choice: Option<&str>, client: Option<&str>) -> bool {
+        let named = |n: &str| n.to_lowercase().contains("outlook");
+        match choice {
+            Some(c) => named(c),
+            None => client.is_none_or(named),
+        }
+    }
+
+    /// Where classic Outlook is installed: as programs are found by their name, else where its
+    /// setup says.
     fn outlook() -> Option<PathBuf> {
-        const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\App Paths\OUTLOOK.EXE";
-        [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
-            .into_iter()
-            .filter_map(|root| default_value(root, KEY))
-            .map(|p| PathBuf::from(p.trim_matches('"')))
-            .find(|p| p.is_file())
+        const APP: &str = r"Software\Microsoft\Windows\CurrentVersion\App Paths\OUTLOOK.EXE";
+        const ROOT: &str = r"Software\Microsoft\Office\16.0\Outlook\InstallRoot";
+        const SETUP: &str = r"Software\Microsoft\Office\ClickToRun\Configuration";
+        let roots = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE];
+        let named = roots.into_iter().filter_map(|root| value(root, APP, None));
+        let named = named.map(|p| PathBuf::from(p.trim_matches('"')));
+        let placed = [
+            (ROOT, "Path", ""),
+            (SETUP, "InstallationPath", r"root\Office16"),
+        ];
+        let placed = placed.into_iter().filter_map(|(key, name, below)| {
+            let dir = PathBuf::from(value(HKEY_LOCAL_MACHINE, key, Some(name))?);
+            Some(dir.join(below).join("OUTLOOK.EXE"))
+        });
+        named.chain(placed).find(|p| p.is_file())
     }
 
-    /// The default value of `key` under `root`; `None` when there is none or it is empty.
-    fn default_value(root: HKEY, key: &str) -> Option<String> {
+    /// The text `name` of `key` under `root` (`None`: its default value); `None` when there is none
+    /// or it is empty.
+    fn value(root: HKEY, key: &str, name: Option<&str>) -> Option<String> {
         let key = wide(OsStr::new(key));
+        let name = name.map(|n| wide(OsStr::new(n)));
         let mut value = [0u16; 1024];
         let mut size = size_of_val(&value) as u32;
-        // SAFETY: `key` is NUL-terminated UTF-16; a null value name reads the default value into
-        // `value`, whose size in bytes is given.
+        // SAFETY: `key` and `name` are NUL-terminated UTF-16; a null value name reads the default
+        // value; it goes into `value`, whose size in bytes is given.
         let status = unsafe {
             RegGetValueW(
                 root,
                 key.as_ptr(),
-                std::ptr::null(),
+                name.as_ref().map_or(std::ptr::null(), |n| n.as_ptr()),
                 RRF_RT_REG_SZ,
                 std::ptr::null_mut(),
                 value.as_mut_ptr().cast(),
@@ -669,16 +698,9 @@ pub mod win {
         (status == 0 && !text.is_empty()).then(|| String::from_utf16_lossy(text))
     }
 
-    /// A new message without Simple MAPI: Outlook started with the
-    /// file (`/a`, one message per file). Only where Outlook is the mail program or none is
-    /// named: another one stays the user's choice.
-    pub fn through_outlook(
-        client: Option<&str>,
-        outlook: Option<PathBuf>,
-        files: &[PathBuf],
-    ) -> Vec<super::Launch> {
-        let own = client.is_none_or(|c| c.to_lowercase().contains("outlook"));
-        let Some(program) = outlook.filter(|_| own) else {
+    /// A new message without Simple MAPI: Outlook started with the file (`/a`, one message per file).
+    pub fn through_outlook(outlook: Option<PathBuf>, files: &[PathBuf]) -> Vec<super::Launch> {
+        let Some(program) = outlook else {
             return Vec::new();
         };
         files
@@ -734,7 +756,8 @@ pub mod win {
     /// Else Simple MAPI, and Outlook itself when that brought no message.
     pub fn new_mail(subject: &str, files: &[PathBuf]) -> Result<(), String> {
         let client = mail_client();
-        let direct = through_outlook(client.as_deref(), outlook(), files);
+        let mine = outlook_is_mine(mail_choice().as_deref(), client.as_deref());
+        let direct = through_outlook(outlook().filter(|_| mine), files);
         let run = |l: &[super::Launch]| super::run_all(&super::System, l);
         if files.len() == 1 && !direct.is_empty() && run(&direct).is_ok() {
             return Ok(());

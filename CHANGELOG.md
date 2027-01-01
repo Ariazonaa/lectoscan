@@ -3,6 +3,11 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
+## Unreleased
+
+### Fixed
+- Windows, "Send by e-mail": Outlook is also used when it is chosen in Windows' settings but another program is still registered from before (#13).
+
 ## 0.11.4
 
 ### Fixed
