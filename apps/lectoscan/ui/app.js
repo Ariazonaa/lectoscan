@@ -959,7 +959,19 @@ async function save() {
     ui.saving = false;
     ui.savingLong = false;
   }
+  if (ui.saved) renderSavedAfter(ui.saved);
+  showAfterFailed();
   render();
+}
+
+// An action after saving that failed can be faster than the answer about the saved document: it is
+// said there, or above the pages when more of them wait.
+function showAfterFailed() {
+  const text = ui.afterFailed;
+  ui.afterFailed = null;
+  if (!text) return;
+  if (ui.saved && ui.after) ui.after.fail(text);
+  else ui.banner = text;
 }
 
 // ---------- page editor: join, split, add from files, move between documents ----------
@@ -4616,7 +4628,7 @@ async function start() {
   await listen('history-changed', () => { loadUnsent(); if (ui.view === 'recent') loadRecent(); });
   await listen('show-recent', openRecent);
   // an action after saving that ran by itself failed (e.g. no mail program)
-  await listen('after-failed', (e) => { if (ui.after && ui.saved) ui.after.fail(e.payload); });
+  await listen('after-failed', (e) => { ui.afterFailed = e.payload; if (!ui.saving) { showAfterFailed(); render(); } });
   // listening now: scans that came while the window was closed, a scan asked for from the tray
   const waiting = await invoke('main_ready');
   for (const r of waiting.pages) { if (ui.view !== 'main') ui.view = 'main'; addPages(r); }

@@ -9,6 +9,7 @@ let savedFolder = '';
 // the buttons after saving (see after.js), drawn once per save
 let after = null;
 let afterKey = '';
+let afterFailed = ''; // came before the saved document was shown
 let ocrOn = true;
 let saveText = '';
 // the scan's profile is the automatic one: each document is saved with its own profile
@@ -152,6 +153,8 @@ function showAfter(saved) {
       run: () => invoke('after_run', { action: 'print', files: toPrint, profile: saved.profile }),
       answered: () => invoke('print_answered', { files: toPrint }).catch(() => {}),
     } });
+  if (afterFailed) after.fail(afterFailed);
+  afterFailed = '';
 }
 
 async function load() {
@@ -424,7 +427,10 @@ loadTexts().then(() => {
   // while waiting: the progress of the scan (the pages themselves come with quick-update); a
   // document waiting for more paper shows it too once the next scan starts
   // an action after saving that ran by itself failed (e.g. no mail program)
-  listen('after-failed', (e) => { if (after && !$('done').hidden) after.fail(e.payload); });
+  listen('after-failed', (e) => {
+    if (after && !$('done').hidden) after.fail(e.payload);
+    else afterFailed = e.payload;
+  });
   listen('scanner-state', (e) => {
     if (counts(e.payload)) { showCountdown(e.payload); return; }
     if (counting && !e.payload.scanning) { endCountdown(); return; }

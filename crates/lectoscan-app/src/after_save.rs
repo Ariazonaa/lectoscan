@@ -661,7 +661,7 @@ fn reveal(file: &Path) -> Result<(), String> {
 pub mod win {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt as _;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use windows_sys::Win32::System::Com::{
         COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
@@ -799,11 +799,35 @@ pub mod win {
     /// Whether classic Outlook is the person's mail program. The choice in Windows' settings counts:
     /// the one registered for Simple MAPI can be a leftover of a program long gone (issue #13).
     pub fn outlook_is_mine(choice: Option<&str>, client: Option<&str>) -> bool {
-        let named = |n: &str| n.to_lowercase().contains("outlook");
         match choice {
-            Some(c) => named(c),
-            None => client.is_none_or(named),
+            Some(c) => is_outlook(c),
+            None => client.is_none_or(is_outlook),
         }
+    }
+
+    /// The library `client` registered for Simple MAPI.
+    fn client_dll(client: &str) -> Option<String> {
+        let key = format!(r"Software\Clients\Mail\{client}");
+        [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
+            .into_iter()
+            .find_map(|root| value(root, &key, Some("DLLPath")))
+    }
+
+    /// Whether a mail program registered with the library `dll` is gone: asking it would only show
+    /// Windows' own error message.
+    pub fn is_leftover(dll: Option<&str>) -> bool {
+        dll.map(|d| Path::new(d.trim_matches('"')))
+            .is_some_and(|d| d.is_absolute() && !d.exists())
+    }
+
+    /// Whether Outlook is started with the files instead of asked through Simple MAPI, which puts
+    /// several files into one message but only works when `client`, registered for it, is Outlook.
+    pub fn outlook_first(files: usize, client: Option<&str>) -> bool {
+        files == 1 || !client.is_some_and(is_outlook)
+    }
+
+    fn is_outlook(name: &str) -> bool {
+        name.to_lowercase().contains("outlook")
     }
 
     /// Where classic Outlook is installed: as programs are found by their name, else where its
@@ -923,11 +947,12 @@ pub mod win {
     /// the mail program: some answer Simple MAPI with an error box only (seen with Microsoft 365).
     /// Else Simple MAPI, and Outlook itself when that brought no message.
     pub(super) fn new_mail(subject: &str, files: &[PathBuf], to: &[String]) -> Result<(), String> {
-        let client = mail_client();
-        let mine = outlook_is_mine(mail_choice().as_deref(), client.as_deref());
+        let client = mail_client().filter(|c| !is_leftover(client_dll(c).as_deref()));
+        let client = client.as_deref();
+        let mine = outlook_is_mine(mail_choice().as_deref(), client);
         let direct = through_outlook(outlook().filter(|_| mine), files, to);
         let run = |l: &[super::Launch]| super::run_all(&super::System, l);
-        if files.len() == 1 && !direct.is_empty() && run(&direct).is_ok() {
+        if !direct.is_empty() && outlook_first(files.len(), client) && run(&direct).is_ok() {
             return Ok(());
         }
         let error = match client.map(|_| send_mail(&Mail::new(subject, files, to))) {
@@ -935,7 +960,7 @@ pub mod win {
             Some(Err(e)) => e,
             None => t("after.no_mail"),
         };
-        if files.len() == 1 || direct.is_empty() {
+        if direct.is_empty() || outlook_first(files.len(), client) {
             return Err(error);
         }
         run(&direct)

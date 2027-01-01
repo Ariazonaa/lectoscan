@@ -130,6 +130,16 @@ async function quick(browser, lang) {
   check((await asked.p.locator('#doneAfter .afterask span').textContent()).includes(asked.t['pages.one']), `${lang} quick: one page`);
   check((await calls(asked.p, 'after_run')).length === 0, `${lang} quick: and prints nothing by itself`);
   if (shots) await asked.p.screenshot({ path: join(shots, `quick-print-at-once-${lang}.png`) });
+  // a failure faster than the saved document
+  const fast = await open(browser, 'quick.html', lang, {
+    quick_get: { __fn: `return window.__late || null;` },
+  }, { width: 460, height: 540 });
+  await fast.p.waitForTimeout(200);
+  await fast.p.evaluate((q) => { window.__mock.emit('after-failed', 'Made-up failure'); window.__late = q; window.__mock.emit('quick-update', null); },
+    { saved: saved(), note: null, ocr: true, format: 'pdf', profile: 'Dokumente', automatic: false });
+  await fast.p.waitForSelector('#doneAfter:not([hidden])');
+  check((await fast.p.locator('#doneAfter > .err').textContent()) === 'Made-up failure', `${lang} quick: a fast failure is said too`);
+  await fast.context.close();
   // two stacks came before an answer: asked once for both, and what is said is told
   const both = ['/s/a.pdf', PDF];
   for (const print of [true, false]) {
@@ -173,9 +183,11 @@ async function main(browser, lang) {
     update_known: { version: null, notes: null, updated_from: null },
     main_ready: { pages: [], start_scan: false, show_recent: false },
     part_sizes: [],
+    page_marks: [],
     target_choices: [],
     recent_list: recent,
     recent_rename: { ...recent[0], note: 'belege.csv' },
+    save_pdf: { __fn: 'return window.__lateSave();' },
     pick_program: '/opt/werkzeuge/editor',
     profile_save: { __fn: `const s = ${JSON.stringify(s)}; s.profiles = s.profiles.map((q) => q.id === args.profile.id ? args.profile : q); return s;` },
   }, { width: 1280, height: 840 });
@@ -201,6 +213,22 @@ async function main(browser, lang) {
   }));
   await p.locator('#savedAfter .afterrow button', { hasText: t['after.email'] }).click();
   check((await calls(p,'after_run')).at(-1).fileProfiles?.join(',') === 'letters,bills', lang + ' mixed profiles');
+
+  // a failure faster than the answer about the saved document, with and without more pages waiting
+  for (const more of [false, true]) {
+    const shown = await p.evaluate(async ([r, more]) => {
+      const page = (id) => ({ id, sheet: id, side: 'front', width: 1240, height: 1754, rotate: 0, blank: false });
+      ui.saved = null; ui.view = 'main';
+      addPages({ pages: [page(91)], error: null, profile: 'pdocs', cancelled: false });
+      document.getElementById('name').value = 'Dokument';
+      const real = window.__TAURI__.core.invoke;
+      window.__lateSave = () => { window.__mock.emit('after-failed', 'Made-up failure'); if (more) addPages({ pages: [page(92)], error: null, profile: 'pdocs', cancelled: false }); return { saved: r, error: null, done: [] }; };
+      await save();
+      return [document.querySelector('#savedAfter > .err')?.textContent, document.getElementById('bannerText').textContent, ui.pages.length];
+    }, [saved(), more]);
+    check(more ? shown[1] === 'Made-up failure' && shown[2] === 1 : shown[0] === 'Made-up failure' && shown[2] === 0, `${lang} main: a fast failure is said, more pages ${more}: ${JSON.stringify(shown)}`);
+    await p.evaluate(() => { ui.pages = []; ui.banner = ''; render(); });
+  }
 
   // settings: the notification switch
   await p.evaluate(() => openSettings());

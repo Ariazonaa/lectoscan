@@ -491,7 +491,7 @@ mod mapi {
 
     use lectoscan_app::after_save::Launch;
     use lectoscan_app::after_save::win::{
-        FLAGS, Mail, NO_POSITION, outlook_is_mine, through_outlook,
+        FLAGS, Mail, NO_POSITION, is_leftover, outlook_first, outlook_is_mine, through_outlook,
     };
     use windows_sys::Win32::System::Mapi::{MAPI_DIALOG, MAPI_LOGON_UI};
 
@@ -574,6 +574,26 @@ mod mapi {
         assert!(outlook_is_mine(None, None));
         assert!(outlook_is_mine(None, Some("Microsoft Outlook")));
         assert!(!outlook_is_mine(None, Some("eM Client")));
+    }
+
+    /// Seen with a real Outlook: Simple MAPI only shows "Either there is no default mail client …"
+    /// while a program long gone is registered for it, also for two files.
+    #[test]
+    fn a_program_long_gone_is_not_asked() {
+        assert!(is_leftover(Some(r"C:\gone\old.dll")));
+        let here = std::env::current_exe().unwrap();
+        assert!(!is_leftover(here.to_str()));
+        // without a path, or found by its name, nothing is known: it is asked
+        assert!(!is_leftover(None));
+        assert!(!is_leftover(Some("mapi32.dll")));
+
+        // one file goes to Outlook itself; several in one message only Simple MAPI can, if it is
+        // Outlook's
+        assert!(outlook_first(1, Some("Microsoft Outlook")));
+        assert!(!outlook_first(2, Some("Microsoft Outlook")));
+        for client in [None, Some("Windows Live Mail")] {
+            assert!(outlook_first(1, client) && outlook_first(2, client));
+        }
     }
 
     #[test]

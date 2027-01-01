@@ -12,7 +12,8 @@ release notes, which the app also shows in its update note.
 - USB on Windows: a button quits ScanSnap Manager or ScanSnap Home when it gets in the way.
 
 ### Fixed
-- Windows, "Send by e-mail": Outlook is also used when it is chosen in Windows' settings but another program is still registered from before (#13).
+- Windows, "Send by e-mail": Outlook is also used when it is chosen in Windows' settings but another program is still registered from before (#13). A mail program that is gone is no longer asked, also for several files.
+- "After saving": an error that came very fast was not shown.
 
 ## 0.11.4
 
