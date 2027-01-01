@@ -8,7 +8,7 @@ release notes, which the app also shows in its update note.
 ### Fixed
 - Cropping on a dark background: also when a wide shadow lies above the page (#13).
 - A post code or another short code is no longer taken for the sender.
-- Windows, "Send by e-mail": with Outlook the new message is opened by Outlook itself. Before, some only showed "Either there is no default mail client …" (#13). Not tried with every Outlook yet.
+- Windows, "Send by e-mail": with Outlook the new message is opened by Outlook itself. Before, some only showed "Either there is no default mail client …" (#13).
 
 ## 0.11.3
 
