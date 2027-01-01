@@ -401,6 +401,9 @@ pub struct CanCancel {
     pub asked: bool,
     /// It only waits for another sheet: cancelling finishes it, nothing is missing then.
     pub finish: bool,
+    /// The scanner feeds by itself and cannot be stopped: the rest of the stack still comes, so
+    /// that no page is lost.
+    pub runs_out: bool,
 }
 
 /// Counts a scan until it is saved (see [`Hub::all_saved`]).
@@ -471,6 +474,7 @@ impl Hub {
             id: *id,
             asked: stop.asked(),
             finish: *stop.between().borrow(),
+            runs_out: stop.runs_out(),
         })
     }
 

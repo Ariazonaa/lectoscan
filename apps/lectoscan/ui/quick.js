@@ -89,7 +89,7 @@ function showWait(s) {
   const between = !!running && running.finish;
   $('scanCancel').textContent = between ? T('collect.finish') : T('common.cancel');
   $('waitText').textContent = wait ? T('scan.waiting', { n: s.waiting.left })
-    : ending ? (between ? T('scan.finishing') : T('scan.cancelling'))
+    : ending ? (between ? T('scan.finishing') : running.runs_out ? T('scan.runs_out') : T('scan.cancelling'))
     : between ? T('scan.between')
     : s.saving && !s.scanning ? T('file.saving')
     : p && p.stage === 'preparing' ? T('scan.preparing', { done: p.done, total: p.total })
@@ -394,7 +394,7 @@ $('scanCancel').onclick = () => {
   if (!running) return;
   cancelled = running.id;
   $('scanCancel').disabled = true;
-  $('waitText').textContent = running.finish ? T('scan.finishing') : T('scan.cancelling');
+  $('waitText').textContent = running.finish ? T('scan.finishing') : running.runs_out ? T('scan.runs_out') : T('scan.cancelling');
   invoke('scan_cancel', { id: cancelled }).catch(() => { cancelled = 0; $('scanCancel').disabled = false; });
 };
 $('allRecent').onclick = () => invoke('quick_recent');

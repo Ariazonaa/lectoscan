@@ -1340,15 +1340,14 @@ async fn a_stop_waits_for_a_scan_a_script_asked_for() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_cancelled_scan_leaves_the_document_held_and_the_paper_alone() {
+async fn a_cancelled_stack_is_read_to_its_end_and_added_to_the_document() {
     let rig = start(continuous("cancelled", &[("p1", true, true)], 4)).await;
-    let out = rig.dir.join("out");
     rig.h.pages(0);
     wait_log(&rig, "connection: connected", 1).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     rig.h.pages(1);
     wait_log(&rig, "2 pages held", 1).await;
-    // the next stack is cancelled after its first sheets
+    // the next stack is cancelled while it runs: the scanner pulls it through, all of it is kept
     rig.h.feed_delay(Duration::from_millis(400));
     rig.h.pages(5);
     let until = Instant::now() + Duration::from_secs(30);
@@ -1358,21 +1357,10 @@ async fn a_cancelled_scan_leaves_the_document_held_and_the_paper_alone() {
     }
     let running = rig.hub.can_cancel().expect("started by paper, still ours");
     assert!(rig.hub.cancel(running.id));
-    let pdfs = wait_for_pdfs(&out, 1).await;
-    let fed = rig.h.sheets_fed();
-    assert!((2..5).contains(&fed), "{fed}");
-    assert_eq!(pdf_pages(&pdfs[0]), 2 * fed as usize, "{}", rig.log());
-    // the rest of the stack is still in the feeder and does not start by itself
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    assert_eq!(rig.h.sheets_fed(), fed, "{}", rig.log());
+    wait_log(&rig, "pages held", 2).await;
+    assert_eq!((rig.h.sheets_fed(), rig.h.pages_left()), (6, 0));
     assert!(!rig.hub.is_scanning() && rig.hub.can_cancel().is_none());
-    // the button goes on with it
-    rig.h.feed_delay(Duration::ZERO);
-    rig.h.button_after(Duration::ZERO);
-    let (_, dir) = {
-        wait_log(&rig, "pages held", 3).await;
-        rig.stop().await
-    };
+    let (_, dir) = rig.stop().await;
     let all: usize = files(&dir.join("out"), "pdf")
         .iter()
         .map(|p| pdf_pages(p))

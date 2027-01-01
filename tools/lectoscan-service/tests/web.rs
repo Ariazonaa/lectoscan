@@ -1372,19 +1372,21 @@ async fn a_scan_is_cancelled_in_the_browser_and_keeps_its_pages() {
     assert!(cancel(&first).await && cancel(&first).await, "twice");
     let s = rig.get("/api/state").await.json();
     assert_eq!(s["live"]["cancel"]["asked"], true, "{s}");
+    assert_eq!(s["live"]["cancel"]["runs_out"], true, "{s}");
     let s = rig
         .until("saved", |s| {
             s["live"]["ended"] == 1 && s["live"]["running"] == false
         })
         .await;
-    assert_eq!(s["live"]["error"], t("scan.cancelled_kept"), "{s}");
+    // the scanner pulls the stack through: nothing is missing
+    assert_eq!(s["live"]["error"], Value::Null, "{s}");
     assert_eq!(s["live"]["cancel"], Value::Null);
     let docs = rig.get("/api/documents").await.json();
-    let sheets = rig.h.sheets_fed();
-    assert!((2..4).contains(&sheets), "{sheets}");
-    assert_eq!(docs[0]["pages"], 2 * sheets, "{docs}");
+    assert_eq!(docs[0]["pages"], 10, "{docs}");
 
-    // the click that comes late leaves the next scan alone, which brings the rest
+    // the click that comes late leaves the next scan alone
+    rig.h.pages(3);
+    rig.until("paper", |s| s["paper"] == true).await;
     assert_eq!(rig.post("/api/scan", &scan).await.status, 200);
     let s = rig
         .until("the next one", |s| !s["live"]["cancel"].is_null())
@@ -1394,7 +1396,7 @@ async fn a_scan_is_cancelled_in_the_browser_and_keeps_its_pages() {
     let s = rig.until("saved", |s| s["live"]["ended"] == 2).await;
     assert_eq!(s["live"]["error"], Value::Null, "{s}");
     let docs = rig.get("/api/documents").await.json();
-    assert_eq!(docs[0]["pages"], 2 * (5 - sheets), "{docs}");
+    assert_eq!(docs[0]["pages"], 6, "{docs}");
 
     // while it connects: no error, nor what was told of the scan before
     rig.until("idle", |s| s["live"]["running"] == false).await;

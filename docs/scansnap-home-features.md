@@ -70,7 +70,7 @@ The list of ScanSnap Home's features is from 2026-12-13; what later versions add
 | Check image after scanning | Show the image before it is saved | L-Sub `CheckAfterScanningConfirmImageSave`, L-XML `CheckImage` | yes (main window preview) |
 | Scan from PC or panel | Start from the scan window or with [Scan] on the touch panel | L-Sub `TooltipStartScan`, W-Scan | yes |
 | Temporary scan settings | Change colour/sides/quality/feed for one scan in the scan window, per document type | L-Sub `ScanWindow_TemporarySettings_*`, L-XML `TemporaryScanInfo` | partly (name, folder, text recognition, blank pages and straightening beside the pages; the rest in the profile) |
-| Cancel a scan | Cancel during scanning | L-Sub `DuringCancelMessage` | yes (the sheet being read is finished, the pages so far are kept) |
+| Cancel a scan | Cancel during scanning | L-Sub `DuringCancelMessage` | partly (before the first sheet, over USB, with other makers' scanners and when the scanner hangs; over Wi-Fi a stack that runs is read to its end, since the scanner feeds it by itself) |
 | Save RAW data | Keep the unedited original image so it can be re-processed | L-Sub `TextSaveRawData`, `TextExplainRawData`, L-Cfg `SaveRawData` | yes (off by default, desktop app) |
 | Fluorescent flicker, page turning / timed mode, book spreads | SV600 (overhead) only | L-Sub `CheckFluorescentLamp`, `TextScanBeginSettings*`, `TextScanPaperSpread*` | n/a |
 

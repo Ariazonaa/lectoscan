@@ -405,6 +405,9 @@ host-started scans did; Lectoscan solved this (C2 byte 14).
   degrees as scansnack's iX100 code does by default (not stated in its write-up).
   **Not supported on the iX100 yet**: other resolutions than 300 dpi, fixed sizes, the page
   counters, the battery state.
+- **Ending a job in the middle of a stack** (own test, iX1600, 2027-01-01): `D6` after sheet 2 of 5 does not stop
+  the feeder, with or without `F1`; the other three went through, their pages lost. `F1 04` (cancel in the SANE
+  driver) in the middle of a job hung the scanner until it was switched off: never send it over Wi-Fi.
 - **The Scan button while a job runs** shows only as a pulse in `C2` byte 4 bit 0, no notice is sent; between
   two sheets it finishes the scan, in the middle of a sheet the scanner stops with sense `3/80/20` [28].
 - **What a tester with an iX100 or iX110 should try**: as for the iX500, plus several sheets fed

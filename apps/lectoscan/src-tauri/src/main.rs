@@ -544,6 +544,8 @@ fn can_cancel(app: &AppHandle) -> Option<CanCancel> {
 fn ending_text(c: CanCancel) -> String {
     t(if c.finish {
         "scan.finishing"
+    } else if c.runs_out {
+        "scan.runs_out"
     } else {
         "scan.cancelling"
     })

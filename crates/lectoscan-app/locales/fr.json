@@ -70,6 +70,7 @@
   "scan.cancelling": "Annulation de la numérisation…",
   "scan.between": "En attente de la feuille suivante…",
   "scan.finishing": "Fin de la numérisation…",
+  "scan.runs_out": "Fin après cette pile, pour qu’aucune page ne manque",
   "scan.cancelled": "Numérisation annulée",
   "scan.cancelled_kept": "Numérisation annulée. Les pages déjà numérisées sont conservées",
   "scan.waiting": "Numérisation dans {n} s, chargez le papier maintenant",

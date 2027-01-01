@@ -874,7 +874,7 @@ impl Ssnr {
             }
             // looked at only here: an iX1600 shows the press of its button until a job ran, so a
             // scan stopped before its first sheet runs an empty one
-            if stop.asked() {
+            if sheet == 0 && stop.asked() {
                 return Err(Error::Cancelled);
             }
             let r = self.ch()?.cmd(&cdb::feed(), 0, &[], FEED_T).await?;
@@ -888,6 +888,7 @@ impl Ssnr {
             }
             sheet += 1;
             stop.heard();
+            stop.set_runs_out();
             for page in self.read_sheet(sheet, read_len, stop).await? {
                 if settings.duplex || page.side == Side::Front {
                     on_page(page);

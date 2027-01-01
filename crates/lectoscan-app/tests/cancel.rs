@@ -125,18 +125,29 @@ async fn in_the_middle_of_a_stack_no_page_is_lost() {
         assert!(!stop.ask(), "a second click");
         let asked = Instant::now();
         let r = scan.await.unwrap();
-        kept(&r, &what);
-        assert!(asked.elapsed() < Duration::from_secs(5), "{what}");
         assert_eq!(
             r.pages.len() as u32,
             h.sheets_fed(),
             "{what}: every sheet fed"
         );
+        // the iX100 is fed by hand; the others pull the stack through by themselves
+        let by_hand = model == FakeModel::Ix100;
+        if by_hand {
+            kept(&r, &what);
+        } else {
+            assert!(!r.cancelled && r.error.is_none(), "{what}: {r:?}");
+            assert_eq!(h.pages_left(), 0, "{what}: to the end");
+        }
+        // far less than what the scanner has to be silent for; a busy computer takes its time
+        assert!(asked.elapsed() < Duration::from_secs(30), "{what}");
         assert!(!core.is_scanning());
         assert_eq!(core.poll().await, Ok(Poll::Idle), "{what}");
         h.feed_delay(Duration::ZERO);
         // a click that comes late means this scan, not the next one
         stop.ask();
+        if !by_hand {
+            h.pages(2);
+        }
         let left = h.pages_left();
         assert!(left >= 2, "{what}: {left}");
         assert_eq!(next(&core, &what).await as u32, left, "{what}");
@@ -188,13 +199,18 @@ async fn silent(model: FakeModel) {
     }
     h.clear_stall();
     h.feed_delay(Duration::ZERO);
+    // told to let go, an iX1500 and an iX1600 pull the rest through
+    let through = matches!(model, FakeModel::Ix1500 | FakeModel::Ix1600);
+    if through {
+        until("let go", || h.pages_left() == 0).await;
+        h.pages(3);
+    }
     let n = next(&core, &what).await as u32;
     assert!(n >= 2, "{what}: {n}");
-    assert_eq!(
-        (h.pages_left(), h.sheets_fed()),
-        (0, 6),
-        "{what}: all of it"
-    );
+    assert_eq!(h.pages_left(), 0, "{what}");
+    if !through {
+        assert_eq!(h.sheets_fed(), 6, "{what}: all of it");
+    }
     core.shutdown().await;
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -415,7 +431,8 @@ async fn finishing_the_ix100s_wait_is_no_cancelled_scan() {
             stop.ask();
         }
         let r = scan.await.unwrap();
-        assert!(asked.elapsed() < Duration::from_secs(5), "{asked:?}");
+        // the wait alone would take 30 s
+        assert!(asked.elapsed() < Duration::from_secs(20), "{asked:?}");
         assert!(!r.cancelled && r.error.is_none(), "{r:?}");
         assert_eq!(r.pages.len(), 2);
         let s = states.lock().unwrap().clone();

@@ -165,6 +165,9 @@ async function main(browser, lang) {
   await state(p, feeding(11, false, true));
   await cancel.click();
   check(await said('#statusText') === t['scan.finishing'] && await cancel.isDisabled(), `${lang}: it says that it ends`);
+  await state(p, { ...feeding(11), cancel: { id: 11, asked: true, finish: false, runs_out: true } });
+  check(await said('#statusText') === t['scan.runs_out'], `${lang}: the stack runs out`);
+  if (shots) await p.screenshot({ path: join(shots, `out-${lang}.png`) });
   await end(p, { cancelled: false });
 
   // the scanner is done, or a phone scans: nothing to cancel
@@ -195,6 +198,9 @@ async function small(browser, lang) {
   if (shots) await p.screenshot({ path: join(shots, `between-small-${lang}.png`) });
   await state(p, feeding(5));
   check(await cancel.textContent() === t['common.cancel'], `${lang} small: the next sheet came`);
+  await state(p, { ...feeding(5), cancel: { id: 5, asked: true, finish: false, runs_out: true } });
+  check(await p.locator('#waitText').textContent() === t['scan.runs_out'], `${lang} small: the stack runs out`);
+  if (shots) await p.screenshot({ path: join(shots, `out-small-${lang}.png`) });
   await state(p, feeding(5, false, true));
   await cancel.click();
   check(await p.locator('#waitText').textContent() === t['scan.finishing'], `${lang} small: it says that it ends`);

@@ -192,7 +192,7 @@ function showState() {
   if (!live.cancel) cancelled = null;
   const ending = live.cancel && (live.cancel.asked || live.cancel.id === cancelled);
   const between = live.cancel && live.cancel.finish;
-  const endingText = between ? T('scan.finishing') : T('scan.cancelling');
+  const endingText = between ? T('scan.finishing') : live.cancel && live.cancel.runs_out ? T('scan.runs_out') : T('scan.cancelling');
   $('dot').className = live.running || live.behind ? 'busy' : st.connected ? 'ok' : 'off';
   $('statusText').textContent = live.saving ? T('web.saving') : ending ? endingText
     : between ? T('scan.between')
@@ -210,7 +210,7 @@ function showState() {
   if (st.draft !== draftSeen) loadDraft();
   go.textContent = !live.running ? T('web.scan')
     : live.saving ? T('web.saving')
-    : ending ? endingText
+    : ending ? T('web.scanning')
     : live.total ? T('web.page_of', { n: Math.min(live.done + 1, live.total), total: live.total }) : T('web.scanning');
   for (const id of ['scanCancel', 'draftCancel']) {
     $(id).hidden = !live.cancel;

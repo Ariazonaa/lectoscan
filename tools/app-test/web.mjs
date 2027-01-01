@@ -229,7 +229,7 @@ try {
   check(await p.locator('#oUse').inputValue() === '', 'a name is no address: the ScanSnap stays');
   await p.fill('#oAt', '');
 
-  // cancelled while the first sheet is fed: it is finished and saved, the second one stays in
+  // cancelled while the first sheet is fed: the scanner pulls the stack through, all of it is saved
   await p.click('#nav [data-go=scan]');
   await p.waitForFunction(() => !document.getElementById('scan').disabled);
   check(await p.locator('#scanCancel').isHidden(), 'nothing runs, nothing to cancel');
@@ -242,12 +242,11 @@ try {
   let asked = 0;
   await p.route('**/api/scan/cancel', (r) => { asked++; return r.continue(); });
   await p.evaluate(() => { const b = document.getElementById('scanCancel'); b.click(); b.click(); });
-  const now = await p.evaluate(() => [document.getElementById('scanCancel').disabled, document.getElementById('scan').textContent === T('scan.cancelling')]);
+  const now = await p.evaluate(() => [document.getElementById('scanCancel').disabled, [T('scan.cancelling'), T('scan.runs_out')].includes(document.getElementById('statusText').textContent)]);
   check(now.every(Boolean), `Cancel: at once it says so and takes no more clicks: ${now}`);
   if (shots) await p.screenshot({ path: join(shots, 'scan-cancelled.png') });
-  await p.waitForFunction(() => document.getElementById('note').textContent === 'Scan cancelled. The pages so far are kept');
   await p.waitForFunction((n) => document.querySelectorAll('.doc').length === n + 1, sofar);
-  check(asked === 1 && await p.locator('#scanCancel').isHidden(), `the sheet so far is saved, asked ${asked} time(s)`);
+  check(asked === 1 && await p.locator('#scanCancel').isHidden(), `the stack is saved, asked ${asked} time(s)`);
   await p.unroute('**/api/scan/cancel');
   // the iX100 waits for another sheet: finished, not cancelled
   await p.route('**/api/state', async (route) => {

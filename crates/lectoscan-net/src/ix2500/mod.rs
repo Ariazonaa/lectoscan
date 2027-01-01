@@ -916,9 +916,8 @@ fn sense_error(s: lectoscan_proto::scsi::Sense, first: bool) -> Error {
 }
 
 impl Job<'_> {
-    /// The job, until `stop` is asked for: the sheet asked for last is finished, then the job ends.
-    /// The scanner feeds by itself; what it has scanned ahead by then goes with the job. It has a
-    /// command to cancel, but nobody knows yet what that has to look like.
+    /// The job, to the end of the stack once it began, also when `stop` is asked for: the scanner
+    /// feeds by itself. It has a command to cancel, but nobody knows yet what that has to look like.
     async fn run(&mut self, on_page: &mut (dyn FnMut(Page) + Send)) -> Result<(), Error> {
         let a = self.api;
         let duplex = self.settings.duplex;
@@ -945,12 +944,13 @@ impl Job<'_> {
                 return Err(Error::Protocol(format!("scan start: detected {t:?}")));
             }
         }
+        self.stop.set_runs_out();
         let step = if duplex { 2 } else { 1 };
         let mut block = 1u32;
         let mut idle = 0u32;
         loop {
-            // between two sheets, or none comes
-            if self.stop.asked() && (idle == 0 || idle > IDLE_CANCELLED) {
+            // none comes any more; what it scanned ahead is fetched (see `Stop::runs_out`)
+            if self.stop.asked() && idle > IDLE_CANCELLED {
                 return Err(Error::Cancelled);
             }
             if block > api::LAST_BLOCK {

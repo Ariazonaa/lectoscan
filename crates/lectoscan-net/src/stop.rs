@@ -29,6 +29,8 @@ struct Inner {
     heard: Mutex<Option<Instant>>,
     /// See [`Stop::between`].
     between: watch::Sender<bool>,
+    /// See [`Stop::runs_out`].
+    runs_out: watch::Sender<bool>,
     /// See [`Stop::with_sheet_wait`].
     sheet_wait: Option<Duration>,
 }
@@ -45,6 +47,7 @@ impl Stop {
             asked: watch::Sender::new(None),
             heard: Mutex::new(None),
             between: watch::Sender::new(false),
+            runs_out: watch::Sender::new(false),
             sheet_wait,
         }))
     }
@@ -93,13 +96,26 @@ impl Stop {
             .send_if_modified(|b| std::mem::replace(b, waits) != waits);
     }
 
+    /// Whether the scanner feeds by itself by now and nothing known stops it: an iX1600 told to end
+    /// its job after two sheets of five pulled the other three through all the same, and their
+    /// pages were lost (2027-01-01). So every sheet is read to the end of the stack, also when the
+    /// scan is to stop, and it ends as complete.
+    pub fn runs_out(&self) -> bool {
+        *self.0.runs_out.borrow()
+    }
+
+    /// See [`runs_out`](Self::runs_out): the first sheet was fed.
+    pub(crate) fn set_runs_out(&self) {
+        self.0.runs_out.send_replace(true);
+    }
+
     /// The scanner delivered a part of a page.
     pub fn heard(&self) {
         *self.0.heard.lock().unwrap_or_else(|p| p.into_inner()) = Some(Instant::now());
     }
 
     /// Waits until the scan is to stop and the scanner then delivers nothing for [`SILENT`], or
-    /// is not done after [`LONGEST`].
+    /// is not done after [`LONGEST`] (a stack that [runs out](Self::runs_out) may take longer).
     pub async fn overdue(&self) {
         self.overdue_after(SILENT, LONGEST).await;
     }
@@ -109,7 +125,12 @@ impl Stop {
         loop {
             let asked = self.0.asked.borrow().unwrap_or_else(Instant::now);
             let heard = *self.0.heard.lock().unwrap_or_else(|p| p.into_inner());
-            let until = (heard.map_or(asked, |h| h.max(asked)) + silent).min(asked + longest);
+            let quiet = heard.map_or(asked, |h| h.max(asked)) + silent;
+            let until = if self.runs_out() {
+                quiet
+            } else {
+                quiet.min(asked + longest)
+            };
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return;

@@ -6,7 +6,7 @@ release notes, which the app also shows in its update note.
 ## Unreleased
 
 ### New
-- A running scan can be cancelled, in the app and in the web interface. The pages so far are kept.
+- A scan can be cancelled, in the app and in the web interface. Over Wi-Fi a ScanSnap pulls its stack through by itself: what is already running is read to the end, so no page gets lost.
 - Profiles that send by e-mail can name the recipients. The message is only opened, you send it.
 - iX100 and iX110: pressing the Scan button again finishes the scan, and so does "Finish" in the app and in the web interface. There are now 30 seconds instead of 10 to put in the next sheet (#15, #16).
 - USB on Windows: a button quits ScanSnap Manager or ScanSnap Home when it gets in the way.

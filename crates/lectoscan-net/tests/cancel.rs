@@ -1,5 +1,5 @@
-//! A scan the person stops, in every dialect: the sheet being read is finished, no other one is
-//! fed, the scanner's job is closed, and the next scan brings the sheets that are left.
+//! A scan the person stops, in every dialect: no sheet that goes through the scanner is lost, and the
+//! scanner's job is closed.
 
 use std::time::Duration;
 
@@ -64,10 +64,12 @@ async fn rest(s: &mut Session) -> Vec<u32> {
     pages.iter().map(|p| p.sheet).collect()
 }
 
+/// Every model but the iX100 feeds by itself: told to end its job, an iX1600 pulled the rest of the
+/// stack through and the pages were lost. So they are all read.
 #[tokio::test]
-async fn between_two_sheets_no_other_sheet_is_fed() {
+async fn a_stack_that_feeds_itself_is_read_to_its_end() {
     for model in MODELS {
-        let (h, mut s) = open(model, "between").await;
+        let (h, mut s) = open(model, "stack").await;
         h.pages(5);
         let stop = Stop::default();
         let mut sheets = Vec::new();
@@ -79,40 +81,30 @@ async fn between_two_sheets_no_other_sheet_is_fed() {
                 }
             })
             .await;
-        assert!(matches!(r, Err(Error::Cancelled)), "{model:?}: {r:?}");
-        assert_eq!((sheets, h.pages_left()), (vec![1, 2], 3), "{model:?}");
-        assert_eq!(rest(&mut s).await, [1, 2, 3], "{model:?}: the next scan");
+        if model == FakeModel::Ix100 {
+            assert!(matches!(r, Err(Error::Cancelled)), "{r:?}");
+            assert_eq!((sheets, h.pages_left()), (vec![1, 2], 3));
+            assert_eq!(rest(&mut s).await, [1, 2, 3], "the next scan");
+        } else {
+            // nothing is missing, so it is no cancelled scan
+            r.unwrap();
+            assert_eq!((sheets, h.pages_left()), (vec![1, 2, 3, 4, 5], 0));
+        }
     }
 }
 
+/// What the test scanner does with a stack whose job ends early, as seen on the real one.
 #[tokio::test]
-async fn the_sheet_being_read_is_finished() {
-    for model in MODELS {
-        let (h, mut s) = open(model, "sheet").await;
-        h.pages(4);
-        h.feed_delay(Duration::from_millis(400));
-        let stop = Stop::default();
-        let mut sheets = Vec::new();
-        let (r, ()) = tokio::join!(
-            s.scan_until(SETTINGS, Trigger::Pc, &stop, |p| sheets.push(p.sheet)),
-            async {
-                while h.sheets_fed() == 0 {
-                    tokio::time::sleep(Duration::from_millis(5)).await;
-                }
-                stop.ask();
-            }
-        );
-        assert!(matches!(r, Err(Error::Cancelled)), "{model:?}: {r:?}");
-        // the fake iX2500 counts a sheet when it can be fetched: the next one may be asked for
-        let done = sheets.len();
-        let most = if model == FakeModel::Ix2500 { 2 } else { 1 };
-        assert!((1..=most).contains(&done), "{model:?}: {sheets:?}");
-        let all: Vec<u32> = (1..=4).collect();
-        assert_eq!(sheets, all[..done], "{model:?}");
-        assert_eq!(h.pages_left() as usize, 4 - done, "{model:?}");
-        h.feed_delay(Duration::ZERO);
-        assert_eq!(rest(&mut s).await, all[..4 - done], "{model:?}");
-    }
+async fn the_rest_of_an_ix1600s_stack_goes_through_when_the_job_ends() {
+    let (h, mut s) = open(FakeModel::Ix1600, "through").await;
+    h.pages(4);
+    let stop = Stop::default();
+    let scan = s.scan_until(SETTINGS, Trigger::Pc, &stop, |_| h.stall_on(0x28));
+    let dropped = tokio::time::timeout(Duration::from_secs(1), scan).await;
+    assert!(dropped.is_err());
+    h.clear_stall();
+    s.release().await.unwrap();
+    assert_eq!(h.pages_left(), 0);
 }
 
 #[tokio::test]
@@ -175,6 +167,9 @@ async fn after_a_dropped_scan_the_job_is_closed() {
             assert_eq!(last, 0xD6, "{model:?}");
         }
         let left = h.pages_left();
+        if model == FakeModel::Ix1600 || model == FakeModel::Ix1500 {
+            continue; // the rest went through
+        }
         assert!(left >= 2, "{model:?}: {left}");
         let n = rest(&mut s).await.len();
         assert_eq!(n as u32, left, "{model:?}: the next scan");
@@ -200,11 +195,11 @@ async fn a_cancelled_ix2500_job_ends_like_any_other() {
             stop.ask();
         })
         .await;
-    assert!(matches!(r, Err(Error::Cancelled)), "{r:?}");
+    r.unwrap();
     assert!(h.ix2500_notified().is_empty());
     assert!(h.ix2500_calls().iter().all(|c| !c.contains("cancel")));
     assert_eq!(h.ix2500_lock(), None);
-    assert_eq!(rest(&mut s).await, [1, 2, 3]);
+    assert_eq!(h.pages_left(), 0);
 }
 
 /// The scanner forgot the session while it was silent.

@@ -261,7 +261,7 @@ function waitingFor(c) { return c.waiting && !c.scanning ? { n: c.waiting.left }
 function cancelling(c) { return !!(c.scanning && c.cancel && (c.cancel.asked || c.cancel.id === ui.cancelled)); }
 
 // What is said then. A scan that only waits for another sheet is finished, not cancelled.
-function endingText(c) { return c.cancel.finish ? T('scan.finishing') : T('scan.cancelling'); }
+function endingText(c) { return c.cancel.finish ? T('scan.finishing') : c.cancel.runs_out ? T('scan.runs_out') : T('scan.cancelling'); }
 function between(c) { return !!(c.scanning && c.cancel && c.cancel.finish); }
 
 function cancelScan() {
@@ -675,7 +675,7 @@ function render() {
   const scanBtn = $('scanBtn');
   // a page from the glass: the next one is laid on by hand
   const more = ui.conn && ui.conn.glass ? T('scan.next_page') : T('scan.add');
-  scanBtn.textContent = wait ? T('scan.now') : cancelling(c) ? endingText(c) : scanning ? T('scan.running') : has ? more : T('scan.start');
+  scanBtn.textContent = wait ? T('scan.now') : cancelling(c) ? T('scan.running') : scanning ? T('scan.running') : has ? more : T('scan.start');
   scanBtn.disabled = !wait && (scanning || ending || c.state === 'not_paired');
   $('scanCancel').hidden = !wait && !(c.scanning && c.cancel);
   $('scanCancel').disabled = cancelling(c);

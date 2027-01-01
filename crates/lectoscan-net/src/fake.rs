@@ -86,6 +86,8 @@ pub enum FakeModel {
 
 struct State {
     pages: u32,
+    /// The job fed a sheet and no error stopped it: the feeder runs.
+    feeding: bool,
     reject: bool,
     not_selected: bool,
     drip: bool,
@@ -336,6 +338,7 @@ impl FakeScanner {
         };
         let state = Arc::new(Mutex::new(State {
             pages: 1,
+            feeding: false,
             reject: false,
             not_selected: false,
             drip: false,
@@ -1095,6 +1098,7 @@ fn scsi(st: &mut State, cdb: &[u8], in_len: usize) -> Option<(u32, Vec<u8>)> {
         && cdb.starts_with(prefix)
     {
         st.pending_sense = Some(sense.to_vec());
+        st.feeding = false;
         return Some((2, vec![]));
     }
     Some(match op {
@@ -1107,6 +1111,7 @@ fn scsi(st: &mut State, cdb: &[u8], in_len: usize) -> Option<(u32, Vec<u8>)> {
                 d[6] |= 0x01;
             }
             if let Some(code) = st.overlap_code {
+                st.feeding = false;
                 d[6] |= 0x01;
                 d[7] = code;
             }
@@ -1124,10 +1129,12 @@ fn scsi(st: &mut State, cdb: &[u8], in_len: usize) -> Option<(u32, Vec<u8>)> {
         0xE0 if st.pages > 0 && st.jam_sheet == Some(st.sheets_fed + 1) => {
             st.jam_sheet = None;
             st.pending_sense = Some(JAM_SENSE.to_vec());
+            st.feeding = false;
             (2, vec![])
         }
         0xE0 if st.pages > 0 => {
             st.pages -= 1;
+            st.feeding = true;
             st.sheets_fed += 1;
             st.overlap_code = None;
             if st.overlap_sheet == Some(st.sheets_fed) {
@@ -1153,6 +1160,7 @@ fn scsi(st: &mut State, cdb: &[u8], in_len: usize) -> Option<(u32, Vec<u8>)> {
         }
         0xE0 => {
             st.pending_sense = Some(FEEDER_EMPTY_SENSE.to_vec());
+            st.feeding = false;
             if !st.refill.is_empty() {
                 st.pages = st.refill[st.refill_next % st.refill.len()];
                 st.refill_next += 1;
@@ -1183,6 +1191,7 @@ fn scsi(st: &mut State, cdb: &[u8], in_len: usize) -> Option<(u32, Vec<u8>)> {
                 if detect {
                     st.double_feed = true;
                     st.pending_sense = Some(DOUBLE_FEED_SENSE.to_vec());
+                    st.feeding = false;
                     // CHECK CONDITION without image data
                     return Some((2, vec![]));
                 }
@@ -1274,6 +1283,13 @@ fn scsi(st: &mut State, cdb: &[u8], in_len: usize) -> Option<(u32, Vec<u8>)> {
         },
         0xD5 => (0, vec![0; 8]),
         0xD6 => {
+            // seen on an iX1600: the rest of the stack goes through, its pages nowhere
+            if std::mem::take(&mut st.feeding) {
+                for c in &mut st.counters {
+                    *c = c.saturating_add(st.pages);
+                }
+                st.pages = 0;
+            }
             st.double_feed = false;
             st.button_at = None;
             st.pulse_done = false;

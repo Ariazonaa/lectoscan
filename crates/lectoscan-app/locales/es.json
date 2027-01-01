@@ -70,6 +70,7 @@
   "scan.cancelling": "Cancelando el escaneo…",
   "scan.between": "Esperando la siguiente hoja…",
   "scan.finishing": "Finalizando el escaneo…",
+  "scan.runs_out": "Termina tras esta pila, para que no falte ninguna página",
   "scan.cancelled": "Escaneo cancelado",
   "scan.cancelled_kept": "Escaneo cancelado. Se conservan las páginas escaneadas hasta ahora",
   "scan.waiting": "Se escaneará en {n} s. Coloque el papel ahora",

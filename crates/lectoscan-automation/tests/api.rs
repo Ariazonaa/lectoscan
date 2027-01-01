@@ -546,14 +546,12 @@ async fn a_cancelled_scan_answers_and_ends_without_a_failure() {
     assert_eq!(s["scanning"], false);
     assert!(rig.hub.can_cancel().is_none() && !rig.hub.is_scanning());
 
-    // with pages it is a scan that stopped early: they are saved
+    // a stack that runs is read to its end: nothing is missing, all of it is saved
     rig.h.stall_control(0);
     rig.h.feed_delay(Duration::from_millis(300));
     let o = scan(2).await;
-    let sheets = rig.h.sheets_fed();
-    assert!((2..4).contains(&sheets), "{sheets}");
-    assert_eq!(o["pages"], 2 * sheets);
-    assert_eq!(o["error"], t("scan.cancelled_kept"));
+    assert_eq!((rig.h.sheets_fed(), rig.h.pages_left()), (4, 0));
+    assert_eq!((&o["pages"], &o["error"]), (&json!(8), &json!(null)));
     assert_eq!(o["documents"].as_array().unwrap().len(), 1);
     assert_eq!(rig.pdfs().len(), 1);
     assert_eq!(rig.core.held_pages(), 0);

@@ -843,9 +843,10 @@ impl Ix500 {
     }
 
     /// `E0`: `Ok(true)` when a sheet was fed, `Ok(false)` for an empty feeder after `sheet`
-    /// sheets ([`Error::FeederEmpty`] before the first), nothing fed once `stop` is asked for.
+    /// sheets ([`Error::FeederEmpty`] before the first), nothing fed once `stop` is asked for
+    /// (see [`Stop::runs_out`]).
     async fn feed(&mut self, sheet: u32, stop: &Stop) -> Result<bool, Error> {
-        if stop.asked() {
+        if stop.asked() && !stop.runs_out() {
             return Err(Error::Cancelled);
         }
         if sheet >= MAX_SHEETS {
@@ -859,6 +860,10 @@ impl Ix500 {
             .await?;
         if r.status == 0 {
             stop.heard();
+            // the iX100 takes one sheet at a time, put in by hand
+            if self.variant == Variant::Ix500 {
+                stop.set_runs_out();
+            }
             return Ok(true);
         }
         let sense = self.sense().await?;

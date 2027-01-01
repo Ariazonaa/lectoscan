@@ -671,7 +671,7 @@ impl Ix1300 {
                     "more than {MAX_SHEETS} sheets in one scan; scan stopped"
                 )));
             }
-            if stop.asked() {
+            if sheet == 0 && stop.asked() {
                 return Err(Error::Cancelled);
             }
             // always ask for the next sheet: the scanner pulls sheets in early, so the chute
@@ -688,6 +688,7 @@ impl Ix1300 {
                 Err(e) => return Err(e),
             }
             stop.heard();
+            stop.set_runs_out();
             let Some(front) = self.read_side(sheet, false, stop).await? else {
                 // "no paper" at the first READ of a sheet: the end of the stack (8.5)
                 return if sheet == 0 {
