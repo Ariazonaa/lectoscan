@@ -39,6 +39,9 @@ const OUTSIDE_MM: f32 = 8.0;
 const MIN_SIDE_MM: f32 = 25.0;
 /// The paper's shadow reaches this far (mm).
 const SHADOW_MM: f32 = 3.0;
+/// Farther out, up to here (mm), it only dims the backing, to this share at most.
+const SOFT_SHADOW_MM: f32 = 8.0;
+const DIMMED: f32 = 0.6;
 /// Share of what lies beside the paper that may be dust.
 const DUST: f32 = 0.003;
 /// How far inside the paper a side without print is cut (mm): no line of shadow stays.
@@ -60,6 +63,16 @@ fn is_plain(p: Rgb<u8>, backing: Rgb<u8>) -> bool {
     p.0.iter()
         .zip(backing.0)
         .all(|(&a, b)| (i32::from(a) - i32::from(b)).abs() <= NOISE)
+}
+
+/// Whether a pixel is the backing with less light on it: darker, of the same colour.
+fn dimmed(p: Rgb<u8>, backing: Rgb<u8>) -> bool {
+    let share = luma(p) / luma(backing).max(1.0);
+    share >= DIMMED
+        && p.0
+            .iter()
+            .zip(backing.0)
+            .all(|(&a, b)| (f32::from(a) - f32::from(b) * share).abs() <= NOISE as f32)
 }
 
 fn median(v: &mut [f32]) -> Option<f32> {
@@ -347,7 +360,10 @@ fn find(rgb: &RgbImage) -> Option<Found> {
         let depth = deep.iter().copied().fold(f32::MAX, f32::min);
         if depth < -1.0 {
             beside += 1;
-            let shadow = depth > -SHADOW_MM * PER_MM && luma(*p) < base;
+            let dark = luma(*p) < base;
+            let shadow = dark
+                && (depth > -SHADOW_MM * PER_MM
+                    || depth > -SOFT_SHADOW_MM * PER_MM && dimmed(*p, backing));
             foreign += u32::from(!plain(*p) && !shadow);
         } else if depth > 0.7 {
             for (n, d) in strip.iter_mut().zip(deep) {
@@ -508,6 +524,22 @@ mod tests {
             let n = left.count();
             assert!(n < 400, "{n} pixels of backing for {deg}");
         }
+    }
+
+    #[test]
+    fn a_wide_soft_shadow_is_no_second_sheet() {
+        // 5 mm above the sheet it begins, as on an S1500
+        let img = scan(S1500, 0.1, |u, v| {
+            ((-60.0..0.0).contains(&v) && u >= 0.0 && u < SHEET.0)
+                .then(|| S1500.map(|b| (f32::from(b) * (0.92 - (v + 60.0) / 300.0)) as u8))
+        });
+        let p = paper(&img).unwrap();
+        assert!((p.height - SHEET.1).abs() < 22.0, "{p:?}");
+        // a grey slip there has the same light on it, but no soft end
+        let img = scan(S1500, 0.1, |u, v| {
+            ((-90.0..-6.0).contains(&v) && (500.0..1500.0).contains(&u)).then_some([60, 66, 67])
+        });
+        assert_eq!(paper(&img), None);
     }
 
     #[test]

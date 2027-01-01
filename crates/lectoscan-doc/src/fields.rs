@@ -1160,7 +1160,18 @@ fn plausible_name(words: &[String]) -> bool {
         && letters(&text) * 2 >= text.chars().filter(|c| !c.is_whitespace()).count()
         && !is_street(words)
         && !is_postcode(words)
+        && !words.iter().all(|w| is_code(w))
         && words.len() <= 8
+}
+
+/// A word that changes between letters and digits more than once (`H5B`), or has no letters.
+fn is_code(word: &str) -> bool {
+    let kinds: Vec<bool> = word
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .map(char::is_numeric)
+        .collect();
+    kinds.iter().all(|k| *k) || kinds.windows(2).filter(|k| k[0] != k[1]).count() > 1
 }
 
 impl Page {
@@ -2175,6 +2186,19 @@ mod tests {
         // with the letter date after the place
         v.push(line(130.0, 80.0, 3.0, "Musterstadt, 02.12.2026"));
         assert_eq!(suggest(&v, TODAY).date, Some((2026, 12, 2)));
+    }
+
+    #[test]
+    fn a_code_is_no_name() {
+        let plausible =
+            |t: &str| plausible_name(&t.split(' ').map(str::to_owned).collect::<Vec<_>>());
+        // Canadian post codes in a table, as they are read
+        for code in ["Å5B", "H5B", "H5B H4P", "K1A 0B1", "H2X 3"] {
+            assert!(!plausible(code), "{code}");
+        }
+        for name in ["dm", "C&A", "OBI", "Musterwerke H5B"] {
+            assert!(plausible(name), "{name}");
+        }
     }
 
     #[test]
