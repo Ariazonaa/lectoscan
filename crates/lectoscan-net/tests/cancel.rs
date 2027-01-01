@@ -103,8 +103,10 @@ async fn the_sheet_being_read_is_finished() {
             }
         );
         assert!(matches!(r, Err(Error::Cancelled)), "{model:?}: {r:?}");
-        // the fake iX2500 counts a sheet when it can be fetched, and the next one is on its way
-        let done = if model == FakeModel::Ix2500 { 2 } else { 1 };
+        // the fake iX2500 counts a sheet when it can be fetched: the next one may be asked for
+        let done = sheets.len();
+        let most = if model == FakeModel::Ix2500 { 2 } else { 1 };
+        assert!((1..=most).contains(&done), "{model:?}: {sheets:?}");
         let all: Vec<u32> = (1..=4).collect();
         assert_eq!(sheets, all[..done], "{model:?}");
         assert_eq!(h.pages_left() as usize, 4 - done, "{model:?}");
@@ -187,25 +189,61 @@ async fn after_a_dropped_scan_the_job_is_closed() {
     }
 }
 
-/// The iX2500 scans ahead into its memory: those sheets have gone through already.
+/// The iX2500 is only told what is known of it, and no error.
 #[tokio::test]
-async fn sheets_the_ix2500_scanned_ahead_are_fetched() {
-    let (h, mut s) = open(FakeModel::Ix2500, "ahead").await;
-    h.pages(6);
-    h.ix2500_scans_ahead(2);
+async fn a_cancelled_ix2500_job_ends_like_any_other() {
+    let (h, mut s) = open(FakeModel::Ix2500, "end").await;
+    h.pages(4);
     let stop = Stop::default();
-    let mut sheets = Vec::new();
     let r = s
-        .scan_until(SETTINGS, Trigger::Pc, &stop, |p| {
-            sheets.push(p.sheet);
+        .scan_until(SETTINGS, Trigger::Pc, &stop, |_| {
             stop.ask();
         })
         .await;
     assert!(matches!(r, Err(Error::Cancelled)), "{r:?}");
-    assert_eq!((sheets, h.pages_left()), (vec![1, 2, 3], 3));
-    assert!(
-        h.ix2500_notified().is_empty(),
-        "no error is told for a cancelled scan"
-    );
+    assert!(h.ix2500_notified().is_empty());
+    assert!(h.ix2500_calls().iter().all(|c| !c.contains("cancel")));
+    assert_eq!(h.ix2500_lock(), None);
     assert_eq!(rest(&mut s).await, [1, 2, 3]);
+}
+
+/// The scanner forgot the session while it was silent.
+#[tokio::test]
+async fn a_dropped_ix2500_job_ends_in_a_new_session() {
+    let (h, mut s) = open(FakeModel::Ix2500, "forgot").await;
+    h.pages(3);
+    let stop = Stop::default();
+    let dropped = tokio::time::timeout(
+        Duration::from_secs(1),
+        s.scan_until(SETTINGS, Trigger::Pc, &stop, |_| h.stall_on(0x28)),
+    )
+    .await;
+    assert!(dropped.is_err());
+    h.clear_stall();
+    h.ix2500_drop_sessions();
+    s.release().await.unwrap();
+    assert_eq!(h.ix2500_lock(), None);
+    assert!(!rest(&mut s).await.is_empty());
+}
+
+/// A second press of the button during a scan that was cancelled and dropped starts no scan.
+#[tokio::test]
+async fn presses_during_a_dropped_scan_are_forgotten() {
+    for model in [FakeModel::Ix1500, FakeModel::Ix500, FakeModel::Ix1300] {
+        let (h, mut s) = open(model, "press").await;
+        h.pages(3);
+        let stop = Stop::default();
+        let dropped = tokio::time::timeout(
+            Duration::from_millis(1500),
+            s.scan_until(SETTINGS, Trigger::Pc, &stop, |_| {
+                h.stall_on(0x28);
+                h.button_after(Duration::ZERO);
+            }),
+        )
+        .await;
+        assert!(dropped.is_err(), "{model:?}");
+        h.clear_stall();
+        s.release().await.unwrap();
+        assert!(!s.take_button_press(), "{model:?}");
+    }
 }

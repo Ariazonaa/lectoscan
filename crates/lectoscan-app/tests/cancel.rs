@@ -336,6 +336,18 @@ async fn over_usb_the_sheet_is_finished_and_a_stuck_one_let_go() {
     assert!(asked.elapsed() < Duration::from_secs(9));
     fake.state().stuck = false;
     assert_eq!(next(&core, "usb").await, 3);
+
+    // it does not answer at all: the connection is of no use any more, the next scan has a new one
+    fake.state().sheets = std::iter::repeat_n((900, 900), 2).collect();
+    fake.state().silent = Some(0x31);
+    let stop = Stop::default();
+    stop.ask();
+    nothing(
+        &start(&core, ScanBy::Button, &stop).await.unwrap(),
+        "usb silent",
+    );
+    fake.state().silent = None;
+    assert_eq!(next(&core, "usb after silence").await, 2);
     core.shutdown().await;
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -365,7 +377,8 @@ async fn a_network_printer_gets_its_job_taken_back() {
     stop.ask();
     let asked = Instant::now();
     nothing(&scan.await.unwrap(), "airscan");
-    assert!(asked.elapsed() < Duration::from_secs(9));
+    // a page being read says nothing: it gets more time than a part that does not come
+    assert!(asked.elapsed() < Duration::from_secs(29));
     assert!(printer.tidied().await);
     printer.state().silent = false;
     let n = next(&core, "airscan").await;

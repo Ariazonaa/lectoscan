@@ -133,7 +133,7 @@ function showDone(saved, note) {
 function showAfter(saved) {
   const files = saved.files || [];
   const toPrint = saved.print ? saved.print_files || files : [];
-  const key = JSON.stringify([files, toPrint]);
+  const key = JSON.stringify([files, toPrint, saved.profile, saved.file_profiles]);
   if (key === afterKey) return;
   afterKey = key;
   if (!files.length && !toPrint.length) {
@@ -142,7 +142,7 @@ function showAfter(saved) {
     after = null;
     return;
   }
-  after = drawAfter($('doneAfter'), saved.pages, (action) => invoke('after_run', { action, files, profile: saved.profile }),
+  after = drawAfter($('doneAfter'), saved.pages, (action) => invoke('after_run', { action, files, profile: saved.profile, fileProfiles: saved.file_profiles }),
     { askPrint: saved.print && {
       // earlier stacks nobody answered for are asked about too
       pages: saved.print_pages || saved.pages,

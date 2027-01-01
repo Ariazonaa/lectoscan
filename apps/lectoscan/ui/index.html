@@ -82,8 +82,10 @@
           <div class="msg" id="msgEmpty" hidden>
             <div class="hero ic-page" aria-hidden="true"></div>
             <div class="big" data-i18n="empty.title"></div>
-            <div class="sub" data-i18n="empty.text"></div>
+            <div class="sub" id="emptyText" data-i18n="empty.text"></div>
             <div class="sub err" id="emptyRival" role="status" hidden></div>
+            <button type="button" class="white" id="endRival" hidden></button>
+            <div class="err" role="alert" id="emptyError" hidden></div>
             <button type="button" class="link" id="addFirst" data-i18n="empty.add"></button>
           </div>
 
@@ -653,6 +655,11 @@
     <div class="field" id="peAfterBox">
       <span id="peAfterLabel" data-i18n="after.label"></span>
       <select class="input" id="peAfter" aria-labelledby="peAfterLabel"></select>
+      <label class="field" id="peEmailBox" hidden>
+        <span data-i18n="after.recipients"></span>
+        <input class="input" type="text" id="peEmailTo" spellcheck="false" autocomplete="off" inputmode="email" aria-describedby="peEmailHint">
+        <span class="hint" id="peEmailHint" data-i18n="after.recipients_hint"></span>
+      </label>
       <div class="line" id="peProgramBox" hidden>
         <input class="input" type="text" id="peProgram" readonly spellcheck="false" data-i18n-aria="after.program" style="flex:1 1 280px;width:auto">
         <button type="button" class="outline" id="peProgramPick" data-i18n="after.program_pick"></button>

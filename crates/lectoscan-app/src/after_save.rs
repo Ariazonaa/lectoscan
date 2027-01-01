@@ -86,6 +86,7 @@ pub enum Launch {
     Mail {
         subject: String,
         files: Vec<PathBuf>,
+        recipients: Vec<String>,
     },
     /// macOS: a new e-mail in Apple Mail with `files` attached (`open -a Mail`).
     AppleMail(Vec<PathBuf>),
@@ -109,6 +110,17 @@ pub fn plan(
     action: AfterSave,
     files: &[PathBuf],
     program: &Path,
+    os: &Os,
+) -> Result<Vec<Launch>, String> {
+    plan_with_recipients(action, files, program, "", os)
+}
+
+/// Like [`plan`], with the optional recipients from the saved document's profile.
+pub fn plan_with_recipients(
+    action: AfterSave,
+    files: &[PathBuf],
+    program: &Path,
+    email_to: &str,
     os: &Os,
 ) -> Result<Vec<Launch>, String> {
     if action == AfterSave::Nothing {
@@ -138,14 +150,19 @@ pub fn plan(
                 }]
             }
         }
-        AfterSave::Email => match os {
-            Os::Windows => vec![Launch::Mail {
-                subject: subject(files),
-                files: files.to_vec(),
-            }],
-            Os::Mac { .. } => vec![Launch::AppleMail(files.to_vec())],
-            Os::Unix { .. } => vec![xdg_email(&subject(files), files)],
-        },
+        AfterSave::Email => {
+            let recipients = recipients(email_to)?;
+            vec![match os {
+                Os::Windows => Launch::Mail {
+                    subject: subject(files),
+                    files: files.to_vec(),
+                    recipients,
+                },
+                Os::Mac { .. } if recipients.is_empty() => Launch::AppleMail(files.to_vec()),
+                Os::Mac { .. } => addressed_apple_mail(files, &recipients),
+                Os::Unix { .. } => xdg_email(&subject(files), files, &recipients),
+            }]
+        }
         AfterSave::Print => match os {
             Os::Windows => files.iter().cloned().map(Launch::Print).collect(),
             Os::Mac { lp: Some(lp) } | Os::Unix { lp: Some(lp) } => vec![Launch::Run {
@@ -159,14 +176,115 @@ pub fn plan(
     })
 }
 
+/// Accept ASCII local parts and convert international domains to ASCII. No options, headers, display names, URL escapes
+/// or control characters, even in settings imported from elsewhere.
+pub(crate) fn recipients(value: &str) -> Result<Vec<String>, String> {
+    if value.len() > 2048 || value.chars().any(char::is_control) {
+        return Err(t("after.invalid_email"));
+    }
+    let value = value.trim_matches(' ');
+    if value.is_empty() {
+        return Ok(Vec::new());
+    }
+    value
+        .strip_suffix([',', ';'])
+        .unwrap_or(value)
+        .split([',', ';'])
+        .map(|part| part.trim_matches(' '))
+        .map(|address| {
+            let Some((local, domain)) = address.split_once('@') else {
+                return Err(t("after.invalid_email"));
+            };
+            // Use the existing URL parser for IDNA only. Reject URL syntax before
+            // parsing and append a fixed label so numeric names are never rewritten as IPs.
+            let url;
+            let domain = if domain.is_ascii() {
+                domain
+            } else {
+                if !domain
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-'))
+                {
+                    return Err(t("after.invalid_email"));
+                }
+                url = reqwest::Url::parse(&format!("https://{domain}.invalid"))
+                    .map_err(|_| t("after.invalid_email"))?;
+                url.host_str()
+                    .and_then(|host| host.strip_suffix(".invalid"))
+                    .ok_or_else(|| t("after.invalid_email"))?
+            };
+            let valid = local.len() + 1 + domain.len() <= 254
+                && local.len() <= 64
+                && !local.starts_with('-')
+                && local.split('.').all(|part| {
+                    !part.is_empty()
+                        && part
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"!$'*+=^_`{|}~-".contains(&b))
+                })
+                && domain.contains('.')
+                && domain.split('.').all(|label| {
+                    (1..=63).contains(&label.len())
+                        && !label.starts_with('-')
+                        && !label.ends_with('-')
+                        && label
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                });
+            valid
+                .then(|| format!("{local}@{domain}"))
+                .ok_or_else(|| t("after.invalid_email"))
+        })
+        .collect()
+}
+
+/// Only a fixed script goes to -e. Addresses and file paths are individual argv entries.
+fn addressed_apple_mail(files: &[PathBuf], recipients: &[String]) -> Launch {
+    const SCRIPT: &str = r#"on run argv
+    set n to (item 1 of argv) as integer
+    set recipientList to items 2 thru (n + 1) of argv
+    set attachmentFiles to {}
+    repeat with filePath in (items (n + 2) thru -1 of argv)
+        set end of attachmentFiles to (POSIX file (contents of filePath) as alias)
+    end repeat
+    tell application "Mail"
+        set theMessage to make new outgoing message with properties {visible:true}
+        tell theMessage
+            repeat with mailboxAddress in recipientList
+                make new to recipient at end of to recipients with properties {address:(contents of mailboxAddress)}
+            end repeat
+            tell content
+                repeat with theFile in attachmentFiles
+                    make new attachment with properties {file name:(contents of theFile)} at after the last paragraph
+                end repeat
+            end tell
+        end tell
+        activate
+    end tell
+end run"#;
+    let mut args = vec![
+        "-e".into(),
+        SCRIPT.into(),
+        recipients.len().to_string().into(),
+    ];
+    args.extend(recipients.iter().map(OsString::from));
+    args.extend(files.iter().map(|p| p.as_os_str().to_owned()));
+    Launch::Run {
+        program: "/usr/bin/osascript".into(),
+        args,
+        wait: true,
+    }
+}
+
 /// `xdg-email` with the subject and each file attached; it opens the user's mail program with
 /// a new message and sends nothing.
-pub fn xdg_email(subject: &str, files: &[PathBuf]) -> Launch {
+pub fn xdg_email(subject: &str, files: &[PathBuf], recipients: &[String]) -> Launch {
     let mut args: Vec<OsString> = vec!["--utf8".into(), "--subject".into(), subject.into()];
     for f in files {
         args.push("--attach".into());
         args.push(f.clone().into_os_string());
     }
+    args.extend(recipients.iter().map(OsString::from));
     Launch::Run {
         program: PathBuf::from("xdg-email"),
         args,
@@ -438,7 +556,11 @@ impl Runner for System {
             #[cfg(windows)]
             Launch::Print(file) => win::print(file),
             #[cfg(windows)]
-            Launch::Mail { subject, files } => win::new_mail(subject, files),
+            Launch::Mail {
+                subject,
+                files,
+                recipients,
+            } => win::new_mail(subject, files, recipients),
             #[cfg(not(windows))]
             Launch::Print(_) | Launch::Mail { .. } => Err(t("after.not_here")),
             #[cfg(target_os = "macos")]
@@ -476,6 +598,13 @@ fn run_waiting(cmd: &mut Command, program: &Path) -> Result<(), String> {
     let out = cmd.output().map_err(|e| start_error(program, &e))?;
     if out.status.success() {
         return Ok(());
+    }
+    // Script errors can echo personal arguments. Report only the exit status.
+    if program == Path::new("/usr/bin/osascript") {
+        return Err(tf(
+            "after.no_apple_mail",
+            &[("error", &out.status.to_string())],
+        ));
     }
     let mut said = String::from_utf8_lossy(&out.stderr).trim().to_owned();
     if said.is_empty() {
@@ -539,7 +668,8 @@ pub mod win {
     };
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     use windows_sys::Win32::System::Mapi::{
-        LPMAPISENDMAILW, MAPI_DIALOG, MAPI_LOGON_UI, MAPI_USER_ABORT, MapiFileDescW, MapiMessageW,
+        LPMAPISENDMAILW, MAPI_DIALOG, MAPI_LOGON_UI, MAPI_TO, MAPI_USER_ABORT, MapiFileDescW,
+        MapiMessageW, MapiRecipDescW,
     };
     use windows_sys::Win32::System::Registry::{
         HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW,
@@ -566,13 +696,14 @@ pub mod win {
         paths: Vec<Vec<u16>>,
         names: Vec<Vec<u16>>,
         files: Vec<MapiFileDescW>,
+        _addresses: Vec<(Vec<u16>, Vec<u16>)>,
+        _recipients: Vec<MapiRecipDescW>,
         message: MapiMessageW,
     }
 
     impl Mail {
-        /// A message with `subject` and `files` attached under their own names; no
-        /// recipients and no text (the user adds them in the mail program).
-        pub fn new(subject: &str, files: &[PathBuf]) -> Mail {
+        /// A draft with optional To recipients and attachments under their own names.
+        pub fn new(subject: &str, files: &[PathBuf], to: &[String]) -> Mail {
             let mut paths: Vec<Vec<u16>> = files.iter().map(|f| wide(f.as_os_str())).collect();
             let mut names: Vec<Vec<u16>> = files
                 .iter()
@@ -591,7 +722,26 @@ pub mod win {
                     lpFileType: std::ptr::null_mut(),
                 })
                 .collect();
+            let mut addresses: Vec<_> = to
+                .iter()
+                .map(|a| (wide(OsStr::new(a)), wide(OsStr::new(&format!("SMTP:{a}")))))
+                .collect();
+            let mut recipients: Vec<_> = addresses
+                .iter_mut()
+                .map(|(name, address)| MapiRecipDescW {
+                    ulRecipClass: MAPI_TO,
+                    lpszName: name.as_mut_ptr(),
+                    lpszAddress: address.as_mut_ptr(),
+                    ..MapiRecipDescW::default()
+                })
+                .collect();
             let message = MapiMessageW {
+                nRecipCount: recipients.len() as u32,
+                lpRecips: if recipients.is_empty() {
+                    std::ptr::null_mut()
+                } else {
+                    recipients.as_mut_ptr()
+                },
                 lpszSubject: subject.as_mut_ptr(),
                 nFileCount: u32::try_from(descs.len()).unwrap_or(u32::MAX),
                 lpFiles: descs.as_mut_ptr(),
@@ -602,6 +752,8 @@ pub mod win {
                 paths,
                 names,
                 files: descs,
+                _addresses: addresses,
+                _recipients: recipients,
                 message,
             }
         }
@@ -699,7 +851,11 @@ pub mod win {
     }
 
     /// A new message without Simple MAPI: Outlook started with the file (`/a`, one message per file).
-    pub fn through_outlook(outlook: Option<PathBuf>, files: &[PathBuf]) -> Vec<super::Launch> {
+    pub fn through_outlook(
+        outlook: Option<PathBuf>,
+        files: &[PathBuf],
+        to: &[String],
+    ) -> Vec<super::Launch> {
         let Some(program) = outlook else {
             return Vec::new();
         };
@@ -711,7 +867,7 @@ pub mod win {
                     "/c".into(),
                     "ipm.note".into(),
                     "/m".into(),
-                    mail_to(super::subject(std::slice::from_ref(f)).as_str()).into(),
+                    mail_to(to, &super::subject(std::slice::from_ref(f))).into(),
                     "/a".into(),
                     f.clone().into_os_string(),
                 ],
@@ -738,31 +894,42 @@ pub mod win {
         r
     }
 
-    /// What follows `/m`: no recipient, only the subject, written as in a `mailto:` link.
-    fn mail_to(subject: &str) -> String {
-        let mut out = String::from("?subject=");
-        for b in subject.bytes() {
-            if b.is_ascii_alphanumeric() || b"-_.".contains(&b) {
+    /// What follows /m, with only the mailbox separators and query syntax left literal.
+    fn mail_to(to: &[String], subject: &str) -> String {
+        let mut out = String::new();
+        for (i, address) in to.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            encode(&mut out, address, true);
+        }
+        out.push_str("?subject=");
+        encode(&mut out, subject, false);
+        out
+    }
+
+    fn encode(out: &mut String, value: &str, address: bool) {
+        for b in value.bytes() {
+            if b.is_ascii_alphanumeric() || b"-_.".contains(&b) || (address && b == b'@') {
                 out.push(b.into());
             } else {
                 out.push_str(&format!("%{b:02X}"));
             }
         }
-        out
     }
 
     /// Opens a new message with `files` attached. A single file goes to Outlook itself where that is
     /// the mail program: some answer Simple MAPI with an error box only (seen with Microsoft 365).
     /// Else Simple MAPI, and Outlook itself when that brought no message.
-    pub fn new_mail(subject: &str, files: &[PathBuf]) -> Result<(), String> {
+    pub(super) fn new_mail(subject: &str, files: &[PathBuf], to: &[String]) -> Result<(), String> {
         let client = mail_client();
         let mine = outlook_is_mine(mail_choice().as_deref(), client.as_deref());
-        let direct = through_outlook(outlook().filter(|_| mine), files);
+        let direct = through_outlook(outlook().filter(|_| mine), files, to);
         let run = |l: &[super::Launch]| super::run_all(&super::System, l);
         if files.len() == 1 && !direct.is_empty() && run(&direct).is_ok() {
             return Ok(());
         }
-        let error = match client.map(|_| send_mail(&Mail::new(subject, files))) {
+        let error = match client.map(|_| send_mail(&Mail::new(subject, files, to))) {
             Some(Ok(())) => return Ok(()),
             Some(Err(e)) => e,
             None => t("after.no_mail"),

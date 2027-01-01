@@ -727,6 +727,8 @@ impl Ssnr {
     pub async fn release(&mut self) -> Result<(), Error> {
         if self.job_open {
             self.close_job().await?;
+            // pressed during that scan, not for the next one
+            self.take_button_press();
         }
         Ok(())
     }

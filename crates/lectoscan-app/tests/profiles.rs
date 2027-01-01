@@ -645,3 +645,46 @@ async fn photo_enhancement_improves_faded_photos_only_when_enabled_on_photo_prof
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn email_recipients_load_copy_import_and_stay_out_of_logs() {
+    let dir = temp("recipients");
+    let open = || Core::new(AppDirs { base: dir.clone() });
+    let old = r#"{"profiles":[{"id":"letters","name":"Letters","after_save":"email"}]}"#;
+    std::fs::write(dir.join("settings.json"), old).unwrap();
+    let core = open();
+    let mut p = core.settings().profiles[0].clone();
+    assert_eq!(p.name, "Letters");
+    assert!(p.email_to.is_empty());
+    p.email_to = "bad address".into();
+    assert!(core.save_profile(p.clone()).is_err());
+    p.email_to = "one@example.org; two@example.org".into();
+    core.save_profile(p.clone()).unwrap();
+    assert_eq!(open().settings().profiles[0].email_to, p.email_to);
+    p.id.clear();
+    p.name = "Copy".into();
+    let copied = core.save_profile(p.clone()).unwrap();
+    assert!(
+        copied
+            .profiles
+            .iter()
+            .any(|q| q.name == "Copy" && q.email_to == p.email_to)
+    );
+    let imported = core.apply_import(vec![p.clone()], true).unwrap();
+    assert_eq!(imported.profiles[0].email_to, p.email_to);
+    for c in [core, open()] {
+        c.log().warn("one@example.org and TWO@example.org");
+        assert!(!c.log().text().contains('@'));
+        let log =
+            std::fs::read_to_string(dir.join("logs").join(lectoscan_app::diag::FILE_NAME)).unwrap();
+        assert!(!log.contains('@'));
+        assert!(
+            !c.diagnostics(&lectoscan_app::diag::Environment {
+                os: "Test".into(),
+                webview: None
+            })
+            .contains("example.org")
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

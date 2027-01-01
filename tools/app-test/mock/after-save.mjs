@@ -193,6 +193,15 @@ async function main(browser, lang) {
   await p.waitForFunction(() => window.__mock.calls.some(([n]) => n === 'after_run'));
   check((await calls(p, 'after_run'))[0].action === 'open_with', `${lang} main: open with`);
 
+  await p.locator('#savedAfter .afterrow button', { hasText: t['after.email'] }).click();
+  check((await calls(p, 'after_run')).at(-1).profile === 'pdocs', lang + ' main: saved profile for mail');
+
+  await p.evaluate((r) => { ui.saved = r; render(); }, saved({
+    documents: 2, files: [PDF, '/s/b.pdf'], file_profiles: ['letters', 'bills'],
+  }));
+  await p.locator('#savedAfter .afterrow button', { hasText: t['after.email'] }).click();
+  check((await calls(p,'after_run')).at(-1).fileProfiles?.join(',') === 'letters,bills', lang + ' mixed profiles');
+
   // settings: the notification switch
   await p.evaluate(() => openSettings());
   await p.locator('#tabs [data-tab="scanner"]').click();
@@ -231,6 +240,35 @@ async function main(browser, lang) {
   await p.waitForFunction(() => window.__mock.calls.some(([n]) => n === 'profile_save'));
   const stored = (await calls(p, 'profile_save'))[0].profile;
   check(stored.after_save === 'open_with' && stored.open_with === '/opt/werkzeuge/editor', `${lang} editor: stored with the program`);
+
+  await p.evaluate(() => openEditor({ ...ui.settings.profiles[0] }));
+  const to = p.locator('#peEmailTo');
+  check(!(await to.isVisible()), lang + ' hidden for open with');
+  await p.locator('#peAfter').selectOption('email');
+  check(await to.isVisible(), lang + ' recipients shown');
+  if (await to.isVisible()) {
+    await to.fill('bad address');
+    await p.locator('#peSave').click();
+    check(await p.locator('#peError').textContent() === t['after.invalid_email'] && (await calls(p,'profile_save')).length === 1,
+      lang + ' invalid address blocked');
+    const list = "o'neil+test@bücher.example; b@example.org, c@example.org,";
+    check(await p.evaluate(() => ["a!$*=^_~@example.org;", "a@example.org, "].every(validRecipients)
+      && ["a@example.org;,", ";", "a?bcc@example.org", "a#bad@example.org", "a%0a@example.org",
+        "a@bücher.example/other", "a@bücher.example:443", "a@bücher.example@other.org"].every((v) => !validRecipients(v))),
+    lang + ' address syntax');
+    await to.fill(list);
+    check(!(await visible(p, '#peError')),lang + ' corrected address clears warning');
+    if (shots) await p.screenshot({path:join(shots,'recipients-' + lang + '.png')});
+    await p.locator('#peSave').click();
+    const profile = (await calls(p,'profile_save')).at(-1).profile;
+    check(profile.email_to === list, lang + ' recipients saved');
+    await p.evaluate((v) => openEditor(v),profile);
+    check(await to.inputValue() === list, lang + ' recipients restored');
+    await to.fill('');
+    await p.locator('#peAfter').selectOption('nothing');
+    await p.locator('#peSave').click();
+    check((await calls(p,'profile_save')).at(-1).profile.email_to === '',lang + ' recipients cleared');
+  } else await p.evaluate(() => closeEditor());
 
   // recently saved: the same actions per entry
   await p.evaluate(() => openRecent());

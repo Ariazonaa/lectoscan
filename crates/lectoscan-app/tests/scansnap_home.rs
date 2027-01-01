@@ -111,3 +111,33 @@ fn the_standard_folder_is_scansnap_homes() {
     let d = scansnap_home::default_dir();
     assert!(d.ends_with(r"PFU\ScanSnap\Home"), "{}", d.display());
 }
+
+#[test]
+fn manager_leaves_other_drivers_and_home_alone() {
+    let dir = temp("manager");
+    let home = dir.join("Home");
+    let driver = dir.join("Driver");
+    let mut children = [
+        driver.join("PFUSSMON.EXE"),
+        driver.join("other.exe"),
+        driver.join("sub/PfuSsMon.exe"),
+        home.join("helper.exe"),
+    ]
+    .map(|exe| {
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::copy(system_ping(), &exe).unwrap();
+        long_ping(&exe)
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    let result = scansnap_home::end_manager_in(&home);
+    let gone = children
+        .each_mut()
+        .map(|child| child.try_wait().unwrap().is_some());
+    for child in &mut children {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(result, Ok(1));
+    assert_eq!(gone, [true, false, false, false]);
+}

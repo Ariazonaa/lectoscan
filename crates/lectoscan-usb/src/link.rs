@@ -231,9 +231,14 @@ impl UsbLink {
         Ok(())
     }
 
-    /// Waits until the scanner let go of the sheet of a scan nobody waits for any more.
+    /// Waits until the scanner let go of the sheet of a scan nobody waits for any more. An error
+    /// when it did not answer at all: the connection is of no use then and has to be opened anew.
     pub async fn release(&mut self) -> Result<(), Error> {
-        self.back().await
+        self.back().await?;
+        match &self.scanner {
+            Some(s) if !s.is_broken() => Ok(()),
+            _ => Err(gone()),
+        }
     }
 
     /// Runs `f` on a thread of its own.
@@ -337,7 +342,8 @@ impl UsbLink {
         }
         match done.map_err(|_| gone())?? {
             End::FeederEmpty => Ok(()),
-            End::Cancelled => Err(Error::Cancelled),
+            // told as an error of the connection when that is of no use any more
+            End::Cancelled => self.release().await.and(Err(Error::Cancelled)),
         }
     }
 }

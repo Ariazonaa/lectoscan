@@ -1,7 +1,7 @@
 //! ScanSnap Home holds the scanner while it runs (the scanner then refuses Lectoscan's
 //! registration). This finds and ends its programs, on Windows and macOS.
 //!
-//! Windows: only programs whose file lies directly in ScanSnap Home's folder are touched;
+//! Windows: only programs directly in ScanSnap Home's folder or Manager's monitor in Driver;
 //! programs in subfolders (its WIA service, drivers) and anything elsewhere stay. macOS: the
 //! programs inside an app bundle `ScanSnap Home.app` below the folder (`/Applications`), asked
 //! to quit (SIGTERM). Nothing is uninstalled and its autostart is left as it is: after the next
@@ -39,6 +39,8 @@ pub fn running() -> bool {
 /// The program of ScanSnap Manager that keeps talking to the scanner, beside the folder of ScanSnap
 /// Home in `Driver`. It stays in the notification area when its window is closed.
 const MANAGER: &str = "PfuSsMon.exe";
+pub const MANAGER_NAME: &str = "ScanSnap Manager";
+const HOME_NAME: &str = "ScanSnap Home";
 
 /// The running programs that talk to a scanner on USB too (Windows, whose scanner driver lets
 /// several in): ScanSnap Home's and ScanSnap Manager's.
@@ -60,9 +62,9 @@ pub fn rivals() -> Vec<String> {
 /// What a person calls one of the [`rivals`].
 pub fn rival_name(file: &str) -> &'static str {
     if file.eq_ignore_ascii_case(MANAGER) {
-        "ScanSnap Manager"
+        MANAGER_NAME
     } else {
-        "ScanSnap Home"
+        HOME_NAME
     }
 }
 
@@ -86,28 +88,58 @@ pub fn end() -> Result<usize, String> {
 /// Looks again a few times, because one of them may start another while it is being ended.
 /// Returns how many processes were ended.
 pub fn end_in(dir: &Path) -> Result<usize, String> {
+    end_matching(dir, HOME_NAME, |_| true)
+}
+
+/// Manager shares Driver with unrelated programs. Only its monitor may be ended.
+pub fn end_manager_in(home: &Path) -> Result<usize, String> {
+    if !cfg!(windows) {
+        return Err(crate::i18n::t("ssh.windows_only"));
+    }
+    end_matching(&home.with_file_name("Driver"), MANAGER_NAME, |n| {
+        n.eq_ignore_ascii_case(MANAGER)
+    })
+}
+
+fn end_matching(
+    dir: &Path,
+    program: &str,
+    matches: impl Fn(&str) -> bool,
+) -> Result<usize, String> {
     let mut ended = 0;
     for _ in 0..4 {
-        let found = imp::processes_in(dir);
+        let mut found = imp::processes_in(dir);
+        found.retain(|(_, name)| matches(name));
         if found.is_empty() {
             return Ok(ended);
         }
         let mut refused = Vec::new();
         for (pid, name) in found {
-            match imp::terminate(pid) {
+            #[cfg(windows)]
+            let result = imp::terminate(pid, dir, &name);
+            #[cfg(not(windows))]
+            let result = imp::terminate(pid);
+            match result {
                 Ok(()) => ended += 1,
                 Err(e) => refused.push(format!("{name} ({e})")),
             }
         }
         if !refused.is_empty() {
-            return Err(tf("ssh.not_ended", &[("programs", &refused.join(", "))]));
+            return Err(tf(
+                "ssh.not_ended",
+                &[("program", program), ("programs", &refused.join(", "))],
+            ));
         }
     }
-    let left = running_in(dir);
+    let mut left = running_in(dir);
+    left.retain(|name| matches(name));
     if left.is_empty() {
         Ok(ended)
     } else {
-        Err(tf("ssh.restarts", &[("programs", &left.join(", "))]))
+        Err(tf(
+            "ssh.restarts",
+            &[("program", program), ("programs", &left.join(", "))],
+        ))
     }
 }
 
@@ -177,8 +209,7 @@ mod imp {
         (!h.is_null()).then_some(Handle(h))
     }
 
-    fn image_path(pid: u32) -> Option<PathBuf> {
-        let h = open(pid, PROCESS_QUERY_LIMITED_INFORMATION)?;
+    fn image_path(h: &Handle) -> Option<PathBuf> {
         let mut buf = vec![0u16; 32_768];
         let mut len = buf.len() as u32;
         // SAFETY: `buf` holds `len` u16; the call writes at most that many and updates `len`.
@@ -208,7 +239,8 @@ mod imp {
             let pid = entry.th32ProcessID;
             if pid != own
                 && pid != 0
-                && let Some(path) = image_path(pid)
+                && let Some(h) = open(pid, PROCESS_QUERY_LIMITED_INFORMATION)
+                && let Some(path) = image_path(&h)
                 && directly_in(&path, &dirs)
             {
                 let name = path
@@ -223,9 +255,24 @@ mod imp {
         found
     }
 
+    #[test]
+    fn an_exited_process_does_not_need_a_readable_image_path() {
+        let mut child = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "exit", "0"])
+            .spawn()
+            .unwrap();
+        let h = open(child.id(), PROCESS_SYNCHRONIZE).unwrap();
+        child.wait().unwrap();
+        assert!(image_path(&h).is_none());
+        assert_eq!(terminate_handle(&h, Path::new("unused"), "unused"), Ok(()));
+    }
+
     /// Ends the process and waits up to 5 s until it is gone.
-    pub fn terminate(pid: u32) -> Result<(), String> {
-        let Some(h) = open(pid, PROCESS_TERMINATE | PROCESS_SYNCHRONIZE) else {
+    pub fn terminate(pid: u32, dir: &Path, name: &str) -> Result<(), String> {
+        let Some(h) = open(
+            pid,
+            PROCESS_TERMINATE | PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+        ) else {
             // gone meanwhile is fine; anything else (no rights) is reported
             let e = std::io::Error::last_os_error();
             return match e.raw_os_error() {
@@ -233,6 +280,23 @@ mod imp {
                 _ => Err(plain(&e)),
             };
         };
+        terminate_handle(&h, dir, name)
+    }
+
+    fn terminate_handle(h: &Handle, dir: &Path, name: &str) -> Result<(), String> {
+        // A PID may have been reused since enumeration. Check the very handle we terminate.
+        let Some(path) = image_path(h) else {
+            // SAFETY: the handle has SYNCHRONIZE access. It may have exited during the query.
+            if unsafe { WaitForSingleObject(h.0, 0) } == WAIT_OBJECT_0 {
+                return Ok(());
+            }
+            return Err(t("ssh.does_not_end"));
+        };
+        if !directly_in(&path, &forms_of(dir))
+            || path.file_name().and_then(|n| n.to_str()) != Some(name)
+        {
+            return Ok(());
+        }
         // SAFETY: valid handle with PROCESS_TERMINATE access.
         if unsafe { TerminateProcess(h.0, 1) } == 0 {
             let e = std::io::Error::last_os_error();

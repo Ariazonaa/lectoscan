@@ -427,3 +427,34 @@ async fn a_program_that_talks_to_the_scanner_too_is_named_before_the_scan() {
     assert_eq!(hint(false, false, "PfuSsMon.exe"), None);
     assert_eq!(hint(true, true, "PfuSsMon.exe"), None);
 }
+
+#[tokio::test]
+async fn refreshing_the_rival_skips_the_cache_and_repair_excludes_scans() {
+    let (core, plug, dir) = plugged("refresh-rival", sheets(1));
+    plug.shared.store(true, Ordering::SeqCst);
+    let running = AtomicBool::new(true);
+    let core = core.with_rivals(move || {
+        if running.swap(false, Ordering::SeqCst) {
+            vec!["PfuSsMon.exe".into()]
+        } else {
+            vec![]
+        }
+    });
+    assert!(core.usb_rival().is_some());
+    assert!(core.usb_rival().is_some());
+    core.forget_usb_rival();
+    assert_eq!(core.usb_rival(), None);
+    let guard = core.try_scanner_repair().unwrap();
+    assert!(core.try_scanner_repair().is_none());
+    let scan = core.scan(Trigger::Pc);
+    tokio::pin!(scan);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(30), &mut scan)
+            .await
+            .is_err()
+    );
+    assert!(!core.is_scanning());
+    drop(guard);
+    assert_eq!(scan.await.pages.len(), 2);
+    let _ = std::fs::remove_dir_all(dir);
+}

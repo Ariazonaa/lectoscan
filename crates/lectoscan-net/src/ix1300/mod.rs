@@ -16,7 +16,7 @@
 //!   until the scanner answers, keeps it (PROTOCOL.md 5.3). Two rounds without an answer, a
 //!   "forced release" or a "power off" notice end the session: the status read then fails and
 //!   the app opens a new one.
-//! - Scanning ([`Ix1300::scan_each`]): `C2` tells where the paper is (top chute, front slot or
+//! - Scanning ([`Ix1300::scan_until`]): `C2` tells where the paper is (top chute, front slot or
 //!   none; PROTOCOL.md 2.1), then `D8`, `E9`, `D4`, `C2`, `D5`, and per sheet `E0`, the front's
 //!   READs and pixel size, the back's READs and pixel size, then `D6` (PROTOCOL.md 8.1). Each
 //!   JPEG gets the real height from the pixel size (PROTOCOL.md 8.4) and goes into the same page
@@ -597,6 +597,8 @@ impl Ix1300 {
     pub(crate) async fn release(&mut self) -> Result<(), Error> {
         if self.job_open {
             self.close_job().await?;
+            // pressed during that scan, not for the next one
+            self.take_button_press();
         }
         Ok(())
     }

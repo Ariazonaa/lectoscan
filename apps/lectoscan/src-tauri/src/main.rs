@@ -75,7 +75,7 @@ use main_window::{CloseAction, MainState, Pending, close_action};
 use updater::{UpdateInfo, UpdateState};
 
 /// Connection state as the windows show it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 struct StateView {
     /// `connected`, `profile_missing`, `not_paired`, `not_selected`, `busy`, `not_found`,
     /// `failed`, `searching`.
@@ -104,6 +104,11 @@ struct StateView {
     collect: Option<&'static str>,
     /// Another program talks to the scanner too (see `Core::usb_rival`): what to do about it.
     rival: Option<String>,
+    rival_program: Option<&'static str>,
+    /// A reopened window also knows when the quit button is busy or USB still needs a restart.
+    ending: bool,
+    usb_restart: bool,
+    quit_error: Option<String>,
     /// The last scan was the page on a glass: the Scan button is for the next one.
     glass: bool,
     /// The scanner's feeder reads one side only: the backs need a scan of their own.
@@ -111,6 +116,41 @@ struct StateView {
     /// The connection state behind `text`, to word it again when the language changes.
     #[serde(skip)]
     conn: Option<Connection>,
+}
+
+impl StateView {
+    /// Connection checks run without the view lock. Merge activity only under the
+    /// lock, immediately before publishing, so a save or a quit cannot roll back.
+    fn keep_activity(&mut self, cur: &Self) {
+        self.saving = cur.saving;
+        self.waiting = cur.waiting;
+        self.collect = cur.collect;
+        self.ending = cur.ending;
+        self.scanning = cur.scanning;
+        self.progress = cur.progress;
+        self.cancel = cur.cancel;
+        if cur.scanning {
+            self.text.clone_from(&cur.text);
+        }
+        self.quit_error = cur.quit_error.clone().filter(|_| {
+            self.rival_program == cur.rival_program
+                && self.scansnap_home == cur.scansnap_home
+                && self.offers_quit(cur.rival_program)
+        });
+        self.usb_restart = cur.usb_restart && self.state != "connected";
+    }
+
+    fn offers_quit(&self, program: Option<&str>) -> bool {
+        match program {
+            Some(name) => Some(name) == self.rival_program,
+            None => self.scansnap_home,
+        }
+    }
+
+    /// Emit while holding the view lock so older updates cannot arrive after a newer one.
+    fn announce(&self, app: &AppHandle) {
+        let _ = app.emit("scanner-state", self);
+    }
 }
 
 /// The countdown before a scan, as the windows show it.
@@ -205,6 +245,8 @@ struct SavedView {
     /// Every file of every document in the main folder (each JPEG page): what the buttons
     /// after saving hand on.
     files: Vec<String>,
+    /// One profile per file, since a split scan can have different recipients.
+    file_profiles: Vec<String>,
     /// The pages of all documents, for the question before printing.
     pages: usize,
     /// The id of the profile the (first) document was saved with.
@@ -263,6 +305,11 @@ impl From<&SavedParts> for SavedView {
                 .iter()
                 .flat_map(|p| &p.files)
                 .map(|p| p.display().to_string())
+                .collect(),
+            file_profiles: s
+                .parts
+                .iter()
+                .flat_map(|p| std::iter::repeat_n(p.profile.clone(), p.files.len()))
                 .collect(),
             pages: s.parts.iter().map(|p| p.pages).sum(),
             profile: s
@@ -502,29 +549,15 @@ fn scanning_text(cancel: Option<CanCancel>) -> String {
 }
 
 /// Stores and announces a new connection state (only when it changed).
-fn publish(app: &AppHandle, c: &Connection, scanning: bool) {
+fn publish(app: &AppHandle, c: &Connection) {
     let st = app.state::<AppState>();
-    // what stays as it is, read once: a guard lives to the end of the statement it is made in
-    let (progress, waiting, saving, collect) = {
-        let v = lock(&st.view);
-        (v.progress, v.waiting, v.saving, v.collect)
-    };
-    let cancel = can_cancel(app).filter(|_| scanning);
-    let view = StateView {
+    let (rival_program, rival) = st.core.usb_rival_info().unzip();
+    let mut view = StateView {
         state: state_name(c),
-        text: if scanning {
-            scanning_text(cancel)
-        } else {
-            st.core.connection_text(c)
-        },
+        text: st.core.connection_text(c),
         conn: Some(c.clone()),
-        scanning,
-        progress: if scanning { progress } else { None },
-        cancel,
-        waiting,
-        saving,
-        collect,
-        rival: st.core.usb_rival(),
+        rival,
+        rival_program,
         glass: st.core.on_glass(),
         one_side: st.core.one_side(),
         device: device_view(&st.core),
@@ -532,54 +565,72 @@ fn publish(app: &AppHandle, c: &Connection, scanning: bool) {
         // connects): a few ms for the process list
         scansnap_home: matches!(*c, Connection::Busy | Connection::NotSelected)
             && !scansnap_home::running_in(&scansnap_home_dir()).is_empty(),
+        ..StateView::default()
     };
     let mut cur = lock(&st.view);
+    if st.core.is_scanning() {
+        return;
+    }
+    view.keep_activity(&cur);
     if *cur != view {
-        *cur = view.clone();
-        drop(cur);
-        let _ = app.emit("scanner-state", view);
+        *cur = view;
+        cur.announce(app);
+    }
+}
+
+fn refresh_rival(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    let (program, hint) = st.core.usb_rival_info().unzip();
+    let mut view = lock(&st.view);
+    if view.rival_program != program {
+        view.rival_program = program;
+        view.rival = hint;
+        view.quit_error = None;
+        view.announce(app);
     }
 }
 
 fn set_scanning(app: &AppHandle, scanning: bool) {
     let st = app.state::<AppState>();
-    let mut v = lock(&st.view).clone();
+    // Read the counters and process list before taking the lock, so the state of
+    // a concurrent repair is never overwritten with a stale snapshot.
+    let device = device_view(&st.core);
+    let rival = st.core.usb_rival_info().unzip();
+    let glass = st.core.on_glass();
+    let one_side = st.core.one_side();
+    let mut v = lock(&st.view);
+    let scanning = scanning || st.core.is_scanning();
     v.scanning = scanning;
-    // the counters are read again after a scan
-    v.device = device_view(&st.core);
-    v.rival = st.core.usb_rival();
-    v.glass = st.core.on_glass();
-    v.one_side = st.core.one_side();
+    v.device = device;
+    (v.rival_program, v.rival) = rival;
+    v.glass = glass;
+    v.one_side = one_side;
     v.progress = scanning.then_some(ScanProgress::Scanning);
     v.cancel = can_cancel(app).filter(|_| scanning);
     if scanning {
         v.waiting = None;
-    }
-    v.text = if scanning {
-        scanning_text(v.cancel)
+        v.quit_error = None;
+        v.text = scanning_text(v.cancel);
     } else if v.state == "connected" {
-        t("status.ready")
-    } else {
-        v.text
-    };
-    *lock(&st.view) = v.clone();
-    let _ = app.emit("scanner-state", v);
+        v.text = t("status.ready");
+    }
+    v.announce(app);
+    drop(v);
     refresh_tray_tip(app);
 }
 
 /// Shows the countdown before a scan (`None`: it ended without one) in the windows and in the
 /// tray icon's tooltip.
 fn set_waiting(app: &AppHandle, waiting: Option<Waiting>) {
-    let v = {
+    {
         let st = app.state::<AppState>();
         let mut v = lock(&st.view);
         if v.waiting == waiting {
             return;
         }
         v.waiting = waiting;
-        v.clone()
-    };
-    let _ = app.emit("scanner-state", v);
+        v.announce(app);
+    }
     refresh_tray_tip(app);
 }
 
@@ -587,7 +638,7 @@ fn set_waiting(app: &AppHandle, waiting: Option<Waiting>) {
 /// Called from the threads that prepare the pages too.
 fn set_progress(app: &AppHandle, p: ScanProgress) {
     let st = app.state::<AppState>();
-    let v = {
+    {
         let mut v = lock(&st.view);
         if !v.scanning {
             return;
@@ -595,9 +646,8 @@ fn set_progress(app: &AppHandle, p: ScanProgress) {
         v.progress = Some(p);
         v.cancel = can_cancel(app);
         v.text = scanning_text(v.cancel);
-        v.clone()
-    };
-    let _ = app.emit("scanner-state", v);
+        v.announce(app);
+    }
     refresh_tray_tip(app);
 }
 
@@ -608,7 +658,7 @@ fn scan_cancel(app: AppHandle, id: u64) {
     if !app.state::<automation::AutoState>().hub.cancel(id) {
         return;
     }
-    let v = {
+    {
         let st = app.state::<AppState>();
         let mut v = lock(&st.view);
         if !v.scanning {
@@ -616,9 +666,8 @@ fn scan_cancel(app: AppHandle, id: u64) {
         }
         v.cancel = can_cancel(&app);
         v.text = scanning_text(v.cancel);
-        v.clone()
-    };
-    let _ = app.emit("scanner-state", v);
+        v.announce(&app);
+    }
     refresh_tray_tip(&app);
 }
 
@@ -654,10 +703,9 @@ fn refresh_tray_tip(app: &AppHandle) {
 /// Marks saving a button scan at once, for the status line.
 fn set_saving(app: &AppHandle, saving: bool) {
     let st = app.state::<AppState>();
-    let mut v = lock(&st.view).clone();
+    let mut v = lock(&st.view);
     v.saving = saving || st.behind.load(Ordering::SeqCst) > 0;
-    *lock(&st.view) = v.clone();
-    let _ = app.emit("scanner-state", v);
+    v.announce(app);
 }
 
 /// Shows the main window, creating it when it is closed (closed it does not exist: see
@@ -1498,15 +1546,14 @@ fn set_collect(app: &AppHandle, c: Option<Collect>) {
     let st = app.state::<AppState>();
     let place = c.as_ref().map(|c| if c.quick { "quick" } else { "main" });
     *lock(&st.collect) = c;
-    let v = {
+    {
         let mut v = lock(&st.view);
         if v.collect == place {
             return;
         }
         v.collect = place;
-        v.clone()
-    };
-    let _ = app.emit("scanner-state", v);
+        v.announce(app);
+    }
 }
 
 /// Ends the document collected in the small window, if there is one (its pages were saved,
@@ -1695,7 +1742,7 @@ async fn watch(app: AppHandle) {
         while core.is_scanning() {
             tokio::time::sleep(lectoscan_net::DEFAULT_POLL).await;
         }
-        publish(&app, &c, false);
+        publish(&app, &c);
         // with the profile missing the session stays and is polled, so a change on the panel
         // (other user, profile written) is noticed at the next connect
         if !matches!(c, Connection::Connected | Connection::ProfileMissing) {
@@ -1710,6 +1757,11 @@ async fn watch(app: AppHandle) {
                 Ok(Poll::Button) => on_scan(&app, How::Button).await,
                 Ok(Poll::Paper) => on_paper(&app).await,
                 Ok(Poll::Idle) => {
+                    // A connected scanner can stay in this loop indefinitely. Notice
+                    // when the program that refused to quit has since gone away.
+                    if lock(&app.state::<AppState>().view).quit_error.is_some() {
+                        refresh_rival(&app);
+                    }
                     // profiles changed or a new session: bring the scanner's panel in line
                     // (writing closes the session; the next poll then connects again)
                     core.sync_panel().await;
@@ -2232,7 +2284,9 @@ fn apply_language(app: &AppHandle, choice: Language) {
     refresh_tray_recent(app);
     refresh_tray_tip(app);
     let st = app.state::<AppState>();
-    let mut v = lock(&st.view).clone();
+    let rival = st.core.usb_rival_info().unzip();
+    let mut v = lock(&st.view);
+    (v.rival_program, v.rival) = rival;
     v.text = if v.scanning {
         scanning_text(v.cancel)
     } else {
@@ -2241,8 +2295,8 @@ fn apply_language(app: &AppHandle, choice: Language) {
             None => t("status.searching"),
         }
     };
-    *lock(&st.view) = v.clone();
-    let _ = app.emit("scanner-state", v);
+    v.announce(app);
+    drop(v);
     let _ = app.emit("language-changed", lang.code());
 }
 
@@ -2449,7 +2503,7 @@ fn old_uninstall(st: State<'_, AppState>) -> Result<(), String> {
 async fn panel_rename(app: AppHandle, st: State<'_, AppState>) -> Result<StateView, String> {
     st.core.rename_on_panel().await?;
     let c = st.core.connect().await;
-    publish(&app, &c, false);
+    publish(&app, &c);
     Ok(lock(&st.view).clone())
 }
 
@@ -2506,7 +2560,7 @@ async fn sane_choose(
 ) -> Result<StateView, String> {
     st.core.choose_sane(scanner).await?;
     let c = st.core.connect().await;
-    publish(&app, &c, false);
+    publish(&app, &c);
     Ok(lock(&st.view).clone())
 }
 
@@ -2559,7 +2613,7 @@ async fn choose_scanner(
 ) -> Result<StateView, String> {
     st.core.choose_scanner(&choice, ip).await?;
     let c = st.core.connect().await;
-    publish(&app, &c, false);
+    publish(&app, &c);
     Ok(lock(&st.view).clone())
 }
 
@@ -2568,18 +2622,45 @@ async fn choose_scanner(
 async fn test_connection(app: AppHandle, st: State<'_, AppState>) -> Result<StateView, String> {
     st.core.shutdown().await;
     let c = st.core.connect().await;
-    publish(&app, &c, false);
+    publish(&app, &c);
     Ok(lock(&st.view).clone())
 }
 
-/// Ends ScanSnap Home (only its programs in its own folder), then connects again; the scanner
-/// may take a few seconds to let go of ScanSnap Home's session.
+/// Quit only the program offered, then reconnect even if one of its processes refused.
 #[tauri::command]
-async fn end_scansnap_home(app: AppHandle, st: State<'_, AppState>) -> Result<StateView, String> {
+async fn end_scansnap_home(
+    app: AppHandle,
+    st: State<'_, AppState>,
+    program: Option<String>,
+) -> Result<StateView, String> {
+    let Some(_guard) = st.core.try_scanner_repair() else {
+        return Ok(lock(&st.view).clone());
+    };
+    let manager = program.as_deref() == Some(scansnap_home::MANAGER_NAME);
+    {
+        let mut view = lock(&st.view);
+        if view.scanning || view.waiting.is_some() || !view.offers_quit(program.as_deref()) {
+            return Ok(view.clone());
+        }
+        view.ending = true;
+        view.quit_error = None;
+        view.announce(&app);
+    }
     let dir = scansnap_home_dir();
-    tauri::async_runtime::spawn_blocking(move || scansnap_home::end_in(&dir))
-        .await
-        .map_err(|e| e.to_string())??;
+    let ended = tauri::async_runtime::spawn_blocking(move || {
+        if manager {
+            scansnap_home::end_manager_in(&dir)
+        } else {
+            scansnap_home::end_in(&dir)
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
+    st.core.forget_usb_rival();
+    if program.is_some() {
+        refresh_rival(&app);
+    }
     st.core.shutdown().await;
     let mut c = st.core.connect().await;
     for _ in 0..5 {
@@ -2589,8 +2670,35 @@ async fn end_scansnap_home(app: AppHandle, st: State<'_, AppState>) -> Result<St
         tokio::time::sleep(Duration::from_secs(2)).await;
         c = st.core.connect().await;
     }
-    publish(&app, &c, false);
-    Ok(lock(&st.view).clone())
+    st.core.forget_usb_rival();
+    publish(&app, &c);
+    // A monitor can restart while the scanner reconnects, after the termination loop.
+    let ended = ended.and_then(|_| {
+        if let Some(name) = program.as_deref()
+            && st
+                .core
+                .usb_rival_info()
+                .is_some_and(|(current, _)| current == name)
+        {
+            let names: Vec<_> = scansnap_home::rivals()
+                .into_iter()
+                .filter(|file| scansnap_home::rival_name(file) == name)
+                .collect();
+            if !names.is_empty() {
+                return Err(tf(
+                    "ssh.restarts",
+                    &[("program", name), ("programs", &names.join(", "))],
+                ));
+            }
+        }
+        Ok(())
+    });
+    let mut view = lock(&st.view);
+    view.ending = false;
+    view.quit_error = ended.err().filter(|_| view.offers_quit(program.as_deref()));
+    view.usb_restart = program.is_some() && view.state != "connected";
+    view.announce(&app);
+    Ok(view.clone())
 }
 
 /// A scanner that answered the search but that Lectoscan cannot use yet.
@@ -2702,7 +2810,7 @@ fn scanner_password_set(st: State<'_, AppState>, password: String) -> Result<(),
 async fn forget_certificate(app: AppHandle, st: State<'_, AppState>) -> Result<StateView, String> {
     st.core.forget_pinned_key().await?;
     let c = st.core.connect().await;
-    publish(&app, &c, false);
+    publish(&app, &c);
     Ok(lock(&st.view).clone())
 }
 
@@ -3125,8 +3233,14 @@ fn after_saved(app: &AppHandle, saved: &SavedParts) -> Vec<PrintDoc> {
             let log = app.state::<AppState>().core.log().clone();
             let action = p.after_save;
             log.info(format!("after saving: {action:?}, {} files", files.len()));
-            let done = after_save::plan(action, &files, &p.open_with, &Os::this())
-                .and_then(|l| after_save::run_all(&after_save::System, &l));
+            let done = after_save::plan_with_recipients(
+                action,
+                &files,
+                &p.open_with,
+                &p.email_to,
+                &Os::this(),
+            )
+            .and_then(|l| after_save::run_all(&after_save::System, &l));
             if let Err(text) = done {
                 log.warn(format!("after saving: {action:?} failed"));
                 after_failed(&app, text, &files);
@@ -3216,6 +3330,36 @@ async fn pick_program(app: AppHandle) -> Result<Option<String>, String> {
     Ok(choose_program(&app).await?.map(|p| p.display().to_string()))
 }
 
+/// Keep a mixed stack together when nobody is addressed. Otherwise a draft must only
+/// contain its own profile's files. A deleted profile leaves the To line empty.
+fn mail_groups(
+    profiles: &[Profile],
+    files: Vec<PathBuf>,
+    ids: &[String],
+) -> Vec<(String, Vec<PathBuf>)> {
+    let recipient = |id: &str| {
+        profiles
+            .iter()
+            .find(|p| p.id == id)
+            .map_or("", |p| p.email_to.as_str())
+    };
+    if !ids.iter().any(|id| !recipient(id).is_empty()) {
+        return vec![(String::new(), files)];
+    }
+    let mut groups: Vec<(&str, Vec<PathBuf>)> = Vec::new();
+    for (id, file) in ids.iter().zip(files) {
+        if let Some((_, files)) = groups.iter_mut().find(|(key, _)| *key == id) {
+            files.push(file);
+        } else {
+            groups.push((id, vec![file]));
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(id, files)| (recipient(id).to_owned(), files))
+        .collect()
+}
+
 /// Does `action` with saved `files` of the profile `profile` (a button in the windows; for
 /// printing the window has asked). "Open with" without a usable program asks for one first and
 /// keeps it in the profile.
@@ -3224,12 +3368,12 @@ async fn run_after(
     action: AfterSave,
     files: Vec<PathBuf>,
     profile: String,
+    file_profiles: Option<Vec<String>>,
 ) -> Result<(), String> {
     after_save::check_files(&files)?;
     let core = app.state::<AppState>().core.clone();
-    let mut program = core
-        .settings()
-        .profiles
+    let profiles = core.settings().profiles;
+    let mut program = profiles
         .iter()
         .find(|p| p.id == profile)
         .map(|p| p.open_with.clone())
@@ -3257,7 +3401,21 @@ async fn run_after(
         files.len()
     ));
     tauri::async_runtime::spawn_blocking(move || {
-        let launches = after_save::plan(action, &files, &program, &Os::this())?;
+        let os = Os::this();
+        let mut launches = Vec::new();
+        if action == AfterSave::Email {
+            let ids = file_profiles.unwrap_or_else(|| vec![profile; files.len()]);
+            if ids.len() != files.len() {
+                return Err(t("after.no_file"));
+            }
+            for (to, files) in mail_groups(&profiles, files, &ids) {
+                launches.extend(after_save::plan_with_recipients(
+                    action, &files, &program, &to, &os,
+                )?);
+            }
+        } else {
+            launches = after_save::plan(action, &files, &program, &os)?;
+        }
         after_save::run_all(&after_save::System, &launches)
     })
     .await
@@ -3272,9 +3430,10 @@ async fn after_run(
     action: AfterSave,
     files: Vec<String>,
     profile: String,
+    file_profiles: Option<Vec<String>>,
 ) -> Result<(), String> {
     let files = files.into_iter().map(PathBuf::from).collect();
-    run_after(app, action, files, profile).await
+    run_after(app, action, files, profile, file_profiles).await
 }
 
 /// A button after saving for the recently saved document `id`: its files, its profile.
@@ -3288,7 +3447,7 @@ async fn recent_after(app: AppHandle, id: u64, action: AfterSave) -> Result<(), 
     if entry.files.is_empty() {
         return Err(t("recent.no_file"));
     }
-    run_after(app, action, entry.files, entry.profile).await
+    run_after(app, action, entry.files, entry.profile, None).await
 }
 
 // ---- recently saved documents -------------------------------------------------------------
@@ -4006,18 +4165,7 @@ fn main() {
             view: Mutex::new(StateView {
                 state: "searching",
                 text: t("status.searching"),
-                scanning: false,
-                progress: None,
-                cancel: None,
-                waiting: None,
-                scansnap_home: false,
-                saving: false,
-                device: None,
-                collect: None,
-                rival: None,
-                glass: false,
-                one_side: false,
-                conn: None,
+                ..StateView::default()
             }),
             quick: Mutex::new(None),
             main: Mutex::new(MainState::default()),
@@ -4364,6 +4512,61 @@ mod tests {
             quick_place(700.0, 1.0, 32, -500, -1080, 1040),
             (700.0, Some(-772))
         );
+    }
+
+    #[test]
+    fn connection_updates_keep_current_activity_and_drop_obsolete_quit_errors() {
+        use super::{StateView, Waiting};
+        let mut current = StateView {
+            saving: true,
+            waiting: Some(Waiting {
+                left: 3,
+                quick: false,
+            }),
+            collect: Some("main"),
+            ending: true,
+            ..StateView::default()
+        };
+        let mut observed = StateView::default();
+        observed.keep_activity(&current);
+        assert!(observed.saving && observed.ending);
+        assert_eq!(observed.waiting, current.waiting);
+        assert_eq!(observed.collect, current.collect);
+
+        current.ending = false;
+        current.saving = false;
+        current.quit_error = Some("failed".into());
+        current.rival_program = Some("ScanSnap Manager");
+        observed.keep_activity(&current);
+        assert!(!observed.ending && !observed.saving);
+        assert!(observed.quit_error.is_none());
+        observed.rival_program = current.rival_program;
+        observed.keep_activity(&current);
+        assert_eq!(observed.quit_error, current.quit_error);
+    }
+
+    #[test]
+    fn split_mail_keeps_other_profiles_files_out_of_addressed_drafts() {
+        use super::{Profile, mail_groups};
+        let mut p = Profile {
+            id: "letters".into(),
+            ..Profile::default()
+        };
+        let groups = |p| {
+            mail_groups(
+                &[p],
+                vec!["a".into(), "b".into(), "c".into()],
+                &["letters".into(), "bills".into(), "letters".into()],
+            )
+        };
+        assert_eq!(groups(p.clone()).len(), 1);
+        p.email_to = "to@example.org".into();
+        let grouped = groups(p);
+        assert_eq!(grouped.len(), 2);
+        assert_eq!(grouped[0].0, "to@example.org");
+        assert_eq!(grouped[0].1, ["a", "c"].map(std::path::PathBuf::from));
+        assert!(grouped[1].0.is_empty());
+        assert_eq!(grouped[1].1, ["b"].map(std::path::PathBuf::from));
     }
 
     #[test]

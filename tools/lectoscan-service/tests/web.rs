@@ -405,6 +405,12 @@ async fn profiles_and_settings_are_changed_in_the_browser() {
             "{key}"
         );
     }
+    // An imported desktop setting has no field here, even when it needs correcting.
+    let mut s = saved;
+    let p = s.profiles.iter_mut().find(|p| p.id == id).unwrap();
+    p.after_save = lectoscan_app::after_save::AfterSave::Email;
+    p.email_to = "bad address".into();
+    rig.core.set_settings(s).unwrap();
     form["name"] = json!("Briefe");
     assert_eq!(
         rig.post("/api/profiles", &json!({"profile": form}))
@@ -413,6 +419,10 @@ async fn profiles_and_settings_are_changed_in_the_browser() {
         200
     );
     let origin = format!("Origin: http://127.0.0.1:{}\r\n", rig.web.port);
+    let s = rig.core.settings();
+    let p = s.profiles.iter().find(|p| p.id == id).unwrap();
+    assert_eq!(p.email_to, "bad address");
+    assert_eq!(p.name, "Briefe");
     let path = format!("/api/profiles/{id}");
     assert_eq!(rig.send("DELETE", &path, &origin, "").await.status, 200);
     assert_eq!(rig.core.settings().profiles.len(), count);

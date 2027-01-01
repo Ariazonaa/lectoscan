@@ -576,7 +576,9 @@ pub struct Core {
     /// The running programs that talk to a scanner on USB too.
     rivals: Box<dyn Fn() -> Vec<String> + Send + Sync>,
     /// The last answer of [`usb_rival`](Core::usb_rival).
-    rival_seen: Mutex<Option<(Instant, Option<String>)>>,
+    rival_seen: Mutex<Option<(Instant, Option<&'static str>)>>,
+    /// A scan and a repair that closes the scanner session must never overlap.
+    scanner_use: tokio::sync::RwLock<()>,
     /// Address and serial number (or model, see [`who`]) of the scanners the last search found.
     found: Mutex<Vec<(Ipv4Addr, String)>>,
     /// The scanner is used over USB (its model there), or was last.
@@ -1208,11 +1210,14 @@ impl Target {
     }
 }
 
-/// Registers every folder of the settings with the log, so none is ever written.
-fn protect_folders(log: &Log, s: &Settings) {
+/// Registers folders and e-mail addresses from the settings with the log, so none is ever written.
+fn protect_settings(log: &Log, s: &Settings) {
     log.protect_path(&s.folder);
     for p in &s.profiles {
         log.protect_path(&p.folder);
+        for address in p.email_to.split([',', ';']) {
+            log.protect(diag::Secret::Email, address);
+        }
         for t in p.targets.iter().chain(&p.last_targets) {
             if let Some(f) = t.path() {
                 log.protect_path(f);
@@ -1285,7 +1290,7 @@ impl Core {
         lectoscan_doc::ocr::set_languages(&settings.ocr_languages);
         let log = Arc::new(Log::new(dirs.logs()));
         log.protect_path(&dirs.base);
-        protect_folders(&log, &settings);
+        protect_settings(&log, &settings);
         if let Ok(text) = std::fs::read_to_string(dirs.identity()) {
             log.protect_identity(&text);
         }
@@ -1296,6 +1301,7 @@ impl Core {
             found: Mutex::default(),
             rivals: Box::new(crate::scansnap_home::rivals),
             rival_seen: Mutex::new(None),
+            scanner_use: tokio::sync::RwLock::new(()),
             usb_model: Mutex::new(None),
             fixed,
             settings: Arc::new(Mutex::new(settings)),
@@ -1405,32 +1411,50 @@ impl Core {
         if !matches!(e, Error::Timeout(_) | Error::Protocol(_)) {
             return error;
         }
-        match self.rival_hint() {
+        match self.rival_program().map(Self::rival_hint) {
             Some(hint) => format!("{hint} ({})", error.trim_end_matches('.')),
             None => error,
         }
     }
 
-    fn rival_hint(&self) -> Option<String> {
+    fn rival_program(&self) -> Option<&'static str> {
         let file = (self.rivals)().into_iter().next()?;
-        let program = crate::scansnap_home::rival_name(&file);
-        Some(tf("usb.rival", &[("program", program)]))
+        Some(crate::scansnap_home::rival_name(&file))
+    }
+
+    fn rival_hint(program: &str) -> String {
+        tf("usb.rival", &[("program", program)])
+    }
+
+    /// The process list may have changed while quitting the other program.
+    pub fn forget_usb_rival(&self) {
+        *self.rival_seen.lock().unwrap_or_else(|p| p.into_inner()) = None;
     }
 
     /// What to say before a scan on USB when another program talks to the scanner too; `None`
     /// when nothing gets in the way. Looked up at most every few seconds.
     pub fn usb_rival(&self) -> Option<String> {
+        self.usb_rival_info().map(|(_, hint)| hint)
+    }
+
+    /// Program and translated hint from the same observation.
+    pub fn usb_rival_info(&self) -> Option<(&'static str, String)> {
+        self.cached_rival()
+            .map(|program| (program, Self::rival_hint(program)))
+    }
+
+    fn cached_rival(&self) -> Option<&'static str> {
         let mut last = self.rival_seen.lock().unwrap_or_else(|p| p.into_inner());
         if let Some((at, hint)) = &*last
             && at.elapsed() < RIVAL_AGAIN
         {
-            return hint.clone();
+            return *hint;
         }
         let shared = self.usb.as_ref().is_some_and(|p| p.shared());
         let hint = (shared && self.sane().is_none() && self.usb_present())
-            .then(|| self.rival_hint())
+            .then(|| self.rival_program())
             .flatten();
-        *last = Some((Instant::now(), hint.clone()));
+        *last = Some((Instant::now(), hint));
         hint
     }
 
@@ -1710,7 +1734,7 @@ impl Core {
         if let Some(ident) = &ident {
             panel::assign_ids(&mut s.profiles, ident);
         }
-        protect_folders(&self.log, &s);
+        protect_settings(&self.log, &s);
         s.save(&self.dirs.base)
             .map_err(|e| tf("error.settings_not_saved", &[("error", &e.to_string())]))?;
         lectoscan_doc::ocr::set_languages(&s.ocr_languages);
@@ -1865,11 +1889,23 @@ impl Core {
         // the editor sends the targets with their mirror; a caller that changed only the mirror
         // (`folder`, `destination`) changes the targets with it
         p.fix_targets();
+        // The service preserves desktop-only settings it cannot edit. An old invalid
+        // address must not block unrelated changes. Every draft checks it again.
+        let current = self.settings();
+        let old = current
+            .profiles
+            .iter()
+            .find(|q| !p.id.is_empty() && q.id == p.id);
+        if p.after_save == AfterSave::Email
+            && !p.automatic
+            && old.is_none_or(|q| q.email_to != p.email_to || q.after_save != p.after_save)
+        {
+            crate::after_save::recipients(&p.email_to)?;
+        }
         if p.after_save == AfterSave::OpenWith && !p.automatic {
             crate::after_save::check_program(&p.open_with)?;
         }
-        let known = !p.id.is_empty() && self.settings().profiles.iter().any(|q| q.id == p.id);
-        if !known {
+        if old.is_none() {
             // the id the password is kept under must be the one the profile is stored with
             p.id = new_id();
             p.panel_id.clear();
@@ -3343,6 +3379,11 @@ impl Core {
             .await
     }
 
+    /// Reserve the scanner until reconnecting finishes. A simultaneous click does nothing.
+    pub fn try_scanner_repair(&self) -> Option<impl Drop + '_> {
+        self.scanner_use.try_write().ok()
+    }
+
     /// Whether a scan runs right now (from the PC, the button or an eSCL client).
     pub fn is_scanning(&self) -> bool {
         self.scanning.load(Ordering::SeqCst)
@@ -3387,7 +3428,8 @@ impl Core {
             let until = tokio::time::Instant::now() + RELEASE_WAIT;
             loop {
                 let Some(link) = slot.as_mut() else { return };
-                let done = if matches!(link, Link::Net(_)) {
+                let net = matches!(link, Link::Net(_));
+                let done = if net {
                     tokio::time::timeout_at(until, link.release())
                         .await
                         .unwrap_or(Err(Error::Busy))
@@ -3400,7 +3442,8 @@ impl Core {
                         log.info("the scanner let go of the cancelled scan");
                         return;
                     }
-                    Err(e) if tokio::time::Instant::now() + RELEASE_AGAIN >= until => {
+                    // over the network it may answer again; a broken USB connection does not
+                    Err(e) if !net || tokio::time::Instant::now() + RELEASE_AGAIN >= until => {
                         log.warn(format!(
                             "the scanner did not let go of the cancelled scan, connecting again: {e}"
                         ));
@@ -3422,6 +3465,12 @@ impl Core {
         stop: &Stop,
     ) -> ScanResult {
         let trigger = start.trigger();
+        // A quit has exclusive access until it reconnects. Scans wait for it, but
+        // never queue behind another scan. Only mark scanning after the reconnect.
+        let Ok(_use) = tokio::time::timeout(Duration::from_secs(30), self.scanner_use.read()).await
+        else {
+            return ScanResult::nothing(Some(t("error.reconnecting")), self.settings().profile);
+        };
         if self
             .scanning
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)

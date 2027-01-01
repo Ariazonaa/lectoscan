@@ -334,6 +334,8 @@ fn ask(
         return Some(Err(h.end(false)));
     };
     let over = AtomicBool::new(false);
+    // a wish to stop that came before the question would count for the one before
+    let asked = AtomicBool::new(false);
     let hung = AtomicBool::new(false);
     let answer = std::thread::scope(|s| {
         s.spawn(|| {
@@ -341,11 +343,12 @@ fn ask(
             let mut limit = ends.is_none().then(|| Instant::now() + ASK_WAIT);
             let (mut stopped, mut aborted) = (false, false);
             while !over.load(Ordering::SeqCst) {
-                if !stopped && ends.is_some_and(|(s, _)| s.asked()) {
+                let sent = asked.load(Ordering::SeqCst);
+                if sent && !stopped && ends.is_some_and(|(s, _)| s.asked()) {
                     stopped = true;
                     let _ = send(&mut &killer, &Ask::Stop, &[]);
                 }
-                if !aborted && ends.is_some_and(|(_, a)| a.load(Ordering::SeqCst)) {
+                if sent && !aborted && ends.is_some_and(|(_, a)| a.load(Ordering::SeqCst)) {
                     aborted = true;
                     limit = Some(Instant::now() + STOP_WAIT);
                     let _ = send(&mut &killer, &Ask::Abort, &[]);
@@ -358,7 +361,10 @@ fn ask(
                 std::thread::park_timeout(Duration::from_millis(50));
             }
         });
-        let r = send(&mut writer, what, &[]).and_then(|()| read(reader, on));
+        let r = send(&mut writer, what, &[]).and_then(|()| {
+            asked.store(true, Ordering::SeqCst);
+            read(reader, on)
+        });
         over.store(true, Ordering::SeqCst);
         r
     });

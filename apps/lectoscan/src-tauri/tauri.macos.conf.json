@@ -1,0 +1,18 @@
+{
+  "build": {
+    "beforeBuildCommand": "node mail-plist.mjs"
+  },
+  "bundle": {
+    "macOS": {
+      "entitlements": "Entitlements.plist",
+      "infoPlist": "gen/mail/Info.plist",
+      "files": {
+        "Resources/de.lproj/InfoPlist.strings": "gen/mail/de.strings",
+        "Resources/en.lproj/InfoPlist.strings": "gen/mail/en.strings",
+        "Resources/fr.lproj/InfoPlist.strings": "gen/mail/fr.strings",
+        "Resources/es.lproj/InfoPlist.strings": "gen/mail/es.strings",
+        "Resources/it.lproj/InfoPlist.strings": "gen/mail/it.strings"
+      }
+    }
+  }
+}

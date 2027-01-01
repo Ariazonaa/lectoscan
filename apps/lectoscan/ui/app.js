@@ -280,14 +280,15 @@ function renderStatus() {
     profile_missing: T('status_short.profile_missing'),
   };
   const prep = preparing(c);
-  $('statusText').textContent = wait ? T('scan.waiting', wait)
+  const ending = ui.fixing === 'ssh' || c.ending;
+  $('statusText').textContent = ending ? T('usb.reconnecting') : wait ? T('scan.waiting', wait)
     : cancelling(c) ? T('scan.cancelling')
     : prep ? T('status.preparing', prep)
     : scanning ? T('status.scanning')
     : c.saving ? (ui.settings && ui.settings.ocr ? T('status_short.reading_text') : T('status_short.saving'))
     : SHORT[c.state] || c.text;
-  $('statusText').title = c.text;
-  $('dot').style.background = scanning || c.saving ? 'var(--accent)'
+  $('statusText').title = ending ? T('usb.reconnecting') : c.text;
+  $('dot').style.background = ending || scanning || c.saving ? 'var(--accent)'
     : c.state === 'connected' ? 'var(--ok)'
     : c.state === 'searching' ? 'var(--dim)' : 'var(--bad)';
 }
@@ -541,36 +542,52 @@ function render() {
   // centre area: exactly one of these
   const offline = !scanning && !has && !ui.saved && c.state !== 'connected';
   $('msgOffline').hidden = !offline;
+  const program = c.rival && c.rival_program;
+  const ssh = (c.state === 'busy' || c.state === 'not_selected') && c.scansnap_home;
+  const ending = ui.fixing === 'ssh' || c.ending;
+  $('emptyText').textContent = T(ending ? 'usb.reconnecting' : 'empty.text');
+  for (const id of ['endRival', 'endSsh']) {
+    const button = $(id);
+    button.hidden = scanning || !(program || (id === 'endSsh' && ssh));
+    button.disabled = !!ui.fixing || !!c.ending;
+    button.textContent = program
+      ? (ending ? T('usb.quitting', { program }) : T('usb.quit', { program }))
+      : (ending ? T('offline.ending_ssh') : T('offline.end_ssh'));
+  }
+  const fixError = ui.fixError || (!ending && (program || ssh) && c.quit_error) || '';
+  $('emptyError').hidden = !fixError;
+  $('emptyError').textContent = fixError;
   if (offline) {
-    $('offlineIcon').classList.toggle('ic-wifi', !c.rival);
-    $('offlineIcon').classList.toggle('ic-page', !!c.rival);
+    const usb = !!(c.rival || c.usb_restart);
+    $('offlineIcon').classList.toggle('ic-wifi', !usb);
+    $('offlineIcon').classList.toggle('ic-page', usb);
     // ScanSnap Home holding the scanner and a missing profile can be fixed from here; another
     // user selected on the panel (not_selected) only at the scanner
-    const ssh = (c.state === 'busy' || c.state === 'not_selected') && c.scansnap_home;
     const prof = c.state === 'profile_missing';
-    $('offlineTitle').textContent = c.state === 'searching' ? T('offline.searching')
+    $('offlineTitle').textContent = ending ? T('usb.reconnecting')
+      : c.state === 'searching' ? T('offline.searching')
       : c.state === 'not_selected' ? T('offline.not_selected')
       : c.state === 'busy' ? T('offline.busy')
       : prof ? T('offline.profile_missing') : T('offline.not_found');
-    $('offlineText').textContent = c.state === 'searching' ? ''
+    const detail = c.state === 'searching' ? ''
       : ssh ? (c.state === 'not_selected' ? T('offline.ssh_selected_text') : T('offline.ssh_text'))
       : prof ? T('offline.profile_text')
-      : c.text;
-    $('endSsh').hidden = !ssh && ui.fixing !== 'ssh';
-    $('endSsh').disabled = !!ui.fixing;
-    $('endSsh').textContent = ui.fixing === 'ssh' ? T('offline.ending_ssh') : T('offline.end_ssh');
+      : c.text || '';
+    $('offlineText').textContent = c.rival && !detail.includes(c.rival)
+      ? [c.rival, detail].filter(Boolean).join(' ') : detail;
     $('rewriteProfile').hidden = !prof && ui.fixing !== 'profile';
     $('rewriteProfile').disabled = !!ui.fixing;
     $('rewriteProfile').textContent = ui.fixing === 'profile' ? T('offline.writing_profile') : T('offline.rewrite_profile');
     $('retry').hidden = c.state === 'searching';
-    $('retry').disabled = !!ui.fixing;
-    $('offlineError').hidden = !ui.fixError;
-    $('offlineError').textContent = ui.fixError;
+    $('retry').disabled = !!ui.fixing || !!c.ending;
+    const error = [fixError, c.usb_restart && !c.rival && !ending ? T('usb.restart') : ''].filter(Boolean).join(' ');
+    $('offlineError').hidden = !error;
+    $('offlineError').textContent = error;
   }
   $('scanning').hidden = !(scanning && !has);
   const prep = preparing(c);
   $('sweep').hidden = !!wait;
-  $('scanningText').textContent = wait ? T('scan.waiting', wait) : cancelling(c) ? T('scan.cancelling') : prep ? T('scan.preparing', prep) : T('scan.running');
+  $('scanningText').textContent = ending ? T('usb.reconnecting') : wait ? T('scan.waiting', wait) : cancelling(c) ? T('scan.cancelling') : prep ? T('scan.preparing', prep) : T('scan.running');
   // another program at the scanner: said at once, the scan may only fail after a long wait
   for (const id of ['emptyRival', 'scanningRival']) {
     $(id).hidden = !c.rival;
@@ -654,7 +671,7 @@ function render() {
   // a page from the glass: the next one is laid on by hand
   const more = ui.conn && ui.conn.glass ? T('scan.next_page') : T('scan.add');
   scanBtn.textContent = wait ? T('scan.now') : cancelling(c) ? T('scan.cancelling') : scanning ? T('scan.running') : has ? more : T('scan.start');
-  scanBtn.disabled = !wait && (scanning || c.state === 'not_paired');
+  scanBtn.disabled = !wait && (scanning || ending || c.state === 'not_paired');
   $('scanCancel').hidden = !wait && !(c.scanning && c.cancel);
   $('scanCancel').disabled = cancelling(c);
   const backs = has && !wait && !scanning && !!ui.fronts && !!(ui.conn && ui.conn.one_side) && !!(ui.settings && ui.settings.duplex);
@@ -718,7 +735,7 @@ function renderSavedAfter(r) {
   ui.after = null;
   $('savedAfter').hidden = true;
   if (!files.length) return;
-  ui.after = drawAfter($('savedAfter'), r.pages, (action) => invoke('after_run', { action, files, profile: r.profile }),
+  ui.after = drawAfter($('savedAfter'), r.pages, (action) => invoke('after_run', { action, files, profile: r.profile, fileProfiles: r.file_profiles }),
     { askPrint: r.print && {
       pages: r.print_pages || r.pages,
       run: () => invoke('after_run', { action: 'print', files: r.print_files || files, profile: r.profile }),
@@ -857,7 +874,8 @@ function scanBacks() {
 async function doScan() {
   // pressed again during the wait before a scan: it starts at once
   if (waitingFor(ui.conn)) { invoke('scan_wait', { start: true }).catch(() => {}); return; }
-  if (ui.busy || ui.conn.scanning) return;
+  if (ui.busy || ui.conn.scanning || ui.conn.ending || ui.fixing === 'ssh') return;
+  ui.fixError = '';
   ui.busy = true;
   ui.banner = '';
   render();
@@ -2409,9 +2427,14 @@ function openEditor(p) {
     o.textContent = text;
     return o;
   }));
+  $('peEmailTo').value = p.email_to || '';
+  $('peEmailTo').oninput = () => {
+    if ($('peError').textContent === T('after.invalid_email')) $('peError').hidden = true;
+  };
   $('peAfter').value = p.after_save;
   $('peAfter').onchange = () => {
     p.after_save = $('peAfter').value;
+    if ($('peError').textContent === T('after.invalid_email')) $('peError').hidden = true;
     renderEditor();
     if (p.after_save === 'open_with' && !p.open_with) $('peProgramPick').focus();
   };
@@ -2557,6 +2580,7 @@ function renderEditor() {
   $('peSplitPrint').hidden = p.split !== 'separator';
   $('peExtractHint').hidden = !($('peReceipt').checked || $('peCard').checked);
   const act = p.after_save;
+  $('peEmailBox').hidden = act !== 'email';
   $('peProgramBox').hidden = act !== 'open_with';
   $('peProgram').value = p.open_with || '';
   $('peProgram').title = p.open_with || '';
@@ -2731,6 +2755,28 @@ function closeEditor() {
   $('profEdit').hidden = true;
 }
 
+// Keep the editor in step with after_save::recipients. Rust checks again before every launch.
+function validRecipients(value) {
+  if (new TextEncoder().encode(value).length > 2048 || /\p{Cc}/u.test(value)) return false;
+  const trim = (s) => s.replace(/^ +| +$/g, '');
+  const list = trim(value);
+  if (!list) return true;
+  return list.replace(/[,;]$/, '').split(/[,;]/).every((part) => {
+    let [local, domain, extra] = trim(part).split('@');
+    if (!domain || extra !== undefined || !/^[\p{Alphabetic}\p{Number}.-]+$/u.test(domain)) return false;
+    if (/[^\x00-\x7f]/.test(domain)) {
+      try {
+        domain = new URL('https://' + domain + '.invalid').hostname.slice(0, -8);
+      } catch { return false; }
+    }
+    return local.length + 1 + domain.length <= 254
+      && local.length <= 64 && !local.startsWith('-')
+      && local.split('.').every((atom) => /^[a-z0-9!$'*+=^_\x60{|}~-]+$/i.test(atom))
+      && domain.includes('.') && domain.split('.').every((label) =>
+        /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/i.test(label));
+  });
+}
+
 async function saveEditor() {
   const p = ui.edit;
   if (!p) return;
@@ -2771,6 +2817,13 @@ async function saveEditor() {
     $('peError').textContent = T('profiles.targets_none');
     $('peError').hidden = false;
     $('peAddFolder').focus();
+    return;
+  }
+  const emailTo = $('peEmailTo').value;
+  if (!p.automatic && p.after_save === 'email' && !validRecipients(emailTo)) {
+    $('peError').textContent = T('after.invalid_email');
+    $('peError').hidden = false;
+    $('peEmailTo').focus();
     return;
   }
   if (!p.automatic && p.after_save === 'open_with' && !p.open_with) {
@@ -2856,6 +2909,8 @@ async function saveEditor() {
     webdav_folder: $('peDavFolder').value.trim(),
     s3: editedS3(),
     after_save: p.after_save,
+    // Keep a correction or a cleared list even when the action was changed afterwards.
+    email_to: validRecipients(emailTo) ? emailTo.trim() : p.email_to || '',
     open_with: p.open_with,
   };
   try {
@@ -3652,13 +3707,15 @@ async function setupOnState() {
 // runs `work` (returns the new state) with its button showing progress
 async function fix(kind, work) {
   if (ui.fixing) return;
+  const before = ui.conn;
   ui.fixing = kind;
   ui.fixError = '';
   render();
   try {
-    ui.conn = await work();
+    const result = await work();
+    if (kind !== 'ssh' || ui.conn === before || ui.conn.ending) ui.conn = result;
   } catch (e) {
-    ui.fixError = errText(e);
+    if (kind !== 'ssh' || ui.conn === before) ui.fixError = errText(e);
   } finally {
     ui.fixing = '';
     render();
@@ -3666,7 +3723,12 @@ async function fix(kind, work) {
 }
 
 function endScanSnapHome() {
-  return fix('ssh', () => invoke('end_scansnap_home'));
+  if (ui.conn.scanning || ui.conn.ending || ui.busy || waitingFor(ui.conn)) return;
+  const program = ui.conn.rival && ui.conn.rival_program;
+  return fix('ssh', () => {
+    if (program && ui.banner.includes(ui.conn.rival)) ui.banner = '';
+    return invoke('end_scansnap_home', { program: program || null });
+  });
 }
 
 function rewriteProfile() {
@@ -4143,7 +4205,7 @@ function wire() {
     ui.conn = await invoke('test_connection');
     render();
   };
-  $('endSsh').onclick = endScanSnapHome;
+  $('endSsh').onclick = $('endRival').onclick = endScanSnapHome;
   $('rewriteProfile').onclick = rewriteProfile;
   $('mvLeft').onclick = () => { if (ui.sel > 0) movePage(ui.sel, ui.sel - 1); };
   $('mvRight').onclick = () => { if (ui.sel < ui.pages.length - 1) movePage(ui.sel, ui.sel + 1); };
@@ -4505,8 +4567,10 @@ async function start() {
   render();
 
   await listen('scanner-state', (e) => {
-    ui.conn = e.payload;
-    if (ui.conn.state === 'connected') ui.fixError = '';
+    const c = e.payload;
+    if (c.state === 'connected' || c.rival_program !== ui.conn.rival_program
+        || c.scansnap_home !== ui.conn.scansnap_home) ui.fixError = '';
+    ui.conn = c;
     if (ui.conn.state === 'connected' && ui.view === 'setup' && ui.setupStep === 1 && !ui.setupAsked) {
       // plugged in over USB meanwhile: nothing to set up any more
       ui.view = 'main';
@@ -4520,6 +4584,12 @@ async function start() {
     render();
     setupOnState();
   });
+  // A quit may finish while a reopened window is loading. Keep newer events over the reply.
+  if (ui.conn.ending || ui.conn.rival || ui.conn.scansnap_home) {
+    const before = ui.conn;
+    const latest = await invoke('status');
+    if (ui.conn === before) { ui.conn = latest; render(); }
+  }
   await listen('pages-added', (e) => { if (ui.view !== 'main') ui.view = 'main'; addPages(e.payload); });
   await listen('start-scan', () => { ui.view = 'main'; doScan(); });
   await listen('update-available', (e) => { ui.update = e.payload; render(); });

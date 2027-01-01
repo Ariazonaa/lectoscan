@@ -229,6 +229,11 @@ impl<P: Pipe> UsbScanner<P> {
         Ok(accept(&mut self.wire, |w| w.ask(&cdb::status(), 12))?.data)
     }
 
+    /// Whether a transfer failed: nothing more is sent over this connection.
+    pub(crate) fn is_broken(&self) -> bool {
+        self.wire.is_broken()
+    }
+
     /// Which model it is.
     pub fn model(&self) -> &'static UsbModel {
         self.model

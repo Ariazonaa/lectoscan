@@ -10,7 +10,7 @@
 //!   connections accept only that key, a changed one is [`Error::CertificateChanged`].
 //! - Pairing ([`pair`]): approval on the touch panel (section 6.2), session, registration
 //!   (section 6.4), one profile so the panel lists this computer (sections 7.1 to 7.5).
-//! - Scanning ([`Ix2500::scan_each`]): lock, task, begin, page loop, cleanup (sections 8 to 11);
+//! - Scanning ([`Ix2500::scan_until`]): lock, task, begin, page loop, cleanup (sections 8 to 11);
 //!   pages are the scanner's JPEGs and go into the same pipeline as the iX1600's.
 //! - The Scan button: polled in the hardware status (section 13.2).
 
@@ -54,9 +54,7 @@ const INFO_RETRIES: u32 = 3;
 /// Replies without a new page before a scan gives up (snapctl `MAX_IDLE_REPLIES`).
 const MAX_IDLE: u32 = 60;
 /// The same once the person stopped the scan: a sheet passes in less than these.
-const IDLE_CANCELLED: u32 = 3;
-/// Sheets fetched at most after the person stopped the scan.
-const AHEAD: u32 = 5;
+const IDLE_CANCELLED: u32 = 12;
 /// Pause between such replies.
 const IDLE_PAUSE: Duration = Duration::from_millis(500);
 
@@ -794,13 +792,12 @@ impl Ix2500 {
             return Ok(());
         }
         let a = self.api.clone();
-        // a session the scanner dropped meanwhile is opened again
-        self.renewed(|| a.hardware_status()).await?;
-        let _ = a
-            .call_post("cancel", api::CONTROL, &api::cancel(&a.lid))
-            .await;
-        // what the job had not begun yet is refused
-        let _ = end_job(&a).await;
+        // a session the scanner dropped meanwhile is opened again: the status answers without one
+        self.renewed(|| is_registered(&a)).await?;
+        // what the job had not begun yet is refused; an end that did not arrive is tried again
+        if let Err(e @ (Error::Timeout(_) | Error::Unreachable(_))) = end_job(&a).await {
+            return Err(e);
+        }
         a.unlock(api::LOCK_SCAN).await?;
         self.job_open = false;
         Ok(())
@@ -858,13 +855,12 @@ impl Ix2500 {
             settings,
             stop,
             began: false,
-            cancelled: None,
             pages: 0,
         };
         let result = job.run(on_page).await;
         let mut cleanup: Option<Error> = None;
         if job.began {
-            if result.is_err() && job.cancelled != Some(true) {
+            if result.is_err() && !matches!(result, Err(Error::Cancelled)) {
                 let _ = a
                     .call_post(
                         "notify",
@@ -908,8 +904,6 @@ struct Job<'a> {
     settings: ScanSettings,
     stop: &'a Stop,
     began: bool,
-    /// The scanner was told that the person stopped the scan; whether it took that.
-    cancelled: Option<bool>,
     pages: u32,
 }
 
@@ -922,19 +916,10 @@ fn sense_error(s: lectoscan_proto::scsi::Sense, first: bool) -> Error {
 }
 
 impl Job<'_> {
-    /// The job, until `stop` is asked for. The scanner feeds by itself and scans ahead into its
-    /// memory, so it is told to stop, and the sheets that went through already are fetched: up to
-    /// [`AHEAD`], in case it does not stop after all.
+    /// The job, until `stop` is asked for: the sheet asked for last is finished, then the job ends.
+    /// The scanner feeds by itself; what it has scanned ahead by then goes with the job. It has a
+    /// command to cancel, but nobody knows yet what that has to look like.
     async fn run(&mut self, on_page: &mut (dyn FnMut(Page) + Send)) -> Result<(), Error> {
-        let result = self.fetch(on_page).await;
-        if self.cancelled.is_some() {
-            // whatever ended it: that there are no more pages is what was asked for
-            return Err(Error::Cancelled);
-        }
-        result
-    }
-
-    async fn fetch(&mut self, on_page: &mut (dyn FnMut(Page) + Send)) -> Result<(), Error> {
         let a = self.api;
         let duplex = self.settings.duplex;
         // section 9.1, step 3: the official client reads this before the first batch
@@ -963,19 +948,10 @@ impl Job<'_> {
         let step = if duplex { 2 } else { 1 };
         let mut block = 1u32;
         let mut idle = 0u32;
-        let mut ahead = 0u32;
         loop {
-            if self.stop.asked() {
-                if self.cancelled.is_none() {
-                    let told = a
-                        .call_post("cancel", api::CONTROL, &api::cancel(&a.lid))
-                        .await;
-                    self.cancelled = Some(told.is_ok());
-                    idle = 0;
-                }
-                if ahead >= AHEAD || idle > IDLE_CANCELLED {
-                    return Ok(());
-                }
+            // between two sheets, or none comes
+            if self.stop.asked() && (idle == 0 || idle > IDLE_CANCELLED) {
+                return Err(Error::Cancelled);
             }
             if block > api::LAST_BLOCK {
                 return Err(Error::Protocol(format!(
@@ -1045,7 +1021,6 @@ impl Job<'_> {
                 return Ok(());
             }
             if consumed {
-                ahead += u32::from(self.cancelled.is_some());
                 block += step;
                 idle = 0;
             } else {

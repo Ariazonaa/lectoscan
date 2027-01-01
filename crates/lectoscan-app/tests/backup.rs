@@ -84,6 +84,9 @@ fn backup_moves_identity_settings_and_address_to_a_new_pc() {
     let old_dir = temp("move-old");
     let old = core_in(&old_dir, Some(IDENTITY));
     old.set_settings(custom(&old_dir)).unwrap();
+    let mut profile = old.settings().active().unwrap().clone();
+    profile.email_to = "mail@example.org".into();
+    old.save_profile(profile).unwrap();
     old.set_scanner_ip(Ipv4Addr::new(192, 0, 2, 7)).unwrap();
     let file = old_dir.join("lectoscan-sicherung.json");
     old.export_backup(&file).unwrap();

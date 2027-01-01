@@ -391,6 +391,8 @@ pub struct Profile {
     pub scan_wait_secs: u16,
     /// What happens with each document once it is saved (see [`crate::after_save`]).
     pub after_save: AfterSave,
+    /// Optional recipients for new messages in the desktop mail program.
+    pub email_to: String,
     /// The program [`AfterSave::OpenWith`] opens the documents with: a full path to an
     /// executable file; empty: none chosen yet.
     pub open_with: PathBuf,
@@ -470,6 +472,7 @@ impl Default for Profile {
             scan_on_paper: false,
             scan_wait_secs: 0,
             after_save: AfterSave::Nothing,
+            email_to: String::new(),
             open_with: PathBuf::new(),
         }
     }

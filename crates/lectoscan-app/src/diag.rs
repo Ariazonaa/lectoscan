@@ -44,6 +44,8 @@ pub enum Secret {
     Pc,
     /// `<folder>`: a path.
     Folder,
+    /// A recipient configured in a scan profile.
+    Email,
 }
 
 impl Secret {
@@ -56,6 +58,7 @@ impl Secret {
             Secret::User => "user",
             Secret::Pc => "pc",
             Secret::Folder => "folder",
+            Secret::Email => "email",
         }
     }
 

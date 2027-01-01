@@ -17,6 +17,9 @@ use crate::http::{PAGE, Root, body};
 
 /// Between two questions for a page that is not ready, or after an error.
 const AGAIN: Duration = Duration::from_secs(1);
+/// How long a page may take to come once the person cancelled: most scanners read one at 300 dpi
+/// in less.
+const READS: Duration = Duration::from_secs(20);
 /// A page takes no longer: a slow scanner reads one at 1200 dpi in about a minute.
 const LONGEST: Duration = Duration::from_secs(180);
 /// So often a page is asked for again when the connection breaks.
@@ -374,7 +377,8 @@ impl Scanner {
         let until = tokio::time::Instant::now() + LONGEST;
         let mut failed = 0;
         loop {
-            let got = match self.root.send(Method::GET, &path, None, PAGE).await {
+            let page = self.root.send(Method::GET, &path, None, PAGE);
+            let got = match reading(page, stop).await {
                 Ok(r) => match r.status() {
                     StatusCode::OK => match body(r, Some(stop)).await {
                         Ok(b) if b.is_empty() => {
@@ -388,6 +392,8 @@ impl Scanner {
                         if tokio::time::Instant::now() > until {
                             return Err(Error::Unreachable(ErrorKind::TimedOut.into()));
                         }
+                        // it answers: the page is on its way
+                        stop.heard();
                         tokio::time::sleep(AGAIN).await;
                         continue;
                     }
@@ -401,6 +407,25 @@ impl Scanner {
             }
             tokio::time::sleep(AGAIN).await;
         }
+    }
+}
+
+/// Waits for the answer with a page. A scanner says nothing while it reads the page, which is no
+/// reason to give up a cancelled scan at once.
+async fn reading<T>(page: impl Future<Output = T>, stop: &Stop) -> T {
+    tokio::pin!(page);
+    let patient = async {
+        stop.wait().await;
+        let until = tokio::time::Instant::now() + READS;
+        while tokio::time::Instant::now() < until {
+            stop.heard();
+            tokio::time::sleep(AGAIN).await;
+        }
+        std::future::pending::<()>().await;
+    };
+    tokio::select! {
+        r = &mut page => r,
+        () = patient => unreachable!("it never ends"),
     }
 }
 

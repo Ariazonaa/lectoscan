@@ -286,6 +286,7 @@ fn email_on_windows_is_one_mapi_message_with_every_file() {
     assert_eq!(
         plan(AfterSave::Email, &files, Path::new(""), &Os::Windows),
         Ok(vec![Launch::Mail {
+            recipients: vec![],
             subject: "Rechnung, Lieferschein".into(),
             files: files.to_vec(),
         }])
@@ -309,13 +310,13 @@ fn email_on_linux_asks_xdg_email_with_subject_and_attachments() {
         args,
         wait: false,
     };
-    assert_eq!(xdg_email("Rechnung März, Beleg", &files), expected);
+    assert_eq!(xdg_email("Rechnung März, Beleg", &files, &[]), expected);
     assert_eq!(
         plan(AfterSave::Email, &files, Path::new(""), &unix(true)),
         Ok(vec![expected])
     );
     // no recipient, no text, no option that sends: the user sends it from the mail program
-    let Launch::Run { args, .. } = xdg_email("x", &files) else {
+    let Launch::Run { args, .. } = xdg_email("x", &files, &[]) else {
         unreachable!()
     };
     assert!(
@@ -507,6 +508,35 @@ mod mapi {
     }
 
     #[test]
+    fn addressed_mail_owns_its_strings_and_outlook_encodes_the_link() {
+        let to = vec!["a+tag@example.org".to_owned(), "b@example.org".to_owned()];
+        let files = [PathBuf::from("a & b.pdf")];
+        let plans = through_outlook(Some("outlook.exe".into()), &files, &to);
+        let Launch::Run { args, .. } = &plans[0] else {
+            panic!()
+        };
+        assert_eq!(
+            args[3],
+            "a%2Btag@example.org,b@example.org?subject=a%20%26%20b"
+        );
+        let mail = Box::new(Mail::new("subject", &files, &to));
+        drop(to);
+        let m = mail.message();
+        assert_eq!(m.nRecipCount, 2);
+        assert!(!m.lpRecips.is_null());
+        // SAFETY: the two descriptors and their strings are kept alive by mail.
+        let recipients = unsafe { std::slice::from_raw_parts(m.lpRecips, 2) };
+        for (r, name) in recipients
+            .iter()
+            .zip(["a+tag@example.org", "b@example.org"])
+        {
+            assert_eq!(r.ulRecipClass, windows_sys::Win32::System::Mapi::MAPI_TO);
+            assert_eq!(read(r.lpszName), name);
+            assert_eq!(read(r.lpszAddress), format!("SMTP:{name}"));
+        }
+    }
+
+    #[test]
     fn outlook_opens_the_message_itself() {
         let exe = PathBuf::from(r"C:\Program Files\Microsoft Office\root\Office16\OUTLOOK.EXE");
         let files = [PathBuf::from(r"D:\Scans\Rechnung März.pdf")];
@@ -522,9 +552,9 @@ mod mapi {
             ],
             wait: false,
         }];
-        assert_eq!(through_outlook(Some(exe), &files), expected);
+        assert_eq!(through_outlook(Some(exe), &files, &[]), expected);
         // without Outlook there is no other way
-        assert!(through_outlook(None, &files).is_empty());
+        assert!(through_outlook(None, &files, &[]).is_empty());
     }
 
     #[test]
@@ -552,7 +582,7 @@ mod mapi {
             PathBuf::from(r"D:\Scans\Rechnung März.pdf"),
             PathBuf::from(r"D:\Scans\Beleg.jpg"),
         ];
-        let mail = Mail::new("Rechnung März, Beleg", &files);
+        let mail = Mail::new("Rechnung März, Beleg", &files, &[]);
         let m = mail.message();
         assert_eq!(read(m.lpszSubject), "Rechnung März, Beleg");
         assert_eq!(m.nFileCount, 2);
@@ -677,4 +707,76 @@ mod with_core {
         assert_eq!(doc.profile, p.id);
         drop(base);
     }
+}
+
+#[test]
+fn addressed_drafts_validate_before_launching() {
+    use lectoscan_app::after_save::plan_with_recipients;
+    let d = dir("addressed");
+    let files = [file(&d, "a b.pdf"), file(&d, "other.jpg")];
+    let plan_for =
+        |to: &str, os: &Os| plan_with_recipients(AfterSave::Email, &files, Path::new(""), to, os);
+    for bad in [
+        "missing",
+        "a@b",
+        "a@.com",
+        "a..b@example.org",
+        "a@-example.com",
+        "-x@example.org",
+        "--bcc=a@example.org",
+        "a@a.org,,b@b.org",
+        "a@@b.org",
+        "a@a.org\r\nBcc:x@b.org",
+        "\ta@a.org",
+        "a@b.org\0",
+        "a@b.org?cc=x@b.org",
+        "a%0a@b.org",
+        "a#bad@example.org",
+        "a?bcc@example.org",
+        "a@bücher.example/other",
+        "a@bücher.example:443",
+        "a@bücher.example@other.org",
+        "a@example.org;,",
+        ";",
+        "a\"@b.org",
+        "$(id)@b.org",
+        &vec!["a@b.org"; 300].join(","),
+        &format!("{}@b.org", "x".repeat(65)),
+    ] {
+        assert_eq!(plan_for(bad, &Os::Windows), Err(t("after.invalid_email")));
+    }
+    let to = " first+tag@example.org; o'neil!$*=^_~@bücher.example, last@example.org; ";
+    let addresses = [
+        "first+tag@example.org",
+        "o'neil!$*=^_~@xn--bcher-kva.example",
+        "last@example.org",
+    ];
+    let windows = plan_for(to, &Os::Windows).unwrap();
+    assert!(matches!(&windows[0],Launch::Mail{recipients,..} if recipients == &addresses));
+    let linux = plan_for(to, &unix(true)).unwrap();
+    let Launch::Run { args, .. } = &linux[0] else {
+        panic!()
+    };
+    assert_eq!(&args[args.len() - 3..], addresses.map(OsString::from));
+    let apple = plan_for(to, &mac(true)).unwrap();
+    let Launch::Run {
+        program,
+        args,
+        wait,
+    } = &apple[0]
+    else {
+        panic!()
+    };
+    assert_eq!(program, Path::new("/usr/bin/osascript"));
+    assert!(wait);
+    let code = args[1].to_str().unwrap();
+    assert!(
+        code.contains("make new to recipient")
+            && !code.contains("example.org")
+            && !code.contains("send ")
+    );
+    assert!(code.contains("tell content"));
+    assert_eq!(args[2], "3");
+    assert_eq!(&args[3..6], addresses.map(OsString::from));
+    assert_eq!(&args[6..], os_strings(&files));
 }

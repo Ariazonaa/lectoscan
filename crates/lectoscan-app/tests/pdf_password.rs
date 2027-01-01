@@ -182,7 +182,9 @@ fn walk(dir: &std::path::Path) -> Vec<PathBuf> {
 #[tokio::test]
 async fn button_scans_use_the_stored_password_of_their_profile() {
     let (core, _store, h, dir) = setup("button").await;
-    let other = core.settings().profiles[1].clone();
+    let mut other = core.settings().profiles[1].clone();
+    // setup redirects only the active profile. Keep this one inside the test folder too.
+    other.folder = dir.join("other");
     core.save_profile_with(locked(&other), Some(SECRET))
         .unwrap();
     let ids = scan(&core, &h).await;
@@ -195,6 +197,7 @@ async fn button_scans_use_the_stored_password_of_their_profile() {
         .unwrap()
         .path
         .unwrap();
+    assert!(path.starts_with(&dir));
     assert!(contains(&std::fs::read(path).unwrap(), b"/Encrypt"));
     let _ = std::fs::remove_dir_all(&dir);
 }
