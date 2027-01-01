@@ -899,7 +899,8 @@ pub mod win {
         let mut out = String::new();
         for (i, address) in to.iter().enumerate() {
             if i > 0 {
-                out.push(',');
+                // a comma, as in a mailto: link, Outlook refuses to start with
+                out.push(';');
             }
             encode(&mut out, address, true);
         }

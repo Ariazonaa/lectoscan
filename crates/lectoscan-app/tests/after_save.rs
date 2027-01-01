@@ -517,7 +517,7 @@ mod mapi {
         };
         assert_eq!(
             args[3],
-            "a%2Btag@example.org,b@example.org?subject=a%20%26%20b"
+            "a%2Btag@example.org;b@example.org?subject=a%20%26%20b"
         );
         let mail = Box::new(Mail::new("subject", &files, &to));
         drop(to);
