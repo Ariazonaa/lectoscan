@@ -28,7 +28,7 @@ jobs:
           (Get-CimInstance Win32_OperatingSystem | ForEach-Object { "$($_.Caption) $($_.Version)" })
           New-Item -ItemType Directory -Force out | Out-Null
           # the build of the draft release, which nobody else can see yet
-          gh run download 53079991113 -R $env:GITHUB_REPOSITORY -n windows -D dl
+          gh run download 53087468154 -R $env:GITHUB_REPOSITORY -n windows -D dl
           $setup = Get-ChildItem dl -Recurse -Filter *-setup.exe | Select-Object -First 1
           "setup: $($setup.Name) $((Get-FileHash $setup.FullName).Hash)"
           # over the published version, as an update does
