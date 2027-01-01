@@ -61,11 +61,13 @@
         <a href="#discovery">Where to start</a>
         <a href="#network">Scanner not found</a>
         <a href="#busy">Scanner busy</a>
+        <a href="#manager">ScanSnap Manager is running</a>
         <a href="#windows">Windows SmartScreen</a>
         <a href="#macos">Mac won’t open the app</a>
         <a href="#feed">Double feed</a>
         <a href="#cut-off">Part of a page is missing</a>
         <a href="#saving">Missing PDF</a>
+        <a href="#email">E-mail does not open</a>
         <a href="#log">Send a log</a>
       </nav>
       <article class="article">
@@ -82,6 +84,14 @@
         <h2 id="busy">The scanner is busy</h2>
         <p>Only one program can use the scanner at a time. Quit ScanSnap Home. If another computer or a Lectoscan service is using the scanner, stop that session. Wait for any AirScan job to finish.</p>
         <p>On a touch panel, tap the current user at the top and select <strong>Lectoscan</strong>. On the iX1300, <a href="/scansnap-ix1300-wifi.html">finish the one-time setup</a> in ScanSnap Home before quitting it.</p>
+
+        <h2 id="manager">“ScanSnap Manager is running and talks to the scanner too”</h2>
+        <p>This concerns a scanner on a USB cable under Windows. ScanSnap Manager starts with Windows and stays next to the clock, even if you never open it. Both programs then talk to the scanner and it stops answering.</p>
+        <ol>
+          <li>Click <strong>Quit ScanSnap Manager</strong> in Lectoscan. Or right-click its icon next to the clock, maybe behind the small arrow, and choose <strong>Exit</strong>.</li>
+          <li>If the scanner still does not answer, switch it off and on.</li>
+        </ol>
+        <p>If a scan hangs, click <strong>Cancel</strong>. The sheet in the scanner is finished if possible, and the pages so far stay in the window.</p>
 
         <h2 id="windows">“Windows protected your PC”</h2>
         <p>Windows SmartScreen may warn you because the installer lacks a paid signing certificate. Check that the installer came from <a href="https://github.com/Ariazonaa/lectoscan/releases">Lectoscan’s GitHub releases</a>. If you trust that download, click <strong>More info</strong>, then <strong>Run anyway</strong>.</p>
@@ -110,6 +120,9 @@
         <p>The scanner stopped before the paper did. This mostly happens with narrow receipts that go in askew. The pages are kept. Put the sheet in straight and in the middle and scan it again. So far this warning only comes with the iX1600.</p>
         <h2 id="saving">Where is my PDF?</h2>
         <p>If a <a href="/scansnap-paperless-ngx.html#verify">Paperless-ngx upload failed</a>, check the profile folder. If the service could not save the file, check <a href="/scansnap-raspberry-pi.html#check">the service log and <code>unsaved/</code></a>.</p>
+        <h2 id="email">“Send by e-mail” opens no message</h2>
+        <p>Lectoscan hands the file to your mail program and never sends anything itself. On Windows, check which program is chosen in the Windows settings under <strong>Default apps</strong> for e-mail.</p>
+        <p>Classic Outlook works. The new Outlook does not accept files from other programs this way: use <strong>Show in folder</strong> and drag the PDF into the message. On a Mac the message opens in Apple Mail, on Linux through <code>xdg-email</code>.</p>
         <h2 id="log">Send a log</h2>
         <p>After the problem occurs, open <strong>Settings &gt; General &gt; Report a problem</strong> to get the log. Review it before sharing. <a href="/contact.html#captures">Send a log privately</a> with your scanner model, operating system and Lectoscan version. Describe what you tried and what happened.</p>
         <p>Keep personal documents, network captures and device identifiers out of public issues.</p>

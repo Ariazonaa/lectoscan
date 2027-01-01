@@ -1,6 +1,7 @@
 # Installing Lectoscan
 
-The files are on the [Releases](https://github.com/Ariazonaa/lectoscan/releases/latest) page.
+The files are on the [Releases](https://github.com/Ariazonaa/lectoscan/releases/latest) page. Those called
+`command-line-tool-…` are for scripts, they are not the app.
 
 ## Windows
 

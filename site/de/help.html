@@ -60,11 +60,13 @@
         <a href="#discovery">Wo anfangen?</a>
         <a href="#network">Scanner nicht gefunden</a>
         <a href="#busy">Scanner ist belegt</a>
+        <a href="#manager">ScanSnap Manager läuft</a>
         <a href="#windows">Windows blockiert das Setup</a>
         <a href="#macos">Mac öffnet die App nicht</a>
         <a href="#feed">Zwei Blätter auf einmal</a>
         <a href="#cut-off">Ein Stück der Seite fehlt</a>
         <a href="#saving">PDF ist nicht da</a>
+        <a href="#email">E-Mail öffnet sich nicht</a>
         <a href="#log">Fehler melden</a>
       </nav>
       <article class="article">
@@ -88,6 +90,14 @@
         <p>Es kann immer nur ein Programm den Scanner nutzen. Beende ScanSnap Home. Unter Windows zeigt Lectoscan dafür den Knopf <strong>ScanSnap Home beenden</strong>. Nach dem nächsten Anmelden startet ScanSnap Home wieder.</p>
         <p>Läuft Lectoscan auf einem zweiten Computer oder als Dienst auf einem Raspberry Pi, beende es dort. Hat gerade jemand über AirScan gescannt, warte, bis der Scan fertig ist.</p>
         <p>Bei Scannern mit Display muss außerdem <strong>Lectoscan</strong> als Benutzer gewählt sein. Beim iX1300 muss die <a href="guide.html#ix1300">einmalige Einrichtung in ScanSnap Home</a> abgeschlossen sein, bevor du ScanSnap Home beendest.</p>
+
+        <h2 id="manager">„ScanSnap Manager läuft und spricht auch mit dem Scanner“</h2>
+        <p>Das betrifft Scanner am USB-Kabel unter Windows. ScanSnap Manager startet mit Windows und sitzt neben der Uhr, auch wenn du es nie öffnest. Dann reden zwei Programme mit dem Scanner, und er antwortet nicht mehr.</p>
+        <ol>
+          <li>Klick in Lectoscan auf <strong>ScanSnap Manager beenden</strong>. Oder klick mit rechts auf das Symbol neben der Uhr, vielleicht hinter dem kleinen Pfeil, und wähle „Beenden“.</li>
+          <li>Antwortet der Scanner weiter nicht, schalte ihn aus und wieder ein.</li>
+        </ol>
+        <p>Hängt ein Scan, klick auf <strong>Abbrechen</strong>. Das Blatt im Scanner wird wenn möglich noch fertig, und die Seiten bis dahin bleiben im Fenster.</p>
 
         <h2 id="windows">„Der Computer wurde durch Windows geschützt“</h2>
         <p>Diese Warnung kommt von Windows SmartScreen. Das Setup hat kein bezahltes Zertifikat, deshalb kennt Windows den Herausgeber nicht. Prüf, ob du die Datei von den <a href="https://github.com/Ariazonaa/lectoscan/releases">GitHub-Releases von Lectoscan</a> hast. Wenn ja und du ihr vertraust, klick auf <strong>Weitere Informationen</strong> und dann auf <strong>Trotzdem ausführen</strong>.</p>
@@ -122,6 +132,9 @@
         <h3>Im PDF lässt sich nichts suchen</h3>
         <p>Schau in der Vorlage nach, ob <strong>Text erkennen</strong> eingeschaltet ist. Unter Linux braucht Lectoscan dafür <a href="../scansnap-ix1600-linux.html#ocr">Tesseract mit deutscher Sprachdatei (englisch)</a>. Scann danach eine neue Seite.</p>
 
+        <h2 id="email">„Per E-Mail senden“ öffnet keine Nachricht</h2>
+        <p>Lectoscan gibt die Datei an dein E-Mail-Programm weiter und verschickt selbst nie etwas. Sieh unter Windows in den Einstellungen unter <strong>Standard-Apps</strong> nach, welches Programm für E-Mail gewählt ist.</p>
+        <p>Das klassische Outlook funktioniert. Das neue Outlook nimmt auf diesem Weg keine Dateien von anderen Programmen an: Klick auf <strong>Im Ordner zeigen</strong> und zieh das PDF in die Nachricht. Am Mac öffnet sich Apple Mail, unter Linux läuft es über <code>xdg-email</code>.</p>
         <h2 id="log">Fehler melden</h2>
         <p>Öffne gleich nach dem Fehler <strong>Einstellungen &gt; Allgemein &gt; Fehler melden</strong> und klick auf <strong>Diagnose speichern</strong>. Adressen, Kennungen, Namen und Ordner sind in der Datei ersetzt. Lies sie trotzdem durch, bevor du sie weitergibst.</p>
         <p>Schreib dazu, welchen Scanner, welches System und welche Version von Lectoscan du hast, was du gemacht hast und was passiert ist. Du kannst auf Deutsch schreiben, als <a href="https://github.com/Ariazonaa/lectoscan/issues/new/choose">Meldung auf GitHub</a> oder per E-Mail an <a href="mailto:gh-contact@ariazonaa.net">gh-contact@ariazonaa.net</a>.</p>

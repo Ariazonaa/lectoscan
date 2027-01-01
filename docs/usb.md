@@ -25,8 +25,8 @@ app, or set it up over Wi-Fi once. With an address set by hand (`--ip`), USB is 
 Windows fetches Fujitsu's small USB driver by itself when the scanner is plugged in for the first time
 (this needs internet). ScanSnap Home is not needed. If it or ScanSnap Manager is installed, quit it before you
 scan: the driver lets two programs talk to the scanner at once, and their commands would mix. ScanSnap Manager
-starts with Windows and stays next to the clock: right-click its icon there and choose **Exit**. Then switch
-the scanner off and on.
+starts with Windows and stays next to the clock. Lectoscan says so and has a button that quits it; or right-click
+its icon there and choose **Exit**. Then switch the scanner off and on.
 
 The old S models work with the driver of ScanSnap Manager. Without it, Windows 11 may find none. Then put WinUSB on the scanner with
 [Zadig](https://zadig.akeo.ie/): choose the ScanSnap there, WinUSB, then **Install Driver**. ScanSnap Manager

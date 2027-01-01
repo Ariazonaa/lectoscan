@@ -101,7 +101,7 @@
         <ol>
           <li>Load a sheet. Choose a document profile and press <strong>Scan</strong> on the scanner or in Lectoscan.</li>
           <li>Check the pages. Lectoscan trims the edges and skips blank backs. In the main window you can adjust the crop, turn a page or change the order.</li>
-          <li>For another stack, choose <strong>Continue scanning</strong>. Press <strong>Finish</strong> after the last stack.</li>
+          <li>For another stack, choose <strong>Continue scanning</strong>. Press <strong>Finish</strong> after the last stack. <strong>Cancel</strong> stops a scan and keeps the pages so far.</li>
           <li>Check the suggested file name and folder. Save the PDF and search it for a word on the page.</li>
         </ol>
         <p><a href="#paperless">Upload to Paperless-ngx</a> or <a href="#headless-docker">run the service in Docker</a> for your next scan.</p>
@@ -114,6 +114,8 @@
         <a href="screenshots/profile-editor-en.png"><img src="screenshots/profile-editor-en.png" width="1280" height="840" loading="lazy" alt="Open the full-size profile editor with scan settings and file options"></a>
         <h3>Can I import ScanSnap Home profiles?</h3>
         <p>On Windows, open <strong>Settings &gt; Documents &gt; Profiles &gt; Import from ScanSnap Home</strong>. Review the differences before copying profiles.</p>
+        <h3 id="after">Do something after saving</h3>
+        <p>In a profile, <strong>After saving</strong> opens the file, shows it in its folder, opens it with a program of your choice, puts it into a new e-mail or prints it. Lectoscan asks before it prints. For e-mail you can enter one or more recipients, for example your accountant. The message only opens, you send it yourself. <a href="/help.html#email">No message opens?</a></p>
         <h2 id="split">Split a stack into separate PDFs</h2>
         <p>In a PDF profile, open <strong>Split into documents</strong>. Choose a file per sheet, a fixed page count, separator sheets or <strong>By itself, from the text</strong>. The last one starts a new PDF at page 1 or a new letterhead with a date. When in doubt, the pages stay together. For separators, put a blank sheet or a <a href="https://github.com/Ariazonaa/lectoscan/raw/main/docs/separator-sheet.pdf">printed QR separator</a> between documents. Lectoscan discards the separator. When scanning both sides, a blank back alone won’t split the file.</p>
 

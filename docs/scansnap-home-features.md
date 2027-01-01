@@ -70,7 +70,7 @@ The list of ScanSnap Home's features is from 2026-12-13; what later versions add
 | Check image after scanning | Show the image before it is saved | L-Sub `CheckAfterScanningConfirmImageSave`, L-XML `CheckImage` | yes (main window preview) |
 | Scan from PC or panel | Start from the scan window or with [Scan] on the touch panel | L-Sub `TooltipStartScan`, W-Scan | yes |
 | Temporary scan settings | Change colour/sides/quality/feed for one scan in the scan window, per document type | L-Sub `ScanWindow_TemporarySettings_*`, L-XML `TemporaryScanInfo` | partly (name, folder, text recognition, blank pages and straightening beside the pages; the rest in the profile) |
-| Cancel a scan | Cancel during scanning | L-Sub `DuringCancelMessage` | yes |
+| Cancel a scan | Cancel during scanning | L-Sub `DuringCancelMessage` | yes (the sheet being read is finished, the pages so far are kept) |
 | Save RAW data | Keep the unedited original image so it can be re-processed | L-Sub `TextSaveRawData`, `TextExplainRawData`, L-Cfg `SaveRawData` | yes (off by default, desktop app) |
 | Fluorescent flicker, page turning / timed mode, book spreads | SV600 (overhead) only | L-Sub `CheckFluorescentLamp`, `TextScanBeginSettings*`, `TextScanPaperSpread*` | n/a |
 
@@ -141,7 +141,7 @@ The list of ScanSnap Home's features is from 2026-12-13; what later versions add
 | NTP setting for the scanner | DHCP/gateway, public server or manual host | L-Common `NTP*`, L-Sub `EnvironmentSettingNTPSetting*` | no |
 | Show after scan | Open in ScanSnap Home or File Explorer | L-Sub `TextApplicationShow*` | yes (open the file or show it in its folder) |
 | Quick Menu | Choose an app after each scan (favourites, categories) | L-QM | partly (buttons after saving: open, show in folder, open with, e-mail, print) |
-| Send e-mail | Attach to a new mail (MAPI), size limit | L-Sub `TextApplicationMail`, L-Dir `ScanToMail.exe` | yes (as an attachment) |
+| Send e-mail | Attach to a new mail (MAPI), size limit | L-Sub `TextApplicationMail`, L-Dir `ScanToMail.exe` | yes (as an attachment, with fixed recipients per profile; no size limit) |
 | Print | Print after scanning | L-Sub `TextApplicationPrint`, L-Dir `ScanToPrint.exe` | yes (asks first) |
 | User-added apps | Up to 10 own programs that get PDF/JPEG (or vCard for cards) | L-Sub `AddAndDeleteAppDialog*`, `SettingAddApplication*` | partly (open with a program or script of your choice) |
 | Drag to app | Drag results to OneNote, Teams, SharePoint Online, Notion, "Drag to save" | L-Common `*SettingWindowsTitle`, L-Dir `DragTo*.ini` | no |
