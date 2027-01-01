@@ -669,7 +669,7 @@ pub mod win {
         (status == 0 && !text.is_empty()).then(|| String::from_utf16_lossy(text))
     }
 
-    /// The other way to a new message, when Simple MAPI brought none: Outlook started with the
+    /// A new message without Simple MAPI: Outlook started with the
     /// file (`/a`, one message per file). Only where Outlook is the mail program or none is
     /// named: another one stays the user's choice.
     pub fn through_outlook(
@@ -709,23 +709,25 @@ pub mod win {
         r
     }
 
-    /// Opens a new message with `files` attached: in the default mail program, else in Outlook
-    /// itself. Some Outlooks answer Simple MAPI with an error only (seen with Microsoft 365).
+    /// Opens a new message with `files` attached. A single file goes to Outlook itself where that is
+    /// the mail program: some answer Simple MAPI with an error box only (seen with Microsoft 365).
+    /// Else Simple MAPI, and Outlook itself when that brought no message.
     pub fn new_mail(subject: &str, files: &[PathBuf]) -> Result<(), String> {
         let client = mail_client();
-        let error = match client
-            .as_ref()
-            .map(|_| send_mail(&Mail::new(subject, files)))
-        {
+        let direct = through_outlook(client.as_deref(), outlook(), files);
+        let run = |l: &[super::Launch]| super::run_all(&super::System, l);
+        if files.len() == 1 && !direct.is_empty() && run(&direct).is_ok() {
+            return Ok(());
+        }
+        let error = match client.map(|_| send_mail(&Mail::new(subject, files))) {
             Some(Ok(())) => return Ok(()),
             Some(Err(e)) => e,
             None => t("after.no_mail"),
         };
-        let other = through_outlook(client.as_deref(), outlook(), files);
-        if other.is_empty() {
+        if files.len() == 1 || direct.is_empty() {
             return Err(error);
         }
-        super::run_all(&super::System, &other)
+        run(&direct)
     }
 
     /// Opens a new message in the default mail program with `mail`'s attachments (the call

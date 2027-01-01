@@ -505,7 +505,7 @@ mod mapi {
     }
 
     #[test]
-    fn outlook_opens_the_message_itself_when_mapi_brings_none() {
+    fn outlook_opens_the_message_itself() {
         let exe = PathBuf::from(r"C:\Program Files\Microsoft Office\root\Office16\OUTLOOK.EXE");
         let files = [PathBuf::from(r"D:\Scans\Rechnung März.pdf")];
         let expected = [Launch::Run {
