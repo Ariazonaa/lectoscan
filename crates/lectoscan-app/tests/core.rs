@@ -316,7 +316,7 @@ async fn a_scan_reports_its_progress_and_keeps_the_page_order() {
                 assert_eq!(*total, 12);
                 Some(*done)
             }
-            ScanProgress::Scanning => None,
+            ScanProgress::Scanning | ScanProgress::Between => None,
         })
         .collect();
     assert!(done.windows(2).all(|d| d[0] < d[1]), "{seen:?}");
