@@ -1,136 +1,72 @@
 # Lectoscan roadmap
 
-## Vision
+What Lectoscan is for, what it can do by now and what comes next. Nothing here has a date. Wishes and
+bugs: [issues](https://github.com/Ariazonaa/lectoscan/issues). What changed in each version:
+[changelog](../CHANGELOG.md).
 
-**The best scan app for ScanSnap owners**, on Windows, Linux, macOS and the phone. Free and open
-source. Scan with the button on the scanner and get a finished, searchable, straight, well-named
-PDF exactly where you want it, without an account, a cloud or a background library.
+## What it is for
 
-Other scanners are a bonus (SANE on Linux works, eSCL and WIA may come later); the ScanSnap
-experience comes first.
+Press the button on the scanner and get a searchable, straight, well-named PDF where you want it. No account, no
+cloud, no library in the background. On Windows, macOS, Linux, a Raspberry Pi or a NAS.
 
-What wins users (from our research into user feedback and competing tools): not "more
-features than ScanSnap Home", but **control and longevity**: old models working again, Linux,
-a straight path to the NAS or Paperless-ngx, no account, and software that just keeps working:
-the connection heals itself and updates never break anything. Many miss the old ScanSnap Manager:
-a small tray tool that only asked where to save the file.
+ScanSnaps come first. Scanners of other makers work too, as far as they speak an open protocol or Linux has a driver.
 
 ## Principles
 
-1. **Local only.** Scans and text never leave the user's machine unless the user chose a
-   destination. No account, no cloud, no telemetry. OCR runs locally.
-2. **Plain files.** Lectoscan writes PDFs into folders. No library database to migrate or lose.
-3. **Reliable before clever.** The connection heals after sleep, standby and router restarts;
-   errors are honest and say what to do. Never lose a scanned page.
-4. **Small and fast.** A few MB, starts instantly, no admin rights, quiet updates.
-5. **Updates never break a working setup.** Settings and identity carry over, nothing changes
-   behind the user's back, a broken update can be rolled back. (After "old models dropped" and
-   Wi-Fi trouble, updates that broke working setups are the most common complaint.)
-6. **Never cut into content.** Every automatic step (crop, rotate, drop blank pages) leaves the
-   page alone when unsure, and the user can undo it.
-7. **Tested on real hardware.** Scanner changes are tested on a real device before a release.
-8. **Open and clean.** MIT OR Apache-2.0; facts from other projects, never their GPL code.
-9. **One look.** The AMOLED design: true black, one blue accent.
+1. **Local only.** Scans and text leave your computer only for the destinations you choose. No telemetry.
+2. **Plain files.** PDFs in folders. No database to move or lose.
+3. **No page gets lost.** What cannot be delivered is kept and sent later. Errors say what to do.
+4. **Never cut into content.** Cropping, turning and dropping blank pages leave a page alone when unsure, and you
+   can undo them.
+5. **Updates break nothing.** Settings and pairing carry over, and updates are signed.
+6. **Say what was tried.** The [model list](https://lectoscan.com/models.html) tells which scanners somebody has
+   really used.
+7. **Open and clean.** MIT or Apache-2.0. Facts from other projects, never their GPL code.
+
+## Done
+
+- **ScanSnaps over Wi-Fi:** iX1600, iX1500, iX2500, iX1300, iX500 and iX100, each tried on a real one. The iX110 is
+  built but nobody has tried it.
+- **ScanSnaps over USB:** iX1600, S1500 and S500M tried, more should work ([usb.md](usb.md)).
+- **Other makers:** network scanners with AirScan (eSCL) on every system, SANE on Linux.
+- **Without a window:** a service for Raspberry Pi, NAS and Docker with a web interface, Home Assistant over MQTT, a
+  local API and notifications on your phone.
+- **Destinations:** folders, Paperless-ngx, WebDAV and Nextcloud, S3, several at once. The iX1600 and the iX2500 can
+  also save to a shared folder with no computer running.
+- **For other devices:** phones and computers scan through Lectoscan with AirScan.
+- **Documents:** text recognition on your computer, names from the content, splitting a stack, PDF/A or a password,
+  small files, receipts as CSV, business cards as vCard.
+- **Pages:** crop, straighten, clean, punch holes, blank pages, carrier sheets, editing before saving.
+- **Five languages:** English, German, French, Spanish and Italian.
+
+## Next
+
+- **Other makers on Windows** through their drivers (WIA), also over USB.
+- **Epson scanners in the network** with their Scan button, for models without AirScan. Needs somebody with one to
+  try it.
+- **iX2500:** your profiles and the progress on its display.
+- **iX1500:** go on with the same stack after a jam or a double feed.
+- **S1500 and S500 on Windows:** set up the driver from the app, without an extra tool.
+
+## Later
+
+- Folded A3 and long documents as one page.
+- Settings of the scanner itself: power off, rollers, firmware. Needs recordings of what ScanSnap Home sends.
+- Importing ScanSnap Home profiles on the Mac.
+- An app for iOS and Android.
+- fi-series, S1300i and other older ScanSnaps.
+- Signed installers for Windows and macOS. Until then the [install guide](install.md) explains the warnings.
+
+## Version 1.0
+
+Three months without a serious bug, and a pass with a real screen reader.
 
 ## Not planned
 
-A document library with database and sync, a ScanSnap/vendor account or cloud service, Office
-conversion, an SDK for third-party apps. The PDFs carry a text layer; the system search finds them.
+A document library with sync, an account or a cloud service of our own, conversion to Office files.
 
-## Milestones
+## Background
 
-The milestones group the work by theme and impact, they are not a strict sequence and not version
-numbers: features land in whichever release they are ready for, and releases simply count up
-(0.1.0, 0.2.0, …). Version 1.0 comes with "Stable". Detailed tasks are tracked as GitHub issues and
-milestones.
-
-Only a few things really depend on each other: the public repository comes before the updater
-and package managers; the backend interface comes before other scanner models; new models need
-captures or test devices from their owners; macOS needs a Mac and an Apple developer account;
-the phone apps need store accounts.
-
-### Daily driver (now)
-
-The owner uses Lectoscan every day instead of ScanSnap Home.
-
-- Install on the owner's PC, take over the identity, autostart; work through the real-device test
-  list (sleep, router restart, long stacks, receipts, NAS offline).
-- Self-healing connection after scanner standby, PC sleep and Wi-Fi drops; honest status and a
-  "save diagnostics" button (no identity or addresses inside).
-- English user interface: done (one JSON language file per language in
-  `crates/lectoscan-app/locales/`, shared by Rust and the windows), German stays.
-- Quick wins: Tesseract gets the real DPI; missing Windows OCR language packs are shown.
-
-### Public release
-
-Lectoscan on GitHub, installable and updatable by anyone.
-
-- New public repository without the private history; release pipeline on GitHub Actions
-  (Windows, Linux), SBOM, `cargo-deny`, signed updates via the Tauri updater and GitHub Releases.
-- Windows code signing is optional and may never come: until then the README explains the SmartScreen
-  warning for unsigned software and how to install anyway.
-- Distribution: winget, AUR, Flathub.
-- PDF/A-2b (validated with veraPDF in CI): done, with a PDF with a password (AES-256) as the
-  alternative per profile; redaction tool for captures; issue labels.
-
-### More ScanSnaps
-
-The biggest switching reason: "my ScanSnap works again over Wi-Fi, with the button".
-
-- Backend interface (the iX1600 becomes one backend of several).
-- Discovery speaks all three ScanSnap dialects (`ssNR`, `VENS`, `V2ss`); a small tool lets owners
-  report their model without a capture.
-- iX1500 (same `ssNR` dialect), iX1300 (`VENS`, well documented), then iX500 and iX100 with
-  captures from owners; iX2500 once its dialect is known.
-
-### Button to archive
-
-From the scanner's button straight into the archive, also without a PC running a window.
-
-- Headless service mode for a Raspberry Pi, NAS or container (Linux) with the button working.
-- Destinations: Paperless-ngx upload with metadata (done after 0.1.0), WebDAV/Nextcloud (done after 0.3.1), S3 storage (done after 0.5.0), SMB folders with atomic
-  writes; several destinations per profile; notifications (ntfy, Pushover).
-- Several own profiles on the scanner's touch panel (icon, colour), separator sheets (blank page,
-  QR, Paperless PATCHT/ASN).
-- Offer the iX1600 to the network as an eSCL scanner, so phones, Macs and Linux machines scan
-  through Lectoscan without any vendor software (scansnack already offers such an AirScan bridge
-  for the iX1500/iX500; ScanSnap Home cannot).
-- Scanner information and wear counters (roller set), power settings (needs captures).
-
-### Smart and small
-
-The clever parts of ScanSnap Home, without its weight.
-
-- File names from the content (document date + title), document type detection (document,
-  receipt, business card, photo) with own folder and settings per type.
-- Receipts to CSV, business cards to vCard.
-- Image: background whitening and bleed-through removal, automatic colour/grey/B&W per page,
-  1-bit B&W (CCITT G4), deskew by text lines, punch-hole removal.
-- Smaller colour PDFs with MRC; Unicode text layer; more OCR languages; double-feed detection.
-- Page editing: insert, merge two pages (folded A3), manual crop and deskew.
-
-### macOS
-
-- Tauri build for macOS (needs a Mac for building and testing), Apple Vision OCR, notarisation
-  (Apple Developer Program), Homebrew cask.
-
-### Phone
-
-- A companion app (Tauri mobile, iOS and Android): start a scan, get the PDF on the phone,
-  either directly from the scanner or through the service/eSCL bridge ("Button to archive").
-
-### Other scanners (bonus)
-
-- eSCL/AirScan client (most network multifunction devices), iX1600 and other ScanSnaps over USB,
-  WIA on Windows, SANE on Linux (done, crate `lectoscan-sane`), later fi-series and vendor button protocols.
-
-### Stable (1.0)
-
-- Golden-image and OCR-accuracy test corpus, fuzzed protocol parsers, performance budgets,
-  keyboard and screen-reader pass, several community translations, three months without a
-  critical bug.
-
-## Research behind this roadmap
-
-- `docs/scansnap-home-features.md`: 141 features of ScanSnap Home
-- `docs/scanners-scansnap-wifi.md`, `docs/scanners-usb.md`, `docs/scanners-other-brands.md`
+- [Comparison with ScanSnap Home](scansnap-home-features.md)
+- Scanners and protocols: [ScanSnaps over Wi-Fi](scanners-scansnap-wifi.md), [USB](scanners-usb.md),
+  [other makers](scanners-other-brands.md)
