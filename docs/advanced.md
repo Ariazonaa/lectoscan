@@ -96,13 +96,12 @@ On the iX2500, which Lectoscan reaches over HTTPS, a few things are different:
 - The folders stand on the panel under Lectoscan's entry, next to the one profile pairing put there.
   The app's other profiles do not go on the iX2500's panel yet, so `lectoscan panel write` takes
   only one profile name besides the folders.
-- Whether the iX2500 signs in while the folder is written to it, as the iX1600 does, is not known
-  yet: a wrong password may show only when you scan. A share without an account (guest) does not
-  work; the scanner leaves an empty file and the panel reports an authentication error.
+- Unlike the iX1600, the iX2500 does not sign in while the folder is written to it: it takes a
+  wrong password without a word, and the mistake shows only when you scan. A share without an
+  account (guest) does not work; the scanner leaves an empty file and the panel reports an
+  authentication error.
 - Files are named `DDMMYYYYhhmmss.pdf`. 600 dpi is not offered for folders; 300 dpi is written
   instead. Turning every page by 180 degrees is not supported there yet.
-- What the scanner shows and does was seen with another tool on a real iX2500, not
-  with Lectoscan yet.
 
 ## Scanning the next stack at once
 
