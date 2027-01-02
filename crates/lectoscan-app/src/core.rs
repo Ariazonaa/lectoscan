@@ -3585,7 +3585,7 @@ impl Core {
         };
         let (tx, rx) = std::sync::mpsc::channel::<(usize, ToPrepare)>();
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-        let threads = prep_threads(cores, prep.dpi);
+        let threads = prep_threads(cores, prep.dpi, free_memory());
         let workers = {
             let tracker = tracker.clone();
             let log = self.log.clone();
@@ -4092,12 +4092,25 @@ impl Core {
 
     /// Like [`suggested_in`](Self::suggested_in); `{nr}` also counts past the names in `taken`
     /// (given to the documents saved before in the same go, which Paperless-ngx may have taken
-    /// without a file in the folder).
+    /// without a file in the folder), and past those of a profile without a folder (see
+    /// [`History::name_given`]).
     fn suggested_besides(&self, target: &Target, doc: &DocParts, taken: &[String]) -> String {
         let t = now_local();
         let now = (t.year(), t.month().into(), t.day(), t.hour(), t.minute());
         let dir = &target.folder;
-        let used = |n: &str| taken.iter().any(|t| t == n);
+        // without a folder there are no files to count past
+        let given = (!target.into_folder).then(|| {
+            self.history
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone()
+        });
+        let used = |n: &str| {
+            taken.iter().any(|t| t == n)
+                || given
+                    .as_ref()
+                    .is_some_and(|h| h.was_given(&target.profile, n))
+        };
         match target.format {
             Format::Pdf => file_name_with(&target.name_pattern, now, doc, |n| {
                 used(n) || dir.join(format!("{n}.pdf")).exists()
@@ -4711,7 +4724,7 @@ impl Core {
                 saved.files.clone_from(&files);
                 saved.pages = order.len();
                 saved.profile.clone_from(&target.profile);
-                let id = self.remember_saved(&saved, files, name, order.len(), &target);
+                let id = self.remember_saved(&saved, files, name.clone(), order.len(), &target);
                 if let Some(u) = undelivered {
                     let error = u.error.clone();
                     self.keep_undelivered(&mut saved, u, id, &target).await;
@@ -4720,6 +4733,9 @@ impl Core {
                         self.log.error(format!("saving {what} failed: {error}"));
                         return Err(error);
                     }
+                }
+                if !target.into_folder {
+                    self.store_history(|h| h.name_given(&target.profile, &name));
                 }
                 if let Some(task) = &saved.paperless_task {
                     // the task id is redacted like every id; it still tells two uploads apart
@@ -7327,22 +7343,56 @@ const PREP_THREADS: usize = 8;
 /// …and at 600 dpi, where a page takes four times that.
 const PREP_THREADS_600: usize = 2;
 
-/// Cores one page's orientation keeps busy: Windows OCR and macOS' Vision read the four turns
-/// one after the other, Tesseract side by side (see `lectoscan_doc::ocr`).
-const CORES_PER_PAGE: usize = if cfg!(any(windows, target_os = "macos")) {
-    1
-} else {
-    4
-};
+/// What a page takes at most with Tesseract, in MB: its own copies and, when its turn is not clear,
+/// four programs that read it at the same time. Up to 300 dpi; a page at 600 dpi takes twice that.
+const PAGE_MB: u64 = 500;
 
-/// How many pages are prepared side by side with `cores` processor cores at `dpi`.
-fn prep_threads(cores: usize, dpi: u16) -> usize {
+/// The memory this process can still take, in MB, where that is known (Linux: small computers and
+/// containers run the service).
+fn free_memory() -> Option<u64> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let read = |p: &str| std::fs::read_to_string(p).ok();
+    free_memory_in(
+        &read("/proc/meminfo")?,
+        read("/sys/fs/cgroup/memory.max").as_deref(),
+        read("/sys/fs/cgroup/memory.current").as_deref(),
+        read("/sys/fs/cgroup/memory.stat").as_deref(),
+    )
+}
+
+/// See [`free_memory`]: from `/proc/meminfo` and, in a container with a limit, that, what it uses
+/// and its `memory.stat` (files kept in memory give way).
+fn free_memory_in(
+    info: &str,
+    limit: Option<&str>,
+    used: Option<&str>,
+    stat: Option<&str>,
+) -> Option<u64> {
+    let line = info.lines().find_map(|l| l.strip_prefix("MemAvailable:"))?;
+    let kb: u64 = line.trim().strip_suffix("kB")?.trim().parse().ok()?;
+    let number = |s: Option<&str>| s.and_then(|s| s.trim().parse::<u64>().ok());
+    let files = stat.and_then(|s| s.lines().find_map(|l| l.strip_prefix("inactive_file ")));
+    let used = number(used)
+        .unwrap_or(0)
+        .saturating_sub(number(files).unwrap_or(0));
+    let left = number(limit).map(|l| l.saturating_sub(used) >> 20);
+    Some((kb >> 10).min(left.unwrap_or(u64::MAX)))
+}
+
+/// How many pages are prepared side by side with `cores` processor cores at `dpi` and `free` MB of
+/// memory. Each keeps about one core busy; two of them on four cores took half the time of one
+/// after the other (measured with Tesseract).
+fn prep_threads(cores: usize, dpi: u16, free: Option<u64>) -> usize {
     let most = if dpi >= 600 {
         PREP_THREADS_600
     } else {
         PREP_THREADS
     };
-    (cores / CORES_PER_PAGE).clamp(1, most)
+    let page = if dpi > 300 { 2 * PAGE_MB } else { PAGE_MB };
+    let fit = free.map_or(most, |mb| usize::try_from(mb / page).unwrap_or(most));
+    cores.min(fit).clamp(1, most)
 }
 
 /// A page after [`prepare`]: cut, maybe grey or black and white, and what was found out about
@@ -8243,11 +8293,28 @@ mod tests {
 
     #[test]
     fn preparation_threads_stay_few_for_big_pages() {
-        assert_eq!(prep_threads(1, 300), 1);
-        assert_eq!(prep_threads(8, 300), 8 / CORES_PER_PAGE);
-        assert_eq!(prep_threads(64, 300), PREP_THREADS);
-        assert_eq!(prep_threads(32, 600), PREP_THREADS_600);
-        assert_eq!(prep_threads(0, 600), 1);
+        assert_eq!(prep_threads(1, 300, None), 1);
+        assert_eq!(prep_threads(4, 300, None), 4);
+        assert_eq!(prep_threads(64, 300, None), PREP_THREADS);
+        assert_eq!(prep_threads(32, 600, None), PREP_THREADS_600);
+        assert_eq!(prep_threads(0, 600, None), 1);
+        // a small computer: as many as fit, one in any case
+        assert_eq!(prep_threads(4, 300, Some(1200)), 2);
+        assert_eq!(prep_threads(4, 300, Some(300)), 1);
+        assert_eq!(prep_threads(4, 600, Some(1200)), 1);
+        assert_eq!(prep_threads(4, 300, Some(8000)), 4);
+    }
+
+    #[test]
+    fn the_free_memory_is_what_is_left_for_this_process() {
+        let info = "MemTotal:  4000000 kB\nMemFree: 100 kB\nMemAvailable:    2048000 kB\n";
+        assert_eq!(free_memory_in(info, None, None, None), Some(2000));
+        // a container with a limit of its own: 1 GB, of which it uses 612 MB, 100 MB of them files
+        let (limit, used) = (Some("1073741824\n"), Some("641728512\n"));
+        let stat = Some("anon 1\ninactive_file 104857600\nactive_file 5\n");
+        assert_eq!(free_memory_in(info, limit, used, stat), Some(512));
+        assert_eq!(free_memory_in(info, Some("max\n"), used, stat), Some(2000));
+        assert_eq!(free_memory_in("", None, None, None), None);
     }
 
     #[test]

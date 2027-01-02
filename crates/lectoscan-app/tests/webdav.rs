@@ -331,6 +331,48 @@ async fn a_profile_saves_to_webdav_only() {
     assert!(!settings.contains(PASSWORD));
 }
 
+/// Without a folder there are no files to count past: the names given are remembered (#18).
+#[tokio::test]
+async fn the_number_counts_on_without_a_folder() {
+    let (mock, files) = dav();
+    let r = setup("number").await;
+    let url = format!("{}{ROOT}", mock.url);
+    let mut p = profile(&r, &url, vec![SaveTarget::Webdav]);
+    p.name_pattern = "Scan {nr}".into();
+    let p = store(&r, p).unwrap();
+    for n in 1..=3 {
+        let order = scan(&r).await;
+        assert_eq!(r.core.suggested_name(&[order[0].0]), format!("Scan {n}"));
+        let saved = r.core.save_as(&order, None, &p).await.unwrap();
+        assert_eq!(saved.webdav, [format!("Scans/Post/Scan {n}.pdf")]);
+        // taking it off the list does not give its number away again
+        for e in r.core.recent_entries() {
+            r.core.recent_remove(e.id).unwrap();
+        }
+    }
+    let pdfs = |f: &Files| {
+        f.lock()
+            .unwrap()
+            .keys()
+            .filter(|k| k.ends_with(".pdf"))
+            .count()
+    };
+    assert_eq!(pdfs(&files), 3);
+    // what is taken off the list leaves no name on the disk
+    let kept = std::fs::read_to_string(r.dir.join("history.json")).unwrap();
+    assert!(!kept.contains("Scan 1"), "{kept}");
+    // after a restart too, and another profile counts for itself
+    let again = Core::new(AppDirs {
+        base: r.dir.clone(),
+    });
+    assert_eq!(again.suggested_name(&[]), "Scan 4");
+    let other = Profile {
+        id: "another".into(),
+        ..p
+    };
+    assert_eq!(again.suggested_name_for(&other, &[]), "Scan 1");
+}
+
 #[tokio::test]
 async fn folder_and_webdav_both_get_the_pdf() {
     let (mock, files) = dav();

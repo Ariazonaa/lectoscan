@@ -13,8 +13,8 @@ use serde::Serialize;
 use time::OffsetDateTime;
 
 use super::{
-    Core, PageInfo, Prep, ScanResult, StoredPage, ToPrepare, Tracker, VALUES_PROFILE, known_model,
-    now_local, prep_threads, prepare_all,
+    Core, PageInfo, Prep, ScanResult, StoredPage, ToPrepare, Tracker, VALUES_PROFILE, free_memory,
+    known_model, now_local, prep_threads, prepare_all,
 };
 use crate::i18n::t;
 use crate::rescue::{Edit, Key, Lost, Note, Piece, Rescue, name};
@@ -564,7 +564,7 @@ impl Core {
         let prepared = prepare_all(
             rx,
             prep.doc_text,
-            prep_threads(cores, dpi),
+            prep_threads(cores, dpi, free_memory()),
             &Tracker::new(|_| {}),
             &self.log,
         );

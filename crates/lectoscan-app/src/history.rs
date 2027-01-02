@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::files::{is_device, numbered_stems};
 use crate::i18n::{t, tf};
@@ -19,6 +20,8 @@ use crate::profiles::Destination;
 
 /// How many saved documents the list keeps.
 pub const MAX_ENTRIES: usize = 50;
+/// How many names given to documents without a file here are remembered (see [`History::name_given`]).
+const MAX_NAMES: usize = 1000;
 
 /// The list's file in the app folder.
 const FILE: &str = "history.json";
@@ -81,6 +84,12 @@ pub struct Entry {
     pub replaced: bool,
 }
 
+/// What is kept of a name given (see [`History::name_given`]).
+fn name_key(profile: &str, name: &str) -> String {
+    let hash = Sha256::digest(format!("{profile}\n{name}"));
+    hash[..8].iter().map(|b| format!("{b:02x}")).collect()
+}
+
 impl Entry {
     /// Gives up the paths of `taken`: another document's files are there now.
     fn give_up(&mut self, taken: &[PathBuf]) {
@@ -101,6 +110,9 @@ pub struct History {
     entries: Vec<Entry>,
     /// The last id given: none is given twice, a window may still show the entry that had it.
     last: u64,
+    /// See [`History::name_given`], the newest last. Hashes: what is taken off the list leaves no
+    /// name behind.
+    names: Vec<String>,
 }
 
 impl History {
@@ -111,16 +123,21 @@ impl History {
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
             .and_then(|mut v| match v.get_mut("entries").map(Value::take) {
-                Some(Value::Array(list)) => Some((list, v["last"].as_u64().unwrap_or(0))),
+                Some(Value::Array(list)) => Some((
+                    list,
+                    v["last"].as_u64().unwrap_or(0),
+                    serde_json::from_value(v["names"].take()).unwrap_or_default(),
+                )),
                 _ => None,
             })
         else {
             return History::default();
         };
-        let (list, last) = list;
+        let (list, last, names) = list;
         let mut h = History {
             entries: Vec::new(),
             last,
+            names,
         };
         for v in list {
             let Ok(mut e) = serde_json::from_value::<Entry>(v) else {
@@ -159,6 +176,7 @@ impl History {
             "version": 1,
             "last": self.last,
             "entries": self.entries,
+            "names": self.names,
         }))
         .map_err(std::io::Error::other)?;
         let tmp = dir.join(format!("{FILE}.tmp"));
@@ -168,6 +186,23 @@ impl History {
         f.sync_all()?;
         drop(f);
         std::fs::rename(&tmp, dir.join(FILE))
+    }
+
+    /// A document of `profile` was sent off as `name` and no file of it is here: a number in the
+    /// name counts past it, also when the document is taken off the list.
+    pub fn name_given(&mut self, profile: &str, name: &str) {
+        if self.was_given(profile, name) {
+            return;
+        }
+        self.names.push(name_key(profile, name));
+        let over = self.names.len().saturating_sub(MAX_NAMES);
+        self.names.drain(..over);
+    }
+
+    /// See [`name_given`](Self::name_given).
+    pub fn was_given(&self, profile: &str, name: &str) -> bool {
+        let key = name_key(profile, name);
+        self.names.contains(&key)
     }
 
     /// The entries, newest first.

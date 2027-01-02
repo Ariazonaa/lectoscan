@@ -9,8 +9,8 @@ use lectoscan_net::Page;
 use lectoscan_proto::scsi::Side;
 
 use super::{
-    Core, PageInfo, Prep, Raw, StoredScan, ToPrepare, Tracker, known_model, now_local, page_hints,
-    prep_threads, prepare_all,
+    Core, PageInfo, Prep, Raw, StoredScan, ToPrepare, Tracker, free_memory, known_model, now_local,
+    page_hints, prep_threads, prepare_all,
 };
 use crate::i18n::t;
 use crate::raw_scans::{Info, PageNote, RawPage, RawScans, folder_of};
@@ -201,7 +201,7 @@ impl Core {
         let prepared = prepare_all(
             rx,
             preps.iter().any(|(opt, _)| opt.doc_text),
-            prep_threads(cores, dpi),
+            prep_threads(cores, dpi, free_memory()),
             &Tracker::new(|_| {}),
             &self.log,
         );
