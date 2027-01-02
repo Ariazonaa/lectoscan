@@ -55,7 +55,7 @@ function note(id, text, bad) {
 // runs `f` for a click or a form; its button waits, an error is shown in the note `id`
 function act(el, id, f) {
   const form = el.tagName === 'FORM';
-  el.addEventListener(form ? 'submit' : 'click', async (ev) => {
+  el.addEventListener(form ? 'submit' : el.tagName === 'SELECT' ? 'change' : 'click', async (ev) => {
     ev.preventDefault();
     const b = form ? el.querySelector('button.main, button:not([type=button])') : el;
     if (b.disabled) return;
@@ -770,6 +770,9 @@ function editProfile(p) {
   edit = p;
   profileButtons($('profiles'), p.id, (q) => { note('pNote', ''); editProfile(q); });
   $('onPanel').hidden = !all.on_panel;
+  // most scanners do not tell a profile chosen on them: this one is taken
+  $('byButton').hidden = all.panel_chooses;
+  $('byButtonPick').replaceChildren(...all.profiles.map((p) => new Option(p.name, p.id, p.active, p.active)));
   $('pName').value = p.name;
   $('pDpi').value = p.dpi;
   $('pColor').value = p.color;
@@ -1002,10 +1005,65 @@ act($('oForm'), 'oNote', async () => {
 });
 $('pairOther').addEventListener('click', () => { show('settings'); $('oSearch').scrollIntoView({ block: 'center' }); $('oSearch').focus(); });
 
+// What each service asks for: a server, whom it goes to, and the name of its secret.
+const PUSH = {
+  ntfy: { server: 'https://ntfy.sh', to: () => T('push.topic'), token: () => T('push.token_ntfy') },
+  pushover: { to: () => T('push.user_key'), token: () => T('push.app_token') },
+  gotify: { server: 'https://push.example.org', token: () => T('push.token') },
+  telegram: { to: () => T('push.chat'), token: () => T('push.bot_token') },
+  discord: { token: () => T('push.webhook') },
+};
+let push = null; // the notifications as they are stored
+
+function fillPush(r) {
+  push = r;
+  $('nService').value = r.push.service;
+  $('nServer').value = r.push.server;
+  $('nTo').value = r.push.to;
+  $('nSaved').checked = r.push.saved;
+  $('nToken').value = '';
+  showPush();
+}
+
+function showPush() {
+  const f = PUSH[$('nService').value];
+  $('nFields').hidden = $('nTest').hidden = !f;
+  if (!f) return;
+  $('nServerRow').hidden = !f.server;
+  $('nServer').placeholder = f.server || '';
+  $('nToRow').hidden = !f.to;
+  $('nToLabel').textContent = f.to ? f.to() : '';
+  $('nTopicHint').hidden = $('nService').value !== 'ntfy';
+  $('nTokenLabel').textContent = f.token();
+  $('nToken').placeholder = push && push.has_token && push.push.service === $('nService').value ? T('settings.auto.unchanged') : '';
+}
+$('nService').addEventListener('change', showPush);
+
+const pushForm = () => ({
+  push: { service: $('nService').value, server: $('nServer').value, to: $('nTo').value, saved: $('nSaved').checked },
+  token: $('nToken').value,
+});
+
+act($('nForm'), 'nNote', async () => {
+  fillPush(await api('POST', 'push', pushForm()));
+  note('nNote', T('web.done'));
+});
+
+act($('nTest'), 'nNote', async () => {
+  await api('POST', 'push/test', pushForm());
+  note('nNote', T('push.sent'));
+});
+
+act($('byButtonPick'), 'pNote', async () => {
+  all = await api('POST', 'profiles/active', { id: $('byButtonPick').value });
+  note('pNote', T('web.done'));
+});
+
 async function loadSettings() {
   try {
-    const [s, lines, others] = await Promise.all([api('GET', 'settings'), api('GET', 'log'), api('GET', 'others')]);
+    const [s, lines, others, p] = await Promise.all([api('GET', 'settings'), api('GET', 'log'), api('GET', 'others'), api('GET', 'push')]);
     fillSettings(s);
+    fillPush(p);
     fillOthers(others);
     $('log').textContent = lines.join('\n');
     $('log').scrollTop = $('log').scrollHeight;
@@ -1023,6 +1081,7 @@ act($('sForm'), 'sNote', async () => {
     strings = r.strings;
     lang = r.lang;
     translate();
+    showPush();
   }
   fillSettings(s);
   note('sNote', T('web.done'));

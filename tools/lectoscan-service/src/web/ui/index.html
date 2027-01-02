@@ -80,6 +80,7 @@
     <div id="profiles" class="list"></div>
     <button type="button" id="pNew" data-i18n="profiles.new"></button>
     <p id="onPanel" class="soft small" data-i18n="web.on_panel"></p>
+    <label class="f" id="byButton" hidden><span data-i18n="web.by_button"></span><select id="byButtonPick"></select></label>
   </section>
   <form id="pForm" class="panel wide">
     <h2 data-i18n="profiles.edit_title"></h2>
@@ -175,6 +176,20 @@
       <label class="f"><span data-i18n="sane.address"></span><input id="oAt" inputmode="url" autocomplete="off" spellcheck="false" placeholder="192.168.1.20"></label>
       <div class="row"><button class="main" data-i18n="profiles.save"></button><button type="button" id="oSearch" data-i18n="sane.search"></button></div>
       <p id="oNote" class="note" role="status"></p>
+    </form>
+    <form id="nForm" class="panel stack">
+      <h2 data-i18n="push.title"></h2>
+      <p class="soft" data-i18n="push.hint"></p>
+      <label class="f"><span data-i18n="push.service"></span><select id="nService"><option value="off" data-i18n="push.off"></option><option value="ntfy">ntfy</option><option value="pushover">Pushover</option><option value="gotify">Gotify</option><option value="telegram">Telegram</option><option value="discord">Discord</option></select></label>
+      <div id="nFields" class="stack" hidden>
+        <label class="f" id="nServerRow"><span data-i18n="push.server"></span><input id="nServer" inputmode="url" autocomplete="off" spellcheck="false"></label>
+        <label class="f" id="nToRow"><span id="nToLabel"></span><input id="nTo" autocomplete="off" spellcheck="false"></label>
+        <p class="soft small" id="nTopicHint" data-i18n="push.topic_hint"></p>
+        <label class="f"><span id="nTokenLabel"></span><input id="nToken" type="password" autocomplete="new-password"></label>
+        <label class="c"><input type="checkbox" id="nSaved"><span data-i18n="push.saved_too"></span></label>
+      </div>
+      <div class="row"><button class="main" data-i18n="profiles.save"></button><button type="button" id="nTest" data-i18n="push.test" hidden></button></div>
+      <p id="nNote" class="note" role="status"></p>
     </form>
     <form id="wForm" class="panel stack">
       <h2 data-i18n="web.access"></h2>

@@ -499,6 +499,28 @@
         <div class="err" id="autoError" hidden></div>
       </section>
 
+      <!-- notifications on the phone: off until a service is chosen -->
+      <section class="card" data-tab="automation">
+        <h2 data-i18n="push.title"></h2>
+        <div class="hint" data-i18n="push.hint"></div>
+        <label class="field" style="margin-top:14px"><span data-i18n="push.service"></span>
+          <select class="input" id="pushService"><option value="off" data-i18n="push.off"></option><option value="ntfy">ntfy</option><option value="pushover">Pushover</option><option value="gotify">Gotify</option><option value="telegram">Telegram</option><option value="discord">Discord</option></select>
+        </label>
+        <div id="pushFields" hidden>
+          <label class="field" id="pushServerRow" style="margin-top:14px"><span data-i18n="push.server"></span><input class="input" type="text" id="pushServer" spellcheck="false" autocomplete="off"></label>
+          <label class="field" id="pushToRow" style="margin-top:14px"><span id="pushToLabel"></span><input class="input" type="text" id="pushTo" spellcheck="false" autocomplete="off"></label>
+          <div class="hint" id="pushTopicHint" data-i18n="push.topic_hint"></div>
+          <label class="field" style="margin-top:14px"><span id="pushTokenLabel"></span><input class="input" type="password" id="pushToken" autocomplete="new-password"></label>
+          <label class="check" style="margin-top:14px"><input type="checkbox" id="pushSaved"><span data-i18n="push.saved_too"></span></label>
+        </div>
+        <div class="line" style="margin-top:14px">
+          <button type="button" class="white" id="pushSave" data-i18n="settings.auto.save"></button>
+          <button type="button" class="outline" id="pushTest" data-i18n="push.test"></button>
+          <span class="muted" id="pushNote" role="status"></span>
+        </div>
+        <div class="err" id="pushError" role="alert" hidden></div>
+      </section>
+
       <!-- other devices scan through Lectoscan (AirScan, eSCL): no password, so off by default -->
       <section class="card" data-tab="automation">
         <h2 data-i18n="settings.airscan.title"></h2>

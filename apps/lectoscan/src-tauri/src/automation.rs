@@ -10,6 +10,7 @@ use std::sync::Arc;
 use lectoscan_app::core::{AppDirs, Core, ScanResult};
 use lectoscan_app::i18n::{t, tf};
 use lectoscan_app::profiles::Profile;
+use lectoscan_app::push::{self, Push};
 use lectoscan_app::secrets::{AUTOMATION, Kind};
 use lectoscan_app::settings::Automation;
 use lectoscan_automation::hub::{KeepFuture, Kept};
@@ -276,6 +277,44 @@ pub async fn automation_set(
     core.set_settings(s)?;
     let made = apply(&app).await;
     Ok(view(&st, made).await)
+}
+
+/// The notifications on the phone as the settings show them.
+#[derive(Debug, Clone, Serialize)]
+pub struct PushView {
+    #[serde(flatten)]
+    push: Push,
+    /// A secret is stored.
+    has_token: bool,
+}
+
+#[tauri::command]
+pub fn push_get(st: State<'_, AppState>) -> PushView {
+    PushView {
+        push: st.core.settings().push,
+        has_token: push::has_token(&st.core),
+    }
+}
+
+/// Stores the notifications and their secret (`None`: unchanged).
+#[tauri::command]
+pub fn push_set(
+    st: State<'_, AppState>,
+    push: Push,
+    token: Option<String>,
+) -> Result<PushView, String> {
+    push::save(&st.core, push, token.as_deref())?;
+    Ok(push_get(st))
+}
+
+/// Sends a test message with what is typed, without storing it.
+#[tauri::command]
+pub async fn push_test(
+    st: State<'_, AppState>,
+    push: Push,
+    token: Option<String>,
+) -> Result<(), String> {
+    push::test(&st.core, push, token.as_deref()).await
 }
 
 /// Makes a new API token (the old one stops working at once); shown once.

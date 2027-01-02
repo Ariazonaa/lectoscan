@@ -103,6 +103,23 @@ On the iX2500, which Lectoscan reaches over HTTPS, a few things are different:
 - Files are named `DDMMYYYYhhmmss.pdf`. 600 dpi is not offered for folders; 300 dpi is written
   instead. Turning every page by 180 degrees is not supported there yet.
 
+## Notifications on your phone
+
+For a service nobody sits in front of: Lectoscan sends a short message when a scan fails or a document does not
+arrive, if you like also for every saved document. In the app: Settings > Automation. In the web interface:
+Settings. Choose a service, fill in the fields and press *Send a test message*.
+
+| Service | What you need |
+|---|---|
+| ntfy | a topic. Anyone who knows it can read along, so take a long name nobody guesses. An access token only if your topic needs one. Your own server works too |
+| Pushover | your user key and the API token of an application you create there |
+| Gotify | the address of your server and the token of an application |
+| Telegram | the token of a bot (from @BotFather) and the ID of the chat it writes to |
+| Discord | the address of a webhook (channel settings > Integrations) |
+
+The message goes through the service you choose. It holds the profile's name and what went wrong, for a saved document
+its name. Pages and their text are never sent. The same message is not repeated within ten minutes.
+
 ## Scanning the next stack at once
 
 When nobody is asked anything after a scan (the app with *Scan button: save right away*, the service, the

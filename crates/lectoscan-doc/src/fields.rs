@@ -1161,7 +1161,33 @@ fn plausible_name(words: &[String]) -> bool {
         && !is_street(words)
         && !is_postcode(words)
         && !words.iter().all(|w| is_code(w))
+        && !is_area(words)
         && words.len() <= 8
+}
+
+/// A part of a town (`MONTRÉAL - ZONE 1`, `Bezirk 4`): it ends in such a word and its number.
+fn is_area(words: &[String]) -> bool {
+    const AREAS: &[&str] = &[
+        "zone",
+        "zona",
+        "secteur",
+        "sector",
+        "sektor",
+        "settore",
+        "bezirk",
+        "district",
+        "distrito",
+        "distretto",
+        "arrondissement",
+        "quartier",
+    ];
+    let [.., area, number] = words else {
+        return false;
+    };
+    let number = bare(number);
+    AREAS.contains(&bare(area).to_lowercase().as_str())
+        && (1..=2).contains(&number.chars().count())
+        && number.chars().all(char::is_alphanumeric)
 }
 
 /// A word that changes between letters and digits more than once (`H5B`), or has no letters.
@@ -2196,7 +2222,17 @@ mod tests {
         for code in ["Å5B", "H5B", "H5B H4P", "K1A 0B1", "H2X 3"] {
             assert!(!plausible(code), "{code}");
         }
-        for name in ["dm", "C&A", "OBI", "Musterwerke H5B"] {
+        for area in ["MONTRÉAL - ZONE 1", "Musterstadt, Bezirk 4", "ZONA B"] {
+            assert!(!plausible(area), "{area}");
+        }
+        for name in [
+            "dm",
+            "C&A",
+            "OBI",
+            "Musterwerke H5B",
+            "Zone 7 Musterwerke",
+            "Parkzone",
+        ] {
             assert!(plausible(name), "{name}");
         }
     }

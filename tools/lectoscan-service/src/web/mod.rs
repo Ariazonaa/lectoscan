@@ -32,6 +32,7 @@ use lectoscan_app::history::Entry;
 use lectoscan_app::i18n::{self, Lang, t, tf};
 use lectoscan_app::pdf_text::{self, MAX_PDF, PDF_WAIT};
 use lectoscan_app::profiles::{Destination, Profile};
+use lectoscan_app::push::{self, Push};
 use lectoscan_app::settings::{Language, SanePaper, SaneScanner, Settings};
 use lectoscan_app::split::clean_name;
 use lectoscan_automation::hub::CanCancel;
@@ -512,6 +513,21 @@ struct SettingsForm {
     airscan: bool,
 }
 
+/// A profile by its id.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IdForm {
+    id: String,
+}
+
+/// The notifications; an empty `token` leaves the stored secret as it is.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PushForm {
+    push: Push,
+    token: String,
+}
+
 #[derive(Deserialize, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
 enum Lang2 {
@@ -751,10 +767,31 @@ impl Site {
                 }
                 self.profiles()
             }
+            ("POST", "/api/profiles/active") => {
+                let f: IdForm = body(req).await?;
+                core.select_profile(&f.id).map_err(refused)?;
+                self.profiles()
+            }
             ("GET", "/api/settings") => self.settings(),
             ("POST", "/api/settings") => {
                 let f: SettingsForm = body(req).await?;
                 self.save_settings(f).await
+            }
+            ("GET", "/api/push") => self.push(),
+            ("POST", "/api/push") => {
+                let f: PushForm = body(req).await?;
+                // the file first: what cannot be kept is not used until the next start either
+                config::try_secrets(&self.cfg.secrets).map_err(refused)?;
+                let token = push::save(&core, f.push, Some(&f.token)).map_err(refused)?;
+                config::store_push_token(&self.cfg.secrets, token.as_deref()).map_err(refused)?;
+                self.push()
+            }
+            ("POST", "/api/push/test") => {
+                let f: PushForm = body(req).await?;
+                push::test(&core, f.push, Some(&f.token))
+                    .await
+                    .map_err(refused)?;
+                json(&json!({}))
             }
             ("GET", "/api/diagnostics") => {
                 let env = lectoscan_app::diag::Environment {
@@ -1186,6 +1223,8 @@ impl Site {
             "profiles": list,
             "scans": root.display().to_string(),
             "on_panel": s.panel_profiles,
+            // else the Scan button takes the active profile, whatever is chosen on the scanner
+            "panel_chooses": s.panel_profiles && self.core().model().is_none_or(|m| m.panel_choice),
         }))
     }
 
@@ -1324,6 +1363,14 @@ impl Site {
             "paired": core.has_identity(),
             "other": s.sane.as_ref().map(|c| c.label.clone()),
             "version": env!("CARGO_PKG_VERSION"),
+        }))
+    }
+
+    fn push(&self) -> Reply {
+        let core = self.core();
+        json(&json!({
+            "push": core.settings().push,
+            "has_token": push::has_token(&core),
         }))
     }
 

@@ -1436,3 +1436,57 @@ async fn a_scan_is_cancelled_in_the_browser_and_keeps_its_pages() {
     assert_eq!(rig.core.held_pages(), 0);
     rig.stop().await;
 }
+
+/// A scanner that does not tell the profile chosen on it: the page says which one the button takes.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_profile_for_the_scan_button_is_chosen_on_the_page() {
+    let mut rig = start("button-profile").await;
+    rig.sign_in().await;
+    rig.pair().await;
+    let all = rig.get("/api/profiles").await.json();
+    assert_eq!(all["panel_chooses"], true, "the iX1600 tells");
+    let second = all["profiles"][1]["id"].clone();
+    assert_ne!(json!(rig.core.settings().profile), second);
+    let form = json!({ "id": second });
+    let all = rig.post("/api/profiles/active", &form).await.json();
+    assert_eq!(json!(rig.core.settings().profile), second);
+    assert_eq!(all["profiles"][1]["active"], true);
+    let r = rig
+        .post("/api/profiles/active", &json!({"id": "gone"}))
+        .await;
+    assert_ne!(r.status, 200);
+}
+
+/// The secret of the notifications is kept in the secrets file and never shown again.
+#[tokio::test(flavor = "multi_thread")]
+async fn notifications_are_set_up_on_the_page() {
+    let mut rig = start("push").await;
+    rig.sign_in().await;
+    let p = rig.get("/api/push").await.json();
+    assert_eq!(
+        (&p["push"]["service"], &p["has_token"]),
+        (&json!("off"), &json!(false))
+    );
+    let gotify = |token: &str| json!({"push": {"service": "gotify", "server": "http://127.0.0.1:1", "to": "", "saved": true}, "token": token});
+    let r = rig.post("/api/push", &gotify("")).await;
+    assert_ne!(r.status, 200, "Gotify needs a token");
+    let r = rig.post("/api/push", &gotify("made-up-token")).await;
+    assert_eq!(r.status, 200);
+    let p = rig.get("/api/push").await.json();
+    assert_eq!(
+        (&p["push"]["service"], &p["has_token"]),
+        (&json!("gotify"), &json!(true))
+    );
+    assert!(!p.to_string().contains("made-up-token"));
+    let file = std::fs::read_to_string(rig.dir.join("secrets.json")).unwrap();
+    assert!(file.contains("made-up-token"));
+    // an empty field keeps it, nobody there is an error that names no address
+    assert_eq!(rig.post("/api/push", &gotify("")).await.status, 200);
+    let r = rig.post("/api/push/test", &gotify("")).await;
+    assert_ne!(r.status, 200);
+    let off =
+        json!({"push": {"service": "off", "server": "", "to": "", "saved": false}, "token": ""});
+    assert_eq!(rig.post("/api/push", &off).await.status, 200);
+    let file = std::fs::read_to_string(rig.dir.join("secrets.json")).unwrap();
+    assert!(!file.contains("made-up-token"));
+}

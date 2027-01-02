@@ -13,7 +13,7 @@ use lectoscan_app::diag::{self, Secret};
 use lectoscan_app::i18n;
 use lectoscan_app::legacy::{self, FolderMove};
 use lectoscan_app::profiles::{Format, Profile, SaveTarget};
-use lectoscan_app::secrets::MemoryStore;
+use lectoscan_app::secrets::{AUTOMATION, Kind, MemoryStore, SecretStore};
 use lectoscan_app::settings::{SaneScanner, Settings};
 use lectoscan_automation::{DEFAULT_API_PORT, Hub, api, mqtt};
 use lectoscan_net::Endpoint;
@@ -276,6 +276,10 @@ fn secrets_and_check(
         core.log().protect(Secret::Id, v);
     }
     use_scanner_password(core, file)?;
+    if let Some(t) = file.push_token.as_deref().filter(|t| !t.trim().is_empty()) {
+        core.log().protect(Secret::Id, t);
+        store.set(Kind::PushToken, AUTOMATION, t)?;
+    }
     let mut report = config::check_profiles(&s, store);
     for k in filled.unknown {
         report.warnings.push(format!(
@@ -851,6 +855,7 @@ async fn run(cli: &Arc<Cli>, dir: &Path) -> u8 {
         }),
     );
     hub.follow_history();
+    tokio::spawn(lectoscan_automation::push::follow(hub.clone()));
     let escl = if chosen.airscan(cli) {
         start_escl(cli, dir, &core).await
     } else {

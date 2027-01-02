@@ -124,6 +124,8 @@ pub struct SecretsFile {
     pub api_token: Option<String>,
     /// The password for the MQTT broker.
     pub mqtt_password: Option<String>,
+    /// The secret of the service that sends notifications (set on the web page).
+    pub push_token: Option<String>,
     /// The Wi-Fi password of an iX500, iX100 or iX110, when it is not the factory one.
     pub scanner_password: Option<String>,
 }
@@ -288,6 +290,17 @@ pub fn store_profile_secrets(
     })
 }
 
+/// Keeps the secret of the service that sends notifications; `None` removes it.
+pub fn store_push_token(path: &Path, token: Option<&str>) -> Result<(), String> {
+    if !path.exists() && token.is_none() {
+        return Ok(());
+    }
+    change_secrets(path, |all| match token {
+        Some(t) => all.insert("push_token".into(), t.into()) != Some(t.into()),
+        None => all.remove("push_token").is_some(),
+    })
+}
+
 /// Changes the secrets file at `path` (made when missing) when `f` says it changed something.
 fn change_secrets(
     path: &Path,
@@ -415,7 +428,11 @@ fn needs(p: &Profile, kind: Kind) -> bool {
         Kind::S3Secret => p.sends_to_s3(),
         Kind::PdfPassword => p.format == Format::Pdf && p.pdf_protection == PdfProtection::Password,
         // the automation's and the scanner's, not a profile's
-        Kind::ApiToken | Kind::MqttPassword | Kind::ScannerPassword | Kind::ScannerFolder => false,
+        Kind::ApiToken
+        | Kind::MqttPassword
+        | Kind::PushToken
+        | Kind::ScannerPassword
+        | Kind::ScannerFolder => false,
     }
 }
 
@@ -475,6 +492,7 @@ pub fn fill_store(
                 ),
                 Kind::ApiToken
                 | Kind::MqttPassword
+                | Kind::PushToken
                 | Kind::ScannerPassword
                 | Kind::ScannerFolder => None,
             };

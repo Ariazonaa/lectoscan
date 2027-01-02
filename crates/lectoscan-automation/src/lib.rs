@@ -14,6 +14,7 @@
 pub mod api;
 pub mod hub;
 pub mod mqtt;
+pub mod push;
 
 use std::path::Path;
 

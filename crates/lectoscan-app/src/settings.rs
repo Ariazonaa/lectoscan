@@ -229,6 +229,8 @@ pub struct Settings {
     /// Scripts and Home Assistant: the local API and MQTT (desktop app; the service takes its
     /// own switches).
     pub automation: Automation,
+    /// Notifications on the phone (see [`crate::push`]).
+    pub push: crate::push::Push,
     /// Offer the scanner to other devices on the local network (desktop app; the service takes
     /// its own switches).
     pub airscan: AirScan,
@@ -423,6 +425,7 @@ impl Default for Settings {
             ocr_languages: Vec::new(),
             ocr_engine: OcrEngine::default(),
             automation: Automation::default(),
+            push: crate::push::Push::default(),
             airscan: AirScan::default(),
             sane: None,
             sane_paper: SanePaper::default(),

@@ -20,6 +20,7 @@ pub mod panel;
 pub mod paperless;
 pub mod pdf_text;
 pub mod profiles;
+pub mod push;
 pub mod raw_scans;
 pub mod rescue;
 pub mod scanner_folders;

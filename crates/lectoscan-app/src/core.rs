@@ -2071,9 +2071,11 @@ impl Core {
             Kind::WebdavPassword => p.sends_to_webdav(),
             Kind::S3Secret => p.sends_to_s3(),
             // not a profile's
-            Kind::ApiToken | Kind::MqttPassword | Kind::ScannerPassword | Kind::ScannerFolder => {
-                false
-            }
+            Kind::ApiToken
+            | Kind::MqttPassword
+            | Kind::PushToken
+            | Kind::ScannerPassword
+            | Kind::ScannerFolder => false,
         };
         for kind in [
             Kind::PdfPassword,
@@ -2093,6 +2095,7 @@ impl Core {
                             Kind::S3Secret => "S3 secret key",
                             Kind::ApiToken => "API token",
                             Kind::MqttPassword => "MQTT password",
+                            Kind::PushToken => "notification token",
                             Kind::ScannerPassword => "scanner password",
                             Kind::ScannerFolder => "network folder password",
                         }

@@ -172,6 +172,8 @@ struct DeviceView {
     /// The model's support has not been tried on a real device yet (iX1500): the card asks for
     /// a report.
     untested: bool,
+    /// It tells the profile chosen on its panel; else the Scan button takes the one chosen here.
+    panel_choice: bool,
     /// On a USB cable: the status says so.
     usb: bool,
     /// The firmware version; empty when not known.
@@ -207,6 +209,7 @@ fn device_view(core: &Core) -> Option<DeviceView> {
     Some(DeviceView {
         model,
         untested: known.is_some_and(|m| !m.tested),
+        panel_choice: known.is_none_or(|m| m.panel_choice),
         usb: known.is_some_and(|m| m.api == lectoscan_proto::model::Api::Usb),
         firmware,
         pages_total,
@@ -4236,6 +4239,9 @@ fn main() {
             let handle = app.handle().clone();
             core.on_history_change(move || recent_changed(&handle));
             tauri::async_runtime::spawn(automation::follow_scans(app.handle().clone()));
+            tauri::async_runtime::spawn(lectoscan_automation::push::follow(
+                app.state::<automation::AutoState>().hub.clone(),
+            ));
             tauri::async_runtime::spawn(follow_saved(app.handle().clone()));
             let a = core.settings().automation;
             if a.api || a.mqtt {
@@ -4478,6 +4484,9 @@ fn main() {
             review::page_marks,
             automation::automation_get,
             automation::automation_set,
+            automation::push_get,
+            automation::push_set,
+            automation::push_test,
             automation::automation_new_token,
             airscan::airscan_get,
             airscan::airscan_set

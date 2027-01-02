@@ -26,6 +26,9 @@ pub enum Kind {
     ApiToken,
     /// The password for the MQTT broker (one, under [`AUTOMATION`]).
     MqttPassword,
+    /// The secret of the service that sends notifications (one, under [`AUTOMATION`], see
+    /// [`crate::push`]).
+    PushToken,
     /// The Wi-Fi password the user entered for an iX500, iX100 or iX110 (one, under
     /// [`SCANNER`]); without one the factory password is used.
     ScannerPassword,
@@ -65,6 +68,7 @@ fn account(kind: Kind, id: &str) -> String {
         Kind::S3Secret => format!("s3-secret:{id}"),
         Kind::ApiToken => format!("api-token:{id}"),
         Kind::MqttPassword => format!("mqtt-password:{id}"),
+        Kind::PushToken => format!("push-token:{id}"),
         Kind::ScannerPassword => format!("scanner-password:{id}"),
         Kind::ScannerFolder => format!("scanner-folder:{id}"),
     }

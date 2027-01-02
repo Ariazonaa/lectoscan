@@ -7,8 +7,11 @@ release notes, which the app also shows in its update note.
 
 ### New
 - iX2500: the scanner can save to a shared folder by itself, as the iX1600 can (Settings > Scanner, or `lectoscan panel write --folder`). See [docs/advanced.md](https://github.com/Ariazonaa/lectoscan/blob/main/docs/advanced.md#saving-without-a-computer-ix1600).
+- Notifications on your phone through ntfy, Pushover, Gotify, Telegram or Discord when a scan fails or a document does not arrive, if you like also for every saved document. Off until you set it up (Settings > Automation, in the web interface under Settings).
+- Web interface: choose which profile the Scan button uses. That matters for the iX1500 and all models without a display, which do not say what was chosen on them (#18).
 
 ### Better
+- A part of a town such as "Montréal - Zone 1" is no longer taken for the sender (#13).
 - Linux, Raspberry Pi and Docker: several pages are prepared at the same time, as far as the memory allows. On four cores a stack is ready in about half the time or less (#18).
 
 ### Fixed

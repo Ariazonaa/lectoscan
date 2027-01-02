@@ -1943,7 +1943,9 @@ function renderSettings() {
   renderHotkey();
   $('notifySaved').checked = s.notify_saved !== false;
   $('panelProfiles').checked = s.panel_profiles !== false;
-  $('profilesHint').textContent = s.panel_profiles !== false ? T('profiles.hint') : T('profiles.hint_off');
+  const device = ui.conn && ui.conn.device;
+  const chooses = s.panel_profiles !== false && !(device && device.panel_choice === false);
+  $('profilesHint').textContent = chooses ? T('profiles.hint') : T('profiles.hint_off');
   renderProfileList();
   renderFavorites();
   renderOcr();
@@ -3157,6 +3159,7 @@ async function openSettings() {
   await loadSane();
   await loadOcr();
   await loadAuto();
+  await loadPush();
   await loadAir();
   await loadOldInstall();
 }
@@ -3249,6 +3252,75 @@ function renderAuto() {
   else if (v && v.mqtt === 'connecting') mqttText = T('settings.auto.mqtt_connecting');
   else if (v && v.mqtt === 'failed') mqttText = T('settings.auto.mqtt_failed', { error: v.mqtt_error || '' });
   $('autoMqttState').textContent = mqttText;
+}
+
+// ---------- notifications on the phone ----------
+
+// What each service asks for: a server, whom it goes to, and the name of its secret.
+const PUSH = {
+  ntfy: { server: 'https://ntfy.sh', to: () => T('push.topic'), token: () => T('push.token_ntfy') },
+  pushover: { to: () => T('push.user_key'), token: () => T('push.app_token') },
+  gotify: { server: 'https://push.example.org', token: () => T('push.token') },
+  telegram: { to: () => T('push.chat'), token: () => T('push.bot_token') },
+  discord: { token: () => T('push.webhook') },
+};
+
+async function loadPush() {
+  try {
+    fillPush(await invoke('push_get'));
+  } catch (e) {
+    fillPush(null);
+  }
+}
+
+function fillPush(v) {
+  ui.push = v;
+  $('pushService').value = (v && v.service) || 'off';
+  $('pushServer').value = (v && v.server) || '';
+  $('pushTo').value = (v && v.to) || '';
+  $('pushSaved').checked = !!(v && v.saved);
+  $('pushToken').value = '';
+  renderPush();
+}
+
+function renderPush() {
+  const f = PUSH[$('pushService').value];
+  $('pushFields').hidden = !f;
+  $('pushTest').hidden = !f;
+  $('pushError').hidden = true;
+  $('pushNote').textContent = '';
+  if (!f) return;
+  $('pushServerRow').hidden = !f.server;
+  $('pushServer').placeholder = f.server || '';
+  $('pushToRow').hidden = !f.to;
+  $('pushToLabel').textContent = f.to ? f.to() : '';
+  $('pushTopicHint').hidden = $('pushService').value !== 'ntfy';
+  $('pushTokenLabel').textContent = f.token();
+  const v = ui.push;
+  $('pushToken').placeholder = v && v.has_token && v.service === $('pushService').value ? T('settings.auto.unchanged') : '';
+}
+
+async function pushDo(cmd) {
+  const push = { service: $('pushService').value, server: $('pushServer').value, to: $('pushTo').value, saved: $('pushSaved').checked };
+  const buttons = [$('pushSave'), $('pushTest')];
+  buttons.forEach((b) => { b.disabled = true; });
+  $('pushError').hidden = true;
+  $('pushNote').textContent = '';
+  try {
+    const v = await invoke(cmd, { push, token: $('pushToken').value || null });
+    if (cmd === 'push_set') {
+      fillPush(v);
+      ui.settings = await invoke('settings_get');
+      note(T('settings.saved'));
+    } else {
+      $('pushNote').textContent = T('push.sent');
+    }
+  } catch (e) {
+    $('pushError').textContent = errText(e);
+    $('pushError').hidden = false;
+  } finally {
+    buttons.forEach((b) => { b.disabled = false; });
+  }
 }
 
 async function saveAuto() {
@@ -3697,6 +3769,7 @@ async function backupImport(path, replace, replaceIdentity = false) {
     $('ip').value = await invoke('scanner_ip');
     renderSettings();
     await loadAuto();
+    await loadPush();
     await loadAir();
     note(text);
   }
@@ -4216,6 +4289,9 @@ function wire() {
   $('updateCheck').onchange = () => saveSettings({ update_check: $('updateCheck').checked });
   $('autoApi').onchange = renderAuto;
   $('autoMqtt').onchange = renderAuto;
+  $('pushService').onchange = renderPush;
+  $('pushSave').onclick = () => pushDo('push_set');
+  $('pushTest').onclick = () => pushDo('push_test');
   $('autoSave').onclick = saveAuto;
   wireScanFolders();
   $('autoToken').onclick = newToken;
