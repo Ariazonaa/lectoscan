@@ -1370,7 +1370,7 @@ impl Site {
         let core = self.core();
         json(&json!({
             "push": core.settings().push,
-            "has_token": push::has_token(&core),
+            "has_token": push::has_token(core),
         }))
     }
 
