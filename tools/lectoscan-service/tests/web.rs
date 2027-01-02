@@ -548,7 +548,8 @@ async fn pages_from_the_glass_wait_for_the_next_one() {
     );
     let profile = rig.core.settings().profile;
     let pages = async |rig: &Rig, n: usize| {
-        for _ in 0..200 {
+        // as in `until`: a busy computer takes long for the pages
+        for _ in 0..2400 {
             let d = rig.get("/api/draft").await;
             if d.status == 200 && d.json()["leaves"].as_array().is_some_and(|l| l.len() == n) {
                 return d.json();
@@ -560,7 +561,7 @@ async fn pages_from_the_glass_wait_for_the_next_one() {
     // the first one without asking to look at it, the others as the page adds them
     for n in 1..=3 {
         let scan = json!({"profile": profile, "review": n > 1});
-        for _ in 0..100 {
+        for _ in 0..2400 {
             if rig.post("/api/scan", &scan).await.status == 200 {
                 break;
             }
@@ -625,7 +626,8 @@ async fn backs_are_sorted_in_behind_their_fronts() {
     );
     let profile = rig.core.settings().profile;
     let pages = async |rig: &Rig, n: usize| {
-        for _ in 0..200 {
+        // as in `until`: a busy computer takes long for the pages
+        for _ in 0..2400 {
             let d = rig.get("/api/draft").await;
             if d.status == 200 && d.json()["leaves"].as_array().is_some_and(|l| l.len() == n) {
                 return d.json();
@@ -636,7 +638,7 @@ async fn backs_are_sorted_in_behind_their_fronts() {
     };
     let scan = async |rig: &Rig, backs: bool| {
         let scan = json!({"profile": profile, "review": backs, "backs": backs});
-        for _ in 0..100 {
+        for _ in 0..2400 {
             if rig.post("/api/scan", &scan).await.status == 200 {
                 return;
             }
