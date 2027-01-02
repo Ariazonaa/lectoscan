@@ -15,6 +15,7 @@ release notes, which the app also shows in its update note.
 - Linux, Raspberry Pi and Docker: several pages are prepared at the same time, as far as the memory allows. On four cores a stack is ready in about half the time or less (#18).
 
 ### Fixed
+- iX1500: pairing after the scanner was reset. Its display offered "Lectoscan" only once it had a profile, and Lectoscan sent one only once it was chosen (#19).
 - `{nr}` in file names counts on when a profile has no folder and only sends to Paperless-ngx, WebDAV or S3. Before, every document got number 1 (#18).
 
 ## 0.12.0

@@ -408,3 +408,39 @@ async fn only_pairing_and_only_an_ix1500_makes_the_first_list() {
     assert!(e.is_err(), "never seen on an iX1600: nothing is written");
     assert!(!h.control_cmds().contains(&(0x41, Some(0x0110))));
 }
+
+/// After a reset the scanner names no computer, and its panel offers none without a profile: ours
+/// comes along at once, also when our user stands there already from an older version (#19).
+#[tokio::test]
+async fn a_reset_ix1500_gets_the_profile_with_the_user() {
+    let (ep, h) = FakeScanner::start_as(FakeModel::Ix1500).await;
+    let nobody = json!({"id": "0000000000000000", "kind": 0});
+    h.initial_list(
+        json!({"conn_user": {"select": nobody, "users": []}, "profiles": [],
+        "version": 3}),
+    );
+    for try_ in 1..=2 {
+        let r = pair(ep, &identity(), |_| Ok(())).await.unwrap();
+        // written, but it still has to be chosen on the panel
+        assert_eq!((r.users, r.profiles, r.profile_written), (1, 1, false));
+        let list = h.list();
+        assert_eq!(
+            list["conn_user"]["select"], nobody,
+            "only the panel selects"
+        );
+        assert_eq!(list["profiles"][0]["prof_id"], identity().prof_id);
+        assert!(!h.pairing());
+        if try_ == 1 {
+            h.set_profiles(json!([])); // as an older version left it
+        }
+    }
+
+    // not on an iX1600: nobody has seen what it does then
+    let (ep, h) = FakeScanner::start().await;
+    h.initial_list(
+        json!({"conn_user": {"select": nobody, "users": []}, "profiles": [],
+        "version": 3}),
+    );
+    let r = pair(ep, &identity(), |_| Ok(())).await.unwrap();
+    assert_eq!((r.users, r.profiles), (1, 0));
+}

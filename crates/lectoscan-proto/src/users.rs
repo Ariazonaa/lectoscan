@@ -306,16 +306,24 @@ pub fn has_no_users(list: &Value) -> bool {
     list.get("conn_user").is_none() && list.get("profiles").is_some_and(Value::is_array)
 }
 
-/// Compact JSON for 0x0110 on a list that [`has_no_users`]: every profile stays as it is and in its
-/// place, our user is the first one in the list, nobody is selected, and our profile comes at the
-/// end. An iX1500 was seen taking a list like this and scanning with it; as nobody can be selected
-/// on its panel before, the profile cannot wait for that here.
+/// Whether nobody is selected on the panel: a scanner that is new or was reset names no computer, and
+/// an iX1500 offers none for choosing that has no profile yet (Lectoscan issue #18, #19).
+pub fn nobody_selected(list: &Value) -> bool {
+    selected_host(list).is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b == b'0'))
+}
+
+/// Compact JSON for 0x0110 on a list that [`has_no_users`] or where [`nobody_selected`]: every other
+/// computer and profile stays as it is and in its place, our user comes after them, nobody is selected,
+/// and our profile comes at the end. An iX1500 was seen taking lists like these and scanning with them
+/// (scansnack pull request 38); as nobody can be selected on its panel before, the profile cannot wait
+/// for that here.
 pub fn build_first_list(current: &Value, me: &OwnUser) -> Result<String, ListError> {
-    if !has_no_users(current) {
+    let mut list = current.clone();
+    if has_no_users(current) {
+        list["conn_user"] = json!({"select": {"id": "0000000000000000", "kind": 0}, "users": []});
+    } else if !nobody_selected(current) {
         return Err(ListError::Unsafe("conn_user"));
     }
-    let mut list = current.clone();
-    list["conn_user"] = json!({"select": {"id": "0000000000000000", "kind": 0}, "users": []});
     let cur = parse_current(&list, me)?;
     let users = users_with_own_entry(cur.users, me)?;
     let is_own = |p: &Value| prof_id_of(p) == Some(me.prof_id);
@@ -328,7 +336,7 @@ pub fn build_first_list(current: &Value, me: &OwnUser) -> Result<String, ListErr
     let template = profiles.iter().find(|p| copyable(p)).cloned();
     let order = max_disp_order(&profiles) + 1;
     let template = template.unwrap_or_else(builtin_template);
-    profiles.push(own_profile(me, &template, order, NAME));
+    profiles.push(own_profile(me, &template, order, own_name(cur.users, me)));
     Ok(compact_list(current, cur.select, users, profiles))
 }
 
@@ -829,6 +837,31 @@ mod tests {
             build_first_list(&taken, &me),
             Err(ListError::ForeignProfile)
         );
+    }
+
+    /// A scanner that was reset: no computer, then ours without a profile, which its panel does not
+    /// offer for choosing.
+    #[test]
+    fn with_nobody_selected_our_profile_comes_along() {
+        let me = me();
+        let mut cur = json!({"conn_user": {"select": {"id": "0000000000000000", "kind": 0},
+            "users": []}, "profiles": [], "version": 3});
+        assert!(nobody_selected(&cur) && !nobody_selected(&list("aaaaaaaaaaaaaaaa")));
+        let out = parse(&build_first_list(&cur, &me).unwrap());
+        assert_eq!(out["version"], 3);
+        assert_eq!(out["conn_user"]["select"], cur["conn_user"]["select"]);
+        assert_eq!(out["conn_user"]["users"].as_array().unwrap().len(), 1);
+        assert_eq!(out["profiles"][0]["prof_id"], me.prof_id);
+        // our user stands there already, without one; others stay before it
+        cur["conn_user"]["users"] = json!([{"app_ver": 1, "host_id": "aaaaaaaaaaaaaaaa",
+            "name": "PC-A"}, out["conn_user"]["users"][0]]);
+        cur["profiles"] = json!([profile("p1", "ua")]);
+        let again = parse(&build_first_list(&cur, &me).unwrap());
+        assert_eq!(again["conn_user"]["users"], cur["conn_user"]["users"]);
+        assert_eq!(again["profiles"][0], cur["profiles"][0]);
+        assert_eq!(again["profiles"][1]["prof_id"], me.prof_id);
+        // written once more it is still one
+        assert_eq!(parse(&build_first_list(&again, &me).unwrap()), again);
     }
 
     #[test]

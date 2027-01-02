@@ -23,7 +23,8 @@ use lectoscan_proto::model::{IX1600, JsonLength, Pairing};
 use lectoscan_proto::network_folder::folder_refused;
 use lectoscan_proto::users::{
     ListError, OwnUser, PanelProfile, SelectedProfile, backup_text, build_first_list, build_list,
-    build_panel_list, build_renamed_list, has_no_users, parse_selected_profile, selected_host,
+    build_panel_list, build_renamed_list, has_no_users, nobody_selected, parse_selected_profile,
+    selected_host,
 };
 use serde_json::Value;
 
@@ -245,8 +246,8 @@ pub async fn selected_profile(
 }
 
 /// Backup, dry run, pairing state, write, finish, read back: what [`pair`] and
-/// [`write_profiles`] share. `first`: an iX1500 whose list names no computers gets one with ours
-/// (see [`build_first_list`]).
+/// [`write_profiles`] share. `first`: an iX1500 whose list names no computers, or where nobody is
+/// selected, gets one with ours and its profile (see [`build_first_list`]).
 async fn write_list(
     ep: Endpoint,
     id: &Identity,
@@ -277,7 +278,7 @@ async fn write_list(
     };
     let first = first && model.pairing == Pairing::Ix1500;
     let build = |cur: &Value, me: &OwnUser| {
-        if first && has_no_users(cur) {
+        if first && (has_no_users(cur) || nobody_selected(cur)) {
             build_first_list(cur, me).map_err(Error::UserList)
         } else {
             build(cur, me)

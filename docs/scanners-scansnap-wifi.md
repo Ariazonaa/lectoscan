@@ -110,7 +110,9 @@ host-started scans did; Lectoscan solved this (C2 byte 14).
 - After ScanSnap Home wrote the list, 0x0100 can have only `profiles` and `version` 1, no `conn_user`. An
   owner saw the scanner take a 0x0110 with those profiles, one user, `select` all zeros and an own profile at
   the end, and scan with it (scansnack issue #19, pull request #38). Pairing does the same
-  (`users::build_first_list`), only on the iX1500 and only when `conn_user` is missing. Untested with Lectoscan.
+  (`users::build_first_list`), only on the iX1500, when `conn_user` is missing or nobody is selected (all zeros, as
+  after a reset: the same owner's `claim` worked there). Without a profile the panel offers our user for choosing
+  not at all (issue #19). Untested with Lectoscan.
 - In colour at 600 dpi the scan is filled up with flat grey (128) behind a short sheet (scansnack pull request
   #39). It is taken off before the paper is looked for (`crop::without_fill`).
 - panelbeater issue #24: an iX1500 can answer 0x0100 without `conn_user` [4]; issue #21: on a scanner
