@@ -111,6 +111,17 @@ impl NetworkFolder {
         })
     }
 
+    /// `network_folder_info` in the iX2500's shape (see [`crate::ix2500::folder_profile`]): the
+    /// account flag is `isAuthUser` there, the rest as in [`info`](Self::info).
+    pub(crate) fn info_ix2500(&self, host_id: &str) -> Value {
+        let mut v = self.info(host_id);
+        if let Some(m) = v.as_object_mut() {
+            let auth = m.remove("isRequestAuth").unwrap_or(json!(0));
+            m.insert("isAuthUser".into(), auth);
+        }
+        v
+    }
+
     /// `scan_info` without resolution, colour and sides.
     pub(crate) fn scan_info(&self) -> Value {
         json!([{

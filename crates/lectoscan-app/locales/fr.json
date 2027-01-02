@@ -1098,7 +1098,7 @@
   "net.status_code": "{text} (code d’erreur {code})",
   "net.protocol": "Erreur de protocole : {detail}",
   "scanfolder.title": "Enregistrer sans ordinateur",
-  "scanfolder.hint": "L’iX1600 peut déposer lui-même les numérisations dans un dossier partagé, par exemple sur un NAS. L’ordinateur peut rester éteint. Les dossiers apparaissent après vos profils à l’écran.",
+  "scanfolder.hint": "L’iX1600 et l’iX2500 peuvent déposer eux-mêmes les numérisations dans un dossier partagé, par exemple sur un NAS. L’ordinateur peut rester éteint. Les dossiers apparaissent après vos profils à l’écran.",
   "scanfolder.limits": "Le scanner enregistre des PDF nommés d’après la date. Il n’y a ni reconnaissance de texte, ni nom d’après le contenu, ni rotation automatique.",
   "scanfolder.warning": "Important : le scanner ne protège pas le mot de passe. Toute personne présente sur votre réseau peut le lire. Créez sur le NAS un compte distinct qui ne peut écrire que dans ce dossier.",
   "scanfolder.add": "Ajouter un dossier",

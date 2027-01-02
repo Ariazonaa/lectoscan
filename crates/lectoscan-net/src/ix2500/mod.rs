@@ -36,7 +36,7 @@ use tokio::task::JoinHandle;
 
 use self::http::{Reply, Request};
 use self::tls::PinPolicy;
-use crate::{Endpoint, Error, Identity, Page, ScanSettings, Stop};
+use crate::{Endpoint, Error, Identity, Page, PanelProfile, ScanSettings, Stop};
 
 /// The name the panel lists this computer under (the profile's `destination`, section 7.4).
 pub const PANEL_NAME: &str = "Lectoscan";
@@ -494,17 +494,18 @@ async fn total_profiles(api: &Api) -> Result<Option<u64>, Error> {
     })
 }
 
-/// Whether this computer owns profiles on the scanner (section 7.2).
-async fn owns_profiles(api: &Api) -> Result<bool, Error> {
+/// The profiles this computer owns on the scanner, as it returns them (section 7.2); `None`
+/// when it owns some but the reply cannot be read.
+async fn owned_profile_list(api: &Api) -> Result<Option<Vec<Value>>, Error> {
     let r = api
         .get(api::PROFILES_GET, &format!("local_id={}", api.lid))
         .await?;
     match r.status {
-        200 => Ok(true),
+        200 => Ok(api::owned_profile_list(&r.body)),
         _ => {
             let p = Problem::parse(r.status, &r.body);
             if p.error_code == Some(api::CODE_ONE) {
-                Ok(false)
+                Ok(Some(Vec::new()))
             } else {
                 Err(rejected("profiles", &p))
             }
@@ -512,19 +513,40 @@ async fn owns_profiles(api: &Api) -> Result<bool, Error> {
     }
 }
 
-/// Uploads the one profile that lists this computer on the panel, under the settings lock
-/// (section 7.5, steps 4 to 7). The unlock is sent also when the upload failed.
-async fn install_profile(api: &Api, id: &Identity) -> Result<(), Error> {
-    let owned = owns_profiles(api).await?;
+/// How many profiles this computer owns on the scanner (section 7.2).
+async fn owned_profiles(api: &Api) -> Result<u64, Error> {
+    // a reply that cannot be read counts as none: the limit is then checked more strictly
+    Ok(owned_profile_list(api).await?.map_or(0, |l| l.len() as u64))
+}
+
+/// This computer's profile, then a profile for each of `folders` that has a shared folder.
+fn profile_set(api: &Api, id: &Identity, folders: &[PanelProfile]) -> Vec<Value> {
+    let host_id = id.host_id_hex();
+    std::iter::once(api::own_profile(&api.lid, &prof_id(id), PANEL_NAME))
+        .chain(
+            folders
+                .iter()
+                .filter_map(|p| api::folder_profile(&api.lid, &host_id, p)),
+        )
+        .collect()
+}
+
+/// Uploads this computer's profile, which lists it on the panel, and a profile for each of
+/// `folders` with a shared folder, in place of the ones it owned (section 7.3), under the settings
+/// lock (section 7.5, steps 4 to 7). The unlock is sent also when the upload failed. Nothing is
+/// sent when the scanner would hold more than 100 profiles.
+async fn install_profiles(api: &Api, id: &Identity, folders: &[PanelProfile]) -> Result<(), Error> {
+    let set = profile_set(api, id, folders);
+    let owned = owned_profiles(api).await?;
     if let Some(total) = total_profiles(api).await?
-        && total - u64::from(owned) + 1 > api::MAX_PROFILES
+        && total.saturating_sub(owned) + set.len() as u64 > api::MAX_PROFILES
     {
         return Err(Error::Rejected(format!(
             "the scanner holds {total} profiles, at most {} fit",
             api::MAX_PROFILES
         )));
     }
-    let zip = api::profile_archive(&api.lid, &prof_id(id), PANEL_NAME, dos_now())
+    let zip = api::profile_set_archive(&set, dos_now())
         .ok_or_else(|| Error::Protocol("profile archive too large".into()))?;
     api.call_post(
         "settings lock",
@@ -578,6 +600,66 @@ pub async fn pair_within(
     trust: &Trust,
     wait: Duration,
 ) -> Result<Paired, Error> {
+    pair_inner(ep, id, trust, wait, &[]).await
+}
+
+/// Pairs like [`pair`] and puts the shared folders of `folders` on the panel with this
+/// computer's profile (as [`write_folders`] does). Pairing replaces every profile this computer
+/// owns, so the app pairs with its folders, or they are gone from the panel.
+pub async fn pair_with_folders(
+    ep: Endpoint,
+    id: &Identity,
+    trust: &Trust,
+    folders: &[PanelProfile],
+) -> Result<Paired, Error> {
+    pair_inner(ep, id, trust, APPROVAL_WAIT, folders).await
+}
+
+/// Puts the shared folders of `folders` (profiles without one are left out) on the panel, next
+/// to this computer's profile and in place of the folders written before: the scanner then saves
+/// to them by itself, without a computer. An empty list takes them all away again. The profiles
+/// the scanner has are read first and nothing is written when they are these already (it returns
+/// them as uploaded, section 7.4); `true` when they were written. Only on a paired scanner:
+/// without a stored key, or with one the scanner refuses, it is [`Error::NotPaired`] and no
+/// prompt appears on the panel. Unlike scanning it does not matter which computer is selected on
+/// the panel (section 8.2). Profiles of other computers stay as they are (section 7.3).
+pub async fn write_folders(
+    ep: Endpoint,
+    id: &Identity,
+    trust: &Trust,
+    folders: &[PanelProfile],
+) -> Result<bool, Error> {
+    let who = identify(&ep, None).await?;
+    let key = check_known(trust, &who)?
+        .and_then(|k| k.key)
+        .ok_or(Error::NotPaired)?;
+    let lid = local_id(id);
+    let api = Api::new(addr(&ep), PinPolicy::Pinned(who.pin), &lid);
+    api.open_session(&key).await?;
+    let result = async {
+        if owned_profile_list(&api).await? == Some(profile_set(&api, id, folders)) {
+            return Ok(false);
+        }
+        // `apply` needs a registration in the same session (section 7.5)
+        is_registered(&api).await?;
+        register(&api, &ep, id).await?;
+        install_profiles(&api, id, folders).await?;
+        Ok(true)
+    }
+    .await;
+    let closed = api.close_session().await;
+    let written = result?;
+    closed?;
+    Ok(written)
+}
+
+async fn pair_inner(
+    ep: Endpoint,
+    id: &Identity,
+    trust: &Trust,
+    wait: Duration,
+    folders: &[PanelProfile],
+) -> Result<Paired, Error> {
     let who = identify(&ep, None).await?;
     let known = check_known(trust, &who)?;
     let lid = local_id(id);
@@ -613,7 +695,7 @@ pub async fn pair_within(
         // replaces the record (section 6.4)
         is_registered(&api).await?;
         register(&api, &ep, id).await?;
-        install_profile(&api, id).await?;
+        install_profiles(&api, id, folders).await?;
         Ok::<_, Error>(api::panel_host(&hw).is_none_or(|h| h == lid))
     }
     .await;

@@ -3,6 +3,11 @@
 Newest version first. The release workflow takes a version's section (`## <version>`) as the
 release notes, which the app also shows in its update note.
 
+## Unreleased
+
+### New
+- iX2500: the scanner can save to a shared folder by itself, as the iX1600 can (Settings > Scanner, or `lectoscan panel write --folder`). See [docs/advanced.md](https://github.com/Ariazonaa/lectoscan/blob/main/docs/advanced.md#saving-without-a-computer-ix1600).
+
 ## 0.12.0
 
 ### New

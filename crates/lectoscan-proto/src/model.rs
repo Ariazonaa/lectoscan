@@ -145,7 +145,7 @@ pub struct Model {
     pub select_every_scan: bool,
     /// The scanner answers `0x0200` (the profile chosen on the panel).
     pub panel_choice: bool,
-    /// Whether the scanner saves scans to a shared folder by itself (seen on the iX1600 only).
+    /// Whether the scanner saves scans to a shared folder by itself (iX1600, iX2500).
     pub network_folder: bool,
     /// Image info read after each side (iX1600) or once per sheet for the side that ended last.
     pub info_per_side: bool,
@@ -289,7 +289,9 @@ pub const IX2500: Model = Model {
     // protocol.md section 15: whether the scanner applies the profile chosen on the panel is
     // open; `profiles/scan-profile` names it, but Lectoscan does not follow it yet
     panel_choice: false,
-    network_folder: false,
+    // profiles with a shared folder in the shape ScanSnap Home writes them on an iX2500
+    // (`ix2500::folder_profile`), seen working on a real one with another tool
+    network_folder: true,
     info_per_side: true,
     status_after_sheet: false,
     blocks: Blocks::Ix1600,

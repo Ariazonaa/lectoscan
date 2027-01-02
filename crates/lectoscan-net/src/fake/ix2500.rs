@@ -449,9 +449,10 @@ fn answer(st: &Shared, req: &Req) -> Answer {
             if hex_id(&qlid).is_none() {
                 return problem(400, "invalid_parameter", -1, "");
             }
-            let total = g.v2.other_profiles + g.v2.profiles.len() as u64;
+            let total = g.v2.other_profiles + g.v2.profiles.values().map(count).sum::<u64>();
             match g.v2.profiles.get(&qlid) {
                 Some(p) => {
+                    let mine = count(p);
                     let files = [
                         zip::Entry {
                             name: "profile.json".into(),
@@ -459,7 +460,7 @@ fn answer(st: &Shared, req: &Req) -> Answer {
                         },
                         zip::Entry {
                             name: "info.json".into(),
-                            data: json!({"total_number": total, "specific_number": 1,
+                            data: json!({"total_number": total, "specific_number": mine,
                                 "lcd_edit_state": 0})
                             .to_string()
                             .into_bytes(),
@@ -503,6 +504,16 @@ fn answer(st: &Shared, req: &Req) -> Answer {
             else {
                 return problem(400, "invalid_parameter", -1, "apply");
             };
+            let list = profile["profiles"].as_array().cloned().unwrap_or_default();
+            if list.iter().any(|p| !folder_shape_ok(p)) {
+                return problem(400, "invalid_parameter", -1, "apply");
+            }
+            let before = g.v2.profiles.get(&owner).map_or(0, count);
+            let total = g.v2.other_profiles + g.v2.profiles.values().map(count).sum::<u64>();
+            if total - before + list.len() as u64 > api::MAX_PROFILES {
+                // "too many profiles" (section 12.1)
+                return problem(500, "internal_error", 3, "apply");
+            }
             g.v2.profiles.insert(owner, profile);
             ok(Value::Null)
         }
@@ -712,4 +723,38 @@ impl FakeHandle {
     pub fn ix2500_other_profiles(&self, n: u64) {
         lock(&self.state).v2.other_profiles = n;
     }
+    /// iX2500: keeps only the first profile of this `local_id`, as when the panel's owner deleted
+    /// the others on the touch panel.
+    pub fn ix2500_forget_profiles(&self, local_id: &str) {
+        let mut g = lock(&self.state);
+        if let Some(p) = g.v2.profiles.get_mut(local_id)
+            && let Some(list) = p["profiles"].as_array_mut()
+        {
+            list.truncate(1);
+        }
+    }
+}
+
+/// The profiles in an uploaded `profile.json`.
+fn count(profile_json: &Value) -> u64 {
+    profile_json["profiles"]
+        .as_array()
+        .map_or(0, |a| a.len() as u64)
+}
+
+/// A folder profile (`prof_type` 3) in the iX2500's shape: one `temporary_scan_info` object and
+/// `isAuthUser`, not the iX1600's `scan_info` array and `isRequestAuth`. Other profiles pass.
+fn folder_shape_ok(p: &Value) -> bool {
+    if p["prof_type"] != 3 {
+        return true;
+    }
+    let info = &p["network_folder_info"];
+    p["temporary_scan_info"].is_object()
+        && p.get("scan_info").is_none()
+        && info["isAuthUser"].is_i64()
+        && info.get("isRequestAuth").is_none()
+        && info["server_host"].as_str().is_some_and(|s| !s.is_empty())
+        && info["folder_path"]
+            .as_str()
+            .is_some_and(|s| s.starts_with('/'))
 }

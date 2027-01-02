@@ -1098,7 +1098,7 @@
   "net.status_code": "{text} (codice di errore {code})",
   "net.protocol": "Errore di protocollo: {detail}",
   "scanfolder.title": "Salva senza computer",
-  "scanfolder.hint": "L’iX1600 può salvare da solo le scansioni in una cartella condivisa, ad esempio su un NAS. Il computer può essere spento. Sul display le cartelle compaiono dopo i tuoi profili.",
+  "scanfolder.hint": "L’iX1600 e l’iX2500 possono salvare da soli le scansioni in una cartella condivisa, ad esempio su un NAS. Il computer può essere spento. Sul display le cartelle compaiono dopo i tuoi profili.",
   "scanfolder.limits": "Lo scanner salva PDF con la data nel nome. Non sono disponibili il riconoscimento del testo, la denominazione in base al contenuto o la rotazione automatica.",
   "scanfolder.warning": "Importante: lo scanner non protegge la password. Chiunque sia nella tua rete può leggerla. Crea sul NAS un account separato che possa scrivere solo in questa cartella.",
   "scanfolder.add": "Aggiungi cartella",

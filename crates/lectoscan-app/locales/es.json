@@ -1098,7 +1098,7 @@
   "net.status_code": "{text} (código de error {code})",
   "net.protocol": "Error de protocolo: {detail}",
   "scanfolder.title": "Guardar sin usar el equipo",
-  "scanfolder.hint": "El iX1600 puede guardar escaneos por sí mismo en una carpeta compartida, por ejemplo en un NAS. El equipo puede estar apagado. Las carpetas aparecen en la pantalla después de sus perfiles.",
+  "scanfolder.hint": "El iX1600 y el iX2500 pueden guardar escaneos por sí mismos en una carpeta compartida, por ejemplo en un NAS. El equipo puede estar apagado. Las carpetas aparecen en la pantalla después de sus perfiles.",
   "scanfolder.limits": "El escáner guarda archivos PDF con la fecha en el nombre. No hay reconocimiento de texto, nombres basados en el contenido ni giro automático.",
   "scanfolder.warning": "Importante: el escáner no protege la contraseña. Cualquiera en su red puede leerla. Cree en el NAS una cuenta aparte que solo pueda escribir en esta carpeta.",
   "scanfolder.add": "Añadir carpeta",

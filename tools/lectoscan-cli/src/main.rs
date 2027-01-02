@@ -139,7 +139,7 @@ enum PanelCommand {
         /// which scans started from the PC select.
         #[arg(required = true, value_parser = parse_panel_spec)]
         profiles: Vec<PanelSpec>,
-        /// A profile the scanner saves with by itself, no computer needed (iX1600), as
+        /// A profile the scanner saves with by itself, no computer needed (iX1600, iX2500), as
         /// PROFILE=//SERVER/SHARE[/FOLDER], e.g. "NAS:300:color:both=//192.168.1.20/scans". The
         /// password comes from the environment variable LECTOSCAN_FOLDER_PASSWORD. The scanner
         /// keeps it so that others on the network can read it: use an account of its own that
@@ -719,6 +719,10 @@ async fn run_panel_write(
         )?;
     }
     let (ip, _) = resolve_ip(cli).await?;
+    let model = lectoscan_net::model_at(endpoint(cli, ip), id.host_mac, None).await;
+    if model.is_ok_and(|m| m.api == lectoscan_proto::model::Api::Https) {
+        return run_panel_write_ix2500(cli, ip, &id, specs, &profiles).await;
+    }
     refuse_on_ix2500(cli, ip, &id, "profiles on the panel").await?;
     let mut backup = None;
     let report = to_the_end(write_profiles(endpoint(cli, ip), &id, &profiles, |json| {
@@ -759,6 +763,77 @@ async fn run_panel_write(
     if !r.read_back {
         println!(
             "Note: the list was written but could not be read back afterwards; the numbers come from the list as written."
+        );
+    }
+    Ok(())
+}
+
+/// [`run_panel_write`] on an iX2500: Lectoscan stands on its panel with the one profile pairing
+/// installed, so only that one may be named; the network folders go next to it. No user list
+/// to back up there: the scanner replaces only this computer's profiles.
+async fn run_panel_write_ix2500(
+    cli: &Cli,
+    ip: Ipv4Addr,
+    id: &Identity,
+    specs: &[PanelSpec],
+    profiles: &[PanelProfile],
+) -> Result<(), Failure> {
+    let folders: Vec<PanelProfile> = profiles
+        .iter()
+        .filter(|p| p.folder.is_some())
+        .cloned()
+        .collect();
+    if specs.len() > 1 {
+        return Err(Failure::Net(Error::NotSupported {
+            model: lectoscan_proto::model::IX2500.name,
+            what: "profiles on the panel",
+        }));
+    }
+    let written = to_the_end(lectoscan_net::ix2500::write_folders(
+        endpoint(cli, ip),
+        id,
+        &trust(cli),
+        &folders,
+    ))
+    .await?;
+    remember_ip(cli, ip);
+    println!(
+        "{}: Lectoscan's profile and {} network folders for the panel of the {}.",
+        if written {
+            "Written"
+        } else {
+            "Already on the scanner, nothing written"
+        },
+        folders.len(),
+        lectoscan_proto::model::IX2500.name
+    );
+    for p in &folders {
+        if let Some(f) = &p.folder {
+            println!(
+                "  {} ({} dpi, {}, {})",
+                p.name,
+                p.dpi,
+                if p.color { "color" } else { "gray" },
+                if p.duplex { "both sides" } else { "front only" }
+            );
+            println!(
+                "    the scanner saves by itself to //{}{}",
+                f.server, f.path
+            );
+        }
+    }
+    if folders
+        .iter()
+        .any(|p| p.folder.as_ref().is_some_and(|f| f.turn))
+    {
+        println!(
+            "Note: the {} does not turn the pages of network folders yet; --folder-turn was left out.",
+            lectoscan_proto::model::IX2500.name
+        );
+    }
+    if !folders.is_empty() {
+        println!(
+            "Note: anyone on your network can read the folder's password from the scanner. Use an account that may only write there."
         );
     }
     Ok(())

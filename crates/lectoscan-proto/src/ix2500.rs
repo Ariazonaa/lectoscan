@@ -21,6 +21,7 @@ pub mod zip;
 use serde_json::{Value, json};
 
 use crate::scsi::{Sense, Side};
+use crate::users::{PanelProfile, panel_prof_id, resolution_name};
 
 /// The API's base path (section 4.1).
 pub const BASE: &str = "/api/v2/";
@@ -815,10 +816,9 @@ fn printable(s: &str) -> String {
         .collect()
 }
 
-/// The one profile that lists this computer on the panel, compact JSON in the official client's
-/// key order (sections 7.1, 7.4). `prof_id` is 32 lower-case hex digits, `name` 1 to 30
-/// characters.
-pub fn profile_json(local_id: &str, prof_id: &str, name: &str) -> String {
+/// The one profile that lists this computer on the panel, in the official client's key order
+/// (sections 7.1, 7.4). `prof_id` is 32 lower-case hex digits, `name` 1 to 30 characters.
+pub fn own_profile(local_id: &str, prof_id: &str, name: &str) -> Value {
     let scan_info = json!({
         "color_mode": "color",
         "binary_density": 0,
@@ -847,7 +847,7 @@ pub fn profile_json(local_id: &str, prof_id: &str, name: &str) -> String {
         "file_name_rule": {"kind": 1, "date_format": 1},
         "paper_protection": false,
     });
-    let profile = json!({
+    json!({
         "user_id": local_id,
         "prof_id": prof_id,
         "prof_name": name,
@@ -862,9 +862,93 @@ pub fn profile_json(local_id: &str, prof_id: &str, name: &str) -> String {
         "prof_type": 0,
         "scan_limit": 0,
         "temporary_scan_info": scan_info,
-    });
-    json!({ "version": 10, "profiles": [profile] }).to_string()
+    })
 }
+
+/// `profile.json` with only [`own_profile`], compact JSON (section 7.4).
+pub fn profile_json(local_id: &str, prof_id: &str, name: &str) -> String {
+    profiles_json(&[own_profile(local_id, prof_id, name)])
+}
+
+/// `profile.json` with `profiles`, in this order, compact JSON (section 7.4).
+pub fn profiles_json(profiles: &[Value]) -> String {
+    json!({ "version": 10, "profiles": profiles }).to_string()
+}
+
+/// A profile with which the scanner saves to a shared folder by itself (`prof_type` 3), owned by
+/// `local_id` and listed under this computer's entry on the panel; `None` when `p` has no folder.
+///
+/// This is not from snapctl, which writes no such profiles. It is the shape ScanSnap Home gives
+/// them on an iX2500, as an owner's own tool writes them and scans to a NAS with
+/// them every day. It differs from the iX1600's ([`crate::network_folder`]): the settings are one
+/// `temporary_scan_info` object, the file format is a name, the account flag is `isAuthUser`.
+/// What the owner found besides: the scanner names the files `DDMMYYYYhhmmss.pdf` whatever the
+/// file name rule says, it cannot save to a share without an account (a 0-byte file and an
+/// authentication error on the panel), and folders are not offered 600 dpi (300 is written
+/// instead). `turn` is not used: the code the iX2500 takes for it is not known.
+pub fn folder_profile(local_id: &str, host_id: &str, p: &PanelProfile) -> Option<Value> {
+    let f = p.folder.as_ref()?;
+    let resolution = match p.dpi {
+        600 => "superfine",
+        dpi => resolution_name(dpi).unwrap_or("superfine"),
+    };
+    let scan_info = json!({
+        "searchable_pdf_setting": {"enable": false},
+        "paper_size": 0,
+        "long_page_select": [false, true],
+        "manual_combine": false,
+        "carrier_sheet_unite_size": 0,
+        "feed": "normal",
+        "reduce_vertical_line": 1,
+        "paper_handling": if p.duplex { "both" } else { "single" },
+        "compress": 3,
+        "carrier_sheet_crop_size": 0,
+        "resolution": resolution,
+        "blank_page": f.drop_blank,
+        "scan_mode": 1,
+        "long_page_enable": true,
+        "rotate": 1,
+        "file_name_rule": {"kind": 1, "prefix": "Scan", "date_format": 16},
+        "pdf_file_split": "0",
+        "reduce_bleed_through": 2,
+        "file_format_select": ["jpeg", "pdf"],
+        "color_mode_select": ["auto", "color", "gray", "monochrome"],
+        "carrier_sheet": 1,
+        "long_page": false,
+        "file_format": "pdf",
+        "pdf_file_split_select": ["0"],
+        "paper_handling_select": ["both", "single"],
+        "manual_combine_select": [false],
+        "feed_select": ["normal", "continuous", "manual"],
+        "paper_protection": true,
+        "resolution_select": ["auto", "normal", "fine", "superfine"],
+        "color_mode": if p.color { "color" } else { "gray" },
+    });
+    let prof_id = match from_hex(&p.prof_id).filter(|b| b.len() == 16) {
+        Some(b) => lower_hex(&b),
+        None => panel_prof_id(&p.prof_id, "ix2500"),
+    };
+    Some(json!({
+        "use_default": true,
+        "scan_limit": 0,
+        "prof_type": crate::network_folder::PROF_TYPE,
+        "temporary_scan_info": scan_info,
+        "prof_desc": "",
+        "user_id": local_id,
+        "icon_id": 92,
+        "color_code": "#0099CC",
+        "classification_type": 1,
+        "network_folder_info": f.info_ix2500(host_id),
+        "prof_revision": 1,
+        "destination": PANEL_DESTINATION,
+        "prof_id": prof_id,
+        "prof_name": p.name,
+    }))
+}
+
+/// The `destination` of folder profiles: the name this computer's own profile is listed under
+/// (section 7.1), so the folders stand with it on the panel.
+const PANEL_DESTINATION: &str = "Lectoscan";
 
 /// The ZIP of `POST profiles/` with one profile: `profile.json`, then `info.json` (section 7.3).
 pub fn profile_archive(
@@ -873,19 +957,41 @@ pub fn profile_archive(
     name: &str,
     when: zip::DosTime,
 ) -> Option<Vec<u8>> {
+    profile_set_archive(&[own_profile(local_id, prof_id, name)], when)
+}
+
+/// The ZIP of `POST profiles/` with `profiles`: `profile.json`, then `info.json` with their
+/// number (section 7.3). `apply` replaces every profile of the uploading `local_id` with these.
+pub fn profile_set_archive(profiles: &[Value], when: zip::DosTime) -> Option<Vec<u8>> {
     zip::write(
         &[
             zip::Entry {
                 name: "profile.json".into(),
-                data: profile_json(local_id, prof_id, name).into_bytes(),
+                data: profiles_json(profiles).into_bytes(),
             },
             zip::Entry {
                 name: "info.json".into(),
-                data: br#"{"total_number":1}"#.to_vec(),
+                data: json!({ "total_number": profiles.len() })
+                    .to_string()
+                    .into_bytes(),
             },
         ],
         when,
     )
+}
+
+/// The profiles of a `GET profiles` reply (the ZIP of an ID that owns some): the entries of its
+/// `profile.json`, which the scanner returns as they were uploaded (section 7.4).
+pub fn owned_profile_list(zip_bytes: &[u8]) -> Option<Vec<Value>> {
+    let files = zip::read(zip_bytes).ok()?;
+    let f = files.iter().find(|f| f.name == "profile.json")?;
+    let v: Value = serde_json::from_slice(&f.data).ok()?;
+    Some(v["profiles"].as_array().cloned().unwrap_or_default())
+}
+
+/// How many profiles a `GET profiles` reply holds (see [`owned_profile_list`]).
+pub fn owned_profiles(zip_bytes: &[u8]) -> Option<u64> {
+    owned_profile_list(zip_bytes).map(|l| l.len() as u64)
 }
 
 /// The `Content-Type` of the profile upload (section 7.3).
@@ -992,6 +1098,7 @@ pub fn discovery_reply(serial: &str, mac: [u8; 6], selected: Option<[u8; 16]>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::network_folder::NetworkFolder;
 
     const LID: &str = "E4B392AB509C48098959C1D9B3AC0187";
 
@@ -1327,6 +1434,98 @@ mod tests {
         assert_eq!(files[0].name, "profile.json");
         assert_eq!(files[0].data, json.as_bytes());
         assert_eq!(files[1].data, br#"{"total_number":1}"#);
+    }
+
+    fn nas(dpi: u16, color: bool, duplex: bool) -> PanelProfile {
+        PanelProfile {
+            folder: Some(NetworkFolder {
+                server: "192.0.2.10".into(),
+                path: "/scans/post".into(),
+                user: "scanner".into(),
+                password: "secret".into(),
+                drop_blank: true,
+                turn: false,
+            }),
+            ..PanelProfile::new(
+                "0123456789ABCDEF0123456789ABCDEF",
+                "NAS",
+                dpi,
+                color,
+                duplex,
+            )
+        }
+    }
+
+    #[test]
+    fn a_network_folder_in_the_shape_the_ix2500_takes() {
+        let v = folder_profile(LID, "1122334455667788", &nas(200, false, false)).unwrap();
+        assert_eq!(v["prof_type"], 3);
+        assert_eq!(v["user_id"], LID);
+        assert_eq!(v["prof_id"], "0123456789abcdef0123456789abcdef");
+        assert_eq!(v["prof_name"], "NAS");
+        // grouped under this computer's entry on the panel
+        assert_eq!(v["destination"], "Lectoscan");
+        let s = &v["temporary_scan_info"];
+        assert!(s.is_object(), "an object, not the iX1600's scan_info array");
+        assert!(v.get("scan_info").is_none());
+        assert_eq!(s["resolution"], "fine");
+        assert_eq!(s["color_mode"], "gray");
+        assert_eq!(s["paper_handling"], "single");
+        assert_eq!(s["file_format"], "pdf");
+        assert_eq!(s["blank_page"], true);
+        let f = &v["network_folder_info"];
+        assert_eq!(f["isAuthUser"], 1);
+        assert!(f.get("isRequestAuth").is_none());
+        assert_eq!(f["server_host"], "192.0.2.10");
+        assert_eq!(f["ip_address"], "192.0.2.10");
+        assert_eq!(f["folder_path"], "/scans/post");
+        assert_eq!(f["host_id"], "1122334455667788");
+        // sealed as for the iX1600 (see network_folder.rs)
+        assert_eq!(f["user"], "IMzjtvi7Wq15ZHxj2Zz61w==");
+        assert_ne!(f["password"], "secret");
+
+        // 600 dpi is not offered for folders on the iX2500: 300 instead
+        let v = folder_profile(LID, "1122334455667788", &nas(600, true, true)).unwrap();
+        assert_eq!(v["temporary_scan_info"]["resolution"], "superfine");
+        assert_eq!(v["temporary_scan_info"]["color_mode"], "color");
+        assert_eq!(v["temporary_scan_info"]["paper_handling"], "both");
+        // a name is no address: only the server field holds it
+        let mut named = nas(300, true, true);
+        named.folder.as_mut().unwrap().server = "nas".into();
+        let v = folder_profile(LID, "1122334455667788", &named).unwrap();
+        assert_eq!(v["network_folder_info"]["ip_address"], "");
+        // a profile without a folder is none of these
+        let plain = PanelProfile::new("0123456789abcdef0123456789abcdef", "PC", 300, true, true);
+        assert!(folder_profile(LID, "1122334455667788", &plain).is_none());
+    }
+
+    #[test]
+    fn a_profile_set_holds_this_computers_profile_and_the_folders() {
+        let own = own_profile(LID, "99998888777766665555444433332222", "Lectoscan");
+        let folder = folder_profile(LID, "1122334455667788", &nas(300, true, true)).unwrap();
+        let zip = profile_set_archive(
+            &[own.clone(), folder],
+            zip::DosTime::new(2026, 12, 29, 0, 0, 0),
+        )
+        .unwrap();
+        let files = zip::read(&zip).unwrap();
+        assert_eq!(files[0].name, "profile.json");
+        let v: Value = serde_json::from_slice(&files[0].data).unwrap();
+        assert_eq!(v["version"], 10);
+        assert_eq!(v["profiles"][0], own);
+        assert_eq!(v["profiles"][1]["prof_type"], 3);
+        assert_eq!(files[1].data, br#"{"total_number":2}"#);
+        assert_eq!(owned_profiles(&zip), Some(2));
+        assert_eq!(owned_profiles(b"no zip"), None);
+        // the one-profile archive stays as it was
+        let one = profile_archive(
+            LID,
+            "99998888777766665555444433332222",
+            "Lectoscan",
+            zip::DosTime::new(2026, 12, 29, 0, 0, 0),
+        )
+        .unwrap();
+        assert_eq!(owned_profiles(&one), Some(1));
     }
 
     #[test]

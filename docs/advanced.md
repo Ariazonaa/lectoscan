@@ -65,9 +65,11 @@ nothing to pair: `scan`, `listen`, `status` and `info` use it by themselves when
 0 ok, 2 no paper, 3 scanner not found, not reachable, busy or Lectoscan not selected, 4 other errors,
 130 cancelled with Ctrl+C.
 
-## Saving without a computer (iX1600)
+<a id="saving-without-a-computer-ix1600"></a>
 
-The iX1600 can put scans into a shared folder by itself. Lectoscan writes the folder to the touch
+## Saving without a computer (iX1600, iX2500)
+
+The iX1600 and the iX2500 can put scans into a shared folder by themselves. Lectoscan writes the folder to the touch
 panel once; after that the computer can be off. In the app: Settings > Scanner > Save without a
 computer. On the command line:
 
@@ -88,6 +90,18 @@ What to know:
   automatic turning need Lectoscan. Paper put in the usual way may arrive upside down; there is a
   switch that turns every page by 180 degrees.
 - Pairing with the scanner is needed as for scanning over Wi-Fi. It does not work over USB.
+
+On the iX2500, which Lectoscan reaches over HTTPS, a few things are different:
+
+- The folders stand on the panel under Lectoscan's entry, next to the one profile pairing put there.
+  The app's other profiles do not go on the iX2500's panel yet, so `lectoscan panel write` takes
+  only one profile name besides the folders.
+- Unlike the iX1600, the iX2500 does not sign in while the folder is written to it: it takes a
+  wrong password without a word, and the mistake shows only when you scan. A share without an
+  account (guest) does not work; the scanner leaves an empty file and the panel reports an
+  authentication error.
+- Files are named `DDMMYYYYhhmmss.pdf`. 600 dpi is not offered for folders; 300 dpi is written
+  instead. Turning every page by 180 degrees is not supported there yet.
 
 ## Scanning the next stack at once
 
