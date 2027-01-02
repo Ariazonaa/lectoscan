@@ -99,7 +99,15 @@ async function run(browser, lang) {
 
   const { t, p, context } = await open(browser, lang, true);
   await p.waitForSelector('#sfCard:not([hidden])');
+  // the iX2500 offers less
+  await p.evaluate(() => { window.__mock.state.all_options = false; return refreshScanFolders(); });
   await p.locator('#sfAdd').click();
+  const less = await p.evaluate(() => [...document.getElementById('sfDpi').options].map((o) => o.value).join());
+  check(less === '150,200,300' && await p.locator('#sfTurn').isHidden(), `${lang}: iX2500: ${less}, no turning`);
+  await p.locator('#sfName').press('Escape');
+  await p.evaluate(() => { window.__mock.state.all_options = true; return refreshScanFolders(); });
+  await p.locator('#sfAdd').click();
+  check(await p.locator('#sfDpi option').count() === 4 && await p.locator('#sfTurn').isVisible(), `${lang}: iX1600: all of it`);
   check((await p.locator('#sfWarning').textContent()) === t['scanfolder.warning'], `${lang}: the warning about the password`);
   check((await p.locator('#sfPass').getAttribute('type')) === 'password', `${lang}: the password is not shown`);
   await p.locator('#sfAddress').fill('//192.0.2.10/scans');

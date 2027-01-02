@@ -187,7 +187,7 @@ host-started scans did; Lectoscan solved this (C2 byte 14).
     and double feed come back as the usual sense codes.
   - Scan button: polled in the hardware status (byte 4 bit 0x01, long press 0x20), a rising bit is a
     press.
-  - Network folders (since the version after 0.9.0, untested with Lectoscan): profiles with
+  - Network folders (since the version after 0.12.0, tested by a user, pull request #12): profiles with
     `prof_type` 3 in the shape ScanSnap Home gives them on an iX2500, uploaded with this
     computer's profile in one `apply` (`ix2500::folder_profile`, `ix2500::write_folders`). The
     shape and what the scanner does with it come from an owner's own tool, used daily on a

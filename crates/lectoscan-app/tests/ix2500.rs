@@ -264,6 +264,10 @@ async fn settle(core: &Core) -> PanelSync {
 async fn a_network_folder_reaches_the_ix2500_and_leaves_it_again() {
     let (core, h, dir, _) = paired_with_store("folder").await;
     assert!(core.scanner_folders().supported);
+    assert!(
+        !core.scanner_folders().all_options,
+        "no 600 dpi, no turning"
+    );
     assert_eq!(core.sync_panel().await, PanelSync::Idle, "nothing to write");
     assert_eq!(on_scanner(&h), [(0, "Lectoscan".to_owned())]);
 

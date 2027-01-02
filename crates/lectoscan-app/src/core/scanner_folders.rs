@@ -3,6 +3,7 @@
 
 use std::time::Instant;
 
+use lectoscan_proto::model::Api;
 use lectoscan_proto::network_folder::parse_address;
 use lectoscan_proto::users::PanelProfile;
 use serde::Serialize;
@@ -19,6 +20,8 @@ use crate::settings::Settings;
 pub struct ScannerFolders {
     /// The connected scanner can save by itself.
     pub supported: bool,
+    /// It can save there at 600 dpi and turn every page (not the iX2500).
+    pub all_options: bool,
     /// The folders.
     pub folders: Vec<FolderView>,
     /// Why the scanner did not take them the last time, in the user's language.
@@ -83,6 +86,7 @@ impl Core {
         };
         ScannerFolders {
             supported: self.model().is_some_and(|m| m.network_folder),
+            all_options: self.model().is_none_or(|m| m.api != Api::Https),
             folders: self
                 .settings()
                 .scanner_folders

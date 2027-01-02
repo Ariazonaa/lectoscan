@@ -15,7 +15,7 @@
     "model": "iX2500",
     "status": "supported",
     "dialect": "ssNR, HTTPS",
-    "note": "Tested by a user with the Docker service on a Raspberry Pi: pairing, Scan button, both sides. The profiles do not show on the touch panel yet. 400 dpi at most."
+    "note": "Tested by a user with the Docker service on a Raspberry Pi: pairing, Scan button, both sides. It saves to a shared folder by itself, also tested by a user. The profiles do not show on the touch panel yet. 400 dpi at most."
   },
   {
     "model": "iX1300",

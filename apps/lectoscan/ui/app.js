@@ -1991,6 +1991,7 @@ function renderScanFolders(v) {
   // only for a scanner that can do it (showTab hides the cards of the other tabs)
   const off = !v || (!v.supported && !list.length);
   $('sfCard').dataset.off = off ? 'yes' : '';
+  ui.sfAll = !v || v.all_options !== false;
   $('sfCard').hidden = off || ui.tab !== 'scanner';
   const box = $('sfList');
   box.hidden = !list.length;
@@ -2039,7 +2040,10 @@ function openScanFolder(f) {
   $('sfUser').value = v.user;
   $('sfPass').value = '';
   $('sfPass').placeholder = f && f.has_password ? T('settings.auto.unchanged') : '';
-  $('sfDpi').replaceChildren(...[150, 200, 300, 600].map((d) => new Option(T('profiles.dpi', { dpi: d }), d, false, d === v.dpi)));
+  // the iX2500 saves there at 300 dpi at most and does not turn pages
+  const dpis = ui.sfAll ? [150, 200, 300, 600] : [150, 200, 300];
+  $('sfTurn').parentElement.hidden = !ui.sfAll;
+  $('sfDpi').replaceChildren(...dpis.map((d) => new Option(T('profiles.dpi', { dpi: d }), d, false, d === Math.min(v.dpi, dpis.at(-1)))));
   $('sfColor').checked = v.color;
   $('sfDuplex').checked = v.duplex;
   $('sfBlank').checked = v.drop_blank;
